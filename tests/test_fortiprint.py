@@ -4,7 +4,7 @@ import pytest
 
 from fortiprint.analyst import analyse_all
 from fortiprint.config import Config
-from fortiprint.engine import build_baseline, detect, tune
+from fortiprint.engine import build_baseline, detect, to_aggs, tune
 from fortiprint.parser import parse_line, read_flows
 from fortiprint.sessionize import sessionize
 from fortiprint.synth import generate
@@ -52,8 +52,8 @@ def demo(tmp_path_factory):
     d = tmp_path_factory.mktemp("demo")
     base, live = generate(d, days=6)
     cfg = Config()
-    state = build_baseline(sessionize(read_flows([base]), cfg), cfg)
-    report = detect(sessionize(read_flows([live]), cfg), state)
+    state = build_baseline(to_aggs(sessionize(read_flows([base]), cfg), cfg), cfg)
+    report = detect(to_aggs(sessionize(read_flows([live]), cfg), cfg), state)
     return state, analyse_all(report)
 
 

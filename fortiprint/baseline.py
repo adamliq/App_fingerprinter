@@ -11,8 +11,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .aggregate import SessionAgg
 from .config import subnet_of
-from .sessionize import Session
 
 
 @dataclass
@@ -31,21 +31,20 @@ class ProfileStore:
         self.hosts: dict[str, HostProfile] = defaultdict(HostProfile)
         self.peer_sources: dict[str, set[str]] = defaultdict(set)  # dstip -> srcips
 
-    def update(self, s: Session) -> None:
-        h = self.hosts[s.entity]
+    def update(self, agg: SessionAgg) -> None:
+        h = self.hosts[agg.entity]
         h.sessions += 1
-        h.first_seen = h.first_seen or s.start
-        h.last_seen = max(h.last_seen, s.end)
-        for f in s.flows:
-            if f.blocked:
+        h.first_seen = h.first_seen or agg.start
+        h.last_seen = max(h.last_seen, agg.end)
+        for e in agg.edges:
+            if not e.ok:
                 # Blocked attempts never become "normal" behaviour.
                 continue
-            svc = f.service
-            h.peers.add(f.dstip)
-            h.peer_services.add(f"{f.dstip}|{svc}")
-            h.services.add(svc)
-            h.subnets.add(subnet_of(f.dstip))
-            self.peer_sources[f.dstip].add(s.entity)
+            h.peers.add(e.dst)
+            h.peer_services.add(f"{e.dst}|{e.service}")
+            h.services.add(e.service)
+            h.subnets.add(subnet_of(e.dst))
+            self.peer_sources[e.dst].add(agg.entity)
 
     def get(self, entity: str) -> HostProfile | None:
         return self.hosts.get(entity)

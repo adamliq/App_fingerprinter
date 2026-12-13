@@ -7,12 +7,18 @@ from pathlib import Path
 
 import numpy as np
 
+from .aggregate import SessionAgg, aggregate
 from .baseline import ProfileStore
 from .config import Config, NetClassifier
 from .embed import Embedder, get_embedder
-from .fingerprint import Fingerprint, build_fingerprint
+from .fingerprint import Fingerprint, fingerprint_agg
 from .graph import edge_table
 from .sessionize import Session
+
+
+def to_aggs(sessions: list[Session], cfg: Config) -> list[SessionAgg]:
+    nets = NetClassifier(cfg.internal_nets)
+    return [aggregate(s, cfg, nets) for s in sessions]
 from .store import NumpyStore
 
 
@@ -49,15 +55,14 @@ def _meta(fp: Fingerprint) -> dict:
             "signals": [s.kind for s in fp.signals], "text": fp.text}
 
 
-def build_baseline(sessions: list[Session], cfg: Config, embedder_name: str = "hashing") -> State:
+def build_baseline(aggs: list[SessionAgg], cfg: Config, embedder_name: str = "hashing") -> State:
     """Two passes: learn every host's history first, then fingerprint each
     session against it, so the baseline encodes *normal* behaviour (no
     spurious novelty from a host's first-ever session)."""
     profiles = ProfileStore()
-    for s in sessions:
-        profiles.update(s)
-    nets = NetClassifier(cfg.internal_nets)
-    fps = [build_fingerprint(s, profiles, cfg, nets) for s in sessions]
+    for a in aggs:
+        profiles.update(a)
+    fps = [fingerprint_agg(a, profiles, cfg) for a in aggs]
     emb = get_embedder(embedder_name)
     store = NumpyStore(emb.dim)
     if fps:
@@ -69,10 +74,9 @@ def _cluster_signals(fp: Fingerprint) -> bool:
     return any(s.severity >= 2 and s.kind != "new_host" for s in fp.signals)
 
 
-def detect(sessions: list[Session], state: State, learn: bool = False) -> dict:
+def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
     cfg = state.cfg
-    nets = NetClassifier(cfg.internal_nets)
-    fps = [build_fingerprint(s, state.profiles, cfg, nets) for s in sessions]
+    fps = [fingerprint_agg(a, state.profiles, cfg) for a in aggs]
     if not fps:
         return {"sessions": 0, "anomalies": []}
     V = state.embedder.embed(fps)
@@ -84,7 +88,7 @@ def detect(sessions: list[Session], state: State, learn: bool = False) -> dict:
         own = state.store.search(V[i:i + 1], k=1, only_entity=fp.entity)[0]
         results.append({
             "fp": fp,
-            "session": sessions[i],
+            "session": aggs[i],
             "nn_score": nn[0][0] if nn else -1.0,
             "nn_session": nn[0][1]["session_id"] if nn else None,
             "own_history_score": own[0][0] if own else None,
@@ -151,15 +155,15 @@ def detect(sessions: list[Session], state: State, learn: bool = False) -> dict:
                         for s in fp.signals],
             "fingerprint": fp.text,
             "features": fp.features,
-            "edges": edge_table(r["session"], nets),
+            "edges": edge_table(r["session"]),
         })
 
     if learn:
         clean = [r["session"] for r in results if not r["types"]]
-        for s in clean:
-            state.profiles.update(s)
+        for a in clean:
+            state.profiles.update(a)
         if clean:
-            fps2 = [build_fingerprint(s, state.profiles, cfg, nets) for s in clean]
+            fps2 = [fingerprint_agg(a, state.profiles, cfg) for a in clean]
             state.store.add(state.embedder.embed(fps2), [_meta(fp) for fp in fps2])
 
     return {

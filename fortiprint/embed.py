@@ -10,7 +10,7 @@ Thresholds are embedder-specific: re-run ``fortiprint tune`` after switching.
 """
 from __future__ import annotations
 
-import hashlib
+from functools import lru_cache
 from typing import Protocol, Sequence
 
 import numpy as np
@@ -31,6 +31,25 @@ def _normalise(m: np.ndarray) -> np.ndarray:
     return (m / norms).astype(np.float32)
 
 
+@lru_cache(maxsize=1 << 16)
+def token_hash(token: str) -> int:
+    """FNV-1a 32-bit over UTF-8, then the murmur3 fmix32 finaliser.
+
+    Chosen because it is trivial to reproduce bit-for-bit in JavaScript
+    (Math.imul), so the browser app produces identical vectors.
+    """
+    h = 0x811C9DC5
+    for b in token.encode("utf-8"):
+        h ^= b
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    h ^= h >> 16
+    h = (h * 0x85EBCA6B) & 0xFFFFFFFF
+    h ^= h >> 13
+    h = (h * 0xC2B2AE35) & 0xFFFFFFFF
+    h ^= h >> 16
+    return h
+
+
 class HashingEmbedder:
     name = "hashing"
 
@@ -38,13 +57,14 @@ class HashingEmbedder:
         self.dim = dim
 
     def _slot(self, token: str) -> tuple[int, float]:
-        h = int.from_bytes(hashlib.blake2b(token.encode(), digest_size=8).digest(), "little")
-        return h % self.dim, (1.0 if (h >> 63) & 1 else -1.0)
+        h = token_hash(token)
+        return h % self.dim, (1.0 if h >> 31 else -1.0)
 
     def embed(self, fps: Sequence[Fingerprint]) -> np.ndarray:
         m = np.zeros((len(fps), self.dim), dtype=np.float64)
         for i, fp in enumerate(fps):
-            for tok, w in fp.tokens.items():
+            for tok in sorted(fp.tokens):  # fixed order => bit-identical sums across languages
+                w = fp.tokens[tok]
                 j, sign = self._slot(tok)
                 m[i, j] += sign * w
         return _normalise(m)

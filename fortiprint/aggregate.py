@@ -1,0 +1,109 @@
+"""Session -> edge aggregates: the portable intermediate representation.
+
+A session is reduced to one row per (destination, service) "edge" plus two
+session-level numbers. Everything the fingerprint needs can be computed from
+this, which has two benefits:
+
+* SPL can produce exactly these rows with ``stats``/``streamstats``, so a
+  browser client never has to download raw flows (see ``splunk_app/``);
+* the JavaScript engine in the Splunk app consumes the same JSON, so Python
+  and browser fingerprints/vectors are identical (tested in CI).
+"""
+from __future__ import annotations
+
+import statistics
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass, field
+
+from .config import Config, NetClassifier
+from .sessionize import Session
+
+SCHEMA_VERSION = 1
+
+
+@dataclass
+class Edge:
+    dst: str
+    service: str            # "445/tcp", "53/udp", "icmp"
+    internal: bool
+    flows: int = 0
+    blocked: int = 0
+    sent: int = 0
+    rcvd: int = 0
+    first: float = 0.0      # epoch seconds
+    last: float = 0.0
+    iv_mean: float = 0.0    # mean inter-arrival time between this edge's flows
+    iv_cv: float | None = None  # coefficient of variation of those intervals
+
+    @property
+    def ok(self) -> bool:
+        """At least one flow on this edge was allowed by the firewall."""
+        return self.flows > self.blocked
+
+
+@dataclass
+class SessionAgg:
+    session_id: str
+    entity: str
+    start: float
+    end: float
+    flows: int
+    truncated: int
+    burst: int              # max distinct internal peers within cfg.burst_window seconds
+    edges: list[Edge] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["v"] = SCHEMA_VERSION
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "SessionAgg":
+        edges = [Edge(**e) for e in d["edges"]]
+        return cls(d["session_id"], d["entity"], d["start"], d["end"], d["flows"],
+                   d.get("truncated", 0), d.get("burst", 0), edges)
+
+
+def max_distinct_in_window(times_dsts: list[tuple[float, str]], window: float) -> int:
+    """Sliding window: the largest number of distinct dsts seen within `window` seconds."""
+    best, lo = 0, 0
+    counts: Counter[str] = Counter()
+    for t, d in times_dsts:
+        counts[d] += 1
+        while t - times_dsts[lo][0] > window:
+            od = times_dsts[lo][1]
+            counts[od] -= 1
+            if counts[od] == 0:
+                del counts[od]
+            lo += 1
+        best = max(best, len(counts))
+    return best
+
+
+def aggregate(s: Session, cfg: Config, nets: NetClassifier | None = None) -> SessionAgg:
+    nets = nets or NetClassifier(cfg.internal_nets)
+    edges: dict[tuple[str, str], Edge] = {}
+    times: dict[tuple[str, str], list[float]] = defaultdict(list)
+    for f in s.flows:
+        k = (f.dstip, f.service)
+        e = edges.get(k)
+        if e is None:
+            e = edges[k] = Edge(f.dstip, f.service, nets.is_internal(f.dstip), first=f.ts, last=f.ts)
+        e.flows += 1
+        e.blocked += f.blocked
+        e.sent += f.sentbyte
+        e.rcvd += f.rcvdbyte
+        e.first = min(e.first, f.ts)
+        e.last = max(e.last, f.ts)
+        times[k].append(f.ts)
+    for k, e in edges.items():
+        ts = times[k]
+        if len(ts) >= 2:
+            iv = [b - a for a, b in zip(ts, ts[1:])]
+            e.iv_mean = statistics.fmean(iv)
+            e.iv_cv = statistics.pstdev(iv) / e.iv_mean if e.iv_mean > 0 else None
+    burst = max_distinct_in_window(
+        [(f.ts, f.dstip) for f in s.flows if nets.is_internal(f.dstip)], cfg.burst_window)
+    ordered = sorted(edges.values(), key=lambda e: (e.first, e.dst, e.service))
+    return SessionAgg(s.session_id, s.entity, s.start, s.end, len(s.flows), s.truncated_flows,
+                      burst, ordered)
