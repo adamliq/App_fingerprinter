@@ -57,8 +57,32 @@ Expected result on the demo data (90 live sessions, no false positives):
 * `fortiprint show LOG --state state --src 10.1.2.3` prints fingerprints.
   `fortiprint graph LOG --out g.cypher` exports a Neo4j graph.
 
+## Splunk app (browser-only)
+
+[`splunk_app/`](splunk_app/README.md) packages the same detector as a Splunk app with **no
+server-side components**. Splunk only runs one SPL search, which sessionises and aggregates the
+traffic. The analyst's browser does everything else:
+
+* the fingerprinting and embedding
+* the vector database, which persists in IndexedDB
+* OUTLIER and CLUSTER detection and threshold tuning
+* the triage views
+* an interactive WebGL network graph and a PCA/UMAP embedding map
+
+On the demo data it produces exactly the same results as the Python tool.
+
+```bash
+cd splunk_app && npm ci --ignore-scripts && npm test && npm run build
+tar czf ../fortiprint.tgz fortiprint   # install via Apps > Manage Apps > Install app from file
+```
+
+Then point the `fortiprint_traffic` macro at your FortiGate index. See
+[splunk_app/README.md](splunk_app/README.md) for usage, storage notes, and the browser-only
+libraries that were evaluated, with the reasons for each choice.
+
 ## Tests
 
 ```bash
-pip install -e .[dev] && pytest -q
+pip install -e .[dev] && pytest -q          # Python engine + JS parity (needs node)
+cd splunk_app && npm test                   # browser engine, vector DB, worker host
 ```

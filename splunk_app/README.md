@@ -1,0 +1,306 @@
+# FortiPrint for Splunk (browser-only)
+
+FortiPrint for Splunk brings the [fortiprint](../README.md) detector into Splunk Web with **no
+server-side components**. Splunk is only the data source: one SPL search summarises FortiGate
+traffic. Everything else runs in the analyst's browser tab, including the vector database and
+the graphs:
+
+* sessionisation and fingerprinting
+* embedding
+* the vector database
+* OUTLIER and CLUSTER detection
+* threshold tuning
+* triage
+* the graphs
+
+There are no Python search commands, no KV Store collections and no external services.
+
+```
+Splunk search head                       Browser tab (Splunk Web page)
+-----------------                        ------------------------------------------------------
+`fortiprint_traffic` (macro)             page (Preact)               module Web Worker
+  -> SPL: sessionise + aggregate  --->   Overview  Anomalies        EngineHost
+     one row per                         Network graph (sigma.js)     rows -> SessionAgg
+     (session, peer, service)            Embedding map (ECharts)      fingerprint + embed (2048-d)
+  REST v2 jobs via Splunk Web proxy      Vector DB  Data  Settings    sparse vector DB  <-> IndexedDB
+  json_cols, 50k rows per page                     ^   RPC  |          detect / tune / layouts
+                                                   +--------+
+```
+
+## What it does
+
+1. **Baseline.** It searches a week or more of traffic. The SPL cuts it into per-source-IP
+   activity sessions: a new session starts after 30 minutes of silence, and only the first 15
+   minutes of each session are used. The browser turns each session into a signal-first
+   fingerprint and a 2048-dimension vector, and stores them in the in-browser vector database.
+2. **Detect.** It searches recent traffic and fingerprints it the same way. For each session it
+   asks the vector database for its nearest baseline neighbours.
+   * **OUTLIER** means the session is unlike anything in the baseline.
+   * **CLUSTER** means near-identical sessions came from three or more hosts, which points to
+     automation, a worm or a replayed playbook.
+
+   Each anomaly gets a heuristic verdict, a risk score, ATT&CK hints and recommended actions. A
+   *Copy LLM prompt* button lets the analyst ask an LLM of their choice for a second opinion.
+   The app never calls one itself.
+3. **Explore.**
+   * **Overview:** charts.
+   * **Anomalies:** a triage table and a session panel. The panel shows the fingerprint, key
+     signals, nearest baseline sessions, connections and a drill-down to the raw events in
+     Search.
+   * **Network graph:** WebGL graph of Host → Session → Peer.
+   * **Embedding map:** PCA or UMAP of the vector space.
+   * **Vector DB:** storage statistics, query-by-example and threshold tuning.
+
+On the bundled synthetic data, the Splunk path gives exactly the same results as the Python tool:
+
+* **Baseline:** 825 sessions from 52 hosts.
+* **Live day:** 90 sessions with 6 anomalies, on 10.10.1.15, .23 and .40–.43. One cluster spans
+  4 hosts.
+
+## Requirements
+
+* **Splunk 10.4 or later** for the full-page view, which uses the built-in
+  `pages/splunk_ui_app.html` template. This was tested on Splunk Enterprise 10.6.2. The template
+  is not formally documented by Splunk, so if it is missing use the *FortiPrint (classic)*
+  Simple XML view (`version="1.1"`), which loads the same bundle.
+* **FortiGate traffic logs** indexed in Splunk, as key=value syslog (`type=traffic`). The Fortinet
+  add-on or SC4S sourcetypes both work.
+* **A current browser.**
+  * The build targets Chrome/Edge 109+, Firefox 115+ and Safari 16.4+.
+  * The engine runs in a module Web Worker. If one cannot start, it falls back to the page
+    thread.
+  * The network graph needs WebGL2. Chrome no longer falls back to SwiftShader, so GPU-less
+    Linux or macOS VDI may have no WebGL. The rest of the app still works.
+  * Storage uses IndexedDB.
+
+## Install
+
+```bash
+# from this repository
+tar czf fortiprint.tgz -C splunk_app fortiprint      # then Apps > Manage Apps > Install app from file
+# or copy splunk_app/fortiprint to $SPLUNK_HOME/etc/apps/ and restart Splunk
+```
+
+Point the base search at your data in **Settings → Advanced search → Search macros →
+`fortiprint_traffic`** (or in `local/macros.conf`):
+
+```
+[fortiprint_traffic]
+definition = index=firewall sourcetype IN ("fortigate_traffic", "fgt_traffic")
+```
+
+The search reads these fields, using the FortiGate names with CIM names as fallback:
+
+* `srcip|src_ip`
+* `dstip|dest_ip`
+* `dstport|dest_port`
+* `proto`
+* `action`
+* `sentbyte`
+* `rcvdbyte`
+* `eventtime`, which is optional; `_time` is used if it is missing.
+
+The search keeps FortiOS semantics even when the Fortinet add-on rewrites fields for CIM:
+
+* The action comes from `vendor_action` when present, so `ip-conn` still counts as blocked.
+* Byte counters are read from `_raw`.
+* Statistics logs (logid 20, written every 2 minutes for long-lived sessions) and
+  `logtraffic-start` logs are skipped, so a long-lived connection does not look like a
+  120-second beacon.
+
+Internal networks (RFC1918 by default) and every detection parameter are set on the app's
+**Settings** tab.
+
+## Using it
+
+Open **Apps → FortiPrint**.
+
+1. **Data & baseline.** Pick a baseline range, for example the previous 7 days, and press
+   **Search Splunk**, then **Build baseline**. Optionally press **Auto-tune** to set thresholds
+   from the baseline's own similarity distribution.
+2. **Detect.** In the same tab, pick a recent range, press **Search Splunk**, then **Analyse**.
+3. **Investigate.** Work through **Overview → Anomalies → Network graph / Embedding map**.
+
+Files work as well as Splunk searches:
+
+* FortiGate logs (key=value or CSV)
+* an SPL edge export (CSV)
+* a Python `fortiprint` state directory (`vectors.npy`, `vectors_meta.json`, `profiles.json`,
+  `config.json`)
+* a `.fpvdb` baseline bundle exported from another browser
+
+## Where the data lives
+
+* Vectors, fingerprints, host profiles, settings and the last run are stored in **IndexedDB in
+  this browser profile, per Splunk user** (database `fortiprint:<user>`). Nothing is written
+  back to Splunk. Two analysts share a baseline by exchanging `.fpvdb` bundles from the
+  **Vector DB** tab.
+* **Plain-HTTP Splunk Web.** Splunk Enterprise serves plain HTTP by default. On HTTP, browsers
+  treat IndexedDB as best-effort storage and may evict it under storage pressure. The header
+  then shows *HTTP · storage best-effort*. Keep an exported bundle as a backup, or enable HTTPS
+  on Splunk Web. On HTTPS the app asks for persistent storage after a baseline is built.
+* **IndexedDB is per origin, not per app.** Other Splunk apps' JavaScript on the same Splunk
+  Web origin could read it, and so could anyone using the same browser profile. Use a personal
+  browser profile on shared analyst workstations.
+* **What leaves the browser.** The only network traffic is the Splunk searches, which run as the
+  signed-in user through Splunk Web's own REST proxy with the user's CSRF token. The
+  fingerprints contain internal IPs, so treat exported bundles and copied LLM prompts as
+  sensitive.
+
+## Development
+
+```bash
+cd splunk_app
+npm ci --ignore-scripts      # pinned, exact versions
+npm test                     # node --test: engine parity, vector DB, worker host (generates demo data with python3 -m fortiprint synth)
+npm run build                # esbuild -> fortiprint/appserver/static/pages/*, fortiprint/THIRD-PARTY-NOTICES.txt
+npm run build -- --dev       # unminified with inline source maps
+```
+
+| Path | What it is |
+|---|---|
+| `src/engine/` | JavaScript port of the Python engine: parse, sessionise, aggregate, profiles, fingerprint, hashing embedder, detect, tune, analyst. `tests/test_js_parity.py` in the repository root keeps it identical to Python. |
+| `src/vdb/` | The vector database. `sparse.js` holds the CSR store, inverted index, exact cosine search with filters, upsert, soft delete, compact and leave-one-out stats. `storage.js` is the IndexedDB/memory backend. `db.js` handles collections and generation-based chunked saves. |
+| `src/splunk/` | `spl.js` generates the SPL from the engine config. `rest.js` is the REST v2 job client. `rows.js` turns json_cols rows into SessionAggs. |
+| `src/worker/` | `host.js` (EngineHost: every operation the UI calls), `graph.js` (graph data plus ForceAtlas2), `project.js` (PCA, and UMAP seeded with exact kNN from the vector DB), `formats.js` (.fpvdb bundles, .npy), `entry.js` (worker shell). |
+| `src/ui/` | Preact UI: `main.jsx` entry, `app.jsx` shell, `charts.jsx` (ECharts builders), `views/*`. |
+| `fortiprint/` | The Splunk app: config, views and nav, the `fortiprint_traffic` macro, and the built bundles. |
+
+The build writes three files and the notices:
+
+| File | Format | Why |
+|---|---|---|
+| `fortiprint/appserver/static/pages/fortiprint.js` | Classic IIFE script | `pages/splunk_ui_app.html` loads `pages/<view>.js` as a classic script. |
+| `.../pages/engine.host.mjs` | ES module | The engine. Splunk Web prepends an i18n preamble to static `.js` files but serves `.mjs` files untouched, so the engine and worker ship as `.mjs`. |
+| `.../pages/engine.worker.mjs` | Module-worker shell | Imports `engine.host.mjs` as a sibling module. If a module worker cannot start, the page imports `engine.host.mjs` and runs the engine on the page thread. |
+| `fortiprint/THIRD-PARTY-NOTICES.txt` | Text | Generated from the packages that actually end up in the bundles. |
+
+**Splunk caches static files** server-side under `/static/@<build>:<n>/`. After rebuilding
+against a running Splunk, bump the cache by visiting `/<locale>/_bump` or restart Splunk Web.
+
+## Choices and the options considered
+
+These choices come from a research pass in December 2026. Packages were inspected from their
+npm tarballs without running their install scripts, and benchmarked in V8. Every claim was then
+checked by an independent verifier. The key constraint was that everything must run in the
+browser, served from the app's own static folder, with no CDN and no server process. It also
+has to work on Splunk Enterprise's default plain-HTTP Splunk Web.
+
+### Vector database: an in-house sparse exact store
+
+fortiprint vectors are signed feature hashes, with about 40 non-zeros out of 2048 dimensions on
+the demo data. For vectors like that, an inverted index gives **exact** cosine search in
+milliseconds. One detect query (top-3 overall plus top-1 within the same host) was measured at
+100,000 vectors derived from the demo baseline, in Node 22 on a 4-vCPU VM:
+
+* p50 5.3 ms, p95 7.0 ms.
+* About 100 MiB of memory, against 781 MiB for dense float32.
+
+Exactness matters here. An approximate index that misses the true nearest neighbour creates a
+false OUTLIER. The store holds:
+
+* CSR rows (`Uint16` columns, `Float32` values)
+* columnar metadata (entity id, start time, flags)
+* a lazily built inverted index
+
+It persists as generation-switched chunks of at most 8 MiB in IndexedDB, plus a portable `.fpvdb`
+bundle. It needs no WASM, no `import.meta.url`, no CDN and no OPFS, so it bundles cleanly and
+works on HTTP. (OPFS requires a secure context.)
+
+| Option | Verdict |
+|---|---|
+| **Own sparse exact store** (chosen) | Exact, which gives parity with the Python/numpy results; fast; small; no WASM; works on HTTP. |
+| EdgeVec 0.9.0 (Rust/WASM, Flat + HNSW, sparse, filters) | Best third-party fit, but it has had no release since 2026-02. In npm 0.9.0, save/load round-trips are reported broken and HNSW with cosine returns the least similar results first. Both are fixed only on unreleased main, so only the Flat index can be trusted. |
+| PGlite 0.6.3 + pgvector 0.8.7 | The most robust and best maintained, with SQL filters and `sparsevec`. It is heavy (about 16.5 MB raw, 5.5 MB gzipped) and its WASM heap is capped at 2 GiB. |
+| hnswlib-wasm | Solid core (HNSW with a filter callback), but ANN only, a 2 GiB heap cap, and no release since 2023. |
+| Orama | Pure JS, but serialises vectors poorly and is only usable up to about 20k vectors. |
+| sqlite-vec WASM | Published only as a demo package, and its OPFS persistence needs HTTPS. |
+| DuckDB-WASM + vss | About 36 MB, loads extensions from a CDN, and its index persistence is experimental. |
+| Voy, EntityDB, TinkerBird, client-vector-search, MeMemo | Stale, slow, or missing scores or filters. |
+| LanceDB, USearch (npm), FAISS | No browser build. |
+| RxDB vector plugin | Its IndexedDB and OPFS storages are paid. |
+| @sqliteai sqlite-vector | Elastic License 2.0. |
+| ferrovec and other OPFS-only stores | Need HTTPS. |
+
+Revisit HNSW only if baselines grow well beyond 200k sessions, or if vectors become dense.
+
+### Hosting inside Splunk: a full-page view on the built-in template
+
+| Option | Verdict |
+|---|---|
+| **Page view using `pages/splunk_ui_app.html`** (chosen, 10.4+) | Splunk's first-party template loads `/config` and our page script. The page gets workers, IndexedDB and the REST proxy, and no Splunk chrome gets in the way. |
+| **Simple XML `version="1.1"` with a JS extension** (fallback, shipped as *FortiPrint (classic)*) | Works on older versions. It mounts the same bundle into an HTML panel. |
+| Legacy Mako page template | Only for Enterprise ≤ 10.3. |
+| Dashboard Studio custom visualization framework | Runs in a sandboxed iframe with no search API, and IndexedDB and worker support there are undocumented. |
+| Raw static HTML page | Has no `/config`, no CSRF integration and no navigation. |
+| Legacy custom visualization API | A single-panel API, not suitable for an application. |
+
+### Network graph: sigma.js 4 + graphology
+
+| Option | Verdict |
+|---|---|
+| **sigma 4.1 + graphology 0.26** (chosen) | WebGL2 handles tens of thousands of nodes. Its SDF node shapes let OUTLIER and CLUSTER differ in shape as well as colour. ForceAtlas2 and noverlap layouts run in the worker. |
+| Cytoscape.js 3.35 (+ fcose) | Strong fallback with richer styling. It is Canvas-based, so it becomes slow beyond a few thousand elements. |
+| cosmos.gl | GPU force layout, but has few graph-analysis features. |
+| AntV G6 5 | Capable, but @antv/g6 5.2.1 and 5.3.1 (May 2026) were malicious releases from an npm worm, since removed. Usable only with exact pins and lockfile integrity hashes. |
+| vis-network, force-graph, D3 force, the ECharts graph series | Fine for small graphs, but slower or more DIY at the scale of a few thousand nodes. |
+| Splunk `NetworkGraph` / Splunkbase graph apps | Need SPL-shaped data. They cannot show vector-database neighbours. |
+| KeyLines, ReGraph, yFiles, Ogma | Commercial licences. |
+
+### Charts and embedding map: ECharts 6.1, own PCA and umap-js
+
+| Option | Verdict |
+|---|---|
+| **Apache ECharts 6.1** (chosen, tree-shaken) | One library covers histograms with threshold lines, a timeline scatter, a heatmap, ranked bars, and a large-mode scatter with box and lasso selection. It is Apache-2.0, never calls `eval` and works offline. |
+| Chart.js 4.6 | A lighter fallback, but needs plugins for heatmaps and annotations. |
+| Vega-Lite / Vega | Declarative charts. Without `ast: true` (the expression interpreter) it compiles expressions with `Function()`. |
+| uPlot, Observable Plot, Plotly | uPlot only does time series. Observable Plot renders SVG, which slows down at large point counts. Plotly is about 1.5 MB gzipped and its WebGL traces need `unsafe-eval`. |
+| ApexCharts, Highcharts | Licence terms: ApexCharts 5.x is no longer MIT and restricts larger organisations; Highcharts is commercial. |
+| **Own sparse PCA** (chosen) | Power iteration directly on the sparse rows. It is deterministic and instant. |
+| **umap-js 1.4** (chosen) | `setPrecomputedKNN` is seeded with **exact** k-nearest neighbours from the vector database, so no approximate kNN graph is involved. |
+| Embedding Atlas (WASM/GPU UMAP) | An optional accelerator; not needed at this scale. |
+| t-SNE | Slow, and its maps are unstable between runs. |
+| druidjs | LGPL licence. |
+
+### Embeddings: keep the hashing embedder
+
+The signed feature-hashing embedder is deterministic and byte-identical with the Python tool,
+which keeps parity tests possible. It also needs no model download. transformers.js sentence
+models were considered and rejected for now:
+
+* They cost 10–90 MB of weights and an ONNX/WASM runtime.
+* They give no parity with the Python tool.
+* They add nothing for a vocabulary made of IPs, ports and signal tokens.
+
+### Getting the data out of Splunk: edge aggregates
+
+Sending raw flows to the browser does not scale. Splunk Web pages REST results at 50,000 rows,
+and baseline weeks run to millions of events. The SPL therefore does the sessionising
+(`streamstats` and `eventstats`) and the per-edge aggregation (`stats`). It returns one row per
+(session, peer, service). Each row carries:
+
+* the session fields: start, end, flow count, truncation and burst
+* the edge fields: flows, blocked, bytes, first and last seen, inter-arrival mean and coefficient
+  of variation
+
+`rows.js` rebuilds exactly the `SessionAgg` objects that the local log parser produces. On the
+demo data the two paths agree on all 90 live sessions with zero field mismatches.
+
+The add-on caveats above are why the app does not use the CIM `Network_Traffic` data model
+through `tstats`, even though it would be faster. The data model has:
+
+* no `vendor_action` or `logid`, so `ip-conn` becomes `allowed` and interim logs cannot be
+  removed
+* only 1-second timestamps, which blur beacon timing.
+
+## Limitations
+
+* **Scale.** The browser holds the baseline in memory. Tens of thousands of baseline sessions
+  are comfortable. For hundreds of thousands, shorten the baseline window or narrow the macro to
+  the networks you care about.
+* **Edge-heavy sessions.** A wide scan produces one row per peer and service. Very large sweeps
+  inflate the result set, although their structure signals stay exact.
+* **Per browser.** The baseline lives in one browser profile. There is no shared server copy;
+  use bundles to share a baseline.
+* **Same assumptions as fortiprint.** Visibility is limited to traffic the FortiGate logs, and
+  the source IP stands in for identity. See [DESIGN.md](../DESIGN.md#6-deployment-notes-and-limitations).

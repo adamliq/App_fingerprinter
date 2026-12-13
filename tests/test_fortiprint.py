@@ -26,6 +26,13 @@ def test_parse_ignores_non_traffic():
     assert parse_line('date=2026-12-10 time=09:00:00 type="event" subtype="system" msg="x"') is None
 
 
+def test_parse_skips_interim_and_start_logs():
+    base = 'date=2026-12-10 time=09:00:00 type="traffic" srcip=10.0.0.1 dstip=10.0.0.2 dstport=443 proto=6'
+    assert parse_line(f'logid="0000000020" {base} action="accept" sentdelta=10') is None  # 2-min statistics log
+    assert parse_line(f'logid="0000000013" {base} action="start"') is None  # logtraffic-start
+    assert parse_line(f'logid="0000000013" {base} action="close"') is not None
+
+
 def test_date_time_fallback_and_csv(tmp_path):
     p = tmp_path / "x.csv"
     p.write_text("date,time,type,srcip,dstip,dstport,proto,action\n"

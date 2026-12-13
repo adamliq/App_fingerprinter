@@ -41,6 +41,13 @@ test("kv parser handles quoted values and nanosecond eventtime", () => {
   assert.equal(f.ts, 1796893921);
 });
 
+test("interim statistics logs and logtraffic-start logs are not flows (as in parser.py)", () => {
+  const base = 'date=2026-12-10 time=09:00:00 type="traffic" srcip=10.0.0.1 dstip=10.0.0.2 dstport=443 proto=6';
+  assert.equal(parseLine(`logid="0000000020" ${base} action="accept" sentdelta=10`), null);
+  assert.equal(parseLine(`logid="0000000013" ${base} action="start"`), null);
+  assert.ok(parseLine(`logid="0000000013" ${base} action="close"`));
+});
+
 test("end-to-end in JS on the synthetic demo", async () => {
   const DEMO = demoDir();
   const cfg = makeConfig();

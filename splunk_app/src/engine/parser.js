@@ -2,6 +2,10 @@
 const KV_RE = /([A-Za-z0-9_]+)=("(?:[^"\\]|\\.)*"|\S*)/g;
 export const PROTO_NAMES = { 1: "icmp", 6: "tcp", 17: "udp", 47: "gre", 50: "esp", 58: "icmp6", 132: "sctp" };
 export const BLOCKED_ACTIONS = new Set(["deny", "ip-conn", "blocked", "drop", "reject"]);
+// Long-lived sessions also produce statistics logs (logid 20) every 2 minutes, and
+// logtraffic-start adds action=start logs; only the close log is a flow (as in parser.py).
+export const INTERIM_LOGID = 20;
+export const SKIPPED_ACTIONS = new Set(["start"]);
 
 export function serviceOf(dstport, proto) {
   const p = PROTO_NAMES[proto] ?? String(proto);
@@ -55,6 +59,7 @@ export function recordToFlow(rec) {
   const ts = timestampOf(rec);
   if (!src || !dst || ts === null) return null;
   const action = (rec.action || "").toLowerCase();
+  if (SKIPPED_ACTIONS.has(action) || int(rec.logid, -1) === INTERIM_LOGID) return null;
   const dstport = int(rec.dstport), proto = int(rec.proto, 6);
   return {
     ts, srcip: src, dstip: dst, dstport, proto, action,

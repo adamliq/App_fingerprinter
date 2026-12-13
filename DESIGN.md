@@ -163,6 +163,122 @@ The output follows a JSON schema with these fields: `summary`, `verdict`,
   sessions, at the cost of noisier fingerprints.
 * **Scale.** The NumPy store does exact search and is fine into the low millions of
   vector-dimensions × sessions. Swap in `MilvusStore` (same interface) for larger estates.
-  `MilvusStore` is untested against a live server.
+  `MilvusStore` is untested against a live server. The browser-only Splunk app (section 7)
+  keeps its baseline in the analyst's browser memory. Tens of thousands of sessions are
+  comfortable there, and about 100k is the practical ceiling.
 * **Data handling.** The default embedder and analyst never send data off-box. Choosing
   `openai` or `claude` sends fingerprints, which contain internal IPs, to that provider.
+
+## 7. Browser-only Splunk app
+
+`splunk_app/` runs the same pipeline inside Splunk Web with no server-side code: no custom
+search commands, no KV Store, no REST handlers, no Python. The browser runs the engine, the
+vector database, detection and the graphs. Splunk does only what it is best at, which is
+scanning and aggregating raw events. Usage, and the full table of evaluated options with
+verdicts, are in [splunk_app/README.md](splunk_app/README.md).
+
+### Split of work
+
+| Stage | Where | Why |
+|---|---|---|
+| Sessionise, first 15 min, per-edge aggregates | SPL (`streamstats`, `eventstats`, `stats`) | A baseline week is millions of flows. Splunk Web pages REST results at 50k rows, so only one row per (session, peer, service) is sent. |
+| Rebuild `SessionAgg` from rows | Browser (`src/splunk/rows.js`) | Produces exactly what the Python/JS log parser builds, so the rest of the engine is shared. |
+| Profiles, fingerprints, 2048-d hashing embedding | Browser worker (`src/engine/`) | Byte-for-byte port of the Python engine, checked by `tests/test_js_parity.py`. |
+| Vector database | Browser worker plus IndexedDB (`src/vdb/`) | A sparse exact store (see below). |
+| OUTLIER/CLUSTER, tune, heuristic analyst | Browser worker | The same rules as section 4 and the heuristic analyst from section 5. The LLM analyst becomes a *copy prompt* button: the app never calls a model itself. |
+| Graph layout (ForceAtlas2), PCA, UMAP | Browser worker | Keeps the page responsive. |
+| Rendering | Page: Preact, sigma.js 4 (WebGL2), ECharts 6 | |
+
+The page talks to splunkd only through Splunk Web's own proxy
+(`/<locale>/splunkd/__raw/servicesNS/<user>/<app>/search/v2/jobs`), as the signed-in user and
+with the `X-Splunk-Form-Key` CSRF header. The SPL is generated from the engine config
+(`src/splunk/spl.js`), so the idle gap, window and minimum flow count in Settings change both
+the search and the engine together.
+
+### Vector database
+
+fortiprint embeddings are signed feature hashes, which are very sparse: about 40 of 2048
+dimensions are non-zero. The app stores them as CSR rows (`Uint16` column ids, `Float32` values)
+with columnar metadata and a lazily built inverted index. A query scores only the rows that
+share a column with it, which gives **exact** cosine top-k with `==`/`!=` entity filters. That
+is the same result the NumPy reference returns. Exactness matters here, because an approximate
+index that misses the true nearest neighbour turns a normal session into a false OUTLIER.
+
+The store was measured at 100k vectors derived from the demo baseline. One detect query (top-3
+overall plus top-1 within the same host) took 5.3 ms at p50 and 7.0 ms at p95, using about
+100 MiB, against 781 MiB for dense float32.
+
+Persistence is a set of generation-switched chunks of at most 8 MiB in IndexedDB, written
+atomically per save. The `.fpvdb` bundle export/import is the backup and sharing path, and it
+also loads a Python `state/` directory directly.
+
+Third-party browser vector databases were evaluated and rejected:
+
+* **EdgeVec 0.9.0:** the published build has broken save/load and an HNSW-cosine ordering bug.
+* **PGlite + pgvector:** about 5.5 MB gzipped, with a 2 GiB heap cap.
+* **hnswlib-wasm:** ANN only, and not released since 2023.
+* **DuckDB-WASM vss:** experimental, and it loads extensions from a CDN.
+* **OPFS-based stores:** need HTTPS.
+
+### Hosting in Splunk Web
+
+The main view is `<view template="pages/splunk_ui_app.html" type="html">`. Splunk's own
+template loads `/config` and then `appserver/static/pages/<view>.js` into an empty page, with no
+dashboard framework in the way. The engine ships as `.mjs` files for two reasons:
+
+* Splunk Web prepends an i18n preamble to static `.js` files, which breaks ES modules.
+* `.mjs` files are served untouched, so the engine can run as a module Web Worker.
+
+If a worker cannot start, the page imports the engine onto its own thread. A Simple XML 1.1
+view mounts the same bundle for versions without the template.
+
+The page uses no CDN, `eval`, `blob:` workers, iframes or Splunk-internal JavaScript modules.
+That keeps it compatible with a strict `script-src 'self'` CSP and with AppInspect's hotlinking
+and static-file checks.
+
+Other options were considered:
+
+* **Dashboard Studio custom visualizations:** these run in a sandboxed iframe whose storage
+  origin is undocumented.
+* **Legacy Mako templates:** these work only on Enterprise 10.3 and earlier.
+
+### Plain HTTP (the default for Splunk Enterprise)
+
+Splunk Web over HTTP is not a secure context, so several browser features are missing:
+`crypto.subtle`, `navigator.storage.persist`/`estimate`, OPFS, Clipboard, and
+SharedArrayBuffer. The app avoids all of them:
+
+* The hash is FNV-1a with murmur3 mixing in plain JavaScript.
+* Persistence uses IndexedDB.
+* Copying falls back to `execCommand`.
+
+IndexedDB still works on HTTP but is *best-effort* there, so the browser may evict it under
+storage pressure. The header warns about this, and exported bundles are the backup. Test on a
+non-localhost HTTP address, because `http://localhost` *is* a secure context and hides these
+differences.
+
+### FortiOS semantics in Splunk
+
+Both parsers and the SPL apply three rules:
+
+* **Action.** The Fortinet add-on rewrites `action` to CIM values: `ip-conn` becomes
+  `allowed`, and unknown values are cleared. The FortiOS value survives in `vendor_action`,
+  which the SPL reads first. `ip-conn`, a session that got no reply, therefore stays blocked,
+  as in the Python parser.
+* **Interim and start logs.** FortiOS writes a statistics log (logid 20) every 2 minutes for a
+  long-lived session, and an `action=start` log when `logtraffic-start` is enabled. Counting
+  those as flows would double count sessions and make every long-lived connection a perfect
+  120-second "beacon". The parsers and the SPL keep only the close log.
+* **Byte counters.** The add-on can shadow `sentbyte`/`rcvdbyte` with per-interval deltas, so
+  the SPL extracts the cumulative counters from `_raw`.
+
+### Known gaps
+
+* **Wide sweeps.** One scanning session produces one row per peer and service, so very wide
+  sweeps inflate the SPL result set. The engine is unaffected, and the graph view caps sessions
+  and peers.
+* **`streamstats` on very busy sources.** Session boundaries are computed by `streamstats` over
+  time-sorted events. On sources with millions of flows in the search window, check the search
+  job inspector for truncation and narrow the base macro if needed.
+* **One baseline per browser profile.** There is no central copy; analysts exchange bundles.
+

@@ -102,6 +102,9 @@ test("SPL builder follows the engine config", () => {
   assert.ok(!spl.includes("_time - s_start <="));
   assert.ok(spl.includes('cidrmatch("10.0.0.0/8",src)') && !spl.includes("192.168"));
   assert.ok(spl.includes("time_window=5s"));
+  // FortiOS semantics survive the Fortinet add-on's CIM rewrites
+  assert.ok(spl.includes("coalesce(vendor_action, action)") && spl.includes("tonumber(logid), 0)!=20"));
+  assert.ok(spl.includes("sent=coalesce(tonumber(fp_sb),sentbyte,0)"));
 });
 
 test("CSV reader handles quotes and empty trailing cells", () => {

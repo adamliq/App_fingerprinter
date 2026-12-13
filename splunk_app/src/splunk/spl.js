@@ -10,6 +10,12 @@
 //    input as unsorted.
 //  * The session id is derived in the browser from s_start (UTC) - SPL
 //    strftime would use the searching user's timezone.
+//  * The Fortinet add-on rewrites `action` to CIM values (ip-conn -> allowed)
+//    and keeps the FortiOS value in `vendor_action`; it can also shadow
+//    sentbyte/rcvdbyte with per-interval deltas. The SPL therefore reads the
+//    vendor action and the cumulative byte counters from _raw.
+//  * Like parser.py, statistics logs (logid 20, every 2 min for long-lived
+//    sessions) and logtraffic-start logs are dropped: only close logs are flows.
 
 const q = (s) => `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
@@ -31,10 +37,12 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources =
     `search ${base}`,
     `| eval fp_t=round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6)`,
     `| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), dport=coalesce(dstport, dest_port), proto=coalesce(proto, 6)`,
-    `| where isnotnull(src) AND isnotnull(dst)${srcFilter}${onlySources}`,
+    `| eval fp_act=lower(coalesce(vendor_action, action))`,
+    `| where isnotnull(src) AND isnotnull(dst) AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start"${srcFilter}${onlySources}`,
+    `| rex field=_raw "(?:^|[\\s,])sentbyte=\\"?(?<fp_sb>\\d+)" | rex field=_raw "(?:^|[\\s,])rcvdbyte=\\"?(?<fp_rb>\\d+)"`,
     `| eval pname=case(proto==1,"icmp",proto==6,"tcp",proto==17,"udp",proto==47,"gre",proto==50,"esp",proto==58,"icmp6",proto==132,"sctp",true(),tostring(proto))`,
     `| eval service=if(proto==1 OR proto==58, pname, dport."/".pname)`,
-    `| eval blocked=if(in(lower(action),"deny","ip-conn","blocked","drop","reject"),1,0), sent=coalesce(sentbyte,0), rcvd=coalesce(rcvdbyte,0)`,
+    `| eval blocked=if(in(fp_act,"deny","ip-conn","blocked","drop","reject"),1,0), sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0)`,
     `| eval dst_int=if(${cidrExpr("dst", nets)}, dst, null())`,
     `| eval _time=fp_t`,
     `| fields _time src dst service blocked sent rcvd dst_int`,

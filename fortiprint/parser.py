@@ -17,6 +17,13 @@ PROTO_NAMES = {1: "icmp", 6: "tcp", 17: "udp", 47: "gre", 50: "esp", 58: "icmp6"
 # Actions FortiOS uses for traffic that never completed / was blocked.
 BLOCKED_ACTIONS = {"deny", "ip-conn", "blocked", "drop", "reject"}
 
+# FortiOS writes a statistics log (logid 0000000020, action=accept) every 2 minutes for
+# long-lived sessions, then the normal close log. With `set logtraffic-start enable` it also
+# writes an action=start log. Counting those as flows would double count sessions and make
+# every long-lived connection look like a 120-second beacon, so only the close log is kept.
+INTERIM_LOGID = 20
+SKIPPED_ACTIONS = {"start"}
+
 
 @dataclass(slots=True)
 class Flow:
@@ -94,13 +101,16 @@ def record_to_flow(rec: dict[str, str]) -> Flow | None:
     ts = _timestamp(rec)
     if not src or not dst or ts is None:
         return None
+    action = (rec.get("action") or "").lower()
+    if action in SKIPPED_ACTIONS or _int(rec.get("logid"), -1) == INTERIM_LOGID:
+        return None
     return Flow(
         ts=ts,
         srcip=src,
         dstip=dst,
         dstport=_int(rec.get("dstport")),
         proto=_int(rec.get("proto"), 6),
-        action=(rec.get("action") or "").lower(),
+        action=action,
         sentbyte=_int(rec.get("sentbyte")),
         rcvdbyte=_int(rec.get("rcvdbyte")),
         duration=float(_int(rec.get("duration"))),
