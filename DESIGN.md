@@ -272,13 +272,31 @@ Both parsers and the SPL apply three rules:
 * **Byte counters.** The add-on can shadow `sentbyte`/`rcvdbyte` with per-interval deltas, so
   the SPL extracts the cumulative counters from `_raw`.
 
+### Exact sliding windows without `streamstats time_window`
+
+The machine-speed fan-out signal needs the largest number of distinct internal peers a session
+reached within any 10-second window. The obvious SPL for that is
+`streamstats time_window=10s dc(dst) by src`. It is wrong on busy firewalls, because the
+window is capped at `max_stream_window` (10,000) events **across all groups**, not per group.
+
+This was measured on Splunk 10.6 with 50,000 flows from 7 sources over 10 seconds, using a
+5-second window:
+
+* `time_window` returned 762 peers per source.
+* The Python reference returned 1,142–1,143.
+
+The SPL instead merges each peer's flows into covered intervals `[first, last + W]` and takes
+the maximum overlap with a cumulative `streamstats sum()` sweep inside `appendpipe`. That
+sweep has no window cap. It matched the Python reference exactly on the same data, and on the
+demo data it matched with zero field mismatches.
+
+Every other `streamstats` in the search is cumulative per group (`last()`, `sum()`), so none is
+affected by the cap.
+
 ### Known gaps
 
 * **Wide sweeps.** One scanning session produces one row per peer and service, so very wide
   sweeps inflate the SPL result set. The engine is unaffected, and the graph view caps sessions
   and peers.
-* **`streamstats` on very busy sources.** Session boundaries are computed by `streamstats` over
-  time-sorted events. On sources with millions of flows in the search window, check the search
-  job inspector for truncation and narrow the base macro if needed.
 * **One baseline per browser profile.** There is no central copy; analysts exchange bundles.
 

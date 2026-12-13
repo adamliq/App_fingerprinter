@@ -5,9 +5,8 @@
 // SPL and the in-browser parser can never disagree about what a session is.
 //
 // Notes (all verified against Splunk Enterprise 10.6):
-//  * _time is stored with microsecond precision; nanosecond eventtime values
-//    must be rounded to 6 decimals or `streamstats time_window` rejects the
-//    input as unsorted.
+//  * _time is stored with microsecond precision, so nanosecond eventtime
+//    values are rounded to 6 decimals before they replace _time.
 //  * The session id is derived in the browser from s_start (UTC) - SPL
 //    strftime would use the searching user's timezone.
 //  * The Fortinet add-on rewrites `action` to CIM values (ip-conn -> allowed)
@@ -31,6 +30,7 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources =
   const srcFilter = cfg.sources === "internal" ? ` AND (${cidrExpr("src", nets)})` : "";
   const onlySources = sources && sources.length
     ? ` AND (${sources.map((s) => `src==${q(s)}`).join(" OR ")})` : "";
+  const W = Number(cfg.burst_window);
   const windowFilter = cfg.window ? `\n| where _time - s_start <= ${Number(cfg.window)}` : "";
   const base = baseSearch.trim().replace(/^search\s+/i, "");
   return [
@@ -54,8 +54,25 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources =
     `| eventstats count as s_flows max(_time) as s_end by src sn`,
     `| where s_flows >= ${Number(cfg.min_flows)}`,
     `| sort 0 _time`,
-    `| streamstats time_window=${Number(cfg.burst_window)}s dc(dst_int) as w by src sn`,
-    `| eventstats max(w) as burst by src sn`,
+    // Burst = most distinct internal peers within any burst_window seconds (as
+    // max_distinct_in_window). streamstats time_window is not used: its window is
+    // capped at max_stream_window (10k) events across ALL groups, so a busy
+    // firewall would undercount. Instead each peer's flows merge into covered
+    // intervals [first, last+W], and the burst is the maximum overlap, found by
+    // a cumulative sweep with no window limit.
+    `| appendpipe [ where isnotnull(dst_int)`
+      + ` | streamstats current=f last(_time) as fp_dprev by src sn dst_int`
+      + ` | eval fp_new=if(isnull(fp_dprev) OR _time-fp_dprev>${W}, 1, 0)`
+      + ` | streamstats sum(fp_new) as fp_iv by src sn dst_int`
+      + ` | stats min(_time) as fp_s max(_time) as fp_e by src sn dst_int fp_iv`
+      + ` | eval fp_end=mvappend("0","1") | fields src sn fp_s fp_e fp_end | mvexpand fp_end`
+      + ` | eval fp_end=tonumber(fp_end), fp_t=if(fp_end==1, fp_e+${W}, fp_s), fp_d=if(fp_end==1, -1, 1)`
+      + ` | sort 0 src sn fp_t fp_end`
+      + ` | streamstats sum(fp_d) as fp_open by src sn`
+      + ` | stats max(fp_open) as burst by src sn | eval fp_aux=1 ]`,
+    `| eventstats max(burst) as burst by src sn`,
+    `| where isnull(fp_aux)`,
+    `| eval burst=coalesce(burst, 0)`,
     `| streamstats current=f last(_time) as e_prev by src sn dst service`,
     `| eval iv=_time-e_prev`,
     `| stats count as flows sum(blocked) as blocked sum(sent) as sent sum(rcvd) as rcvd min(_time) as first max(_time) as last avg(iv) as iv_mean stdevp(iv) as iv_sd by src sn s_start s_end s_flows s_total burst dst service`,
