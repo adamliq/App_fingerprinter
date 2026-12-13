@@ -113,9 +113,9 @@
 .fp-progress .track i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
 .fp-progress .track.indeterminate i { width: 30% !important; animation: fp-indet 1.2s infinite ease-in-out; }
 @keyframes fp-indet { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
-.fp-toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: 20px; z-index: 60; display: flex; flex-direction: column; gap: 8px; }
+.fp-toasts { position: fixed; left: 20px; bottom: 20px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(520px, calc(100vw - 420px)); }
 .fp-toast { background: var(--surface-1); border: 1px solid var(--border-strong); border-left: 4px solid var(--accent); border-radius: 8px;
-  padding: 8px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.15); max-width: 640px; }
+  padding: 7px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.15); font-size: 12.5px; }
 .fp-toast.error { border-left-color: var(--critical); }
 .fp-toast.warn { border-left-color: var(--warning); }
 

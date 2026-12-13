@@ -42,6 +42,9 @@ function DropZone({ label, onFiles, multiple = true, accept }) {
   );
 }
 
+// Ask the browser not to evict our IndexedDB data (secure contexts only; Chrome decides silently).
+const askPersist = () => { try { navigator.storage?.persist?.(); } catch { /* not available */ } };
+
 const readFiles = (files) => Promise.all(files.map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })));
 
 function DatasetSummary({ ds }) {
@@ -104,7 +107,7 @@ export function DataView() {
         </div>
         <DatasetSummary ds={dsB} />
         <div class="fp-row" style={{ marginTop: "8px" }}>
-          <button class="fp-btn primary" type="button" disabled={!dsB?.sessions} onClick={() => runOp("buildBaseline", { mode: "replace" }).then(() => toast("Baseline built")).catch(() => {})}>Build baseline</button>
+          <button class="fp-btn primary" type="button" disabled={!dsB?.sessions} onClick={() => runOp("buildBaseline", { mode: "replace" }).then(() => { toast("Baseline built"); askPersist(); }).catch(() => {})}>Build baseline</button>
           <button class="fp-btn" type="button" disabled={!dsB?.sessions || !b.sessions} onClick={() => runOp("buildBaseline", { mode: "append" }).then(() => toast("Baseline extended")).catch(() => {})}>Append to baseline</button>
           <span style={{ flex: 1 }} />
           <button class="fp-btn sm" type="button" disabled={!b.sessions} onClick={async () => {

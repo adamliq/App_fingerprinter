@@ -42,8 +42,8 @@ export function App({ engine, env }) {
 
   const toast = useCallback((message, level = "info") => {
     const id = Math.random();
-    setToasts((t) => [...t.slice(-3), { id, message, level }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), level === "error" ? 9000 : 4000);
+    setToasts((t) => [...t.slice(-1), { id, message, level }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), level === "error" ? 9000 : level === "warn" ? 6000 : 3000);
   }, []);
 
   useEffect(() => { try { localStorage.setItem("fortiprint:theme", theme); } catch { /* storage blocked */ } }, [theme]);
@@ -99,6 +99,7 @@ export function App({ engine, env }) {
         <div class="fp-pills">
           {status && <>
             <span class={`fp-pill ${status.persistent ? "" : "warn"}`} title="Where the vector database lives">store <b>{status.persistent ? "IndexedDB" : "memory only"}</b></span>
+            {!window.isSecureContext && <span class="fp-pill warn" title="Splunk Web is served over plain HTTP: the browser may evict IndexedDB data under storage pressure. Export the baseline (.fpvdb) as a backup.">HTTP · storage best-effort</span>}
             <span class="fp-pill" title="Engine thread">engine <b>{engine.mode === "worker" ? "Web Worker" : "page thread"}</b></span>
             <span class="fp-pill">baseline <b>{fmtNum(status.baseline.sessions)}</b> sessions · <b>{fmtNum(status.baseline.hosts)}</b> hosts</span>
             {status.run && <span class="fp-pill">last run <b>{fmtWhen(status.run.at)}</b></span>}
