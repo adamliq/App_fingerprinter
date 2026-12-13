@@ -1,0 +1,91 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { SparseVectorStore, toSparse, sparseDot } from "../src/vdb/sparse.js";
+import { VectorDB } from "../src/vdb/db.js";
+import { MemoryBackend } from "../src/vdb/storage.js";
+import { FlatIndex } from "../src/engine/flatindex.js";
+import { tune } from "../src/engine/detect.js";
+
+// deterministic pseudo-random sparse unit vectors
+function rng(seed) { let s = seed >>> 0; return () => ((s = Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x6d2b79f5 >>> 0) / 2 ** 32); }
+function randomVectors(n, dim, nnz, seed = 1) {
+  const r = rng(seed), out = [];
+  for (let i = 0; i < n; i++) {
+    const v = new Float32Array(dim);
+    for (let j = 0; j < nnz; j++) v[Math.floor(r() * (j < 5 ? 16 : dim))] += r() - 0.4; // a few popular dims
+    let ss = 0; for (const x of v) ss += x * x;
+    const norm = Math.sqrt(ss) || 1;
+    for (let j = 0; j < dim; j++) v[j] /= norm;
+    out.push(v);
+  }
+  return out;
+}
+
+test("sparse store search equals brute-force dense search (with filters)", () => {
+  const dim = 256, V = randomVectors(400, dim, 12, 7);
+  const metas = V.map((_, i) => ({ session_id: `s${i}`, entity: `h${i % 37}`, start: i * 60 }));
+  const sparse = new SparseVectorStore({ dim }), flat = new FlatIndex(dim);
+  sparse.add(V, metas); flat.add(V, metas);
+  const Q = randomVectors(30, dim, 12, 99);
+  for (const q of Q) {
+    for (const opts of [{}, { excludeEntity: "h3" }, { onlyEntity: "h5" }]) {
+      const a = sparse.search(q, 5, opts), b = flat.search(q, 5, opts);
+      assert.equal(a.length, b.length);
+      a.forEach((x, i) => assert.ok(Math.abs(x.score - b[i].score) < 1e-5, `${x.score} vs ${b[i].score}`));
+    }
+  }
+  assert.deepEqual(sparse.search(Q[0], 3, { onlyEntity: "nobody" }), []);
+});
+
+test("range search, upsert by session id, soft delete and compact", () => {
+  const dim = 64, V = randomVectors(50, dim, 6, 3);
+  const s = new SparseVectorStore({ dim });
+  s.add(V, V.map((_, i) => ({ session_id: `s${i}`, entity: `h${i % 5}`, start: i })));
+  const hits = s.range(V[10], 0.999);
+  assert.equal(hits[0].row, 10);
+  s.add([V[11]], [{ session_id: "s10", entity: "h0", start: 10 }]); // replaces s10
+  assert.equal(s.size, 50);
+  assert.equal(s.rowOf("s10"), 50);
+  assert.ok(Math.abs(s.search(V[11], 1, { onlyEntity: "h0" })[0].score - 1) < 1e-6);
+  s.remove(["s0", 1]);
+  assert.equal(s.size, 48);
+  s.compact();
+  assert.equal(s.n, 48);
+  assert.ok(Math.abs(sparseDot(toSparse(V[5]), s.sparse(s.rowOf("s5"))) - 1) < 1e-6);
+});
+
+test("tune: sparse fast path equals the FlatIndex reference", () => {
+  const dim = 128, V = randomVectors(120, dim, 10, 11);
+  const metas = V.map((_, i) => ({ session_id: `s${i}`, entity: `h${i % 9}` }));
+  const s = new SparseVectorStore({ dim }), f = new FlatIndex(dim);
+  s.add(V, metas); f.add(V, metas);
+  const a = tune(s), b = tune(f);
+  assert.ok(Math.abs(a.suggested_outlier_threshold - b.suggested_outlier_threshold) < 1e-4);
+  assert.ok(Math.abs(a.suggested_cluster_threshold - b.suggested_cluster_threshold) < 1e-4);
+});
+
+test("VectorDB save/load round-trip through chunked binary storage", async () => {
+  const backend = new MemoryBackend();
+  const db = new VectorDB(backend);
+  const dim = 2048, V = randomVectors(300, dim, 40, 5);
+  const c = await db.collection("baseline", { dim });
+  c.add(V, V.map((_, i) => ({ session_id: `s${i}`, entity: `10.0.0.${i % 20}`, start: 1.5e9 + i, signals: i % 7 ? [] : ["rare_peer"] })));
+  c.remove(["s3"]);
+  db.putDocs("baseline", [{ session_id: "s1", text: "hello" }]);
+  const r1 = await db.save("baseline");
+  const r2 = await db.save("baseline"); // second generation replaces the first
+  assert.equal(r2.gen, r1.gen + 1);
+  assert.equal((await backend.keys("blobs", `baseline/${r1.gen}/`)).length, 0);
+
+  const db2 = new VectorDB(backend);
+  const c2 = await db2.collection("baseline");
+  assert.equal(c2.size, 299);
+  assert.deepEqual(c2.meta(7), c.meta(7));
+  assert.equal(c2.rowOf("s3"), undefined);
+  const q = V[42];
+  assert.deepEqual(c2.search(q, 4).map((h) => h.row), c.search(q, 4).map((h) => h.row));
+  assert.equal((await db2.getDoc("baseline", "s1")).text, "hello");
+  assert.deepEqual((await db2.list()).map((x) => x.rows), [299]);
+  await db2.drop("baseline");
+  assert.equal((await db2.list()).length, 0);
+});

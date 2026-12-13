@@ -7,5 +7,18 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "echarts": "6.1.0",
+    "graphology": "0.26.0",
+    "graphology-communities-louvain": "2.0.2",
+    "graphology-layout-forceatlas2": "0.10.1",
+    "graphology-layout-noverlap": "0.4.2",
+    "preact": "11.3.0",
+    "sigma": "4.1.0",
+    "umap-js": "1.4.0"
   }
 }

@@ -1,0 +1,7 @@
+[]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none
+
+[macros/fortiprint_traffic]
+access = read : [ * ], write : [ admin, sc_admin ]
+export = none

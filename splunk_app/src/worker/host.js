@@ -1,0 +1,556 @@
+// EngineHost: everything heavy runs here, inside a Web Worker - Splunk search
+// paging, parsing, fingerprinting, embedding, the vector database, detection,
+// tuning, graph layout and embedding maps. The page only renders.
+//
+// Persistent state (IndexedDB, per Splunk user):
+//   collection "baseline" + docs   - baseline session vectors and fingerprints
+//   collection "live" + docs       - vectors and fingerprints of the last detection run
+//   value:config  {cfg, settings}  value:profiles  value:baseline_info
+//   value:run (last detection run) value:run_aggs   value:tune
+import {
+  makeConfig, ProfileStore, fingerprintAgg, HashingEmbedder, detect, tune, analyseAll,
+  parseText, sessionize, aggregate, NetClassifier, edgeTable, buildPrompt,
+} from "../engine/index.js";
+import { VectorDB } from "../vdb/db.js";
+import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
+import { SplunkClient } from "../splunk/rest.js";
+import { buildEdgesSpl, buildRawEventsSpl, DEFAULT_BASE_SEARCH } from "../splunk/spl.js";
+import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
+import { pca2, umapLayout } from "./project.js";
+import { buildGraph, columnsLayout, forceLayout } from "./graph.js";
+import { parseNpy, encodeBundle, decodeBundle } from "./formats.js";
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const DEFAULT_SETTINGS = Object.freeze({
+  baseSearch: DEFAULT_BASE_SEARCH,
+  baselineEarliest: "-8d@d", baselineLatest: "-1d@d",
+  detectEarliest: "-24h@h", detectLatest: "now",
+  learn: false,
+});
+
+function summarize(aggs, source) {
+  if (!aggs.length) return { sessions: 0, hosts: 0, source };
+  let from = Infinity, to = -Infinity, flows = 0, edges = 0;
+  const hosts = new Set();
+  for (const a of aggs) { from = Math.min(from, a.start); to = Math.max(to, a.end); flows += a.flows; edges += a.edges.length; hosts.add(a.entity); }
+  return { sessions: aggs.length, hosts: hosts.size, flows, edges, from, to, source };
+}
+
+const minOf = (xs) => { let m = Infinity; for (const x of xs) if (x < m) m = x; return m; };
+const maxOf = (xs) => { let m = -Infinity; for (const x of xs) if (x > m) m = x; return m; };
+const pushAll = (dst, src) => { for (const x of src) dst.push(x); return dst; };
+
+function histogram(xs, { bins = 40, lo = null, hi = null } = {}) {
+  const v = xs.filter(Number.isFinite);
+  if (!v.length) return { lo: 0, hi: 1, counts: [] };
+  const a = lo ?? minOf(v), b = hi ?? maxOf(v);
+  const w = (b - a) / bins || 1;
+  const counts = new Array(bins).fill(0);
+  for (const x of v) counts[Math.min(bins - 1, Math.max(0, Math.floor((x - a) / w)))]++;
+  return { lo: a, hi: b, counts };
+}
+
+function docOf(fp, extra = {}) {
+  return {
+    session_id: fp.session_id, entity: fp.entity, start: fp.start, end: fp.end, text: fp.text,
+    signals: fp.signals.map(({ pillar, kind, severity, text, tags }) => ({ pillar, kind, severity, text, tags })),
+    features: fp.features, ...extra,
+  };
+}
+
+const sortAggs = (aggs) => aggs.sort((a, b) => a.start - b.start || (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0));
+
+export class EngineHost {
+  constructor(emit = () => {}) {
+    this.emit = emit;
+    this.embedder = new HashingEmbedder(2048);
+    this.datasets = { baseline: null, live: null };
+    this.busy = null;
+    this.abort = null;
+  }
+
+  progress(op, done, total, phase = "") { this.emit({ type: "progress", op, done, total, phase }); }
+  log(message, level = "info") { this.emit({ type: "log", level, message, at: Date.now() }); }
+
+  cancel() { this.abort?.abort(); }
+
+  /** Dispatch an RPC call; one long operation at a time. */
+  async call(method, args = {}) {
+    const quick = new Set(["status", "sessionDetail", "neighbours", "query", "vdbStats", "getSpl", "prompt"]);
+    if (typeof this[`rpc_${method}`] !== "function") throw new Error(`unknown method ${method}`);
+    if (!quick.has(method)) {
+      if (this.busy) throw new Error(`busy with ${this.busy}`);
+      this.busy = method;
+      this.abort = new AbortController();
+    }
+    try {
+      return await this[`rpc_${method}`](args || {});
+    } finally {
+      if (!quick.has(method)) { this.busy = null; this.abort = null; }
+    }
+  }
+
+  get signal() { return this.abort?.signal; }
+  checkAbort() { if (this.signal?.aborted) throw new DOMException("cancelled", "AbortError"); }
+
+  // ------------------------------------------------------------------ state
+  async rpc_init({ dbName = "fortiprint", splunk = null }) {
+    this.dbName = dbName;
+    this.splunkOpts = splunk;
+    this.db = await VectorDB.open(dbName);
+    const conf = (await this.db.getValue("config")) || {};
+    this.cfg = makeConfig(conf.cfg || {});
+    this.settings = { ...DEFAULT_SETTINGS, ...(conf.settings || {}) };
+    const prof = await this.db.getValue("profiles");
+    this.profiles = prof ? ProfileStore.fromJSON(prof) : new ProfileStore();
+    this.baseline = (await this.db.collection("baseline", { create: false })) || this.db.replace("baseline", new SparseVectorStore({ name: "baseline" }));
+    this.live = (await this.db.collection("live", { create: false })) || this.db.replace("live", new SparseVectorStore({ name: "live" }));
+    this.baselineInfo = (await this.db.getValue("baseline_info")) || null;
+    this.run = (await this.db.getValue("run")) || null;
+    this.runAggs = new Map(((await this.db.getValue("run_aggs")) || []).map((a) => [a.session_id, a]));
+    this.tuneResult = (await this.db.getValue("tune")) || null;
+    if (splunk) this.splunk = new SplunkClient(splunk);
+    return this.rpc_status();
+  }
+
+  async rpc_status() {
+    const est = await this.db.estimate();
+    return {
+      persistent: this.db.persistent, backend: this.db.backend.kind, storage: est ? { usage: est.usage, quota: est.quota } : null,
+      splunk: !!this.splunk, cfg: this.cfg, settings: this.settings,
+      baseline: { ...(this.baselineInfo || {}), sessions: this.baseline.size, hosts: this.profiles.hosts.size },
+      datasets: Object.fromEntries(Object.entries(this.datasets).map(([k, v]) => [k, v ? v.summary : null])),
+      run: this.run ? this.runSummary() : null,
+      tune: this.tuneResult,
+      busy: this.busy,
+    };
+  }
+
+  runSummary() {
+    const r = this.run;
+    return { at: r.at, source: r.source, sessions: r.sessions, thresholds: r.thresholds, anomalies: r.anomalies.length,
+             outliers: r.anomalies.filter((a) => a.types.includes("OUTLIER")).length,
+             clusters: new Set(r.anomalies.filter((a) => a.cluster).map((a) => a.cluster.id)).size,
+             hosts: new Set(r.anomalies.map((a) => a.entity)).size, learned: r.learned || 0 };
+  }
+
+  async rpc_setConfig({ cfg = {}, settings = {} }) {
+    this.cfg = makeConfig({ ...this.cfg, ...cfg });
+    this.settings = { ...this.settings, ...settings };
+    await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
+    return this.rpc_status();
+  }
+
+  async rpc_resetConfig() {
+    this.cfg = makeConfig();
+    this.settings = { ...DEFAULT_SETTINGS };
+    await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
+    return this.rpc_status();
+  }
+
+  async rpc_getSpl({ entity = null } = {}) {
+    return { edges: buildEdgesSpl(this.cfg, { baseSearch: this.settings.baseSearch }),
+             raw: entity ? buildRawEventsSpl(this.cfg, entity, { baseSearch: this.settings.baseSearch }) : null };
+  }
+
+  // ------------------------------------------------------------------ data in
+  async rpc_loadSplunk({ purpose = "live", earliest, latest }) {
+    if (!this.splunk) throw new Error("not running inside Splunk Web - use file upload instead");
+    const spl = buildEdgesSpl(this.cfg, { baseSearch: this.settings.baseSearch });
+    const asm = new EdgeRowAssembler(this.cfg);
+    this.log(`Dispatching ${purpose} search (${earliest} to ${latest})`);
+    const res = await this.splunk.run(spl, {
+      earliest, latest, signal: this.signal,
+      onProgress: (p) => this.emit({ type: "progress", op: "loadSplunk", phase: p.state, done: p.fetched ?? Math.round(p.progress * 100),
+                                     total: p.fetched !== undefined ? p.results : 100, detail: p }),
+      onPage: (page) => asm.addAll(colsToRows(page)),
+    });
+    const aggs = asm.aggs();
+    const source = { kind: "splunk", earliest, latest, sid: res.sid, rows: asm.rows };
+    this.datasets[purpose] = { aggs, summary: summarize(aggs, source) };
+    this.log(`Loaded ${aggs.length} sessions (${asm.rows} edge rows) from Splunk job ${res.sid}`);
+    return this.datasets[purpose].summary;
+  }
+
+  /** files: [{name, data: ArrayBuffer}] */
+  async rpc_loadFiles({ purpose = "live", files = [] }) {
+    const byName = new Map(files.map((f) => [f.name.split(/[\\/]/).pop(), f]));
+    const dec = new TextDecoder();
+    // a whole Python state directory (or an .fpvdb bundle) becomes the baseline directly
+    if (byName.has("vectors.npy") && byName.has("vectors_meta.json")) return this.importPythonState(byName);
+    const bundle = files.find((f) => /\.fpvdb$/i.test(f.name));
+    if (bundle) return this.rpc_importBundle({ data: bundle.data });
+
+    const aggs = [];
+    const flowsAll = [];
+    for (const f of files) {
+      const text = dec.decode(f.data);
+      const head = text.slice(0, 2000);
+      if (/^\s*[{[]/.test(head)) {
+        const j = JSON.parse(text);
+        if (Array.isArray(j?.sessions)) { pushAll(aggs, j.sessions); continue; }
+        throw new Error(`${f.name}: JSON is not a fortiprint export ({"sessions": [...]})`);
+      }
+      const firstLine = head.split(/\r?\n/, 1)[0];
+      if (/\bs_start\b/.test(firstLine) && /\bservice\b/.test(firstLine)) {
+        pushAll(aggs, new EdgeRowAssembler(this.cfg).addAll(parseCsvRows(text)).aggs());
+        continue;
+      }
+      pushAll(flowsAll, parseText(text));
+      this.checkAbort();
+    }
+    if (flowsAll.length) {
+      const nets = new NetClassifier(this.cfg.internal_nets);
+      pushAll(aggs, sessionize(flowsAll, this.cfg).map((s) => aggregate(s, this.cfg, nets)));
+    }
+    sortAggs(aggs);
+    const source = { kind: "files", files: files.map((f) => f.name), flows: flowsAll.length };
+    this.datasets[purpose] = { aggs, summary: summarize(aggs, source) };
+    this.log(`Loaded ${aggs.length} sessions from ${files.length} file(s)`);
+    return this.datasets[purpose].summary;
+  }
+
+  async importPythonState(byName) {
+    const dec = new TextDecoder();
+    const { shape, data } = parseNpy(byName.get("vectors.npy").data);
+    const meta = JSON.parse(dec.decode(byName.get("vectors_meta.json").data));
+    if (meta.length !== shape[0]) throw new Error("vectors.npy and vectors_meta.json disagree on row count");
+    const store = new SparseVectorStore({ dim: shape[1], name: "baseline" });
+    const rows = [];
+    for (let i = 0; i < shape[0]; i++) rows.push(toSparse(data.subarray(i * shape[1], (i + 1) * shape[1])));
+    store.add(rows, meta.map((m) => ({ session_id: m.session_id, entity: m.entity, start: m.start, signals: m.signals || [] })));
+    await this.replaceBaseline(store, meta.map((m) => ({ session_id: m.session_id, entity: m.entity, start: m.start, text: m.text, signals: (m.signals || []).map((k) => ({ kind: k })) })));
+    if (byName.has("profiles.json")) this.profiles = ProfileStore.fromJSON(JSON.parse(dec.decode(byName.get("profiles.json").data)));
+    if (byName.has("config.json")) {
+      const c = JSON.parse(dec.decode(byName.get("config.json").data));
+      this.cfg = makeConfig({ ...this.cfg, ...(c.config || {}) });
+      await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
+    }
+    this.baselineInfo = { built_at: Date.now(), source: { kind: "python-state", files: [...byName.keys()] }, sessions: store.size };
+    await this.db.setValue("profiles", this.profiles.toJSON());
+    await this.db.setValue("baseline_info", this.baselineInfo);
+    this.log(`Imported Python baseline: ${store.size} sessions, ${this.profiles.hosts.size} host profiles`);
+    return { imported: "python-state", sessions: store.size };
+  }
+
+  async replaceBaseline(store, docs) {
+    await this.db.drop("baseline");
+    this.baseline = this.db.replace("baseline", store);
+    if (docs?.length) this.db.putDocs("baseline", docs);
+    await this.db.save("baseline");
+  }
+
+  // ------------------------------------------------------------------ baseline
+  async rpc_buildBaseline({ mode = "replace" }) {
+    const ds = this.datasets.baseline;
+    if (!ds?.aggs.length) throw new Error("load baseline data first (Splunk search or files)");
+    let aggs = ds.aggs;
+    let store, profiles;
+    if (mode === "append" && this.baseline.size) {
+      store = this.baseline;
+      profiles = this.profiles;
+      aggs = aggs.filter((a) => store.rowOf(a.session_id) === undefined);
+    } else {
+      store = new SparseVectorStore({ name: "baseline" });
+      profiles = new ProfileStore();
+    }
+    // two passes, like the Python tool: learn every host's history, then fingerprint against it
+    for (const a of aggs) profiles.update(a);
+    const docs = [];
+    const B = 250;
+    for (let i = 0; i < aggs.length; i += B) {
+      const fps = aggs.slice(i, i + B).map((a) => fingerprintAgg(a, profiles, this.cfg));
+      store.add(this.embedder.embed(fps), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
+      for (const fp of fps) docs.push(docOf(fp));
+      this.progress("buildBaseline", Math.min(i + B, aggs.length), aggs.length, "fingerprint + embed");
+      await tick();
+      this.checkAbort();
+    }
+    this.progress("buildBaseline", aggs.length, aggs.length, "saving to IndexedDB");
+    if (store !== this.baseline) await this.replaceBaseline(store, docs);
+    else { this.db.putDocs("baseline", docs); await this.db.save("baseline"); }
+    this.profiles = profiles;
+    this.baselineInfo = { built_at: Date.now(), mode, source: ds.summary.source, from: ds.summary.from, to: ds.summary.to, sessions: store.size, added: aggs.length };
+    await this.db.setValue("profiles", profiles.toJSON());
+    await this.db.setValue("baseline_info", this.baselineInfo);
+    this.datasets.baseline = null;
+    this.log(`Baseline ${mode === "append" ? "extended" : "built"}: ${aggs.length} sessions added, ${store.size} total`);
+    return this.rpc_status();
+  }
+
+  async rpc_tune({ outlierPct = 0.5, clusterPct = 99.5, margin = 0.02, apply = false }) {
+    const t = tune(this.baseline, { outlierPct, clusterPct, margin, onProgress: (d, n) => this.progress("tune", d, n, "leave-one-out NN") });
+    const result = {
+      at: Date.now(), baseline_sessions: t.baseline_sessions, sampled: t.sampled, loo_nn: t.loo_nn, cross_host_nn: t.cross_host_nn,
+      suggested_outlier_threshold: t.suggested_outlier_threshold, suggested_cluster_threshold: t.suggested_cluster_threshold,
+      loo_hist: histogram(t.loo, { bins: 50, lo: Math.min(0, minOf(t.loo)), hi: 1 }),
+      cross_hist: histogram(t.cross, { bins: 50, lo: Math.min(0, minOf(t.cross)), hi: 1 }),
+      params: { outlierPct, clusterPct, margin },
+    };
+    this.tuneResult = result;
+    await this.db.setValue("tune", result);
+    if (apply) await this.rpc_setConfig({ cfg: { outlier_threshold: result.suggested_outlier_threshold, cluster_threshold: result.suggested_cluster_threshold } });
+    return result;
+  }
+
+  // ------------------------------------------------------------------ detection
+  async rpc_detect({ learn = this.settings.learn, rescore = false }) {
+    let aggs, source;
+    if (rescore) {
+      if (!this.runAggs.size) throw new Error("no previous run to re-score");
+      aggs = sortAggs([...this.runAggs.values()]);
+      source = { ...(this.run?.source || {}), rescored: true };
+    } else {
+      const ds = this.datasets.live;
+      if (!ds?.aggs.length) throw new Error("load data to analyse first (Splunk search or files)");
+      aggs = ds.aggs; source = ds.summary.source;
+    }
+    if (!this.baseline.size) throw new Error("build or import a baseline first");
+    const report = await detect(aggs, {
+      cfg: this.cfg, profiles: this.profiles, embedder: this.embedder, store: this.baseline,
+      onProgress: (d, n, phase) => this.progress("detect", d, n, phase), signal: this.signal,
+    });
+    analyseAll(report);
+    const fpById = new Map(report.fingerprints.map((fp) => [fp.session_id, fp]));
+    const aggById = new Map(aggs.map((a) => [a.session_id, a]));
+    const anomalyById = new Map(report.anomalies.map((a) => [a.session_id, a]));
+
+    // live collection: every analysed session, for neighbour search and the embedding map
+    const live = new SparseVectorStore({ name: "live" });
+    live.add(report.vectors, report.results.map((r) => ({ session_id: r.session_id, entity: r.entity, start: r.start, signals: r.signals })));
+    await this.db.drop("live");
+    this.live = this.db.replace("live", live);
+    this.db.putDocs("live", report.results.map((r) => docOf(fpById.get(r.session_id), {
+      nn_score: r.nn_score, own_history_score: r.own_history_score, types: r.types, cluster: r.cluster,
+      edges: edgeTable(aggById.get(r.session_id), 60), analysis: anomalyById.get(r.session_id)?.analysis || null,
+    })));
+    await this.db.save("live");
+
+    let learned = 0;
+    if (learn) {
+      // same as the Python `detect --learn`: fold clean sessions into profiles and the baseline
+      const clean = report.results.filter((r) => !r.types.length).map((r) => aggById.get(r.session_id))
+        .filter((a) => this.baseline.rowOf(a.session_id) === undefined);
+      for (const a of clean) this.profiles.update(a);
+      if (clean.length) {
+        const fps = clean.map((a) => fingerprintAgg(a, this.profiles, this.cfg));
+        this.baseline.add(this.embedder.embed(fps), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
+        this.db.putDocs("baseline", fps.map((fp) => docOf(fp)));
+        await this.db.save("baseline");
+        await this.db.setValue("profiles", this.profiles.toJSON());
+        learned = clean.length;
+        this.baselineInfo = { ...(this.baselineInfo || {}), sessions: this.baseline.size, learned_at: Date.now() };
+        await this.db.setValue("baseline_info", this.baselineInfo);
+      }
+    }
+
+    const scores = report.results.map((r) => r.nn_score);
+    this.run = {
+      at: Date.now(), source, sessions: report.sessions, thresholds: report.thresholds, learned,
+      anomalies: report.anomalies.map(({ edges, ...a }) => a), // edges live in the docs
+      results: report.results.map(({ vectorIndex, ...r }) => ({ ...r, flows: aggById.get(r.session_id).flows,
+        risk: anomalyById.get(r.session_id)?.analysis?.risk_score ?? 0 })),
+      score_hist: histogram(scores, { bins: 50, lo: Math.min(0, minOf(scores)), hi: 1 }),
+    };
+    this.runAggs = aggById;
+    await this.db.setValue("run", this.run);
+    await this.db.setValue("run_aggs", aggs);
+    this.log(`Detection: ${report.sessions} sessions, ${report.anomalies.length} anomalies${learned ? `, ${learned} clean sessions learned` : ""}`);
+    return { summary: this.runSummary(), run: this.run };
+  }
+
+  async rpc_getRun() { return this.run; }
+
+  // ------------------------------------------------------------------ vector DB queries
+  collectionOf(sessionId) {
+    if (this.live.rowOf(sessionId) !== undefined) return ["live", this.live];
+    if (this.baseline.rowOf(sessionId) !== undefined) return ["baseline", this.baseline];
+    return [null, null];
+  }
+
+  async rpc_sessionDetail({ sessionId }) {
+    const [name] = this.collectionOf(sessionId);
+    if (!name) throw new Error(`unknown session ${sessionId}`);
+    const doc = await this.db.getDoc(name, sessionId);
+    const anomaly = this.run?.anomalies.find((a) => a.session_id === sessionId) || null;
+    const neighbours = await this.rpc_neighbours({ sessionId, k: 5 });
+    return { collection: name, doc, anomaly, neighbours,
+             spl: buildRawEventsSpl(this.cfg, doc?.entity || sessionId.split("@")[0], { baseSearch: this.settings.baseSearch }) };
+  }
+
+  /** Nearest baseline sessions: any host, same host, other hosts. */
+  async rpc_neighbours({ sessionId, k = 5 }) {
+    const [name, coll] = this.collectionOf(sessionId);
+    if (!coll) return null;
+    const row = coll.rowOf(sessionId);
+    const q = coll.sparse(row);
+    const entity = coll.entities[coll.entityOf[row]];
+    const ex = name === "baseline" ? { excludeRows: [row] } : {};
+    const groups = {
+      any: this.baseline.search(q, k, ex),
+      same_host: this.baseline.search(q, 3, { ...ex, onlyEntity: entity }),
+      other_hosts: this.baseline.search(q, k, { excludeEntity: entity }),
+    };
+    const sids = [...new Set(Object.values(groups).flat().map((h) => h.meta.session_id))];
+    const docs = await this.db.getDocs("baseline", sids);
+    const text = new Map(sids.map((s, i) => [s, docs[i]?.text || null]));
+    for (const g of Object.values(groups)) for (const h of g) h.text = text.get(h.meta.session_id);
+    return groups;
+  }
+
+  /** Vector DB console: query-by-example with filters. */
+  async rpc_query({ sessionId, k = 10, collection = "baseline", excludeEntity, onlyEntity, after, before, minScore }) {
+    const [, src] = this.collectionOf(sessionId);
+    if (!src) throw new Error(`unknown session ${sessionId}`);
+    const q = src.sparse(src.rowOf(sessionId));
+    const target = collection === "live" ? this.live : this.baseline;
+    const opts = {};
+    if (excludeEntity) opts.excludeEntity = excludeEntity;
+    if (onlyEntity) opts.onlyEntity = onlyEntity;
+    if (after) opts.after = after;
+    if (before) opts.before = before;
+    if (src === target) opts.excludeRows = [src.rowOf(sessionId)];
+    const t0 = performance.now();
+    let hits = target.search(q, k, opts);
+    const ms = performance.now() - t0;
+    if (minScore !== undefined && minScore !== null && minScore !== "") hits = hits.filter((h) => h.score >= Number(minScore));
+    const docs = await this.db.getDocs(collection, hits.map((h) => h.meta.session_id));
+    hits.forEach((h, i) => { h.text = docs[i]?.text || null; });
+    return { hits, ms, searched: target.size, query: { sessionId, nnz: q.idx.length } };
+  }
+
+  async rpc_vdbStats() {
+    const summarise = (s) => {
+      const st = s.stats();
+      const pl = [...st.posting_lengths].filter((x) => x > 0);
+      delete st.posting_lengths;
+      return { ...st, posting_hist: histogram(pl.map((x) => Math.log10(x)), { bins: 30 }) };
+    };
+    return { backend: this.db.backend.kind, persistent: this.db.persistent, storage: await this.db.estimate(),
+             collections: await this.db.list(), baseline: summarise(this.baseline), live: summarise(this.live) };
+  }
+
+  async rpc_prompt({ sessionId }) {
+    const a = this.run?.anomalies.find((x) => x.session_id === sessionId);
+    if (!a) throw new Error("prompts are built for anomalies of the last run");
+    const doc = await this.db.getDoc("live", sessionId);
+    return { prompt: buildPrompt({ ...a, edges: doc?.edges || [] }) };
+  }
+
+  // ------------------------------------------------------------------ visual data
+  async rpc_graph({ scope = "anomalies", entity = null, maxSessions = 2500, layout = "force", iterations = 300 }) {
+    if (!this.run) throw new Error("run a detection first");
+    const data = buildGraph(this.run, this.runAggs, {
+      scope, entity, maxSessions, peerPopularity: (dst) => this.profiles.peerPopularity(dst, null),
+    });
+    data.pos = layout === "columns" ? columnsLayout(data)
+      : forceLayout(data, { iterations, onProgress: (d, n, p) => this.progress("graph", d, n, p) });
+    return data;
+  }
+
+  async rpc_embeddingMap({ method = "pca", maxBaseline = 4000, maxLive = 4000, k = 15 }) {
+    const items = [];
+    const pick = (store, max, kind) => {
+      const rows = [...store.rows()];
+      const step = Math.max(1, Math.ceil(rows.length / max));
+      for (let i = 0; i < rows.length; i += step) {
+        const r = rows[i];
+        items.push({ kind, row: r, sparse: store.sparse(r), entity: store.entities[store.entityOf[r]], session_id: store.sessionIds[r] });
+      }
+      return rows.length;
+    };
+    const nb = pick(this.baseline, maxBaseline, "baseline");
+    const nl = pick(this.live, maxLive, "live");
+    if (items.length < 3) throw new Error("need a baseline (and ideally a detection run) to draw the map");
+    const runById = new Map((this.run?.results || []).map((r) => [r.session_id, r]));
+    let xy, edges = [];
+    if (method === "umap") {
+      ({ xy, edges } = await umapLayout(items, this.baseline.dim, { k, signal: this.signal, onProgress: (d, n, p) => this.progress("embeddingMap", d, n, p) }));
+    } else {
+      ({ xy } = pca2(items.map((x) => x.sparse), this.baseline.dim));
+    }
+    const points = items.map((x, i) => {
+      const r = x.kind === "live" ? runById.get(x.session_id) : null;
+      return { session_id: x.session_id, entity: x.entity, kind: x.kind, x: xy[2 * i], y: xy[2 * i + 1],
+               types: r?.types || [], cluster: r?.cluster || null, nn_score: r?.nn_score ?? null };
+    });
+    return { method, points, edges, sampled: { baseline: [Math.min(nb, maxBaseline), nb], live: [Math.min(nl, maxLive), nl] } };
+  }
+
+  // ------------------------------------------------------------------ portability
+  async rpc_exportBundle() {
+    await this.db.flushDocs("baseline");
+    const keys = await this.db.backend.keys("docs", "baseline\u0000");
+    const docs = (await this.db.backend.getMany("docs", keys)).filter(Boolean);
+    const buf = encodeBundle({
+      meta: { exported_at: Date.now(), cfg: this.cfg, profiles: this.profiles.toJSON(), tune: this.tuneResult, baseline_info: this.baselineInfo },
+      collections: { baseline: this.baseline }, docs: { baseline: docs },
+    });
+    return { data: buf, bytes: buf.byteLength, sessions: this.baseline.size };
+  }
+
+  async rpc_importBundle({ data }) {
+    const { meta, collections, docs } = decodeBundle(data);
+    if (!collections.baseline) throw new Error("bundle has no baseline collection");
+    await this.replaceBaseline(collections.baseline, docs.baseline || []);
+    this.profiles = ProfileStore.fromJSON(meta.profiles);
+    this.cfg = makeConfig({ ...this.cfg, ...meta.cfg });
+    this.tuneResult = meta.tune || null;
+    this.baselineInfo = { ...(meta.baseline_info || {}), imported_at: Date.now() };
+    await this.db.setValue("profiles", this.profiles.toJSON());
+    await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
+    await this.db.setValue("baseline_info", this.baselineInfo);
+    if (this.tuneResult) await this.db.setValue("tune", this.tuneResult);
+    this.log(`Imported baseline bundle: ${this.baseline.size} sessions`);
+    return { imported: "bundle", sessions: this.baseline.size };
+  }
+
+  async rpc_exportRun({ format = "json" }) {
+    if (!this.run) throw new Error("no detection run");
+    if (format === "csv") {
+      const cols = ["session_id", "entity", "start", "end", "types", "nn_score", "own_history_score", "cluster", "risk", "signals"];
+      const esc = (v) => { const s = Array.isArray(v) ? v.join("|") : v === null || v === undefined ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+      const lines = [cols.join(",")];
+      for (const r of this.run.results) lines.push(cols.map((c) => esc(r[c])).join(","));
+      return { text: lines.join("\n"), mime: "text/csv" };
+    }
+    return { text: JSON.stringify({ ...this.run, results: undefined }, null, 1), mime: "application/json" };
+  }
+
+  async rpc_clear({ what = "all" }) {
+    if (what === "run") {
+      await this.db.drop("live");
+      this.live = this.db.replace("live", new SparseVectorStore({ name: "live" }));
+      this.run = null; this.runAggs = new Map();
+      await this.db.delValue("run"); await this.db.delValue("run_aggs");
+    } else {
+      await this.db.clearAll();
+      this.datasets = { baseline: null, live: null };
+      return this.rpc_init({ dbName: this.dbName, splunk: this.splunkOpts });
+    }
+    return this.rpc_status();
+  }
+}
+
+/** Small CSV reader (quoted fields, "" escapes) for SPL result exports. */
+export function parseCsvRows(text) {
+  const rows = [];
+  let i = 0, field = "", row = [], q = false;
+  const out = [];
+  while (i < text.length) {
+    const ch = text[i++];
+    if (q) {
+      if (ch === '"') { if (text[i] === '"') { field += '"'; i++; } else q = false; } else field += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i] === "\n") i++;
+      row.push(field); field = "";
+      rows.push(row); row = [];
+    } else field += ch;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  const header = rows.shift() || [];
+  for (const r of rows) if (r.length > 1 || r[0]) out.push(Object.fromEntries(header.map((h, j) => [h, r[j]])));
+  return out;
+}

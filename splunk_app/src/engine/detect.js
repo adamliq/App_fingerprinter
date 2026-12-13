@@ -2,6 +2,7 @@
 import { ProfileStore } from "./profiles.js";
 import { fingerprintAgg } from "./fingerprint.js";
 import { cosine } from "./embed.js";
+import { SparseVectorStore, toSparse, sparseDot } from "../vdb/sparse.js";
 
 export function metaOf(fp) {
   return { session_id: fp.session_id, entity: fp.entity, start: fp.start,
@@ -34,13 +35,23 @@ export async function buildBaseline(aggs, cfg, embedder, store, { onProgress } =
 
 const clusterEligible = (fp) => fp.signals.some((s) => s.severity >= 2 && s.kind !== "new_host");
 
-export async function detect(aggs, { cfg, profiles, embedder, store, learn = false }) {
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+export async function detect(aggs, { cfg, profiles, embedder, store, learn = false, onProgress, signal }) {
   const fps = aggs.map((a) => fingerprintAgg(a, profiles, cfg));
-  if (!fps.length) return { sessions: 0, anomalies: [], fingerprints: [], vectors: [], scores: [] };
+  if (!fps.length) {
+    return { sessions: 0, thresholds: { outlier: cfg.outlier_threshold, cluster: cfg.cluster_threshold },
+             anomalies: [], results: [], fingerprints: [], vectors: [], scores: [] };
+  }
   const V = embedder.embed(fps);
 
   const results = [];
   for (let i = 0; i < fps.length; i++) {
+    if (i % 200 === 0) {
+      onProgress?.(i, fps.length, "nearest neighbours");
+      await tick();
+      if (signal?.aborted) throw new DOMException("aborted", "AbortError");
+    }
     const nn = await store.search(V[i], 3);
     const own = await store.search(V[i], 1, { onlyEntity: fps[i].entity });
     results.push({
@@ -55,23 +66,25 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
   // OUTLIER: nothing in the baseline looks like this session.
   for (const r of results) if (r.nn_score < cfg.outlier_threshold) r.types.push("OUTLIER");
 
-  // CLUSTER: near-identical sessions from different source IPs (union-find).
+  // CLUSTER: near-identical sessions from different source IPs (union-find
+  // over pairs found by an exact range search in a temporary sparse index).
   const parent = fps.map((_, i) => i);
   const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
   const eligible = fps.map((fp) => !cfg.cluster_require_signals || clusterEligible(fp));
-  const sim = (i, j) => cosine(V[i], V[j]);
-  const pairSims = new Map();
-  for (let i = 0; i < fps.length; i++) {
-    if (!eligible[i]) continue;
-    for (let j = i + 1; j < fps.length; j++) {
-      if (!eligible[j] || fps[i].entity === fps[j].entity) continue;
-      const s = sim(i, j);
-      if (s >= cfg.cluster_threshold) {
-        parent[find(i)] = find(j);
-        pairSims.set(`${i},${j}`, s);
-      }
+  const live = new SparseVectorStore({ dim: V.length ? V[0].length : 2048, name: "live" });
+  const rowOf = new Map();
+  const SV = V.map(toSparse);
+  fps.forEach((fp, i) => {
+    if (!eligible[i]) return;
+    const [r] = live.add([SV[i]], [{ entity: fp.entity, start: fp.start }]);
+    rowOf.set(r, i);
+  });
+  for (const [r, i] of rowOf) {
+    for (const hit of live.range(SV[i], cfg.cluster_threshold, { excludeEntity: fps[i].entity })) {
+      if (hit.row > r) parent[find(i)] = find(rowOf.get(hit.row));
     }
   }
+  const sim = (i, j) => sparseDot(SV[i], SV[j]);
   const groups = new Map();
   fps.forEach((_, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(i); });
   let cid = 0;
@@ -79,16 +92,22 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
     const hosts = [...new Set(members.map((m) => fps[m].entity))].sort();
     if (hosts.length < cfg.cluster_min_hosts) continue;
     cid++;
-    const sims = [];
-    for (const a of members) for (const b of members) if (a < b) sims.push(sim(a, b));
+    let lo = Infinity, hi = -Infinity;
+    const best = new Map(members.map((m) => [m, -Infinity]));
+    for (const a of members) for (const b of members) {
+      if (a >= b) continue;
+      const s = sim(a, b);
+      lo = Math.min(lo, s); hi = Math.max(hi, s);
+      best.set(a, Math.max(best.get(a), s)); best.set(b, Math.max(best.get(b), s));
+    }
     for (const m of members) {
       results[m].types.push("CLUSTER");
       results[m].cluster = {
         id: `C${cid}`, hosts, size: members.length,
-        min_similarity: Math.round(Math.min(...sims) * 1e4) / 1e4,
-        max_similarity: Math.round(Math.max(...sims) * 1e4) / 1e4,
+        min_similarity: Math.round(lo * 1e4) / 1e4,
+        max_similarity: Math.round(hi * 1e4) / 1e4,
       };
-      results[m].cluster_score = Math.max(...members.filter((o) => o !== m).map((o) => sim(m, o)));
+      results[m].cluster_score = best.get(m);
     }
   }
 
@@ -123,6 +142,7 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
       cluster: r.cluster?.id || null, signals: r.fp.signals.map((s) => s.kind), vectorIndex: i,
     })),
     vectors: V,
+    fingerprints: fps,
     aggs,
     score_distribution: { p50: sorted[Math.floor(sorted.length / 2)] },
   };
@@ -136,24 +156,34 @@ function percentile(xs, p) {
   return f === c ? s[f] : s[f] + (s[c] - s[f]) * (k - f); // numpy "linear"
 }
 
-/** Thresholds from the baseline's own leave-one-out NN scores (see engine.tune in Python). */
-export function tune(index, { outlierPct = 0.5, clusterPct = 99.5, margin = 0.02, maxQueries = 3000 } = {}) {
-  const n = index.size;
+/**
+ * Thresholds from the baseline's own leave-one-out NN scores (see engine.tune
+ * in Python). `index` is a SparseVectorStore (fast path) or a FlatIndex.
+ */
+export function tune(index, { outlierPct = 0.5, clusterPct = 99.5, margin = 0.02, maxQueries = 3000, onProgress } = {}) {
+  const rows = index.rows ? [...index.rows()] : Array.from({ length: index.size }, (_, i) => i);
+  const n = rows.length;
   if (n < 10) throw new Error("need at least 10 baseline sessions to tune");
   const step = Math.max(1, Math.floor(n / maxQueries));
   const loo = [], cross = [];
-  for (let i = 0; i < n; i += step) {
-    const q = index.vector(i);
-    const ent = index.meta[i].entity;
+  for (let k = 0; k < n; k += step) {
+    const i = rows[k];
     let best = -Infinity, bestCross = -Infinity;
-    for (let j = 0; j < n; j++) {
-      if (j === i) continue;
-      const s = cosine(q, index.vector(j));
-      if (s > best) best = s;
-      if (index.meta[j].entity !== ent && s > bestCross) bestCross = s;
+    if (index.looStats) {
+      ({ best, bestCross } = index.looStats(i));
+    } else {
+      const q = index.vector(i);
+      const ent = index.meta[i].entity;
+      for (let j = 0; j < index.size; j++) {
+        if (j === i) continue;
+        const s = cosine(q, index.vector(j));
+        if (s > best) best = s;
+        if (index.meta[j].entity !== ent && s > bestCross) bestCross = s;
+      }
     }
     loo.push(best);
     if (bestCross > -Infinity) cross.push(bestCross);
+    if (onProgress && loo.length % 250 === 0) onProgress(loo.length, Math.ceil(n / step));
   }
   return {
     baseline_sessions: n, sampled: loo.length,

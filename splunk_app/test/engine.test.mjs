@@ -4,6 +4,8 @@ import { readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { subnetOf, NetClassifier, parseLine, pyFixed, tokenHash, makeConfig, parseText, sessionize, aggregate,
          buildBaseline, detect, HashingEmbedder, FlatIndex, analyseAll, tune } from "../src/engine/index.js";
+import { SparseVectorStore } from "../src/vdb/sparse.js";
+import { demoDir } from "./_demo.mjs";
 
 test("subnetOf matches Python ipaddress formatting", () => {
   const cases = ["10.1.2.3", "2001:db8:0:0:1::5", "fe80::1", "2001:0db8:85a3:0000:0000:8a2e:0370:7334", "::1", "::ffff:10.1.2.3", "not-an-ip"];
@@ -39,15 +41,22 @@ test("kv parser handles quoted values and nanosecond eventtime", () => {
   assert.equal(f.ts, 1796893921);
 });
 
-const DEMO = "/tmp/claude-0/s/959209566631/scratchpad/demo";
-test("end-to-end in JS on the synthetic demo", { skip: !existsSync(`${DEMO}/live.log`) }, async () => {
+test("end-to-end in JS on the synthetic demo", async () => {
+  const DEMO = demoDir();
   const cfg = makeConfig();
   const nets = new NetClassifier(cfg.internal_nets);
   const toAggs = (p) => sessionize(parseText(readFileSync(p, "utf8")), cfg).map((s) => aggregate(s, cfg, nets));
   const emb = new HashingEmbedder();
-  const store = new FlatIndex(emb.dim);
-  const profiles = await buildBaseline(toAggs(`${DEMO}/baseline.log`), cfg, emb, store);
-  const report = analyseAll(await detect(toAggs(`${DEMO}/live.log`), { cfg, profiles, embedder: emb, store }));
+  const store = new SparseVectorStore({ dim: emb.dim });
+  const baseAggs = toAggs(`${DEMO}/baseline.log`), liveAggs = toAggs(`${DEMO}/live.log`);
+  const profiles = await buildBaseline(baseAggs, cfg, emb, store);
+  const report = analyseAll(await detect(liveAggs, { cfg, profiles, embedder: emb, store }));
+  // the dense reference index gives the same detections and scores
+  const flat = new FlatIndex(emb.dim);
+  const profiles2 = await buildBaseline(baseAggs, cfg, emb, flat);
+  const ref = await detect(liveAggs, { cfg, profiles: profiles2, embedder: emb, store: flat });
+  assert.equal(ref.anomalies.length, report.anomalies.length);
+  ref.results.forEach((r, i) => assert.ok(Math.abs(r.nn_score - report.results[i].nn_score) < 1e-5));
   const hosts = new Set(report.anomalies.map((a) => a.entity));
   assert.deepEqual([...hosts].sort(), ["10.10.1.15", "10.10.1.23", "10.10.1.40", "10.10.1.41", "10.10.1.42", "10.10.1.43"]);
   assert.equal(report.anomalies.filter((a) => a.types.includes("CLUSTER")).length, 4);

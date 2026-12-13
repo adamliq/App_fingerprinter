@@ -1,0 +1,168 @@
+import { useContext, useState, useEffect, useRef } from "preact/hooks";
+import { Ctx } from "../app.jsx";
+import { Card, CopyButton } from "../components.jsx";
+import { fmtNum, fmtTime, fmtWhen, fmtBytes, download } from "../format.js";
+
+const PRESETS = {
+  baseline: [["-8d@d|-1d@d", "Previous 7 days"], ["-15d@d|-1d@d", "Previous 14 days"], ["-31d@d|-1d@d", "Previous 30 days"]],
+  live: [["-4h@m|now", "Last 4 hours"], ["-24h@h|now", "Last 24 hours"], ["-1d@d|@d", "Yesterday"], ["-7d@d|now", "Last 7 days"]],
+};
+
+function TimeRange({ purpose, earliest, latest, onChange }) {
+  const key = `${earliest}|${latest}`;
+  const presets = PRESETS[purpose];
+  return (
+    <div class="fp-row">
+      <label class="fp-field">Range
+        <select class="fp-input" value={presets.some(([k]) => k === key) ? key : "custom"} onChange={(e) => {
+          if (e.target.value !== "custom") { const [a, b] = e.target.value.split("|"); onChange(a, b); }
+        }}>
+          {presets.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          <option value="custom">Custom…</option>
+        </select>
+      </label>
+      <label class="fp-field">Earliest<input value={earliest} onChange={(e) => onChange(e.target.value, latest)} style={{ width: "120px" }} /></label>
+      <label class="fp-field">Latest<input value={latest} onChange={(e) => onChange(earliest, e.target.value)} style={{ width: "120px" }} /></label>
+    </div>
+  );
+}
+
+function DropZone({ label, onFiles, multiple = true, accept }) {
+  const [over, setOver] = useState(false);
+  const input = useRef(null);
+  return (
+    <div class={`fp-drop ${over ? "over" : ""}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+         onDrop={(e) => { e.preventDefault(); setOver(false); onFiles([...e.dataTransfer.files]); }}>
+      <div>{label}</div>
+      <div class="fp-row" style={{ justifyContent: "center", marginTop: "8px" }}>
+        <button class="fp-btn sm" type="button" onClick={() => input.current.click()}>Choose files…</button>
+      </div>
+      <input ref={input} type="file" multiple={multiple} accept={accept} style={{ display: "none" }} onChange={(e) => { onFiles([...e.target.files]); e.target.value = ""; }} />
+    </div>
+  );
+}
+
+const readFiles = (files) => Promise.all(files.map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })));
+
+function DatasetSummary({ ds }) {
+  if (!ds) return null;
+  const src = ds.source || {};
+  return (
+    <dl class="fp-kv" style={{ margin: "10px 0" }}>
+      <dt>Loaded</dt><dd><b>{fmtNum(ds.sessions)}</b> sessions from <b>{fmtNum(ds.hosts)}</b> hosts{ds.edges ? ` · ${fmtNum(ds.edges)} edges` : ""}</dd>
+      {ds.from && <><dt>Span</dt><dd>{fmtTime(ds.from)} → {fmtTime(ds.to)}</dd></>}
+      <dt>Source</dt><dd>{src.kind === "splunk" ? `Splunk ${src.earliest} → ${src.latest} (job ${src.sid}, ${fmtNum(src.rows)} rows)` : (src.files || []).join(", ")}</dd>
+    </dl>
+  );
+}
+
+export function DataView() {
+  const { engine, env, status, runOp, toast, refresh, setTab } = useContext(Ctx);
+  const s = status.settings;
+  const [range, setRange] = useState({ be: s.baselineEarliest, bl: s.baselineLatest, de: s.detectEarliest, dl: s.detectLatest });
+  const [learn, setLearn] = useState(!!s.learn);
+  const [spl, setSpl] = useState(null);
+  const [tuned, setTuned] = useState(status.tune);
+  useEffect(() => { engine.call("getSpl").then((r) => setSpl(r.edges)); }, [status.cfg, status.settings.baseSearch]);
+
+  const saveRanges = (patch) => engine.call("setConfig", { settings: patch });
+  const loadSplunk = async (purpose) => {
+    const [earliest, latest] = purpose === "baseline" ? [range.be, range.bl] : [range.de, range.dl];
+    await saveRanges(purpose === "baseline" ? { baselineEarliest: earliest, baselineLatest: latest } : { detectEarliest: earliest, detectLatest: latest });
+    const r = await runOp("loadSplunk", { purpose, earliest, latest }).catch(() => null);
+    if (r) toast(`Loaded ${fmtNum(r.sessions)} sessions from Splunk`);
+  };
+  const loadFiles = async (purpose, files) => {
+    if (!files.length) return;
+    const r = await runOp("loadFiles", { purpose, files: await readFiles(files) }).catch(() => null);
+    if (r?.imported) toast(`Imported baseline (${fmtNum(r.sessions)} sessions)`);
+    else if (r) toast(`Loaded ${fmtNum(r.sessions)} sessions`);
+  };
+  const b = status.baseline;
+  const dsB = status.datasets.baseline, dsL = status.datasets.live;
+
+  return (
+    <div class="fp-steps">
+      <Card title="Baseline · learn normal behaviour" sub="Pull historical FortiGate traffic, cut it into per-source sessions (first 15 minutes after 30 minutes of silence) and store one fingerprint vector per session in the in-browser vector database.">
+        <dl class="fp-kv">
+          <dt>Current baseline</dt><dd>{b.sessions ? <><b>{fmtNum(b.sessions)}</b> sessions · {fmtNum(b.hosts)} host profiles · built {fmtWhen(b.built_at || b.imported_at)}</> : "none yet"}</dd>
+          {b.from && <><dt>Covers</dt><dd>{fmtTime(b.from)} → {fmtTime(b.to)}</dd></>}
+        </dl>
+        <div class="fp-grid cols-2" style={{ marginTop: "12px" }}>
+          <div>
+            <h3>From Splunk</h3>
+            {env.inSplunk ? <>
+              <TimeRange purpose="baseline" earliest={range.be} latest={range.bl} onChange={(a, z) => setRange((r) => ({ ...r, be: a, bl: z }))} />
+              <div class="fp-row"><button class="fp-btn" type="button" onClick={() => loadSplunk("baseline")}>Search Splunk</button></div>
+            </> : <p class="fp-muted fp-small">Open this page inside Splunk Web to search Splunk directly.</p>}
+          </div>
+          <div>
+            <h3>From files</h3>
+            <DropZone label="FortiGate logs (key=value or CSV), an SPL edge export (CSV), a fortiprint export (JSON), a Python state directory's files, or a .fpvdb baseline bundle"
+                      onFiles={(f) => loadFiles("baseline", f)} />
+          </div>
+        </div>
+        <DatasetSummary ds={dsB} />
+        <div class="fp-row" style={{ marginTop: "8px" }}>
+          <button class="fp-btn primary" type="button" disabled={!dsB?.sessions} onClick={() => runOp("buildBaseline", { mode: "replace" }).then(() => toast("Baseline built")).catch(() => {})}>Build baseline</button>
+          <button class="fp-btn" type="button" disabled={!dsB?.sessions || !b.sessions} onClick={() => runOp("buildBaseline", { mode: "append" }).then(() => toast("Baseline extended")).catch(() => {})}>Append to baseline</button>
+          <span style={{ flex: 1 }} />
+          <button class="fp-btn sm" type="button" disabled={!b.sessions} onClick={async () => {
+            const r = await runOp("exportBundle", {}, { refreshAfter: false }).catch(() => null);
+            if (r) download(`fortiprint-baseline-${new Date().toISOString().slice(0, 10)}.fpvdb`, r.data);
+          }}>Export baseline (.fpvdb)</button>
+        </div>
+      </Card>
+
+      <Card title="Thresholds" sub="OUTLIER = nearest baseline session less similar than the outlier threshold. CLUSTER = sessions from 3+ different hosts more similar to each other than the cluster threshold. Auto-tune derives both from the baseline's own leave-one-out similarities.">
+        <div class="fp-row">
+          <span>Outlier <b>{status.cfg.outlier_threshold}</b> · Cluster <b>{status.cfg.cluster_threshold}</b></span>
+          <button class="fp-btn" type="button" disabled={b.sessions < 10} onClick={async () => { const t = await runOp("tune", {}).catch(() => null); if (t) setTuned(t); }}>Auto-tune from baseline</button>
+          {tuned && <>
+            <span class="fp-muted">suggested outlier <b>{tuned.suggested_outlier_threshold}</b> · cluster <b>{tuned.suggested_cluster_threshold}</b></span>
+            <button class="fp-btn sm" type="button" onClick={async () => {
+              await engine.call("setConfig", { cfg: { outlier_threshold: tuned.suggested_outlier_threshold, cluster_threshold: tuned.suggested_cluster_threshold } });
+              await refresh(); toast("Thresholds applied");
+            }}>Apply</button>
+          </>}
+          <button class="fp-link" type="button" onClick={() => setTab("vdb")}>distribution charts →</button>
+        </div>
+      </Card>
+
+      <Card title="Detect · hunt OUTLIER and CLUSTER sessions" sub="Fingerprint recent sessions against the baseline, search the vector database for each one's nearest neighbours, and group near-identical sessions across hosts.">
+        <div class="fp-grid cols-2">
+          <div>
+            <h3>From Splunk</h3>
+            {env.inSplunk ? <>
+              <TimeRange purpose="live" earliest={range.de} latest={range.dl} onChange={(a, z) => setRange((r) => ({ ...r, de: a, dl: z }))} />
+              <div class="fp-row"><button class="fp-btn" type="button" onClick={() => loadSplunk("live")}>Search Splunk</button></div>
+            </> : <p class="fp-muted fp-small">Open this page inside Splunk Web to search Splunk directly.</p>}
+          </div>
+          <div>
+            <h3>From files</h3>
+            <DropZone label="FortiGate logs, an SPL edge export (CSV) or a fortiprint export (JSON)" onFiles={(f) => loadFiles("live", f)} />
+          </div>
+        </div>
+        <DatasetSummary ds={dsL} />
+        <div class="fp-row" style={{ marginTop: "8px" }}>
+          <button class="fp-btn primary" type="button" disabled={!dsL?.sessions || !b.sessions} onClick={async () => {
+            await engine.call("setConfig", { settings: { learn } });
+            const r = await runOp("detect", { learn }).catch(() => null);
+            if (r) { toast(`${r.summary.anomalies} anomalies in ${fmtNum(r.summary.sessions)} sessions`); setTab("overview"); }
+          }}>Analyse</button>
+          <label class="fp-check"><input type="checkbox" checked={learn} onChange={(e) => setLearn(e.target.checked)} /> fold clean sessions into the baseline afterwards</label>
+          {!b.sessions && <span class="fp-muted fp-small">Build or import a baseline first.</span>}
+          {status.run && <button class="fp-btn sm" type="button" onClick={() => runOp("detect", { rescore: true }).then(() => toast("Last run re-scored with the current thresholds")).catch(() => {})}>Re-score last run</button>}
+        </div>
+      </Card>
+
+      <Card title="The SPL behind it" sub="Runs as your Splunk user through Splunk Web; it returns one row per (session, peer, service). Edit the base search in Settings or the fortiprint_traffic macro.">
+        <pre class="fp-pre">{spl || "…"}</pre>
+        <div class="fp-row" style={{ marginTop: "8px" }}>
+          <CopyButton text={spl || ""} toast={toast} label="Copy SPL" />
+          {env.inSplunk && spl && <a class="fp-btn sm" target="_blank" rel="noopener" href={env.searchUrl(spl, range.de, range.dl)}>Open in Search</a>}
+        </div>
+      </Card>
+    </div>
+  );
+}
