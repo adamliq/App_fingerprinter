@@ -9,6 +9,7 @@ import { buildEdgesSpl } from "../src/splunk/spl.js";
 import { SplunkClient } from "../src/splunk/rest.js";
 import { makeConfig } from "../src/engine/config.js";
 import { VectorDB } from "../src/vdb/db.js";
+import { encodeBundle, decodeBundle } from "../src/worker/formats.js";
 import { MemoryBackend } from "../src/vdb/storage.js";
 import { demoDir } from "./_demo.mjs";
 
@@ -86,6 +87,40 @@ test("EngineHost: files -> baseline -> tune -> detect -> graph/map -> bundle rou
 
   const csv = await host.call("exportRun", { format: "csv" });
   assert.equal(csv.text.split("\n").length, run.sessions + 1);
+  // a log-supplied entity that a spreadsheet would run as a formula is neutralised
+  const saved = host.run.results[0].entity;
+  host.run.results[0].entity = '=HYPERLINK("http://x","y")';
+  const evil = (await host.call("exportRun", { format: "csv" })).text.split("\n")[1];
+  assert.ok(evil.includes(`"'=HYPERLINK(""http://x"",""y"")"`), evil);
+  host.run.results[0].entity = saved;
+  assert.ok(!(await host.call("exportRun", { format: "csv" })).text.includes("'"));
+
+  // bundle metadata is rebuilt from known fields: no prototype keys, no strings in the charts
+  const parts = decodeBundle(bundle.data);
+  const meta = JSON.parse(JSON.stringify(parts.meta));
+  meta.cfg = JSON.parse('{"__proto__": {"polluted": 1}, "constructor": "x", "toString": 5, "min_flows": 7}');
+  meta.baseline_info = { from: "<img src=x>", to: 1e300, built_at: 5, fingerprints: "in-order", junk: { a: 1 },
+                         source: JSON.parse('{"kind": "files", "files": ["a.log"], "__proto__": ["p"], "nested": {"x": 1}}') };
+  meta.tune = { ...meta.tune, loo_hist: { ...meta.tune.loo_hist, counts: ["<img src=x onerror=alert(1)>"] } };
+  const host5 = new EngineHost(() => {});
+  await host5.call("init", { dbName: "t5" });
+  await host5.call("importBundle", { data: encodeBundle({ meta, collections: parts.collections, docs: parts.docs }) });
+  const st5 = await host5.call("status");
+  assert.equal(st5.cfg.min_flows, 7);
+  assert.equal(Object.getPrototypeOf(host5.cfg), Object.prototype);
+  assert.ok(!Object.hasOwn(host5.cfg, "constructor") && !Object.hasOwn(host5.cfg, "toString") && host5.cfg.polluted === undefined);
+  assert.equal(st5.baseline.from, undefined);
+  assert.equal(st5.baseline.to, 1e300); // finite, so kept; the UI's formatter turns it into "–"
+  assert.equal(st5.baseline.built_at, 5);
+  assert.equal(st5.baseline.outdated, false);
+  assert.equal(st5.baseline.junk, undefined);
+  assert.deepEqual(st5.baseline.source, { kind: "files", files: ["a.log"] });
+  assert.equal(st5.tune, null); // unusable histogram: the whole tuning result is dropped
+  // a well-formed tuning result survives the round trip unchanged
+  const host6 = new EngineHost(() => {});
+  await host6.call("init", { dbName: "t6" });
+  await host6.call("importBundle", { data: bundle.data });
+  assert.deepEqual((await host6.call("status")).tune, JSON.parse(JSON.stringify(t)));
   await host.call("clear", { what: "run" });
   assert.equal((await host.call("status")).run, null);
 });
@@ -420,4 +455,14 @@ test("REST client retries transient 5xx while polling and cancels the job on fai
 test("CSV reader handles quotes and empty trailing cells", () => {
   const rows = parseCsvRows('a,"b",c\n"x,1","say ""hi""",\n2,3,4\n');
   assert.deepEqual(rows, [{ a: "x,1", b: 'say "hi"', c: "" }, { a: "2", b: "3", c: "4" }]);
+});
+
+test("time formatters show a dash for values that are not usable times", async () => {
+  const { fmtTime, fmtWhen } = await import("../src/ui/format.js");
+  assert.equal(fmtTime(1700000000), "2023-11-14 22:13:20Z");
+  for (const bad of [0, null, undefined, NaN, Infinity, 1e300, "abc", "<b>", {}]) {
+    assert.equal(fmtTime(bad), "–", String(bad));
+    assert.equal(fmtWhen(bad), "–", String(bad));
+  }
+  assert.notEqual(fmtWhen(1700000000000), "–");
 });

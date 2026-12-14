@@ -76,7 +76,9 @@ export function DataView() {
     await saveRanges(purpose === "baseline" ? { baselineEarliest: earliest, baselineLatest: latest } : { detectEarliest: earliest, detectLatest: latest });
     const csrf = csrfFromCookie(document.cookie, env.port); // fresh: it changes when the user logs in again
     const r = await runOp("loadSplunk", { purpose, earliest, latest, csrf }).catch(() => null);
-    if (r && !r.source?.warnings?.length) toast(`Loaded ${fmtNum(r.sessions)} sessions from Splunk`); // warnings are toasted by the engine log
+    // the shipped macro names no index, so on most roles it searches only the default indexes
+    if (r && !r.sessions) toast("No sessions found. Check that the fortiprint_traffic macro (or the base search in Settings) names your FortiGate index.", "warn");
+    else if (r && !r.source?.warnings?.length) toast(`Loaded ${fmtNum(r.sessions)} sessions from Splunk`); // warnings are toasted by the engine log
   };
   const loadFiles = async (purpose, files) => {
     if (!files.length) return;

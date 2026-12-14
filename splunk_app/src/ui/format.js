@@ -1,7 +1,9 @@
 export const fmtNum = (n, d = 0) => (n === null || n === undefined || Number.isNaN(n) ? "–" : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d }));
 export const fmtScore = (s) => (s === null || s === undefined ? "–" : Number(s).toFixed(3));
-export const fmtTime = (t) => (t ? new Date(t * 1000).toISOString().replace("T", " ").slice(0, 19) + "Z" : "–");
-export const fmtWhen = (ms) => (ms ? new Date(ms).toLocaleString() : "–");
+// both return "–" for anything that is not a usable time (an imported bundle can hold anything)
+const validDate = (ms) => { const d = typeof ms === "number" && ms ? new Date(ms) : null; return d && Number.isFinite(d.getTime()) ? d : null; };
+export const fmtTime = (t) => { const d = validDate(t * 1000); return d ? d.toISOString().replace("T", " ").slice(0, 19) + "Z" : "–"; };
+export const fmtWhen = (ms) => { const d = validDate(ms); return d ? d.toLocaleString() : "–"; };
 export function fmtBytes(b) {
   if (b === null || b === undefined) return "–";
   const u = ["B", "KB", "MB", "GB", "TB"];

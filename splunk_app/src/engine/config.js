@@ -25,7 +25,8 @@ export const DEFAULT_CONFIG = Object.freeze({
 
 export function makeConfig(overrides = {}) {
   const cfg = { ...DEFAULT_CONFIG };
-  for (const [k, v] of Object.entries(overrides || {})) if (k in cfg) cfg[k] = v;
+  // own keys only: "__proto__", "constructor" etc. in an imported bundle must not reach cfg
+  for (const [k, v] of Object.entries(overrides || {})) if (Object.hasOwn(DEFAULT_CONFIG, k)) cfg[k] = v;
   return cfg;
 }
 

@@ -18,7 +18,7 @@ import { buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, DEFAULT_BASE_SEARCH } f
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
 import { pca2, umapLayout } from "./project.js";
 import { buildGraph, columnsLayout, forceLayout } from "./graph.js";
-import { parseNpy, encodeBundle, decodeBundle } from "./formats.js";
+import { parseNpy, encodeBundle, decodeBundle, cleanBaselineInfo, cleanTune } from "./formats.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 // Peak dispatch disk of one edge search per million events scanned (sort spill files).
@@ -719,8 +719,9 @@ export class EngineHost {
     const bdocs = docs.baseline || [];
     if (!Array.isArray(bdocs) || bdocs.some((d) => !d || typeof d.session_id !== "string")) throw new Error("bundle documents are malformed");
     const cfg = sanitizeConfig({ ...this.cfg, ...(meta.cfg || {}) });
-    const info = { ...(meta.baseline_info || {}), sessions: store.size, imported_at: Date.now() };
-    const tuneResult = meta.tune || null;
+    // keep only known, well-typed fields: the UI renders these and charts the histograms
+    const info = { ...cleanBaselineInfo(meta.baseline_info), sessions: store.size, imported_at: Date.now() };
+    const tuneResult = cleanTune(meta.tune);
     await this.commitBaseline(store, { replace: true, docs: bdocs, profiles, info,
       values: { config: { cfg, settings: this.settings }, tune: tuneResult ?? undefined } });
     this.cfg = cfg;
@@ -733,7 +734,13 @@ export class EngineHost {
     if (!this.run) throw new Error("no detection run");
     if (format === "csv") {
       const cols = ["session_id", "entity", "start", "end", "types", "nn_score", "own_history_score", "cluster", "risk", "signals"];
-      const esc = (v) => { const s = Array.isArray(v) ? v.join("|") : v === null || v === undefined ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+      // text that a spreadsheet would run as a formula (=, +, -, @, tab, CR) gets a leading
+      // apostrophe; entity names come from log data. Numbers (negative scores) are left alone.
+      const esc = (v) => {
+        let s = Array.isArray(v) ? v.join("|") : v === null || v === undefined ? "" : String(v);
+        if (typeof v !== "number" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+        return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
       const lines = [cols.join(",")];
       for (const r of this.run.results) lines.push(cols.map((c) => esc(r[c])).join(","));
       return { text: lines.join("\n"), mime: "text/csv" };

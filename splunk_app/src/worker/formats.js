@@ -122,3 +122,61 @@ export function decodeBundle(buf) {
   }
   return { meta: head.meta || {}, collections, docs };
 }
+
+// ---- imported bundle metadata ---------------------------------------------
+// A .fpvdb file can come from anyone. Its vectors and documents are checked by
+// decodeBundle; the two metadata objects below are rebuilt from known fields
+// only, so nothing unexpected (prototype keys, strings where the charts expect
+// numbers, huge timestamps) reaches the UI.
+const finite = (v) => typeof v === "number" && Number.isFinite(v);
+const plainObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const numOrNull = (v) => (finite(v) ? v : null);
+const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Baseline info from a bundle: timestamps, mode, fingerprint order and a flat source summary. */
+export function cleanBaselineInfo(info) {
+  const out = {};
+  if (!plainObj(info)) return out;
+  for (const k of ["built_at", "learned_at", "from", "to", "added"]) if (finite(info[k])) out[k] = info[k];
+  if (info.mode === "replace" || info.mode === "append") out.mode = info.mode;
+  if (info.fingerprints === "in-order") out.fingerprints = "in-order";
+  if (plainObj(info.source)) {
+    const src = [];
+    for (const [k, v] of Object.entries(info.source)) {
+      if (BAD_KEYS.has(k) || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) continue;
+      if (typeof v === "string") src.push([k, v.slice(0, 4096)]);
+      else if (finite(v) || typeof v === "boolean") src.push([k, v]);
+      else if (Array.isArray(v) && v.every((x) => typeof x === "string")) src.push([k, v.slice(0, 1000).map((x) => x.slice(0, 1024))]);
+    }
+    out.source = Object.fromEntries(src);
+  }
+  return out;
+}
+
+function cleanHist(h) {
+  if (!plainObj(h) || !finite(h.lo) || !finite(h.hi) || h.hi < h.lo || !Array.isArray(h.counts) || h.counts.length > 10000) return null;
+  if (!h.counts.every((c) => Number.isInteger(c) && c >= 0)) return null;
+  return { lo: h.lo, hi: h.hi, counts: h.counts.slice() };
+}
+
+function numMap(m) {
+  const out = [];
+  if (plainObj(m)) for (const [k, v] of Object.entries(m)) if (/^[0-9.]{1,8}$/.test(k) && finite(v)) out.push([k, v]);
+  return Object.fromEntries(out);
+}
+
+/** A tuning result from a bundle, or null when its histograms are unusable. */
+export function cleanTune(t) {
+  if (!plainObj(t)) return null;
+  const loo_hist = cleanHist(t.loo_hist), cross_hist = cleanHist(t.cross_hist);
+  if (!loo_hist || !cross_hist) return null;
+  const thr = (v) => (finite(v) && v >= -1 && v <= 1 ? v : null);
+  const p = plainObj(t.params) ? t.params : {};
+  return {
+    at: numOrNull(t.at), baseline_sessions: numOrNull(t.baseline_sessions), sampled: numOrNull(t.sampled),
+    loo_nn: numMap(t.loo_nn), cross_host_nn: numMap(t.cross_host_nn),
+    suggested_outlier_threshold: thr(t.suggested_outlier_threshold), suggested_cluster_threshold: thr(t.suggested_cluster_threshold),
+    loo_hist, cross_hist,
+    params: { outlierPct: finite(p.outlierPct) ? p.outlierPct : 0.5, margin: finite(p.margin) ? p.margin : 0.02 },
+  };
+}

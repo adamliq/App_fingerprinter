@@ -67,7 +67,7 @@ export function histogramOption({ hist, thresholds, xName = "Nearest-neighbour c
     animation: false,
     grid: { left: 48, right: 16, top: 28, bottom: 40 },
     tooltip: { ...tooltipBase(t), trigger: "item",
-      formatter: (p) => `<b>${p.value[1]}</b> sessions<br/><span style="color:${t.text2}">similarity ${p.value[2].toFixed(3)}–${p.value[3].toFixed(3)}</span>` },
+      formatter: (p) => `<b>${esc(p.value[1])}</b> sessions<br/><span style="color:${t.text2}">similarity ${p.value[2].toFixed(3)}–${p.value[3].toFixed(3)}</span>` },
     xAxis: { type: "value", min: hist.lo, max: hist.hi, name: xName, nameLocation: "middle", nameGap: 26, ...axisCommon(t), splitLine: { show: false } },
     yAxis: { type: logY ? "log" : "value", name: yName, minInterval: 1, ...axisCommon(t), logBase: 10 },
     series: [{
@@ -103,7 +103,7 @@ export function timelineOption({ results, thresholds }) {
     legend: { top: 0, right: 0, textStyle: { color: t.text2 }, itemWidth: 10, itemHeight: 10 },
     grid: { left: 48, right: 16, top: 30, bottom: 56 },
     tooltip: { ...tooltipBase(t), trigger: "item",
-      formatter: (p) => `<b>${fmtScore(p.value[1])}</b> similarity<br/>${esc(p.data.entity)}<br/><span style="color:${t.text2}">${esc(p.data.session_id)}<br/>${(p.data.types || []).join(", ") || "normal"}</span>` },
+      formatter: (p) => `<b>${fmtScore(p.value[1])}</b> similarity<br/>${esc(p.data.entity)}<br/><span style="color:${t.text2}">${esc(p.data.session_id)}<br/>${esc((p.data.types || []).join(", ") || "normal")}</span>` },
     xAxis: { type: "time", ...axisCommon(t), splitLine: { show: false } },
     yAxis: { type: "value", name: "NN similarity", max: 1, ...axisCommon(t) },
     dataZoom: [{ type: "inside" }, { type: "slider", height: 18, bottom: 8, borderColor: t.grid, textStyle: { color: t.text2 } }],
@@ -118,7 +118,7 @@ export function rankedBarsOption({ items, valueName = "count", color }) {
   return {
     animation: false,
     grid: { left: 8, right: 40, top: 8, bottom: 24, containLabel: true },
-    tooltip: { ...tooltipBase(t), trigger: "item", formatter: (p) => `<b>${p.value}</b> ${valueName}<br/>${esc(p.name)}` },
+    tooltip: { ...tooltipBase(t), trigger: "item", formatter: (p) => `<b>${esc(p.value)}</b> ${valueName}<br/>${esc(p.name)}` },
     xAxis: { type: "value", minInterval: 1, ...axisCommon(t) },
     yAxis: { type: "category", data: rows.map((r) => r.label), ...axisCommon(t), axisTick: { show: false } },
     series: [{ type: "bar", data: rows.map((r) => ({ value: r.value, name: r.label, id: r.id })), barMaxWidth: 16,
@@ -136,7 +136,7 @@ export function heatmapOption({ hosts, kinds, cells }) {
   return {
     animation: false,
     grid: { left: 8, right: 16, top: 8, bottom: 44, containLabel: true },
-    tooltip: { ...tooltipBase(t), formatter: (p) => `<b>${p.value[2]}</b> session${p.value[2] === 1 ? "" : "s"}<br/>${esc(hosts[p.value[0]])} · ${esc(kinds[p.value[1]])}` },
+    tooltip: { ...tooltipBase(t), formatter: (p) => `<b>${esc(p.value[2])}</b> session${p.value[2] === 1 ? "" : "s"}<br/>${esc(hosts[p.value[0]])} · ${esc(kinds[p.value[1]])}` },
     xAxis: { type: "category", data: hosts, ...axisCommon(t), axisLabel: { color: t.text2, rotate: hosts.length > 6 ? 30 : 0, fontSize: 11 }, splitArea: { show: false } },
     yAxis: { type: "category", data: kinds, inverse: true, ...axisCommon(t) },
     visualMap: { min: 0, max, calculable: false, orient: "horizontal", right: 16, bottom: 0, itemHeight: 100, itemWidth: 10,
@@ -162,7 +162,7 @@ export function mapOption({ points, method }) {
     grid: { left: 52, right: 16, top: 30, bottom: 44 },
     tooltip: { ...tooltipBase(t), trigger: "item", formatter: (p) => {
       const pt = points[p.value[2]];
-      return `${esc(pt.entity)}<br/><span style="color:${t.text2}">${esc(pt.session_id)}<br/>${pt.kind}${pt.types?.length ? ` · ${pt.types.join(", ")}` : ""}${pt.nn_score !== null ? ` · NN ${fmtScore(pt.nn_score)}` : ""}</span>`;
+      return `${esc(pt.entity)}<br/><span style="color:${t.text2}">${esc(pt.session_id)}<br/>${esc(pt.kind)}${pt.types?.length ? ` · ${esc(pt.types.join(", "))}` : ""}${pt.nn_score !== null ? ` · NN ${fmtScore(pt.nn_score)}` : ""}</span>`;
     } },
     toolbox: { left: 36, top: -4, feature: { brush: { type: ["rect", "polygon", "clear"], title: { rect: "Box select", polygon: "Lasso", clear: "Clear" } } },
                iconStyle: { borderColor: t.text2 } },
@@ -186,7 +186,7 @@ export function simpleBarsOption({ hist, xName, yName = "count", logX = false })
   return {
     animation: false,
     grid: { left: 44, right: 12, top: 16, bottom: 40 },
-    tooltip: { ...tooltipBase(t), trigger: "item", formatter: (p) => `<b>${p.value[1]}</b> ${yName}<br/><span style="color:${t.text2}">${xName} ${label(p.value[2])}–${label(p.value[3])}</span>` },
+    tooltip: { ...tooltipBase(t), trigger: "item", formatter: (p) => `<b>${esc(p.value[1])}</b> ${yName}<br/><span style="color:${t.text2}">${xName} ${label(p.value[2])}–${label(p.value[3])}</span>` },
     xAxis: { type: "value", min: hist.lo, max: hist.hi, name: xName, nameLocation: "middle", nameGap: 26, ...axisCommon(t), splitLine: { show: false },
              axisLabel: { color: t.text2, fontSize: 11, formatter: (v) => label(v) } },
     yAxis: { type: "value", minInterval: 1, ...axisCommon(t) },
