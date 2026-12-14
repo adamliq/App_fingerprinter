@@ -1,26 +1,64 @@
 // VectorDB: named fpvdb collections persisted in the browser.
 //
-// A collection is saved as a manifest in `kv` plus its typed arrays split into
-// <= 8 MiB ArrayBuffer chunks in `blobs`. Saves are generation-based: the new
-// arrays are written under a fresh generation, then the manifest is switched
-// to it, then the old generation is deleted - an interrupted save leaves the
-// previous copy intact. Session documents go to `docs` and are read on demand.
-import { SparseVectorStore, TYPED } from "./sparse.js";
+// A collection is a manifest in `kv` plus its typed arrays split into <= 8 MiB
+// ArrayBuffer chunks in `blobs`, and per-session documents in `docs`.
+//
+// Every commit is all-or-nothing, also with several tabs open on the same
+// database:
+//  1. the arrays go under a fresh, unique generation id, and documents under
+//     the collection's lineage (a replace starts a new lineage), so nothing the
+//     current manifest points to is touched;
+//  2. one IndexedDB transaction then compares the stored manifest's token with
+//     the one this tab loaded and, only if they match, switches the manifest and
+//     writes the related kv values (profiles, run, ...) with it;
+//  3. the previous generation (and lineage) are deleted afterwards.
+// An interrupted commit leaves the previous copy intact; a commit from a tab
+// that loaded an older copy fails with ConflictError instead of overwriting
+// newer data. Other tabs are told about changes over BroadcastChannel.
+import { SparseVectorStore, TYPED, CorruptCollectionError } from "./sparse.js";
 import { openBackend } from "./storage.js";
 
 const CHUNK = 8 << 20;
 const manifestKey = (c) => `collection:${c}`;
+const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+// documents of a lineage; manifests written before lineages existed use the bare name
+const docPrefix = (name, lineage) => (lineage ? `${name}:${lineage}` : name);
+
+export class ConflictError extends Error {
+  constructor(name) {
+    super(`The ${name} data was changed in another browser tab since this page loaded. Reload the page and try again.`);
+    this.name = "ConflictError";
+  }
+}
 
 export class VectorDB {
-  constructor(backend) {
+  constructor(backend, { channel = null } = {}) {
     this.backend = backend;
     this.collections = new Map();
-    this.pendingDocs = new Map(); // collection -> Map(session id -> doc)
+    this.tokens = new Map();    // collection -> manifest token this tab last saw (null = none)
+    this.lineages = new Map();  // collection -> document lineage
+    this.listeners = new Set();
+    this.channel = channel;
+    if (channel) channel.onmessage = ({ data }) => { for (const fn of this.listeners) fn(data); };
   }
 
-  static async open(dbName) { return new VectorDB(await openBackend(dbName)); }
+  static async open(dbName) {
+    let channel = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel(`fpvdb:${dbName}`);
+        channel.unref?.(); // Node: an open channel must not keep the process alive
+      }
+    } catch { /* unavailable */ }
+    return new VectorDB(await openBackend(dbName), { channel });
+  }
 
   get persistent() { return this.backend.kind !== "memory"; }
+
+  /** Subscribe to changes made by other tabs: fn({kind, name}). */
+  onExternalChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  _announce(msg) { try { this.channel?.postMessage(msg); } catch { /* closed */ } }
+  close() { try { this.channel?.close(); } catch { /* ignore */ } }
 
   async list() {
     const keys = await this.backend.keys("kv", "collection:");
@@ -32,7 +70,7 @@ export class VectorDB {
     return out;
   }
 
-  /** Get (loading from storage if needed) or create a collection. */
+  /** Get (loading from storage if needed) or create a collection. Throws CorruptCollectionError. */
   async collection(name, { dim = 2048, create = true } = {}) {
     if (this.collections.has(name)) return this.collections.get(name);
     let store = await this._load(name);
@@ -44,96 +82,126 @@ export class VectorDB {
     return store;
   }
 
-  replace(name, store) {
-    store.name = name;
-    this.collections.set(name, store);
-    return store;
-  }
-
   async _load(name) {
     const m = await this.backend.get("kv", manifestKey(name));
+    // remember what is stored even if it turns out unreadable, so a later
+    // commit may replace it
+    this.tokens.set(name, m?.token ?? null);
+    this.lineages.set(name, m?.lineage ?? null);
     if (!m) return null;
     const arrays = {};
-    for (const [arr, info] of Object.entries(m.arrays)) {
+    for (const [arr, info] of Object.entries(m.arrays || {})) {
+      const T = TYPED[arr];
+      if (!T || !Number.isInteger(info.bytes) || info.bytes % T.BYTES_PER_ELEMENT) throw new CorruptCollectionError(`${name}: bad array entry ${arr}`);
       const keys = Array.from({ length: info.chunks }, (_, i) => `${name}/${m.gen}/${arr}/${i}`);
       const parts = await this.backend.getMany("blobs", keys);
+      let total = 0;
+      for (const p of parts) {
+        if (!p) throw new CorruptCollectionError(`${name}: missing chunk of ${arr}`);
+        total += p.byteLength;
+      }
+      if (total !== info.bytes) throw new CorruptCollectionError(`${name}: ${arr} has ${total} bytes, manifest says ${info.bytes}`);
       const buf = new Uint8Array(info.bytes);
       let o = 0;
-      for (const p of parts) {
-        if (!p) throw new Error(`fpvdb: missing chunk for ${name}/${arr}`);
-        const u = new Uint8Array(p);
-        buf.set(u, o);
-        o += u.length;
-      }
-      arrays[arr] = new TYPED[arr](buf.buffer, 0, info.bytes / TYPED[arr].BYTES_PER_ELEMENT);
+      for (const p of parts) { const u = new Uint8Array(p); buf.set(u, o); o += u.length; }
+      arrays[arr] = new T(buf.buffer, 0, info.bytes / T.BYTES_PER_ELEMENT);
     }
-    return SparseVectorStore.fromParts({ header: m.header, arrays });
+    return SparseVectorStore.fromParts({ header: m.header, arrays }); // validates structure
   }
 
-  /** Persist a collection (vectors + metadata + pending documents). */
-  async save(name) {
-    const store = this.collections.get(name);
-    if (!store) throw new Error(`fpvdb: no collection ${name}`);
-    const old = await this.backend.get("kv", manifestKey(name));
-    const gen = (old?.gen || 0) + 1;
+  /**
+   * Atomically persist `store` as collection `name` and install it in memory.
+   *   replace - start a new document lineage (the old documents go away with it)
+   *   docs    - session documents to write (all of them when replacing)
+   *   values  - kv values switched together with the manifest ({key: value};
+   *             undefined deletes the key)
+   *   force   - overwrite whatever another tab stored (last writer wins)
+   */
+  async commit(name, store, { replace = false, docs = [], values = {}, force = false } = {}) {
+    const key = manifestKey(name);
+    const old = (await this.backend.get("kv", key)) || null;
+    const expected = force ? (old?.token ?? null) : (this.tokens.has(name) ? this.tokens.get(name) : null);
+    if ((old?.token ?? null) !== expected) throw new ConflictError(name);
+
+    const gen = uid();
+    const lineage = replace || !old ? uid() : (old.lineage ?? null);
+    const newLineage = lineage !== (old?.lineage ?? null) || !old;
+    store.name = name;
     const { header, arrays } = store.toParts();
-    const manifest = { header, gen, arrays: {}, saved: Date.now(), bytes: 0 };
-    for (const [arr, ta] of Object.entries(arrays)) {
-      const u8 = new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength);
-      const chunks = Math.max(1, Math.ceil(u8.length / CHUNK));
-      const entries = Array.from({ length: chunks }, (_, i) =>
-        [`${name}/${gen}/${arr}/${i}`, u8.slice(i * CHUNK, (i + 1) * CHUNK).buffer]);
-      await this.backend.putMany("blobs", entries);
-      manifest.arrays[arr] = { bytes: u8.length, chunks: entries.length };
-      manifest.bytes += u8.length;
+    const manifest = { header, gen, token: gen, lineage, arrays: {}, saved: Date.now(), bytes: 0 };
+    const cleanup = async () => {
+      await this.backend.delPrefix("blobs", `${name}/${gen}/`);
+      if (newLineage) await this.backend.delPrefix("docs", `${docPrefix(name, lineage)}\u0000`);
+    };
+    let ok = false;
+    try {
+      for (const [arr, ta] of Object.entries(arrays)) {
+        const u8 = new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength);
+        const chunks = Math.max(1, Math.ceil(u8.length / CHUNK));
+        for (let i = 0; i < chunks; i++) {
+          await this.backend.put("blobs", `${name}/${gen}/${arr}/${i}`, u8.slice(i * CHUNK, (i + 1) * CHUNK).buffer);
+        }
+        manifest.arrays[arr] = { bytes: u8.length, chunks };
+        manifest.bytes += u8.length;
+      }
+      const prefix = docPrefix(name, lineage);
+      for (let i = 0; i < docs.length; i += 2000) {
+        await this.backend.putMany("docs", docs.slice(i, i + 2000).map((d) => [`${prefix}\u0000${d.session_id}`, d]));
+      }
+      const extra = Object.entries(values).map(([k, v]) => [`value:${k}`, v]);
+      ok = await this.backend.cas(key, expected, manifest, extra);
+    } finally {
+      if (!ok) await cleanup().catch(() => {});
     }
-    await this.backend.put("kv", manifestKey(name), manifest);
-    if (old) await this.backend.delPrefix("blobs", `${name}/${old.gen}/`);
-    await this.flushDocs(name);
+    if (!ok) throw new ConflictError(name);
+
+    this.collections.set(name, store);
+    this.tokens.set(name, gen);
+    this.lineages.set(name, lineage);
+    if (old) {
+      await this.backend.delPrefix("blobs", `${name}/${old.gen}/`).catch(() => {});
+      if (newLineage) await this.backend.delPrefix("docs", `${docPrefix(name, old.lineage)}\u0000`).catch(() => {});
+    }
+    this._announce({ kind: "commit", name });
     return { name, rows: header.alive, bytes: manifest.bytes, gen };
   }
 
+  /** Persist the in-memory collection `name` (see commit). */
+  save(name, opts = {}) {
+    const store = this.collections.get(name);
+    if (!store) throw new Error(`fpvdb: no collection ${name}`);
+    return this.commit(name, store, opts);
+  }
+
+  /** Delete a collection and its documents (explicit user action: no conflict check). */
   async drop(name) {
     this.collections.delete(name);
-    this.pendingDocs.delete(name);
+    this.tokens.set(name, null);
+    this.lineages.set(name, null);
     await this.backend.del("kv", manifestKey(name));
     await this.backend.delPrefix("blobs", `${name}/`);
     await this.backend.delPrefix("docs", `${name}\u0000`);
+    await this.backend.delPrefix("docs", `${name}:`);
+    this._announce({ kind: "drop", name });
   }
 
-  /** Queue session documents; written on the next save()/flushDocs(). */
-  putDocs(name, docs) {
-    if (!this.pendingDocs.has(name)) this.pendingDocs.set(name, new Map());
-    const m = this.pendingDocs.get(name);
-    for (const d of docs) m.set(d.session_id, d);
-  }
-
-  async flushDocs(name) {
-    const m = this.pendingDocs.get(name);
-    if (!m || !m.size) return 0;
-    const entries = [...m.entries()].map(([sid, d]) => [`${name}\u0000${sid}`, d]);
-    for (let i = 0; i < entries.length; i += 2000) await this.backend.putMany("docs", entries.slice(i, i + 2000));
-    m.clear();
-    return entries.length;
-  }
+  _docKey(name, sessionId) { return `${docPrefix(name, this.lineages.get(name))}\u0000${sessionId}`; }
 
   async getDoc(name, sessionId) {
-    const p = this.pendingDocs.get(name)?.get(sessionId);
-    if (p) return p;
-    return (await this.backend.get("docs", `${name}\u0000${sessionId}`)) || null;
+    return (await this.backend.get("docs", this._docKey(name, sessionId))) || null;
   }
 
   async getDocs(name, sessionIds) {
-    const out = new Array(sessionIds.length);
-    const missing = [];
-    sessionIds.forEach((sid, i) => {
-      const p = this.pendingDocs.get(name)?.get(sid);
-      if (p) out[i] = p; else missing.push(i);
-    });
-    if (missing.length) {
-      const got = await this.backend.getMany("docs", missing.map((i) => `${name}\u0000${sessionIds[i]}`));
-      missing.forEach((i, j) => { out[i] = got[j] || null; });
-    }
+    if (!sessionIds.length) return [];
+    const got = await this.backend.getMany("docs", sessionIds.map((sid) => this._docKey(name, sid)));
+    return got.map((d) => d || null);
+  }
+
+  /** Every document of the collection's current lineage. */
+  async allDocs(name) {
+    const keys = await this.backend.keys("docs", `${docPrefix(name, this.lineages.get(name))}\u0000`);
+    const out = [];
+    for (let i = 0; i < keys.length; i += 2000) for (const d of await this.backend.getMany("docs", keys.slice(i, i + 2000))) if (d) out.push(d);
     return out;
   }
 
@@ -144,8 +212,10 @@ export class VectorDB {
 
   async clearAll() {
     this.collections.clear();
-    this.pendingDocs.clear();
+    this.tokens.clear();
+    this.lineages.clear();
     await this.backend.clear();
+    this._announce({ kind: "clear" });
   }
 
   estimate() { return this.backend.estimate(); }

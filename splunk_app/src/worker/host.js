@@ -8,10 +8,10 @@
 //   value:config  {cfg, settings}  value:profiles  value:baseline_info
 //   value:run (last detection run) value:run_aggs   value:tune
 import {
-  makeConfig, ProfileStore, fingerprintAgg, HashingEmbedder, detect, tune, analyseAll,
+  makeConfig, sanitizeConfig, validateConfig, ProfileStore, fingerprintAgg, HashingEmbedder, detect, tune, analyseAll,
   parseText, sessionize, aggregate, NetClassifier, edgeTable, buildPrompt,
 } from "../engine/index.js";
-import { VectorDB } from "../vdb/db.js";
+import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
 import { SplunkClient } from "../splunk/rest.js";
 import { buildEdgesSpl, buildRawEventsSpl, DEFAULT_BASE_SEARCH } from "../splunk/spl.js";
@@ -61,8 +61,9 @@ function docOf(fp, extra = {}) {
 const sortAggs = (aggs) => aggs.sort((a, b) => a.start - b.start || (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0));
 
 export class EngineHost {
-  constructor(emit = () => {}) {
+  constructor(emit = () => {}, { openDb = (name) => VectorDB.open(name) } = {}) {
     this.emit = emit;
+    this.openDb = openDb; // tests share one in-memory backend between hosts
     this.embedder = new HashingEmbedder(2048);
     this.datasets = { baseline: null, live: null };
     this.busy = null;
@@ -97,14 +98,31 @@ export class EngineHost {
   async rpc_init({ dbName = "fortiprint", splunk = null }) {
     this.dbName = dbName;
     this.splunkOpts = splunk;
-    this.db = await VectorDB.open(dbName);
+    this.db?.close();
+    this.db = await this.openDb(dbName);
+    this.db.onExternalChange(({ kind, name }) => {
+      this.stale = true;
+      this.log(kind === "clear" ? "Local data was cleared in another browser tab - reload this page."
+        : `The ${name} data was changed in another browser tab - reload this page to use the newer copy.`, "warn");
+    });
+    this.stale = false;
+    this.corrupt = [];
     const conf = (await this.db.getValue("config")) || {};
-    this.cfg = makeConfig(conf.cfg || {});
+    this.cfg = sanitizeConfig(conf.cfg || {});
     this.settings = { ...DEFAULT_SETTINGS, ...(conf.settings || {}) };
     const prof = await this.db.getValue("profiles");
-    this.profiles = prof ? ProfileStore.fromJSON(prof) : new ProfileStore();
-    this.baseline = (await this.db.collection("baseline", { create: false })) || this.db.replace("baseline", new SparseVectorStore({ name: "baseline" }));
-    this.live = (await this.db.collection("live", { create: false })) || this.db.replace("live", new SparseVectorStore({ name: "live" }));
+    try { this.profiles = prof ? ProfileStore.fromJSON(prof) : new ProfileStore(); } catch (e) { this.corrupt.push("profiles"); this.profiles = new ProfileStore(); }
+    // a damaged collection must not lock the user out: start empty, say so, and
+    // let the next build/import replace it
+    const load = async (name) => {
+      try { return (await this.db.collection(name, { create: false })) || new SparseVectorStore({ name }); } catch (e) {
+        this.corrupt.push(name);
+        console.warn(`fortiprint: stored ${name} collection unreadable`, e);
+        return new SparseVectorStore({ name });
+      }
+    };
+    this.baseline = await load("baseline");
+    this.live = await load("live");
     this.baselineInfo = (await this.db.getValue("baseline_info")) || null;
     this.run = (await this.db.getValue("run")) || null;
     this.runAggs = new Map(((await this.db.getValue("run_aggs")) || []).map((a) => [a.session_id, a]));
@@ -123,6 +141,7 @@ export class EngineHost {
       run: this.run ? this.runSummary() : null,
       tune: this.tuneResult,
       busy: this.busy,
+      corrupt: this.corrupt, stale: this.stale,
     };
   }
 
@@ -135,7 +154,10 @@ export class EngineHost {
   }
 
   async rpc_setConfig({ cfg = {}, settings = {} }) {
-    this.cfg = makeConfig({ ...this.cfg, ...cfg });
+    const next = makeConfig({ ...this.cfg, ...cfg });
+    const errs = validateConfig(next);
+    if (errs.length) throw new Error(`Invalid settings: ${errs.join("; ")}`);
+    this.cfg = next;
     this.settings = { ...this.settings, ...settings };
     await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
     return this.rpc_status();
@@ -154,8 +176,9 @@ export class EngineHost {
   }
 
   // ------------------------------------------------------------------ data in
-  async rpc_loadSplunk({ purpose = "live", earliest, latest }) {
+  async rpc_loadSplunk({ purpose = "live", earliest, latest, csrf = null }) {
     if (!this.splunk) throw new Error("not running inside Splunk Web - use file upload instead");
+    if (csrf) this.splunk.csrf = csrf; // the page re-reads the cookie each time (it changes on re-login)
     const spl = buildEdgesSpl(this.cfg, { baseSearch: this.settings.baseSearch });
     const asm = new EdgeRowAssembler(this.cfg);
     this.log(`Dispatching ${purpose} search (${earliest} to ${latest})`);
@@ -166,9 +189,10 @@ export class EngineHost {
       onPage: (page) => asm.addAll(colsToRows(page)),
     });
     const aggs = asm.aggs();
-    const source = { kind: "splunk", earliest, latest, sid: res.sid, rows: asm.rows };
+    const source = { kind: "splunk", earliest, latest, sid: res.sid, rows: asm.rows, warnings: res.warnings };
     this.datasets[purpose] = { aggs, summary: summarize(aggs, source) };
     this.log(`Loaded ${aggs.length} sessions (${asm.rows} edge rows) from Splunk job ${res.sid}`);
+    for (const w of res.warnings) this.log(`Splunk results may be incomplete: ${w}`, "warn");
     return this.datasets[purpose].summary;
   }
 
@@ -210,34 +234,50 @@ export class EngineHost {
     return this.datasets[purpose].summary;
   }
 
+  /** Detection embeds with the hashing embedder; a baseline must live in the same space. */
+  checkEmbedding(dim, embedderName = "hashing") {
+    if (embedderName && embedderName !== "hashing") {
+      throw new Error(`This baseline was built with the "${embedderName}" embedder; the browser engine uses the hashing embedder. Rebuild it with --embedder hashing.`);
+    }
+    if (dim !== this.embedder.dim) {
+      throw new Error(`This baseline has ${dim}-dimension vectors; the browser engine uses ${this.embedder.dim}. Rebuild it with the default hashing embedder.`);
+    }
+  }
+
   async importPythonState(byName) {
     const dec = new TextDecoder();
+    const json = (name) => JSON.parse(dec.decode(byName.get(name).data));
+    // validate everything before touching the current baseline
+    const conf = byName.has("config.json") ? json("config.json") : {};
     const { shape, data } = parseNpy(byName.get("vectors.npy").data);
-    const meta = JSON.parse(dec.decode(byName.get("vectors_meta.json").data));
-    if (meta.length !== shape[0]) throw new Error("vectors.npy and vectors_meta.json disagree on row count");
+    this.checkEmbedding(shape[1], conf.embedder);
+    const meta = json("vectors_meta.json");
+    if (!Array.isArray(meta) || meta.length !== shape[0]) throw new Error("vectors.npy and vectors_meta.json disagree on row count");
+    const profiles = byName.has("profiles.json") ? ProfileStore.fromJSON(json("profiles.json")) : this.profiles;
+    const cfg = conf.config ? sanitizeConfig({ ...this.cfg, ...conf.config }) : this.cfg;
     const store = new SparseVectorStore({ dim: shape[1], name: "baseline" });
     const rows = [];
     for (let i = 0; i < shape[0]; i++) rows.push(toSparse(data.subarray(i * shape[1], (i + 1) * shape[1])));
     store.add(rows, meta.map((m) => ({ session_id: m.session_id, entity: m.entity, start: m.start, signals: m.signals || [] })));
-    await this.replaceBaseline(store, meta.map((m) => ({ session_id: m.session_id, entity: m.entity, start: m.start, text: m.text, signals: (m.signals || []).map((k) => ({ kind: k })) })));
-    if (byName.has("profiles.json")) this.profiles = ProfileStore.fromJSON(JSON.parse(dec.decode(byName.get("profiles.json").data)));
-    if (byName.has("config.json")) {
-      const c = JSON.parse(dec.decode(byName.get("config.json").data));
-      this.cfg = makeConfig({ ...this.cfg, ...(c.config || {}) });
-      await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
-    }
-    this.baselineInfo = { built_at: Date.now(), source: { kind: "python-state", files: [...byName.keys()] }, sessions: store.size };
-    await this.db.setValue("profiles", this.profiles.toJSON());
-    await this.db.setValue("baseline_info", this.baselineInfo);
-    this.log(`Imported Python baseline: ${store.size} sessions, ${this.profiles.hosts.size} host profiles`);
+    const docs = meta.map((m) => ({ session_id: m.session_id, entity: m.entity, start: m.start, text: m.text, signals: (m.signals || []).map((k) => ({ kind: k })) }));
+    const info = { built_at: Date.now(), source: { kind: "python-state", files: [...byName.keys()] }, sessions: store.size };
+    await this.commitBaseline(store, { replace: true, docs, profiles, info, values: { config: { cfg, settings: this.settings } } });
+    this.cfg = cfg;
+    this.log(`Imported Python baseline: ${store.size} sessions, ${profiles.hosts.size} host profiles`);
     return { imported: "python-state", sessions: store.size };
   }
 
-  async replaceBaseline(store, docs) {
-    await this.db.drop("baseline");
-    this.baseline = this.db.replace("baseline", store);
-    if (docs?.length) this.db.putDocs("baseline", docs);
-    await this.db.save("baseline");
+  /**
+   * Persist a new baseline state - vectors, documents, host profiles and
+   * baseline info switch together or not at all - then adopt it in memory.
+   */
+  async commitBaseline(store, { replace, docs = [], profiles, info, values = {} }) {
+    await this.db.commit("baseline", store, {
+      replace, docs, values: { profiles: profiles.toJSON(), baseline_info: info, ...values },
+    });
+    this.baseline = store;
+    this.profiles = profiles;
+    this.baselineInfo = info;
   }
 
   // ------------------------------------------------------------------ baseline
@@ -246,9 +286,11 @@ export class EngineHost {
     if (!ds?.aggs.length) throw new Error("load baseline data first (Splunk search or files)");
     let aggs = ds.aggs;
     let store, profiles;
-    if (mode === "append" && this.baseline.size) {
-      store = this.baseline;
-      profiles = this.profiles;
+    const append = mode === "append" && this.baseline.size > 0;
+    if (append) {
+      // work on copies: a cancel or failed save must leave the current baseline untouched
+      store = this.baseline.clone();
+      profiles = ProfileStore.fromJSON(this.profiles.toJSON());
       aggs = aggs.filter((a) => store.rowOf(a.session_id) === undefined);
     } else {
       store = new SparseVectorStore({ name: "baseline" });
@@ -267,12 +309,8 @@ export class EngineHost {
       this.checkAbort();
     }
     this.progress("buildBaseline", aggs.length, aggs.length, "saving to IndexedDB");
-    if (store !== this.baseline) await this.replaceBaseline(store, docs);
-    else { this.db.putDocs("baseline", docs); await this.db.save("baseline"); }
-    this.profiles = profiles;
-    this.baselineInfo = { built_at: Date.now(), mode, source: ds.summary.source, from: ds.summary.from, to: ds.summary.to, sessions: store.size, added: aggs.length };
-    await this.db.setValue("profiles", profiles.toJSON());
-    await this.db.setValue("baseline_info", this.baselineInfo);
+    const info = { built_at: Date.now(), mode, source: ds.summary.source, from: ds.summary.from, to: ds.summary.to, sessions: store.size, added: aggs.length };
+    await this.commitBaseline(store, { replace: !append, docs, profiles, info });
     this.datasets.baseline = null;
     this.log(`Baseline ${mode === "append" ? "extended" : "built"}: ${aggs.length} sessions added, ${store.size} total`);
     return this.rpc_status();
@@ -289,7 +327,12 @@ export class EngineHost {
     };
     this.tuneResult = result;
     await this.db.setValue("tune", result);
-    if (apply) await this.rpc_setConfig({ cfg: { outlier_threshold: result.suggested_outlier_threshold, cluster_threshold: result.suggested_cluster_threshold } });
+    if (apply) {
+      const cfg = { outlier_threshold: result.suggested_outlier_threshold };
+      if (Number.isFinite(result.suggested_cluster_threshold)) cfg.cluster_threshold = result.suggested_cluster_threshold;
+      else this.log("No cross-host pairs in the baseline (one host?) - the cluster threshold was left unchanged.", "warn");
+      await this.rpc_setConfig({ cfg });
+    }
     return result;
   }
 
@@ -315,46 +358,47 @@ export class EngineHost {
     const aggById = new Map(aggs.map((a) => [a.session_id, a]));
     const anomalyById = new Map(report.anomalies.map((a) => [a.session_id, a]));
 
-    // live collection: every analysed session, for neighbour search and the embedding map
-    const live = new SparseVectorStore({ name: "live" });
-    live.add(report.vectors, report.results.map((r) => ({ session_id: r.session_id, entity: r.entity, start: r.start, signals: r.signals })));
-    await this.db.drop("live");
-    this.live = this.db.replace("live", live);
-    this.db.putDocs("live", report.results.map((r) => docOf(fpById.get(r.session_id), {
-      nn_score: r.nn_score, own_history_score: r.own_history_score, types: r.types, cluster: r.cluster,
-      edges: edgeTable(aggById.get(r.session_id), 60), analysis: anomalyById.get(r.session_id)?.analysis || null,
-    })));
-    await this.db.save("live");
-
     let learned = 0;
     if (learn) {
       // same as the Python `detect --learn`: fold clean sessions into profiles and the baseline
       const clean = report.results.filter((r) => !r.types.length).map((r) => aggById.get(r.session_id))
         .filter((a) => this.baseline.rowOf(a.session_id) === undefined);
-      for (const a of clean) this.profiles.update(a);
       if (clean.length) {
-        const fps = clean.map((a) => fingerprintAgg(a, this.profiles, this.cfg));
-        this.baseline.add(this.embedder.embed(fps), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
-        this.db.putDocs("baseline", fps.map((fp) => docOf(fp)));
-        await this.db.save("baseline");
-        await this.db.setValue("profiles", this.profiles.toJSON());
-        learned = clean.length;
-        this.baselineInfo = { ...(this.baselineInfo || {}), sessions: this.baseline.size, learned_at: Date.now() };
-        await this.db.setValue("baseline_info", this.baselineInfo);
+        const store = this.baseline.clone(), profiles = ProfileStore.fromJSON(this.profiles.toJSON());
+        for (const a of clean) profiles.update(a);
+        const fps = clean.map((a) => fingerprintAgg(a, profiles, this.cfg));
+        store.add(this.embedder.embed(fps), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
+        const info = { ...(this.baselineInfo || {}), sessions: store.size, learned_at: Date.now() };
+        try {
+          await this.commitBaseline(store, { replace: false, docs: fps.map((fp) => docOf(fp)), profiles, info });
+          learned = clean.length;
+        } catch (e) {
+          if (!(e instanceof ConflictError)) throw e;
+          this.log(`Clean sessions were not added to the baseline: ${e.message}`, "warn");
+        }
       }
     }
 
     const scores = report.results.map((r) => r.nn_score);
-    this.run = {
+    const run = {
       at: Date.now(), source, sessions: report.sessions, thresholds: report.thresholds, learned,
       anomalies: report.anomalies.map(({ edges, ...a }) => a), // edges live in the docs
       results: report.results.map(({ vectorIndex, ...r }) => ({ ...r, flows: aggById.get(r.session_id).flows,
         risk: anomalyById.get(r.session_id)?.analysis?.risk_score ?? 0 })),
       score_hist: histogram(scores, { bins: 50, lo: Math.min(0, minOf(scores)), hi: 1 }),
     };
+    // live collection: every analysed session, for neighbour search and the
+    // embedding map; saved together with the run (the last run wins across tabs)
+    const live = new SparseVectorStore({ name: "live" });
+    live.add(report.vectors, report.results.map((r) => ({ session_id: r.session_id, entity: r.entity, start: r.start, signals: r.signals })));
+    const liveDocs = report.results.map((r) => docOf(fpById.get(r.session_id), {
+      nn_score: r.nn_score, own_history_score: r.own_history_score, types: r.types, cluster: r.cluster,
+      edges: edgeTable(aggById.get(r.session_id), 60), analysis: anomalyById.get(r.session_id)?.analysis || null,
+    }));
+    await this.db.commit("live", live, { replace: true, docs: liveDocs, values: { run, run_aggs: aggs }, force: true });
+    this.run = run;
+    this.live = live;
     this.runAggs = aggById;
-    await this.db.setValue("run", this.run);
-    await this.db.setValue("run_aggs", aggs);
     this.log(`Detection: ${report.sessions} sessions, ${report.anomalies.length} anomalies${learned ? `, ${learned} clean sessions learned` : ""}`);
     return { summary: this.runSummary(), run: this.run };
   }
@@ -385,7 +429,10 @@ export class EngineHost {
     const row = coll.rowOf(sessionId);
     const q = coll.sparse(row);
     const entity = coll.entities[coll.entityOf[row]];
-    const ex = name === "baseline" ? { excludeRows: [row] } : {};
+    // never return the session as its own neighbour - also when a learned live
+    // session has a copy in the baseline
+    const own = this.baseline.rowOf(sessionId);
+    const ex = own !== undefined ? { excludeRows: [own] } : {};
     const groups = {
       any: this.baseline.search(q, k, ex),
       same_host: this.baseline.search(q, 3, { ...ex, onlyEntity: entity }),
@@ -409,7 +456,8 @@ export class EngineHost {
     if (onlyEntity) opts.onlyEntity = onlyEntity;
     if (after) opts.after = after;
     if (before) opts.before = before;
-    if (src === target) opts.excludeRows = [src.rowOf(sessionId)];
+    const own = target.rowOf(sessionId);
+    if (own !== undefined) opts.excludeRows = [own];
     const t0 = performance.now();
     let hits = target.search(q, k, opts);
     const ms = performance.now() - t0;
@@ -479,9 +527,7 @@ export class EngineHost {
 
   // ------------------------------------------------------------------ portability
   async rpc_exportBundle() {
-    await this.db.flushDocs("baseline");
-    const keys = await this.db.backend.keys("docs", "baseline\u0000");
-    const docs = (await this.db.backend.getMany("docs", keys)).filter(Boolean);
+    const docs = await this.db.allDocs("baseline");
     const buf = encodeBundle({
       meta: { exported_at: Date.now(), cfg: this.cfg, profiles: this.profiles.toJSON(), tune: this.tuneResult, baseline_info: this.baselineInfo },
       collections: { baseline: this.baseline }, docs: { baseline: docs },
@@ -490,19 +536,26 @@ export class EngineHost {
   }
 
   async rpc_importBundle({ data }) {
-    const { meta, collections, docs } = decodeBundle(data);
-    if (!collections.baseline) throw new Error("bundle has no baseline collection");
-    await this.replaceBaseline(collections.baseline, docs.baseline || []);
-    this.profiles = ProfileStore.fromJSON(meta.profiles);
-    this.cfg = makeConfig({ ...this.cfg, ...meta.cfg });
-    this.tuneResult = meta.tune || null;
-    this.baselineInfo = { ...(meta.baseline_info || {}), imported_at: Date.now() };
-    await this.db.setValue("profiles", this.profiles.toJSON());
-    await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
-    await this.db.setValue("baseline_info", this.baselineInfo);
-    if (this.tuneResult) await this.db.setValue("tune", this.tuneResult);
-    this.log(`Imported baseline bundle: ${this.baseline.size} sessions`);
-    return { imported: "bundle", sessions: this.baseline.size };
+    // decode + validate everything first; the current baseline is only replaced
+    // once the whole bundle is known to be usable
+    const { meta, collections, docs } = decodeBundle(data); // validates the collection structure
+    const store = collections.baseline;
+    if (!store) throw new Error("bundle has no baseline collection");
+    this.checkEmbedding(store.dim);
+    if (!meta.profiles) throw new Error("bundle has no host profiles");
+    let profiles;
+    try { profiles = ProfileStore.fromJSON(meta.profiles); } catch (e) { throw new Error(`bundle host profiles are unreadable: ${e.message}`); }
+    const bdocs = docs.baseline || [];
+    if (!Array.isArray(bdocs) || bdocs.some((d) => !d || typeof d.session_id !== "string")) throw new Error("bundle documents are malformed");
+    const cfg = sanitizeConfig({ ...this.cfg, ...(meta.cfg || {}) });
+    const info = { ...(meta.baseline_info || {}), sessions: store.size, imported_at: Date.now() };
+    const tuneResult = meta.tune || null;
+    await this.commitBaseline(store, { replace: true, docs: bdocs, profiles, info,
+      values: { config: { cfg, settings: this.settings }, tune: tuneResult ?? undefined } });
+    this.cfg = cfg;
+    this.tuneResult = tuneResult;
+    this.log(`Imported baseline bundle: ${store.size} sessions`);
+    return { imported: "bundle", sessions: store.size };
   }
 
   async rpc_exportRun({ format = "json" }) {
@@ -520,7 +573,7 @@ export class EngineHost {
   async rpc_clear({ what = "all" }) {
     if (what === "run") {
       await this.db.drop("live");
-      this.live = this.db.replace("live", new SparseVectorStore({ name: "live" }));
+      this.live = new SparseVectorStore({ name: "live" });
       this.run = null; this.runAggs = new Map();
       await this.db.delValue("run"); await this.db.delValue("run_aggs");
     } else {

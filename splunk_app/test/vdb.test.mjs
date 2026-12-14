@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SparseVectorStore, toSparse, sparseDot } from "../src/vdb/sparse.js";
-import { VectorDB } from "../src/vdb/db.js";
+import { SparseVectorStore, toSparse, sparseDot, CorruptCollectionError } from "../src/vdb/sparse.js";
+import { VectorDB, ConflictError } from "../src/vdb/db.js";
 import { MemoryBackend } from "../src/vdb/storage.js";
 import { FlatIndex } from "../src/engine/flatindex.js";
 import { tune } from "../src/engine/detect.js";
@@ -64,17 +64,17 @@ test("tune: sparse fast path equals the FlatIndex reference", () => {
   assert.ok(Math.abs(a.suggested_cluster_threshold - b.suggested_cluster_threshold) < 1e-4);
 });
 
-test("VectorDB save/load round-trip through chunked binary storage", async () => {
+test("VectorDB commit/load round-trip through chunked binary storage", async () => {
   const backend = new MemoryBackend();
   const db = new VectorDB(backend);
   const dim = 2048, V = randomVectors(300, dim, 40, 5);
   const c = await db.collection("baseline", { dim });
   c.add(V, V.map((_, i) => ({ session_id: `s${i}`, entity: `10.0.0.${i % 20}`, start: 1.5e9 + i, signals: i % 7 ? [] : ["rare_peer"] })));
   c.remove(["s3"]);
-  db.putDocs("baseline", [{ session_id: "s1", text: "hello" }]);
-  const r1 = await db.save("baseline");
-  const r2 = await db.save("baseline"); // second generation replaces the first
-  assert.equal(r2.gen, r1.gen + 1);
+  const r1 = await db.save("baseline", { docs: [{ session_id: "s1", text: "hello" }], values: { profiles: { a: 1 } } });
+  assert.deepEqual(await db.getValue("profiles"), { a: 1 });
+  const r2 = await db.save("baseline"); // a new generation replaces the first; documents stay (same lineage)
+  assert.notEqual(r2.gen, r1.gen);
   assert.equal((await backend.keys("blobs", `baseline/${r1.gen}/`)).length, 0);
 
   const db2 = new VectorDB(backend);
@@ -85,7 +85,83 @@ test("VectorDB save/load round-trip through chunked binary storage", async () =>
   const q = V[42];
   assert.deepEqual(c2.search(q, 4).map((h) => h.row), c.search(q, 4).map((h) => h.row));
   assert.equal((await db2.getDoc("baseline", "s1")).text, "hello");
+  assert.equal((await db2.allDocs("baseline")).length, 1);
   assert.deepEqual((await db2.list()).map((x) => x.rows), [299]);
+
+  // replace starts a new document lineage: the old documents go away
+  await db2.commit("baseline", c2.clone(), { replace: true, docs: [{ session_id: "s2", text: "new" }] });
+  assert.equal(await db2.getDoc("baseline", "s1"), null);
+  assert.equal((await db2.getDoc("baseline", "s2")).text, "new");
+  assert.equal((await backend.keys("docs", "")).length, 1);
+
   await db2.drop("baseline");
   assert.equal((await db2.list()).length, 0);
+  assert.equal((await backend.keys("blobs", "")).length + (await backend.keys("docs", "")).length, 0);
+});
+
+test("VectorDB: a commit from a tab holding an older copy fails and changes nothing", async () => {
+  const backend = new MemoryBackend();
+  const dim = 64, V = randomVectors(20, dim, 6, 9);
+  const tabA = new VectorDB(backend), tabB = new VectorDB(backend);
+  const a = await tabA.collection("baseline", { dim });
+  const b = await tabB.collection("baseline", { dim });
+  a.add(V.slice(0, 10), V.slice(0, 10).map((_, i) => ({ session_id: `a${i}`, entity: "h" })));
+  await tabA.save("baseline", { docs: [{ session_id: "a0", text: "A" }], values: { profiles: "A" } });
+  b.add(V.slice(10), V.slice(10).map((_, i) => ({ session_id: `b${i}`, entity: "h" })));
+  const before = { blobs: await backend.keys("blobs"), docs: await backend.keys("docs") };
+  await assert.rejects(tabB.save("baseline", { docs: [{ session_id: "b0", text: "B" }], values: { profiles: "B" } }), ConflictError);
+  assert.deepEqual({ blobs: await backend.keys("blobs"), docs: await backend.keys("docs") }, before); // B's arrays/docs cleaned up
+  assert.equal(await tabB.getValue("profiles"), "A");
+  const fresh = await new VectorDB(backend).collection("baseline");
+  assert.equal(fresh.rowOf("a0"), 0);
+  assert.equal(fresh.rowOf("b0"), undefined);
+  // force (last writer wins) is allowed for the live run
+  await tabB.save("baseline", { force: true });
+  assert.equal((await new VectorDB(backend).collection("baseline")).rowOf("b0"), 0);
+  // tab A is now behind, and is told so
+  await assert.rejects(tabA.save("baseline"), ConflictError);
+});
+
+test("VectorDB: missing or truncated chunks are reported as corrupt", async () => {
+  const backend = new MemoryBackend();
+  const db = new VectorDB(backend);
+  const c = await db.collection("baseline", { dim: 64 });
+  const V = randomVectors(10, 64, 6, 4);
+  c.add(V, V.map((_, i) => ({ session_id: `s${i}`, entity: "h" })));
+  await db.save("baseline");
+  const keys = await backend.keys("blobs", "baseline/");
+  const victim = keys.find((k) => k.includes("/vals/"));
+  await backend.put("blobs", victim, new ArrayBuffer(8));
+  await assert.rejects(new VectorDB(backend).collection("baseline"), CorruptCollectionError);
+  await backend.del("blobs", victim);
+  const db3 = new VectorDB(backend);
+  await assert.rejects(db3.collection("baseline"), CorruptCollectionError);
+  // the unreadable copy can still be replaced
+  const fresh = new SparseVectorStore({ dim: 64 });
+  fresh.add(V.slice(0, 2), [{ session_id: "x", entity: "h" }, { session_id: "y", entity: "h" }]);
+  await db3.commit("baseline", fresh, { replace: true });
+  assert.equal((await new VectorDB(backend).collection("baseline")).size, 2);
+});
+
+test("validateParts rejects structurally broken collections", () => {
+  const s = new SparseVectorStore({ dim: 32 });
+  const V = randomVectors(5, 32, 4, 2);
+  s.add(V, V.map((_, i) => ({ session_id: `s${i}`, entity: "h" })));
+  const ok = s.toParts();
+  assert.equal(SparseVectorStore.fromParts(ok).size, 5);
+  const bad = (mut) => { const p = s.toParts(); mut(p); return () => SparseVectorStore.fromParts(p); };
+  assert.throws(bad((p) => { p.arrays.cols[0] = 999; }), CorruptCollectionError);
+  assert.throws(bad((p) => { p.arrays.vals[1] = NaN; }), CorruptCollectionError);
+  assert.throws(bad((p) => { p.arrays.rowPtr[2] = p.arrays.rowPtr[1] - 1; }), CorruptCollectionError);
+  assert.throws(bad((p) => { p.header.dim = 0; }), CorruptCollectionError);
+});
+
+test("tune with a single host has no cross-host pairs", () => {
+  const s = new SparseVectorStore({ dim: 64 });
+  const V = randomVectors(30, 64, 6, 8);
+  s.add(V, V.map((_, i) => ({ session_id: `s${i}`, entity: "only" })));
+  const t = tune(s);
+  assert.equal(t.suggested_cluster_threshold, null);
+  assert.deepEqual(t.cross_host_nn, {});
+  assert.ok(Number.isFinite(t.suggested_outlier_threshold));
 });

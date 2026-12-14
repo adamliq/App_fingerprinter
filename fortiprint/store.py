@@ -40,7 +40,7 @@ class NumpyStore:
                 sims[:, ents != only_entity] = -np.inf
         out = []
         for row in sims:
-            idx = np.argsort(-row)[:k]
+            idx = np.argsort(-row, kind="stable")[:k]  # ties: oldest row first, as in the browser store
             out.append([(float(row[i]), self.meta[i]) for i in idx if np.isfinite(row[i])])
         return out
 

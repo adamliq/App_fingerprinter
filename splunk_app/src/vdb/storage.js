@@ -35,11 +35,13 @@ export class IDBBackend {
       req.onerror = () => reject(req.error);
       req.onblocked = () => reject(new Error("IndexedDB open blocked by another tab"));
     });
+    // another tab deleting or upgrading the database: let go, reopen on next use
     this.db.onversionchange = () => { this.db.close(); this.db = null; };
     return this;
   }
 
-  _tx(stores, mode, fn) {
+  async _tx(stores, mode, fn) {
+    if (!this.db) await this.open();
     return new Promise((resolve, reject) => {
       const tx = this.db.transaction(stores, mode);
       let out;
@@ -68,6 +70,25 @@ export class IDBBackend {
       return Promise.all(keys.map((k) => req2p(os.get(k))));
     });
   }
+  /**
+   * Atomic compare-and-swap in `kv`: if the value at `key` has `token` equal to
+   * `expected` (null = absent), write `value` there plus every [key, value] in
+   * `extra` (undefined value = delete), all in one transaction. IndexedDB runs
+   * overlapping readwrite transactions on a store one at a time, also across
+   * tabs, so this is safe without Web Locks (which need HTTPS).
+   */
+  cas(key, expected, value, extra = []) {
+    return this._tx("kv", "readwrite", (tx) => new Promise((resolve) => {
+      const os = tx.objectStore("kv");
+      const r = os.get(key);
+      r.onsuccess = () => {
+        if ((r.result?.token ?? null) !== (expected ?? null)) { resolve(false); return; }
+        os.put(value, key);
+        for (const [k, v] of extra) { if (v === undefined) os.delete(k); else os.put(v, k); }
+        resolve(true);
+      };
+    }));
+  }
   async clear() {
     await this._tx(STORES, "readwrite", (tx) => { for (const s of STORES) tx.objectStore(s).clear(); });
   }
@@ -89,6 +110,12 @@ export class MemoryBackend {
   async delPrefix(store, prefix) { for (const k of [...this.maps[store].keys()]) if (k.startsWith(prefix)) this.maps[store].delete(k); }
   async keys(store, prefix = "") { return [...this.maps[store].keys()].filter((k) => k.startsWith(prefix)).sort(); }
   async getMany(store, keys) { return keys.map((k) => this.maps[store].get(k)); }
+  async cas(key, expected, value, extra = []) {
+    if ((this.maps.kv.get(key)?.token ?? null) !== (expected ?? null)) return false;
+    this.maps.kv.set(key, value);
+    for (const [k, v] of extra) { if (v === undefined) this.maps.kv.delete(k); else this.maps.kv.set(k, v); }
+    return true;
+  }
   async clear() { for (const m of Object.values(this.maps)) m.clear(); }
   async estimate() { return null; }
 }

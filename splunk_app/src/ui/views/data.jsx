@@ -2,6 +2,7 @@ import { useContext, useState, useEffect, useRef } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, CopyButton } from "../components.jsx";
 import { fmtNum, fmtTime, fmtWhen, fmtBytes, download } from "../format.js";
+import { csrfFromCookie } from "../../splunk/rest.js";
 
 const PRESETS = {
   baseline: [["-8d@d|-1d@d", "Previous 7 days"], ["-15d@d|-1d@d", "Previous 14 days"], ["-31d@d|-1d@d", "Previous 30 days"]],
@@ -55,6 +56,7 @@ function DatasetSummary({ ds }) {
       <dt>Loaded</dt><dd><b>{fmtNum(ds.sessions)}</b> sessions from <b>{fmtNum(ds.hosts)}</b> hosts{ds.edges ? ` · ${fmtNum(ds.edges)} edges` : ""}</dd>
       {ds.from && <><dt>Span</dt><dd>{fmtTime(ds.from)} → {fmtTime(ds.to)}</dd></>}
       <dt>Source</dt><dd>{src.kind === "splunk" ? `Splunk ${src.earliest} → ${src.latest} (job ${src.sid}, ${fmtNum(src.rows)} rows)` : (src.files || []).join(", ")}</dd>
+      {src.warnings?.length > 0 && <><dt>Warnings</dt><dd class="fp-warntext">{src.warnings.map((w) => <div key={w}>⚠ {w}</div>)}</dd></>}
     </dl>
   );
 }
@@ -72,8 +74,9 @@ export function DataView() {
   const loadSplunk = async (purpose) => {
     const [earliest, latest] = purpose === "baseline" ? [range.be, range.bl] : [range.de, range.dl];
     await saveRanges(purpose === "baseline" ? { baselineEarliest: earliest, baselineLatest: latest } : { detectEarliest: earliest, detectLatest: latest });
-    const r = await runOp("loadSplunk", { purpose, earliest, latest }).catch(() => null);
-    if (r) toast(`Loaded ${fmtNum(r.sessions)} sessions from Splunk`);
+    const csrf = csrfFromCookie(document.cookie, env.port); // fresh: it changes when the user logs in again
+    const r = await runOp("loadSplunk", { purpose, earliest, latest, csrf }).catch(() => null);
+    if (r && !r.source?.warnings?.length) toast(`Loaded ${fmtNum(r.sessions)} sessions from Splunk`); // warnings are toasted by the engine log
   };
   const loadFiles = async (purpose, files) => {
     if (!files.length) return;

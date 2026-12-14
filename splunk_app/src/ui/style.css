@@ -34,6 +34,7 @@
   border: 1px solid var(--border); white-space: nowrap; }
 .fp-pill b { color: var(--text-primary); font-weight: 600; }
 .fp-pill.warn { border-color: var(--warning); }
+.fp-root .fp-warntext { color: var(--text-primary); border-left: 3px solid var(--warning); padding-left: 8px; }
 .fp-iconbtn { background: none; border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; cursor: pointer; color: var(--text-secondary); }
 .fp-iconbtn:hover { background: var(--surface-2); }
 

@@ -193,10 +193,12 @@ def tune(state: State, outlier_pct: float = 0.5, cluster_pct: float = 99.5, marg
     np.fill_diagonal(S, -np.inf)
     loo = S.max(axis=1)
     cross = np.where(ents[:, None] == ents[None, :], -np.inf, S).max(axis=1)
+    cross = cross[np.isfinite(cross)]  # a one-host baseline has no cross-host pairs
     return {
         "baseline_sessions": int(len(V)),
         "loo_nn": {p: round(float(np.percentile(loo, p)), 4) for p in (0.5, 1, 5, 50)},
-        "cross_host_nn": {p: round(float(np.percentile(cross, p)), 4) for p in (50, 95, 99, 99.5)},
+        "cross_host_nn": {p: round(float(np.percentile(cross, p)), 4) for p in (50, 95, 99, 99.5)} if len(cross) else {},
         "suggested_outlier_threshold": round(float(np.percentile(loo, outlier_pct)) - margin, 4),
-        "suggested_cluster_threshold": round(min(0.995, float(np.percentile(cross, cluster_pct)) + 0.01), 4),
+        "suggested_cluster_threshold": (round(min(0.995, float(np.percentile(cross, cluster_pct)) + 0.01), 4)
+                                        if len(cross) else None),
     }

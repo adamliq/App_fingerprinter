@@ -93,7 +93,8 @@ def cmd_tune(a):
     print(json.dumps(t, indent=2))
     if a.apply:
         state.cfg.outlier_threshold = t["suggested_outlier_threshold"]
-        state.cfg.cluster_threshold = t["suggested_cluster_threshold"]
+        if t["suggested_cluster_threshold"] is not None:  # None: baseline has a single host
+            state.cfg.cluster_threshold = t["suggested_cluster_threshold"]
         state.save(Path(a.state))
         print("thresholds applied")
 

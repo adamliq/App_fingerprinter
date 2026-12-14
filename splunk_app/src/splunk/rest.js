@@ -59,14 +59,17 @@ export class SplunkClient {
     try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON error page */ }
     if (!res.ok) {
       const msgs = messagesOf(json);
-      throw new SplunkError(`Splunk REST ${method} ${url} failed: HTTP ${res.status}${msgs.length ? ` - ${msgs.join("; ")}` : ""}`,
+      const hint = res.status === 401 || res.status === 403 ? " (your Splunk session may have expired - log in again and reload this page)" : "";
+      throw new SplunkError(`Splunk REST ${method} ${url} failed: HTTP ${res.status}${msgs.length ? ` - ${msgs.join("; ")}` : ""}${hint}`,
         { status: res.status, messages: msgs });
     }
     return json;
   }
 
-  async createJob(search, { earliest = "-24h", latest = "now", ttl = 900, signal } = {}) {
-    const form = { search, output_mode: "json", ttl: String(ttl), exec_mode: "normal" };
+  async createJob(search, { earliest = "-24h", latest = "now", ttl = 900, autoCancel = 120, signal } = {}) {
+    // auto_cancel: splunkd cancels the job by itself once nobody has polled it for
+    // that long (tab closed, worker gone, or the POST was aborted in flight).
+    const form = { search, output_mode: "json", ttl: String(ttl), exec_mode: "normal", auto_cancel: String(autoCancel) };
     if (earliest !== null && earliest !== undefined && earliest !== "") form.earliest_time = String(earliest);
     if (latest !== null && latest !== undefined && latest !== "") form.latest_time = String(latest);
     const json = await this.request(this.ns("search/jobs"), { method: "POST", form, signal });
@@ -74,9 +77,29 @@ export class SplunkClient {
     return json.sid;
   }
 
-  async jobStatus(sid, { signal } = {}) {
-    const json = await this.request(this.ns(`search/jobs/${encodeURIComponent(sid)}`), { params: { output_mode: "json" }, signal });
-    return json?.entry?.[0]?.content || {};
+  async jobStatus(sid, { signal, retries = 3 } = {}) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const json = await this.request(this.ns(`search/jobs/${encodeURIComponent(sid)}`), { params: { output_mode: "json" }, signal });
+        return json?.entry?.[0]?.content || {};
+      } catch (e) {
+        // ride out a restarting search head or a flaky proxy, nothing else
+        const transient = e?.name !== "AbortError" && (e instanceof TypeError || (e?.status >= 500 && e?.status < 600));
+        if (!transient || attempt >= retries) throw e;
+        await sleep(1000 * 2 ** attempt, signal);
+      }
+    }
+  }
+
+  /** Problems that make a DONE job's results incomplete, as user-facing strings. */
+  static jobWarnings(c) {
+    const out = [];
+    if (c.isFinalized) out.push("The search was finalized (stopped early) - results cover only part of the time range.");
+    for (const m of c.messages || []) {
+      const type = String(m.type || "").toUpperCase();
+      if (type === "ERROR" || type === "FATAL" || type === "WARN") out.push(`${type}: ${m.text}`);
+    }
+    return out;
   }
 
   async waitForJob(sid, { onProgress, signal, interval = 750 } = {}) {
@@ -93,7 +116,11 @@ export class SplunkClient {
     }
   }
 
-  /** Async iterator over result pages ({fields, columns}) of a finished job. */
+  /**
+   * Async iterator over result pages ({fields, columns}) of a finished job.
+   * With a known total it keeps paging until every row is fetched: splunkd may
+   * return fewer rows per request than asked ([restapi] maxresultrows).
+   */
   async *resultPages(sid, { total = null, signal } = {}) {
     let offset = 0;
     for (;;) {
@@ -103,10 +130,12 @@ export class SplunkClient {
       const n = cols.length ? cols[0].length : 0;
       if (n) yield { ...page, offset };
       offset += n;
-      if (!n || n < this.pageSize || (total !== null && offset >= total)) return;
+      if (!n) return;
+      if (total !== null ? offset >= total : n < this.pageSize) return;
     }
   }
 
+  /** Stop a running job or discard a finished one (best effort). */
   async cancel(sid) {
     try {
       await this.request(this.ns(`search/jobs/${encodeURIComponent(sid)}/control`), { method: "POST", form: { action: "cancel", output_mode: "json" } });
@@ -115,7 +144,9 @@ export class SplunkClient {
 
   /**
    * Run a search to completion and stream its result pages to onPage.
-   * Cancels the job if aborted.
+   * Returns {sid, results, status, warnings}; warnings list anything that makes
+   * the results incomplete (finalized job, peer errors). The job is cancelled
+   * on any failure and discarded once its results are read.
    */
   async run(search, { earliest, latest, onProgress, onPage, signal } = {}) {
     const sid = await this.createJob(search, { earliest, latest, signal });
@@ -128,10 +159,10 @@ export class SplunkClient {
         onPage?.(page);
         onProgress?.({ sid, state: "FETCHING", progress: 1, results: total, fetched: got });
       }
-      return { sid, results: got, status: st };
-    } catch (e) {
-      if (e?.name === "AbortError") this.cancel(sid);
-      throw e;
+      if (got !== total) throw new SplunkError(`fetched ${got} of ${total} result rows from job ${sid}`);
+      return { sid, results: got, status: st, warnings: SplunkClient.jobWarnings(st) };
+    } finally {
+      this.cancel(sid); // results are in memory now; free the job's disk quota
     }
   }
 }

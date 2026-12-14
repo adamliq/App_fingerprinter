@@ -79,9 +79,15 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
     const [r] = live.add([SV[i]], [{ entity: fp.entity, start: fp.start }]);
     rowOf.set(r, i);
   });
+  let scanned = 0;
   for (const [r, i] of rowOf) {
-    for (const hit of live.range(SV[i], cfg.cluster_threshold, { excludeEntity: fps[i].entity })) {
+    for (const hit of live.range(SV[i], cfg.cluster_threshold, { excludeEntity: fps[i].entity, sort: false })) {
       if (hit.row > r) parent[find(i)] = find(rowOf.get(hit.row));
+    }
+    if (++scanned % 200 === 0) { // all-pairs within the batch: stay cancellable and show progress
+      onProgress?.(scanned, rowOf.size, "cluster");
+      await tick();
+      if (signal?.aborted) throw new DOMException("aborted", "AbortError");
     }
   }
   const sim = (i, j) => sparseDot(SV[i], SV[j]);
@@ -188,9 +194,10 @@ export function tune(index, { outlierPct = 0.5, clusterPct = 99.5, margin = 0.02
   return {
     baseline_sessions: n, sampled: loo.length,
     loo_nn: { 0.5: percentile(loo, 0.5), 1: percentile(loo, 1), 5: percentile(loo, 5), 50: percentile(loo, 50) },
-    cross_host_nn: { 50: percentile(cross, 50), 99: percentile(cross, 99), 99.5: percentile(cross, 99.5) },
+    cross_host_nn: cross.length ? { 50: percentile(cross, 50), 99: percentile(cross, 99), 99.5: percentile(cross, 99.5) } : {},
     suggested_outlier_threshold: Math.round((percentile(loo, outlierPct) - margin) * 1e4) / 1e4,
-    suggested_cluster_threshold: Math.round(Math.min(0.995, percentile(cross, clusterPct) + 0.01) * 1e4) / 1e4,
+    // null: a one-host baseline has no cross-host pairs to learn a cluster threshold from
+    suggested_cluster_threshold: cross.length ? Math.round(Math.min(0.995, percentile(cross, clusterPct) + 0.01) * 1e4) / 1e4 : null,
     loo, cross,
   };
 }

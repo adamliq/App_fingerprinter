@@ -28,3 +28,40 @@ export function makeConfig(overrides = {}) {
   for (const [k, v] of Object.entries(overrides || {})) if (k in cfg) cfg[k] = v;
   return cfg;
 }
+
+// Allowed values for every numeric setting: [min, max, integer?]. A NaN or
+// out-of-range value (e.g. an applied tune result on a one-host baseline, or
+// a hand-edited bundle) would otherwise silently disable a detector.
+const RULES = {
+  idle_gap: [1, Infinity], window: [0, Infinity], min_flows: [1, Infinity, true],
+  min_history: [0, Infinity, true], rare_peer_max_sources: [0, Infinity, true],
+  burst_window: [0.001, Infinity], burst_distinct: [1, Infinity, true],
+  sweep_hosts: [1, Infinity, true], vscan_ports: [1, Infinity, true], lateral_hosts: [1, Infinity, true],
+  deny_ratio: [0, 1], beacon_min_flows: [2, Infinity, true], beacon_max_cv: [0, Infinity],
+  upload_bytes: [0, Infinity], upload_ratio: [0, Infinity],
+  outlier_threshold: [-1, 1], cluster_threshold: [-1, 1], cluster_min_hosts: [2, Infinity, true],
+};
+
+/** Problems with a config, as readable strings (empty when valid). */
+export function validateConfig(cfg) {
+  const errs = [];
+  for (const [k, [lo, hi, int]] of Object.entries(RULES)) {
+    const v = cfg[k];
+    if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi || (int && !Number.isInteger(v))) {
+      errs.push(`${k} must be ${int ? "a whole number" : "a number"} between ${lo} and ${hi === Infinity ? "∞" : hi} (got ${v})`);
+    }
+  }
+  if (!Array.isArray(cfg.internal_nets) || cfg.internal_nets.some((n) => typeof n !== "string")) errs.push("internal_nets must be a list of CIDR strings");
+  if (!["internal", "all"].includes(cfg.sources)) errs.push('sources must be "internal" or "all"');
+  if (typeof cfg.cluster_require_signals !== "boolean") errs.push("cluster_require_signals must be true or false");
+  return errs;
+}
+
+/** makeConfig, but any invalid stored value falls back to its default. */
+export function sanitizeConfig(overrides = {}) {
+  const cfg = makeConfig(overrides);
+  for (const k of Object.keys(DEFAULT_CONFIG)) {
+    if (validateConfig({ ...DEFAULT_CONFIG, [k]: cfg[k] }).length) cfg[k] = DEFAULT_CONFIG[k];
+  }
+  return cfg;
+}

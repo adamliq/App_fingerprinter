@@ -245,7 +245,7 @@ export class SparseVectorStore {
       acc[r] = 0;
       if (s >= minScore && ok(r)) out.push({ row: r, score: s });
     }
-    return out.sort((a, b) => b.score - a.score || a.row - b.row);
+    return opts.sort === false ? out : out.sort((a, b) => b.score - a.score || a.row - b.row);
   }
 
   /**
@@ -306,13 +306,16 @@ export class SparseVectorStore {
     };
   }
 
+  /** Independent copy (to build on, then swap in only once it is saved). */
+  clone() { return SparseVectorStore.fromParts(this.toParts()); }
+
   // ---- (de)serialisation: typed arrays + a small JSON header ----
   toParts() {
     const n = this.n, nnz = this.nnz;
     return {
       header: {
         format: "fpvdb", version: 1, name: this.name, dim: this.dim, n, nnz, alive: this.alive,
-        entities: this.entities, session_ids: this.sessionIds.slice(0, n), signals: this.signals.slice(0, n),
+        entities: this.entities.slice(), session_ids: this.sessionIds.slice(0, n), signals: this.signals.slice(0, n),
       },
       arrays: {
         rowPtr: this.rowPtr.slice(0, n + 1), cols: this.cols.slice(0, nnz), vals: this.vals.slice(0, nnz),
@@ -322,7 +325,7 @@ export class SparseVectorStore {
   }
 
   static fromParts({ header, arrays }) {
-    if (header.format !== "fpvdb" || header.version !== 1) throw new Error("not an fpvdb v1 collection");
+    validateParts({ header, arrays });
     const s = new SparseVectorStore({ dim: header.dim, name: header.name });
     s.n = header.n; s.nnz = header.nnz;
     s.rowPtr = new Uint32Array(arrays.rowPtr);
@@ -340,6 +343,37 @@ export class SparseVectorStore {
       if (s.flags[r] & ALIVE) { s.alive++; if (s.sessionIds[r] != null) s.rowOfSession.set(s.sessionIds[r], r); }
     }
     return s;
+  }
+}
+
+export class CorruptCollectionError extends Error {
+  constructor(message) { super(`fpvdb: ${message}`); this.name = "CorruptCollectionError"; }
+}
+
+/**
+ * Structural checks for a stored or imported collection, so a damaged save or
+ * a hand-made bundle fails loudly here instead of returning wrong neighbours.
+ */
+export function validateParts({ header: h, arrays: a }) {
+  const bad = (m) => { throw new CorruptCollectionError(m); };
+  if (!h || h.format !== "fpvdb" || h.version !== 1) bad("not an fpvdb v1 collection");
+  const isInt = (x, lo, hi = Infinity) => Number.isInteger(x) && x >= lo && x <= hi;
+  if (!isInt(h.dim, 1, 65536)) bad(`invalid dimension ${h.dim}`);
+  if (!isInt(h.n, 0) || !isInt(h.nnz, 0)) bad("invalid row or non-zero count");
+  const { n, nnz } = h;
+  for (const k of Object.keys(TYPED)) if (!(a[k] instanceof TYPED[k])) bad(`missing or mistyped array ${k}`);
+  if (a.rowPtr.length !== n + 1 || a.cols.length !== nnz || a.vals.length !== nnz) bad("array lengths do not match the header");
+  if (a.entityOf.length !== n || a.startOf.length !== n || a.flags.length !== n) bad("per-row arrays do not match the row count");
+  if (!Array.isArray(h.entities) || !Array.isArray(h.session_ids) || h.session_ids.length !== n
+      || !Array.isArray(h.signals) || h.signals.length !== n) bad("row metadata does not match the row count");
+  if (a.rowPtr[0] !== 0 || a.rowPtr[n] !== nnz) bad("row pointers do not span the non-zeros");
+  for (let r = 0; r < n; r++) {
+    if (a.rowPtr[r + 1] < a.rowPtr[r]) bad("row pointers are not monotone");
+    if (a.entityOf[r] < 0 || a.entityOf[r] >= h.entities.length) bad("entity index out of range");
+  }
+  for (let i = 0; i < nnz; i++) {
+    if (a.cols[i] >= h.dim) bad("column index outside the dimension");
+    if (!Number.isFinite(a.vals[i])) bad("non-finite vector value");
   }
 }
 
