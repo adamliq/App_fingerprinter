@@ -1,0 +1,211 @@
+#!/usr/bin/env node
+// Heuristic, AppInspect-style checks of a packaged .spl: the mechanical rules a
+// Splunk AppInspect or Splunk Cloud review applies to an app's files. It is not
+// AppInspect and does not replace it; run AppInspect before publishing.
+//
+//   node tools/check_package.mjs [dist/fortiprint-<version>.spl]   (npm run check)
+//
+// Prints one line per check (PASS / WARN / FAIL) and exits 1 if any check fails.
+import { readFileSync, readdirSync } from "node:fs";
+import { join, dirname, extname, basename } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+import { execFileSync } from "node:child_process";
+
+const here = dirname(dirname(fileURLToPath(import.meta.url)));
+const APP = "fortiprint";
+let file = process.argv[2];
+if (!file) {
+  const spls = readdirSync(join(here, "dist")).filter((f) => f.startsWith(`${APP}-`) && f.endsWith(".spl")).sort();
+  if (!spls.length) { console.error("no package in dist/; run npm run package"); process.exit(1); }
+  file = join(here, "dist", spls.at(-1));
+}
+
+const results = [];
+const report = (status, check, detail = "") => results.push({ status, check, detail });
+const pass = (c, d) => report("PASS", c, d), warn = (c, d) => report("WARN", c, d), fail = (c, d) => report("FAIL", c, d);
+
+// ---- read the archive
+let tar;
+try { tar = gunzipSync(readFileSync(file)); pass("archive is gzip-compressed", basename(file)); }
+catch (e) { fail("archive is gzip-compressed", e.message); finish(); }
+const entries = [];
+for (let off = 0; off + 512 <= tar.length;) {
+  const h = tar.subarray(off, off + 512);
+  if (h.every((b) => b === 0)) break;
+  const str = (a, l) => h.subarray(a, a + l).toString("utf8").replace(/\0.*$/s, "");
+  const size = parseInt(str(124, 12), 8) || 0, pre = str(345, 155);
+  const type = str(156, 1) || "0";
+  let path = pre ? `${pre}/${str(0, 100)}` : str(0, 100);
+  if (type === "x" || type === "g" || type === "L") { off += 512 + Math.ceil(size / 512) * 512; continue; } // pax / GNU long-name headers
+  const mode = parseInt(str(100, 8), 8);
+  entries.push({ path, type, mode, size, data: tar.subarray(off + 512, off + 512 + size) });
+  off += 512 + Math.ceil(size / 512) * 512;
+}
+const files = entries.filter((e) => e.type === "0" || e.type === "\0");
+const get = (p) => files.find((e) => e.path === `${APP}/${p}`);
+const text = (p) => get(p)?.data.toString("utf8");
+
+// ---- packaging
+const roots = new Set(entries.map((e) => e.path.split("/")[0]));
+roots.size === 1 && roots.has(APP) ? pass("one top-level folder named after the app id", APP) : fail("one top-level folder named after the app id", [...roots].join(", "));
+const unsafe = entries.filter((e) => e.path.startsWith("/") || e.path.split("/").includes(".."));
+unsafe.length ? fail("no absolute or parent-relative paths", unsafe.map((e) => e.path).join(", ")) : pass("no absolute or parent-relative paths");
+const links = entries.filter((e) => !["0", "\0", "5"].includes(e.type));
+links.length ? fail("only regular files and folders (no links or devices)", links.map((e) => `${e.path} (type ${e.type})`).join(", ")) : pass("only regular files and folders (no links or devices)");
+const hidden = entries.filter((e) => e.path.split("/").some((s) => s.startsWith(".")) || /(^|\/)(__MACOSX|Thumbs\.db|desktop\.ini)(\/|$)/.test(e.path));
+hidden.length ? fail("no hidden or OS litter files", hidden.map((e) => e.path).join(", ")) : pass("no hidden or OS litter files");
+const local = entries.filter((e) => e.path.startsWith(`${APP}/local/`) || e.path === `${APP}/local/` || e.path === `${APP}/metadata/local.meta`);
+local.length ? fail("no local/ folder or metadata/local.meta", local.map((e) => e.path).join(", ")) : pass("no local/ folder or metadata/local.meta");
+const ww = entries.filter((e) => e.mode & 0o002), sx = entries.filter((e) => e.mode & 0o6000);
+ww.length || sx.length ? fail("no world-writable or setuid/setgid entries", [...ww, ...sx].map((e) => e.path).join(", ")) : pass("no world-writable or setuid/setgid entries");
+const execs = files.filter((e) => e.mode & 0o111);
+execs.length ? warn("no executable files (the app has no scripts)", execs.map((e) => e.path).join(", ")) : pass("no executable files (the app has no scripts)");
+const badName = entries.filter((e) => /[^A-Za-z0-9._\-/]/.test(e.path));
+badName.length ? warn("file names use portable characters", badName.map((e) => e.path).join(", ")) : pass("file names use portable characters");
+const PROHIBITED = /\.(exe|dll|so|dylib|bin|msi|com|bat|cmd|ps1|sh|py|pyc|pyo|jar|class|war|o|a|lib|pdb|whl|egg|zip|tar|tgz|gz|7z|rar)$/i;
+const prohibited = files.filter((e) => PROHIBITED.test(e.path));
+prohibited.length ? fail("no binaries, scripts or nested archives", prohibited.map((e) => e.path).join(", ")) : pass("no binaries, scripts or nested archives");
+const ALLOWED_TOP = new Set(["default", "metadata", "appserver", "static", "README.md", "README.txt", "README", "LICENSE", "LICENSE.txt", "LICENSE.md", "THIRD-PARTY-NOTICES.txt", "app.manifest"]);
+const odd = [...new Set(entries.map((e) => e.path.split("/")[1]).filter(Boolean))].filter((s) => !ALLOWED_TOP.has(s));
+odd.length ? warn("only the expected top-level items (default, metadata, appserver, static, docs)", odd.join(", ")) : pass("only the expected top-level items (default, metadata, appserver, static, docs)");
+const SERVER_SIDE = ["bin/", "lib/", "default/inputs.conf", "default/restmap.conf", "default/web.conf", "default/commands.conf", "default/server.conf",
+  "default/indexes.conf", "default/authorize.conf", "default/limits.conf", "default/distsearch.conf", "default/outputs.conf", "default/passwords.conf"];
+const server = files.filter((e) => SERVER_SIDE.some((s) => e.path.startsWith(`${APP}/${s}`)));
+server.length ? warn("no server-side code or restricted .conf files", server.map((e) => e.path).join(", ")) : pass("no server-side code or restricted .conf files");
+const total = files.reduce((a, e) => a + e.size, 0), biggest = files.reduce((a, e) => (e.size > a.size ? e : a), { size: 0 });
+total < 50 * 2 ** 20 ? pass("unpacked size under 50 MB", `${(total / 2 ** 20).toFixed(2)} MB; largest ${biggest.path} ${(biggest.size / 2 ** 20).toFixed(2)} MB`)
+  : warn("unpacked size under 50 MB", `${(total / 2 ** 20).toFixed(1)} MB`);
+
+// ---- .conf files
+function parseConf(src) {
+  const st = {}; let cur = null; const errors = [];
+  src.split(/\r?\n/).forEach((line, i) => {
+    if (/^\s*(#|$)/.test(line)) return;
+    const s = line.match(/^\s*\[([^\]]*)\]\s*$/);
+    if (s) { cur = st[s[1]] ??= {}; return; }
+    const kv = line.match(/^\s*([^=]+?)\s*=\s*(.*?)\s*$/);
+    if (kv) { if (!cur) cur = st.default ??= {}; cur[kv[1]] = kv[2]; } else errors.push(`line ${i + 1}: ${line.trim()}`);
+  });
+  return { st, errors };
+}
+const confs = files.filter((e) => /\/(default)\/[^/]+\.conf$/.test(e.path) || e.path.endsWith(".meta"));
+for (const c of confs) {
+  const { errors } = parseConf(c.data.toString("utf8"));
+  errors.length ? fail(`${c.path.slice(APP.length + 1)} parses as stanzas and key = value lines`, errors.join("; "))
+    : pass(`${c.path.slice(APP.length + 1)} parses as stanzas and key = value lines`);
+}
+const appConf = text("default/app.conf");
+if (!appConf) fail("default/app.conf exists"); else {
+  const a = parseConf(appConf).st;
+  const v = a.id?.version;
+  a.package?.id === APP && a.id?.name === APP ? pass("app.conf [package] id and [id] name equal the folder name") : fail("app.conf [package] id and [id] name equal the folder name", `${a.package?.id} / ${a.id?.name}`);
+  /^[a-z0-9_.-]+$/i.test(APP) && /^[A-Za-z]/.test(APP) ? pass("app id uses letters, digits, dot, dash, underscore and starts with a letter") : fail("app id characters");
+  /^\d+\.\d+\.\d+$/.test(v ?? "") ? pass("app.conf [id] version is MAJOR.MINOR.PATCH", v) : fail("app.conf [id] version is MAJOR.MINOR.PATCH", String(v));
+  a.launcher?.version === v ? pass("app.conf [launcher] version equals [id] version") : fail("app.conf [launcher] version equals [id] version", `${a.launcher?.version} vs ${v}`);
+  /^\d+$/.test(a.install?.build ?? "") ? pass("app.conf [install] build is an integer", a.install.build) : warn("app.conf [install] build is an integer", String(a.install?.build));
+  a.launcher?.author && a.launcher?.description ? pass("app.conf [launcher] author and description are set") : fail("app.conf [launcher] author and description are set");
+  const label = a.ui?.label ?? "";
+  label.length >= 5 && label.length <= 80 ? pass("app.conf [ui] label is 5-80 characters", label) : warn("app.conf [ui] label is 5-80 characters", label);
+  a.install?.state ? warn("app.conf does not set [install] state", a.install.state) : pass("app.conf does not set [install] state");
+  const custom = confs.map((c) => basename(c.path, ".conf")).filter((n) => !["app", "default.meta"].includes(n) && !n.endsWith(".meta"));
+  const STANDARD = new Set(["macros", "savedsearches", "eventtypes", "tags", "props", "transforms", "collections", "ui-prefs", "times", "workflow_actions", "datamodels", "web", "inputs", "indexes", "commands", "restmap", "server", "authorize", "limits", "alert_actions", "fields", "data/ui"]);
+  const noTrigger = custom.filter((n) => !STANDARD.has(n) && !(a.triggers && `reload.${n}` in a.triggers));
+  noTrigger.length ? warn("custom .conf files have [triggers] reload entries", noTrigger.join(", ")) : pass("custom .conf files have [triggers] reload entries", custom.join(", ") || "none");
+}
+const meta = text("metadata/default.meta");
+if (!meta) fail("metadata/default.meta exists"); else {
+  const m = parseConf(meta).st;
+  const sys = Object.entries(m).filter(([, kv]) => kv.export === "system").map(([s]) => `[${s}]`);
+  sys.length ? warn("default.meta exports nothing system-wide", sys.join(", ")) : pass("default.meta exports nothing system-wide");
+  const openWrite = Object.entries(m).filter(([, kv]) => /write\s*:\s*\[\s*\*\s*\]/.test(kv.access ?? "")).map(([s]) => `[${s}]`);
+  openWrite.length ? warn("default.meta does not give write access to every role", openWrite.join(", ")) : pass("default.meta does not give write access to every role");
+}
+
+// ---- XML
+const xmls = files.filter((e) => e.path.endsWith(".xml"));
+for (const x of xmls) {
+  const rel = x.path.slice(APP.length + 1);
+  try {
+    execFileSync("python3", ["-I", "-c", "import sys, xml.etree.ElementTree as E; E.fromstring(sys.stdin.buffer.read())"], { input: x.data, stdio: ["pipe", "ignore", "pipe"] });
+    pass(`${rel} is well-formed XML`);
+  } catch (e) { fail(`${rel} is well-formed XML`, String(e.stderr || e.message).trim().split("\n").at(-1)); }
+  const s = x.data.toString("utf8");
+  if (/<dashboard|<form/.test(s)) {
+    /<(dashboard|form)[^>]*\bversion="1\.1"/.test(s) ? pass(`${rel} is a version 1.1 Simple XML dashboard (jQuery 3.5)`) : fail(`${rel} is a version 1.1 Simple XML dashboard (jQuery 3.5)`);
+    const scripts = [...s.matchAll(/\bscript="([^"]+)"/g)].flatMap((m) => m[1].split(",")).map((n) => n.trim().replace(/^[^:]+:/, ""));
+    const missing = scripts.filter((n) => !get(`appserver/static/${n}`));
+    missing.length ? fail(`${rel} scripts exist in appserver/static`, missing.join(", ")) : scripts.length && pass(`${rel} scripts exist in appserver/static`, scripts.join(", "));
+  }
+}
+const nav = text("default/data/ui/nav/default.xml");
+if (nav) {
+  const views = new Set(files.filter((e) => /\/default\/data\/ui\/views\/[^/]+\.xml$/.test(e.path)).map((e) => basename(e.path, ".xml")));
+  const BUILTIN = new Set(["search", "datasets", "reports", "alerts", "dashboards", "analytics_workspace"]);
+  const refs = [...nav.matchAll(/<view\s+name="([^"]+)"/g)].map((m) => m[1]);
+  const unknown = refs.filter((r) => !views.has(r) && !BUILTIN.has(r));
+  unknown.length ? fail("nav refers only to views that exist", unknown.join(", ")) : pass("nav refers only to views that exist", refs.join(", "));
+  /<view[^>]*default="true"/.test(nav) ? pass("nav has a default view") : warn("nav has a default view");
+}
+
+// ---- icons
+const ICONS = { "static/appIcon.png": 36, "static/appIconAlt.png": 36, "static/appIcon_2x.png": 72, "static/appIconAlt_2x.png": 72 };
+for (const [p, px] of Object.entries(ICONS)) {
+  const f = get(p);
+  if (!f) { warn(`${p} exists`); continue; }
+  const d = f.data;
+  const png = d.length > 24 && d.readUInt32BE(0) === 0x89504e47 && d.toString("latin1", 12, 16) === "IHDR";
+  const w = png ? d.readUInt32BE(16) : 0, h = png ? d.readUInt32BE(20) : 0;
+  png && w === px && h === px ? pass(`${p} is a ${px}x${px} PNG`) : fail(`${p} is a ${px}x${px} PNG`, png ? `${w}x${h}` : "not a PNG");
+}
+
+// ---- docs
+const readme = files.find((e) => /^fortiprint\/README(\.md|\.txt)?$/.test(e.path));
+readme && readme.size > 500 ? pass("README at the top of the app", `${readme.path.slice(APP.length + 1)}, ${readme.size} bytes`) : fail("README at the top of the app");
+get("THIRD-PARTY-NOTICES.txt") ? pass("third-party notices are included") : warn("third-party notices are included");
+
+// ---- JavaScript
+const js = files.filter((e) => /\.(m?js)$/.test(e.path));
+const scan = (re, label, level = warn, allow = () => false) => {
+  const hits = [];
+  for (const f of js) {
+    const s = f.data.toString("utf8");
+    for (const m of s.matchAll(re)) {
+      const ctx = s.slice(Math.max(0, m.index - 40), m.index + m[0].length + 40).replace(/\s+/g, " ");
+      if (!allow(ctx, m)) hits.push(`${f.path.slice(APP.length + 1)}: …${ctx}…`);
+    }
+  }
+  hits.length ? level(label, `${hits.length}: ${hits.slice(0, 3).join(" | ")}`) : pass(label);
+};
+scan(/(?<![\w$.])eval\s*\(/g, "no eval()", fail);
+scan(/(?<![\w$.])new\s+Function\s*\(|(?<![\w$.])Function\s*\(\s*["'`]/g, "no Function() constructor", fail);
+scan(/\bset(Timeout|Interval)\s*\(\s*["'`]/g, "no string-evaluated timers", fail);
+scan(/\bimportScripts\s*\(/g, "no importScripts()", warn);
+scan(/\bimport\s*\(\s*["'`]https?:/g, "no import() of remote URLs", fail);
+scan(/\bdocument\.write\s*\(/g, "no document.write()", warn, (ctx) => /window\.open\(\)/.test(ctx) || /\w\.document\.write/.test(ctx));
+scan(/sourceMappingURL=/g, "no source maps", warn);
+scan(/(?<![\w$.])debugger\s*;/g, "no debugger statements", warn);
+scan(/(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*["'][A-Za-z0-9+/_\-]{12,}["']/gi, "no hard-coded credentials", fail);
+scan(/-----BEGIN [A-Z ]*PRIVATE KEY-----/g, "no private keys", fail);
+// absolute URLs the code could contact: fetch/XHR/WebSocket/EventSource/sendBeacon/new Worker/Image src with a literal http(s) or ws(s) URL
+scan(/\b(fetch|open|sendBeacon|WebSocket|EventSource|Worker|SharedWorker)\s*\(\s*(["'`])(https?|wss?):\/\//g, "no calls to absolute external URLs", fail);
+const hosts = new Set();
+for (const f of js) for (const m of f.data.toString("utf8").matchAll(/(?:https?|wss?):\/\/([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g)) hosts.add(m[1]);
+const KNOWN_HARMLESS = new Set(["www.w3.org", "iquilezles.org"]); // XML namespaces; a comment inside a WebGL shader string
+const otherHosts = [...hosts].filter((h) => !KNOWN_HARMLESS.has(h));
+otherHosts.length ? warn("external host names in the code are namespaces or comments only", otherHosts.join(", ")) : pass("external host names in the code are namespaces or comments only", [...hosts].join(", ") || "none");
+let longest = { n: 0 };
+for (const f of js) for (const l of f.data.toString("utf8").split("\n")) if (l.length > longest.n) longest = { n: l.length, f: f.path };
+longest.n <= 5000 ? pass("JavaScript lines stay reviewable (under 5,000 characters)", `longest ${longest.n} in ${longest.f?.slice(APP.length + 1)}`)
+  : warn("JavaScript lines stay reviewable (under 5,000 characters)", `longest ${longest.n} in ${longest.f}`);
+const nonAscii = js.filter((f) => /[^\x09\x0a\x0d\x20-\x7e]/.test(f.data.toString("utf8")));
+nonAscii.length ? warn("JavaScript is ASCII (Splunk Web serves it without a charset)", nonAscii.map((f) => f.path).join(", ")) : pass("JavaScript is ASCII (Splunk Web serves it without a charset)");
+
+finish();
+function finish() {
+  const w = Math.max(...results.map((r) => r.check.length), 10);
+  for (const r of results) console.log(`${r.status.padEnd(4)}  ${r.check.padEnd(w)}  ${r.detail}`);
+  const n = (s) => results.filter((r) => r.status === s).length;
+  console.log(`\n${file}: ${n("PASS")} passed, ${n("WARN")} warnings, ${n("FAIL")} failed (heuristic checks, not AppInspect)`);
+  process.exit(n("FAIL") ? 1 : 0);
+}
