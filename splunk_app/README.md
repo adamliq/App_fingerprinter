@@ -60,7 +60,9 @@ On the bundled synthetic data, the Splunk path gives exactly the same results as
 ## Requirements
 
 * **Splunk 10.4 or later** for the full-page view, which uses the built-in
-  `pages/splunk_ui_app.html` template. This was tested on Splunk Enterprise 10.6.2. The template
+  `pages/splunk_ui_app.html` template. This was tested on Splunk Enterprise 10.6.2 only; the
+  10.4 floor comes from the research notes and has not been tested. No Splunk-shipped app uses
+  the template. The template
   is not formally documented by Splunk, so if it is missing use the *FortiPrint (classic)*
   Simple XML view (`version="1.1"`), which loads the same bundle.
 * **FortiGate traffic logs** indexed in Splunk, as key=value syslog (`type=traffic`). The Fortinet

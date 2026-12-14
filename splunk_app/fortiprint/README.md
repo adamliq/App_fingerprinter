@@ -34,9 +34,11 @@ Install the app on your search heads only. It has no parts for indexers or forwa
 
 ## Requirements
 
-* Splunk Enterprise 10.4 or later; tested on 10.6.2. The app opens on a full-page view that
-  uses Splunk Web's built-in page template, which arrived in 10.4. *FortiPrint (classic)* in
-  the app bar shows the same app inside a Simple XML dashboard, as a fallback.
+* Splunk Enterprise 10.4 or later; tested on 10.6.2 only. The app opens on a full-page view
+  that uses a page template built into Splunk Web (`pages/splunk_ui_app.html`). Splunk does not
+  document that template, so a future version could drop it. The *FortiPrint (classic)* view,
+  at `/<locale>/app/fortiprint/fortiprint_classic`, shows the same app inside a Simple XML
+  dashboard and does not need the template.
 * Splunk Cloud Platform: not yet vetted. Splunk AppInspect has not been run on this package.
 * Install on search heads only.
 * FortiGate traffic logs in Splunk, as raw key=value events or through the Fortinet FortiGate
@@ -84,8 +86,10 @@ few hours at a time.
 * **"No sessions found":** the shipped `fortiprint_traffic` macro names no index, so it only
   searches your role's default indexes. Add your FortiGate index to the macro (see Setup), or
   set the base search on the **Settings** tab.
-* **The FortiPrint page is blank or shows a template error:** Splunk Web is older than 10.4.
-  Open *FortiPrint (classic)* from the app bar.
+* **The FortiPrint page is blank or shows a template error:** this Splunk Web has no
+  `pages/splunk_ui_app.html` template. Open the classic view at
+  `/<locale>/app/fortiprint/fortiprint_classic` (also *FortiPrint (classic)* in the app bar of
+  any other page in the app, such as Search).
 * **Splunk warns that a search was finalized or hit its disk quota:** the app retries the
   slice smaller and shows Splunk's warning if that is not enough. Lower *Events per Splunk
   search job* on the **Settings** tab, or raise the role's search disk quota (see Sizing).
