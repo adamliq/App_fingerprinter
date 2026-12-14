@@ -149,6 +149,11 @@ Files work as well as Splunk searches:
   signed-in user through Splunk Web's own REST proxy with the user's CSRF token. The
   fingerprints contain internal IPs, so treat exported bundles and copied LLM prompts as
   sensitive.
+* **Imported bundles are untrusted input.** `decodeBundle` checks the vector and document
+  layout; the settings merge takes known keys only, and the baseline info and tuning result
+  are rebuilt from known, well-typed fields (`cleanBaselineInfo`, `cleanTune` in
+  `src/worker/formats.js`). CSV exports prefix cells starting with `= + - @`, tab or CR with
+  `'`, so entity names from log data cannot run as spreadsheet formulas.
 
 ## Development
 
