@@ -1,0 +1,126 @@
+{
+ "sid": "1797236590.36",
+ "wall_s": 1.163,
+ "runDuration": 0.18,
+ "scanCount": 116,
+ "eventCount": 3,
+ "resultCount": 3,
+ "diskUsage": 73728,
+ "isFailed": false,
+ "isFinalized": false,
+ "messages": [],
+ "earliest": "1793872800",
+ "latest": "1793876400",
+ "search": "search index=fortiprint_stress sourcetype=fortigate_traffic | head 3 | table _time _raw",
+ "performance": {
+  "command.addinfo": {
+   "in": 3,
+   "out": 3
+  },
+  "command.fields": {
+   "in": 116,
+   "out": 116
+  },
+  "command.head": {
+   "in": 3,
+   "out": 3
+  },
+  "command.prehead": {
+   "in": 116,
+   "out": 3
+  },
+  "command.search": {
+   "s": 0.014,
+   "in": 0,
+   "out": 116
+  },
+  "command.search.calcfields": {
+   "in": 116,
+   "out": 116
+  },
+  "command.search.expand_search": {
+   "s": 0.014
+  },
+  "command.search.expand_search.calcfield": {},
+  "command.search.expand_search.fieldaliaser": {},
+  "command.search.expand_search.indexed_fields": {},
+  "command.search.expand_search.kv": {},
+  "command.search.expand_search.lookup": {},
+  "command.search.expand_search.sourcetype": {
+   "s": 0.006
+  },
+  "command.search.fieldalias": {
+   "in": 116,
+   "out": 116
+  },
+  "command.search.filter": {
+   "in": 116,
+   "out": 116
+  },
+  "command.search.index": {
+   "s": 0.001
+  },
+  "command.search.index.usec_1_8": {},
+  "command.search.index.usec_64_512": {},
+  "command.search.index.usec_8_64": {},
+  "command.search.kv": {
+   "s": 0.002
+  },
+  "command.search.lookups": {
+   "in": 116,
+   "out": 116
+  },
+  "command.search.parse_directives": {},
+  "command.search.rawdata": {
+   "s": 0.01
+  },
+  "command.search.summary": {},
+  "command.search.tags": {
+   "in": 116,
+   "out": 116
+  },
+  "command.search.track_sourcetypes": {},
+  "command.search.typer": {
+   "in": 116,
+   "out": 116
+  },
+  "command.simpleresultcombiner": {
+   "in": 3,
+   "out": 3
+  },
+  "command.table": {
+   "in": 3,
+   "out": 6
+  },
+  "dispatch.evaluate.head": {},
+  "dispatch.evaluate.search": {
+   "s": 0.029
+  },
+  "dispatch.evaluate.simpleresultcombiner": {},
+  "dispatch.evaluate.table": {},
+  "dispatch.fetch.rcp.phase_0": {
+   "s": 0.049
+  },
+  "dispatch.finalWriteToDisk": {
+   "s": 0.001
+  },
+  "dispatch.localSearch": {
+   "s": 0.014
+  },
+  "dispatch.stream.local": {
+   "s": 0.014
+  },
+  "dispatch.writeStatus": {
+   "s": 0.005
+  },
+  "search.optimize": {
+   "s": 0.01
+  },
+  "startup.configuration": {
+   "s": 0.015
+  },
+  "startup.handoff": {
+   "s": 0.021
+  }
+ }
+}

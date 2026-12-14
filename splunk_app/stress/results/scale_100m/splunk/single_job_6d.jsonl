@@ -1,0 +1,1 @@
+{"base":"index=fortiprint_stress sourcetype=fortigate_traffic","earliest":"2026-11-02","latest":"2026-11-08","sid":"1797233339.3","events_scanned":32701968,"run_s":932.49,"wall_s":936.6,"result_rows":289932,"pages":6,"fetch_and_assemble_s":935.6,"sessions":20595,"hosts":2281,"warnings":[],"peak":{"mem_mb":1590.211,"pct_cpu":177.2},"disk_mb":755.802112}

@@ -1,0 +1,128 @@
+{
+ "sid": "1797237339.56",
+ "wall_s": 1.097,
+ "runDuration": 0.43,
+ "scanCount": 32383,
+ "eventCount": 32383,
+ "resultCount": 1,
+ "diskUsage": 90112,
+ "isFailed": false,
+ "isFinalized": false,
+ "messages": [],
+ "earliest": "1793872800",
+ "latest": "1793876400",
+ "search": "search index=fortiprint_stress sourcetype=fortigate_traffic TERM(srcip=10.20.1.*) | stats count dc(srcip) as srcs",
+ "performance": {
+  "command.addinfo": {
+   "in": 32383,
+   "out": 32383
+  },
+  "command.fields": {
+   "in": 32383,
+   "out": 32383
+  },
+  "command.prestats": {
+   "s": 0.009,
+   "in": 32383,
+   "out": 12
+  },
+  "command.search": {
+   "s": 0.247,
+   "in": 0,
+   "out": 32383
+  },
+  "command.search.calcfields": {
+   "in": 32383,
+   "out": 32383
+  },
+  "command.search.expand_search": {
+   "s": 0.012
+  },
+  "command.search.expand_search.calcfield": {},
+  "command.search.expand_search.fieldaliaser": {},
+  "command.search.expand_search.indexed_fields": {},
+  "command.search.expand_search.kv": {},
+  "command.search.expand_search.lookup": {},
+  "command.search.expand_search.sourcetype": {
+   "s": 0.005
+  },
+  "command.search.fieldalias": {
+   "in": 32383,
+   "out": 32383
+  },
+  "command.search.filter": {
+   "s": 0.104,
+   "in": 32383,
+   "out": 32383
+  },
+  "command.search.index": {
+   "s": 0.011
+  },
+  "command.search.index.usec_1_8": {},
+  "command.search.index.usec_64_512": {},
+  "command.search.index.usec_8_64": {},
+  "command.search.kv": {
+   "s": 0.061
+  },
+  "command.search.lookups": {
+   "in": 32383,
+   "out": 32383
+  },
+  "command.search.parse_directives": {},
+  "command.search.rawdata": {
+   "s": 0.065
+  },
+  "command.search.summary": {},
+  "command.search.tags": {
+   "in": 32383,
+   "out": 32383
+  },
+  "command.search.track_sourcetypes": {
+   "s": 0.003
+  },
+  "command.search.typer": {
+   "in": 32383,
+   "out": 32383
+  },
+  "command.stats": {
+   "in": 12,
+   "out": 1
+  },
+  "command.stats.execute_input": {
+   "in": 12,
+   "out": 0
+  },
+  "command.stats.execute_output": {
+   "in": 0,
+   "out": 1
+  },
+  "dispatch.evaluate.search": {
+   "s": 0.029
+  },
+  "dispatch.evaluate.stats": {},
+  "dispatch.fetch.rcp.phase_0": {
+   "s": 0.286
+  },
+  "dispatch.finalWriteToDisk": {
+   "s": 0.001
+  },
+  "dispatch.localSearch": {
+   "s": 0.257
+  },
+  "dispatch.stream.local": {
+   "s": 0.256
+  },
+  "dispatch.writeStatus": {
+   "s": 0.004
+  },
+  "search.optimize": {
+   "s": 0.046
+  },
+  "startup.configuration": {
+   "s": 0.015
+  },
+  "startup.handoff": {
+   "s": 0.009
+  }
+ }
+}

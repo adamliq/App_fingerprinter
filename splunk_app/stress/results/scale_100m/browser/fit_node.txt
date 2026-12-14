@@ -1,0 +1,13 @@
+{'f': 'results/replace_x1_heap4096.json', 'n': 212063, 'hosts': 18230, 'after_load': 381, 'peak': 949, 'after_build': 162, 'sim': 28, 'build_s': 37.74, 'backend_s': 11.06, 'ms': 4.79, 'bundle': 250.3, 'export_docs': 451, 'export_s': 9.24, 'idb': 251, 'vec': 32.73, 'index': 39, 'peak_used': 1415, 'ab_peak': 349}
+{'f': 'results/replace_x2_heap4096.json', 'n': 424126, 'hosts': 36460, 'after_load': 858, 'peak': 1915, 'after_build': 317, 'sim': 56, 'build_s': 71.87, 'backend_s': 21.6, 'ms': 9.28, 'bundle': 500.3, 'export_docs': 892, 'export_s': 19.86, 'idb': 501, 'vec': 65.47, 'index': 78, 'peak_used': 2163, 'ab_peak': 1113}
+{'f': 'results/replace_x3_heap4096.json', 'n': 636189, 'hosts': 54690, 'after_load': 1263, 'peak': 2887, 'after_build': 480, 'sim': 91, 'build_s': 124.05, 'backend_s': 39.75, 'ms': 15.04, 'bundle': 752, 'export_docs': 1346, 'export_s': 36.88, 'idb': 753, 'vec': 98.18, 'index': 117, 'peak_used': 3195, 'ab_peak': 1628}
+{'f': 'results/replace_x4_heap4096.json', 'n': 848252, 'hosts': 72920, 'after_load': 1665, 'peak': 3838, 'after_build': 626, 'sim': 112, 'build_s': 194.43, 'backend_s': 56.6, 'ms': 21.05, 'bundle': 1003.7, 'export_docs': 1768, 'export_s': 57.64, 'idb': 1004, 'vec': 130.91, 'index': 156, 'peak_used': 3912, 'ab_peak': 2229}
+{'f': 'results/replace_x5_heap12000.json', 'n': 1060315, 'hosts': 91150, 'after_load': 2071, 'peak': 4830, 'after_build': 805, 'sim': 161, 'build_s': 268.97, 'backend_s': 77.11, 'ms': 28.78, 'bundle': 1255.4, 'export_docs': 2254, 'export_s': 91.9, 'idb': 1256, 'vec': 163.64, 'index': 195, 'peak_used': 5604, 'ab_peak': 2754}
+after_load: -8.5 + 1974.4 per 1M sessions (r2=0.9988)
+peak: -21.7 + 4567.0 per 1M sessions (r2=1.0000)
+after_build: -0.5 + 752.1 per 1M sessions (r2=0.9992)
+ms: -2.1 + 28.2 per 1M sessions (r2=0.9907)
+bundle: -1.7 + 1185.3 per 1M sessions (r2=1.0000)
+export_docs: -2.4 + 2113.5 per 1M sessions (r2=0.9996)
+build_s: -36.1 + 275.9 per 1M sessions (r2=0.9793)
+Node replace: sessions at live peak 4096 MB: 901613  at 3500 MB: 771112

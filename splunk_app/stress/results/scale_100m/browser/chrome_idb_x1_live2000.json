@@ -1,0 +1,132 @@
+{
+ "params": {
+  "replicas": 1,
+  "days": [
+   "02",
+   "03",
+   "04",
+   "05",
+   "06"
+  ],
+  "live": 2000,
+  "backend": "idb",
+  "doExport": true
+ },
+ "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.88 Safari/537.36",
+ "stages": {
+  "load_baseline": {
+   "s": 3.6
+  },
+  "baseline_build": {
+   "s": 40.67
+  },
+  "index_build": {
+   "s": 0.06
+  },
+  "load_live": {
+   "s": 0.62
+  },
+  "detect": {
+   "s": 9.89
+  },
+  "export_bundle": {
+   "s": 11.19
+  }
+ },
+ "probes": {
+  "start": {
+   "live_heap_mb": 1,
+   "heap_total_mb": 2,
+   "backing_store_mb": 0,
+   "peak_heap_used_mb_so_far": 1,
+   "probe_ms": 320
+  },
+  "after_load": {
+   "live_heap_mb": 225,
+   "heap_total_mb": 229,
+   "backing_store_mb": 0,
+   "peak_heap_used_mb_so_far": 230,
+   "probe_ms": 1170
+  },
+  "build_peak": {
+   "live_heap_mb": 527,
+   "heap_total_mb": 714,
+   "backing_store_mb": 53,
+   "peak_heap_used_mb_so_far": 881,
+   "probe_ms": 3189
+  },
+  "after_build": {
+   "live_heap_mb": 55,
+   "heap_total_mb": 56,
+   "backing_store_mb": 53,
+   "peak_heap_used_mb_so_far": 881,
+   "probe_ms": 860
+  },
+  "after_detect": {
+   "live_heap_mb": 58,
+   "heap_total_mb": 59,
+   "backing_store_mb": 96,
+   "peak_heap_used_mb_so_far": 881,
+   "probe_ms": 511
+  },
+  "export_docs_in_heap": {
+   "live_heap_mb": 251,
+   "heap_total_mb": 253,
+   "backing_store_mb": 96,
+   "peak_heap_used_mb_so_far": 881,
+   "probe_ms": 1278
+  },
+  "export_holding_bundle": {
+   "live_heap_mb": 58,
+   "heap_total_mb": 59,
+   "backing_store_mb": 346,
+   "peak_heap_used_mb_so_far": 881,
+   "probe_ms": 748
+  }
+ },
+ "js_heap_size_limit_mb": 4192,
+ "db_backend": "indexeddb",
+ "baseline_input": {
+  "sessions": 212063,
+  "hosts": 18230
+ },
+ "save_s": 21.8,
+ "store": {
+  "rows": 212063,
+  "entities": 18230,
+  "nnz": 5119657,
+  "vector_bytes": 34323017
+ },
+ "storage_after_build": {
+  "quota": 10868760828,
+  "usage": 131342588,
+  "usageDetails": {
+   "indexedDB": 131342588
+  }
+ },
+ "detection": {
+  "sessions": 2000,
+  "anomalies": 2,
+  "ms_per_live_session": 4.945
+ },
+ "storage_after_detect": {
+  "quota": 10863134492,
+  "usage": 125716252,
+  "usageDetails": {
+   "indexedDB": 125716252
+  }
+ },
+ "bundle": {
+  "bytes": 262498432,
+  "mb": 250.3
+ },
+ "storage_after_clear": {
+  "quota": 10905133576,
+  "usage": 167715336,
+  "usageDetails": {
+   "indexedDB": 167715336
+  }
+ },
+ "peak_heap_used_mb": 881,
+ "peak_backing_store_mb": 596
+}

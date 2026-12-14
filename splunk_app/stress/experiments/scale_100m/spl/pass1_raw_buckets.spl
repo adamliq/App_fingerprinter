@@ -1,0 +1,5 @@
+search index=fortiprint_stress sourcetype=fortigate_traffic
+| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))
+| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start" AND (cidrmatch("10.0.0.0/8",src) OR cidrmatch("172.16.0.0/12",src) OR cidrmatch("192.168.0.0/16",src) OR cidrmatch("100.64.0.0/10",src) OR cidrmatch("fc00::/7",src))
+| eval t=round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6), b=floor(t/1800)
+| stats min(t) as lo max(t) as hi count as n by src b

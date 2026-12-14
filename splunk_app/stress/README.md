@@ -18,7 +18,8 @@ attacks.
 
 | | Result |
 |---|---|
-| Splunk search | About 20 µs per event on one search-head core; a 5.4M-event day takes about 2 minutes. Memory stays flat at about 1.0–1.2 GB. |
+| Splunk search | About 20 µs per event on one search-head core; a 5.4M-event day takes about 2 minutes. Memory stays at about 1.0–1.2 GB up to 16M events in a job, and reached 1.6 GB at 32.7M. |
+| Several hundred million events | A sliced batch load of hours, not an interactive one, and not at that volume per day without precomputed edge rows ([section 6](#6-hundreds-of-millions-of-events)). |
 | 5-day baseline through the real UI | 565 s across 10 time-sliced searches (28.9M events scanned for 27.3M in range). Building and saving to IndexedDB took 3.3 s, 24 MB. |
 | Live day through the real UI | 132 s in Splunk, then 3.1 s to detect and save. |
 | Interactive views | All under 1.5 s, except UMAP at 8 s. Reload from IndexedDB takes 1 s. The renderer peaked at 641 MB. |
@@ -127,7 +128,8 @@ The 2- and 3-day rows are in [`results/single_job_2d_3d.jsonl`](results/single_j
   one job would take about 17 minutes at 50M. Sliced loading also scans the overlap described
   below: at 50M a day that is about 23 minutes with the recommended settings and about
   30 minutes with the defaults.
-* **Memory is flat,** because `sort` spills to disk.
+* **Memory grows slowly,** because `sort` spills to disk: about 1.0–1.2 GB up to 16M events,
+  and 1.6 GB for a 32.7M-event job ([section 6](#6-hundreds-of-millions-of-events)).
 * **The browser receives little.** Reading and reassembling 51,000 rows takes under half a
   second.
 
@@ -467,4 +469,205 @@ node --max-old-space-size=8000 stress/experiments/botnet_similarity.mjs . d02.js
 |---|---|---|
 | Up to about 6M | Works on default roles. A day loads in about 2 minutes on one search-head core. | A 1–2 week baseline is comfortable. |
 | 6–50M | Set *Events per Splunk search job* to about a quarter of a day's events, and give analysts about 225 MB of `srchDiskQuota` per 10M events a day (section 1). A day takes about 3–23 minutes on a single instance, overlap included; indexers parallelise the streaming half. | Tested up to 20,000 hosts and a 5-day baseline of 212,000 sessions: the baseline builds in 22 s, a day's detection takes about 3 minutes and the heap peaks at 1.7 GB (section 4). Detect over a few hours at a time. |
-| Over 50M | Narrow the `fortiprint_traffic` macro (internal sources, one site), or precompute the edge rows. A scheduled search can write them to a summary index, and the app's base search then reads that instead of raw events. That is not built yet. | Shorten the baseline window: detection time grows with live × baseline sessions. |
+| Over 50M | Narrow the `fortiprint_traffic` macro with index-time terms (one site's firewalls, or `TERM(srcip=…)` prefixes), or precompute the edge rows. A scheduled search can write them to a summary index, and the app's base search then reads that instead of raw events. That is not built yet; [section 6](#6-hundreds-of-millions-of-events) measures it. | Split baselines by site and detect an hour at a time: detection time grows with live × baseline sessions, and one tab holds about 1.1 million baseline sessions. |
+
+## 6. Hundreds of millions of events
+
+Can FortiPrint read several hundred million events from an index? This was measured on the
+same 4-vCPU single instance and the same data, then extrapolated. Every figure below is marked
+**measured** or **extrapolated**. Raw files are in [`results/scale_100m/`](results/scale_100m/);
+the scripts and SPL are in [`experiments/scale_100m/`](experiments/scale_100m/).
+
+### Short answer
+
+* **Several hundred million events in total**, for example a 7-day baseline at 40–50M a day:
+  yes, as a sliced batch load of about 2–4 hours. The analyst's role needs about 1 GB of
+  `srchDiskQuota` (section 1).
+* **Several hundred million events a day:** not as built. At 300M a day, one day of data takes
+  about 2–3 hours to load on a single instance, and a week's baseline most of a day
+  (extrapolated). Each slice needs gigabytes of search disk quota, so the default `user`
+  (100 MB) and `power` (500 MB) roles get partial data.
+* **The browser** depends on hosts, not events. Several hundred million events come to about
+  0.2–1.1 million sessions on these data shapes. One tab held 1.27 million baseline sessions and
+  crashed at about 1.48 million (measured); plan on about 1.1 million. The practical limit is detection time, which grows with live × baseline
+  sessions.
+* **What would make it cope** (not built): a scheduled search that precomputes the edge rows
+  into a summary index, with a two-pass search inside it that sends only about 3% of events to
+  the search head, plus baselines split by site.
+
+### Splunk: measured
+
+| Job | Events scanned | Run time | µs per event | Peak search memory | Dispatch disk, peak / final |
+|---|---|---|---|---|---|
+| 1 day (before a host reboot) | 5.46M | 113 s | 20.7 | 1.01 GB | – / 77 MB |
+| 3 days (before) | 16.4M | 331 s | 20.2 | 1.22 GB | – / 282 MB |
+| 3 days (after) | 16.4M | 408 s | 24.9 | 1.23 GB | 762 / 282 MB |
+| 6 days (after) | 32.7M | 932 s | 28.5 | 1.59 GB | 1,748 / 756 MB |
+
+The 6-day job returned 289,932 rows for 20,595 sessions from 2,281 hosts, with no warnings.
+
+* **Cost per event depends on the machine's state.** After a host reboot the same searches cost
+  25–34 µs per event, and 1-hour jobs on an idle host cost 30 µs. The extrapolations use
+  20–28.5 µs; on a slower or busier search head, scale them up.
+* **Memory is not flat at this size.** A straight line through the four points is about
+  0.86 GB plus 22 MB per million events in one job. Peak dispatch disk was 47 MB per million up
+  to 16M events and 53 MB per million at 32.7M.
+* **The 6-day job filled the disk.** Free disk on the host fell below Splunk's
+  `minFreeSpace` (5,000 MB) for about 8 minutes. In that time the scheduler refused every
+  scheduled search. The app checks the role's quota but not the search head's free disk.
+* **Where the time goes** (one day, three runs): the streaming part, which indexers would run in
+  parallel, took 45–49%. The hand-off took 10–11%. The time-ordered part, from `sort` on, took
+  42–44% and always runs on one search-head core: `sort` 25–30 s, `streamstats` 16–20 s,
+  `stats` about 10 s, the burst `appendpipe` about 9.5 s. That is 13–15 µs per event.
+
+**How far each event matters (one day, 5.18M events after the app's filter):**
+
+| Reduction | Rows | Share | Factor |
+|---|---|---|---|
+| Distinct (src, dst, port, proto) per second | 3,956,692 | 76% | 1.31× |
+| The same per 10 seconds | 3,315,318 | 64% | 1.56× |
+| Distinct (src, minute) | 1,000,971 | 19% | 5.2× |
+| **Events inside a session's first 15 minutes** | **156,538** | **3.0%** | **33×** |
+
+Only the events in a session's first 15 minutes reach a fingerprint. Pre-aggregating per
+second or per 10 seconds barely helps. A search that first finds the session windows and then
+reads only the events inside them does 33 times less work on the search head.
+
+### Splunk: extrapolated
+
+Single instance, with the recommended slicing (a quarter of a day per job, 1.3× overlap):
+
+| Volume | Load time | `srchDiskQuota` needed | Largest job |
+|---|---|---|---|
+| 100M a day | 44–62 min per day of data | 2.25 GB | 31M events (planner replay) |
+| 300M a day | 2.2–3.1 h per day of data | 6.75 GB | 92M events |
+| 1,000M a day | 7.4–10.3 h per day of data | 22.5 GB, more than `admin`'s 10 GB default | 306M events: 16 GB dispatch, about 7.6 GB memory |
+| 300M over 14 days | 2.3–3.3 h in total | 0.5 GB | 6.6M events |
+
+On a distributed deployment the indexers take the streaming part, but the time-ordered part
+still runs on one search-head core: about 66–93 minutes per day of data at 300M a day
+(extrapolated from the single instance; not tested on a cluster).
+Splunk's parallel reduce (`redistribute`) could in principle share the per-source work, but it
+does not support `sort` or `appendpipe`. That was not tested.
+
+### Weaknesses that matter only at this scale
+
+Found while testing; none is fixed yet.
+
+* **A long load cannot resume.** Each slice's rows are kept in memory until the end. Any error
+  other than Splunk finalizing a slice ends the whole load and throws away the slices already
+  read ([`host.js`](../src/worker/host.js) `rpc_loadSplunk`). REST errors are retried for about
+  7 seconds only.
+* **A sleeping tab cancels the load.** Jobs are created with `auto_cancel=120`
+  ([`rest.js`](../src/splunk/rest.js) `createJob`), so if the browser freezes the tab, or the
+  laptop sleeps, for more than 2 minutes, Splunk cancels the job and the load fails.
+* **The planner can make one huge job.** Slices are sized from the busiest rate seen so far.
+  If the first hour has no events (the range starts before the data), the next slice covers the
+  whole rest of the range ([`host.js`](../src/worker/host.js) `sliceRange`). With a readable
+  quota that job runs until Splunk finalizes it and is then retried smaller; without one it
+  runs to the end. A quiet night-time
+  first slice makes the morning slice up to 5 hours long, about 31% of the day.
+* **`mvexpand` in the burst `appendpipe`** has a 500 MB memory limit by default and was not
+  tested on jobs of 90M events or more.
+
+### The browser: measured
+
+Headless Chromium 158 on a 15.7 GiB machine (`jsHeapSizeLimit` 4,192 MB). The 20,000-host,
+5-day baseline from section 4 was copied 1–10 times as separate sites to grow the fleet.
+
+| Baseline sessions | Hosts | Build | Peak heap | Detection per live session |
+|---|---|---|---|---|
+| 212,063 | 18,230 | replace | 0.53 GB | 4.9 ms |
+| 636,189 | 54,690 | replace | 1.60 GB | 14.9 ms |
+| 1,060,315 | 91,150 | replace | 2.68 GB | 24.2 ms |
+| 1,272,378 | 109,380 | replace | 3.21 GB | 37.9 ms |
+| about 1.48M | about 128k | replace | **page crashed** while saving | – |
+| 2,120,630 | 182,300 | append, one day at a time | 2.05 GB | 64.7 ms |
+
+* A full live day of 42,549 sessions against the 212,063-session baseline took 210 s.
+  Detection time is about live × baseline sessions × 24 ns, rising to about 30 ns above
+  1.2 million.
+* At 212,063 sessions, IndexedDB held 131 MB, saving took 22 s, and the export bundle was
+  250 MB (about 1.2 GB per million sessions).
+* Sessions follow hosts, not events: 3.5 sessions per 1,000 events in the 20,000-host fleet,
+  0.64 in the 2,500-host set. Both fleets had about 1.5–2.4 sessions and 21 edge rows per host
+  per day.
+* Rebuilding over a stored baseline keeps the old one in memory too: with a stored baseline and
+  run, the peak rose by 17% at 212,063 sessions.
+
+What this means for a 5-day baseline (extrapolated from the table):
+
+| Hosts | Sessions a day | Fits one tab | Detect one live day |
+|---|---|---|---|
+| 20,000 | 42,500 | yes, up to about 30 days | about 3.5 min (210 s measured) |
+| 50,000 | 106,000 | yes, up to about 12 days | about 21 min |
+| 100,000 | 212,000 | yes, up to about 6 days (the default 7-day baseline is at the crash size) | about 85 min |
+
+Not measured, so treat as risks:
+
+* **Machines with less memory.** The 4 GB tab limit was seen on a 16 GB machine. Chrome may
+  give less on 8–12 GB laptops, which would roughly halve the ceilings above.
+* **Export** builds one string and would pass the browser's maximum string length at about
+  2.5 million sessions.
+* **Transfer** of baseline rows at 100,000 hosts: about 9 million edge rows, roughly 2.9 GB of
+  JSON for a 5-day baseline. The browser runs read local files.
+* **A very busy live day.** At 300M events a day from a large fleet, about a million live
+  sessions a day would take hours to detect. Detect an hour at a time.
+
+### What would make it cope
+
+Measured on one hour of the test data, compared row by row with the app's own search. None of
+it is built.
+
+1. **Narrow the `fortiprint_traffic` macro with index-time terms**: site firewalls, or
+   `TERM(srcip=10.20.1.*)`-style prefixes for raw key=value FortiGate logs. For a /24 this read
+   32,383 events in 0.43 s instead of 370,787 in 4.5 s, with the same results. The internal-source
+   filter inside the search saves search-head work but reads every event.
+2. **Precompute the edge rows** with an hourly scheduled search into a summary index. Each run
+   owns the sessions that start in its hour and reads 30 minutes back and 15 minutes ahead, so
+   no session is split or counted twice. The app then reads rows, not events: about 362,000 rows
+   (about 115 MB) a day at 20,000 hosts. It needs a summary index, a service account with
+   `schedule_search` and `run_collect`, a re-run for late events, and the settings frozen into
+   the search (about a week of work).
+3. **Two passes inside that search.** Pass 1 finds session starts from one row per source per
+   30 minutes; with `tstats` on the raw index this took 0.23–0.40 s for the hour, against 4.4–7 s
+   reading events, with the same 2,360 starts. Pass 2 reads only events inside those windows,
+   about 3% of them, before the `sort`. All 222 edge rows for the sessions compared were
+   identical in all 11 fields, and the flows-after-window count came out the same in 22 of 22
+   sessions. Extrapolated at 300M a day: about 1.5–2 minutes of search-head time a day and about
+   30 MB of dispatch disk per hourly run, which fits the default quota. Pass 2 must get the
+   windows through a lookup, not a subsearch: 2,360 windows as search clauses took 109 s. Still
+   to test: a lookup written by `outputlookup` reaching every indexer in time, and multivalue
+   lookup output. The `tstats` pass 1 works on `_time`, so use the raw pass 1 if `_time` and
+   `eventtime` differ (about two more weeks).
+4. **Split baselines by site** in the browser, about 200,000 sessions each, and detect hourly.
+   Optionally drop near-duplicate baseline sessions: at cosine 0.99 that removed 21% of rows
+   with no change to any flag on the 20,000-host test. Capping to 5 sessions per host or
+   keeping only 2 days changed 3 and 31 flags.
+
+Not recommended: pre-aggregating per second or per 10 seconds (1.3–1.9× fewer rows), and
+`tstats` on an accelerated CIM `Network_Traffic` data model. That model cannot separate interim
+logs, rewrites the action field and keeps whole-second times, so it loses accuracy, and the
+time-ordered part still runs on the search head.
+
+**Effort:** about 3–4 engineer-weeks for 2–4, plus a test on a distributed or Splunk Cloud
+deployment, which a single instance cannot provide.
+
+### To measure your own data
+
+The extrapolations assume this synthetic data's shape: 95% of events pass the filters, 3% are
+in a session window, and the busiest hour is 1.65× the average. Before planning, run
+[`in_window_share.spl`](experiments/scale_100m/spl/in_window_share.spl) over one real hour,
+then one real day, with your index in the first line. It returns the share of events in a
+session window, sessions, sources and edge rows.
+
+```sh
+cd stress/experiments/scale_100m && mkdir -p out
+# one job, at most one hour of data (the runner refuses more); password read from a file
+SPLUNK_PASSWORD_FILE=pw node run.mjs spl/pass1_tstats_prefix.spl 1793872800 1793876400 out/p1
+# browser engine at 1x-10x the 20,000-host fleet (day files from section 4)
+FP_DATA=/path/to/day/files node --expose-gc --max-old-space-size=4096 drive.mjs --replicas 3 --out r3.json
+FP_DATA=/path/to/day/files node chrome_run.cjs 5 sink c5.json 2000
+FP_DATA=/path/to/day/files node chrome_run_append.cjs 10 sink a10.json 2000
+node --max-old-space-size=6000 f_dedup.mjs /path/to/day/files > f_dedup.json
+```

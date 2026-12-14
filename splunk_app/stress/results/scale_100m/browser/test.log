@@ -1,0 +1,17 @@
+probe start: {"live_heap_mb":6,"heap_total_mb":15,"array_buffers_mb":1,"rss_mb":51,"peak_heap_used_mb_so_far":7,"gc_ms":6}
+  /tmp/claude-0/s/959209566631/scratchpad/big/d02.json: 84656 sessions
+load_baseline: 1.54s
+probe after_load: {"live_heap_mb":234,"heap_total_mb":271,"array_buffers_mb":1,"rss_mb":343,"peak_heap_used_mb_so_far":362,"gc_ms":99}
+probe build_peak_buildBaseline_2: {"live_heap_mb":483,"heap_total_mb":834,"array_buffers_mb":46,"rss_mb":978,"peak_heap_used_mb_so_far":884,"gc_ms":439}
+baseline_build: 13.77s
+probe after_build: {"live_heap_mb":177,"heap_total_mb":772,"array_buffers_mb":28,"rss_mb":997,"peak_heap_used_mb_so_far":884,"gc_ms":178}
+index_build: 0.03s
+probe after_index: {"live_heap_mb":177,"heap_total_mb":670,"array_buffers_mb":45,"rss_mb":997,"peak_heap_used_mb_so_far":884,"gc_ms":159}
+load_live: 0.88s
+detect: 0.66s
+probe after_detect: {"live_heap_mb":177,"heap_total_mb":607,"array_buffers_mb":46,"rss_mb":1013,"peak_heap_used_mb_so_far":884,"gc_ms":174}
+probe export_docs_in_heap: {"live_heap_mb":287,"heap_total_mb":570,"array_buffers_mb":46,"rss_mb":1014,"peak_heap_used_mb_so_far":884,"gc_ms":229}
+export_bundle: 4.06s
+probe export_holding_bundle: {"live_heap_mb":181,"heap_total_mb":489,"array_buffers_mb":176,"rss_mb":1212,"peak_heap_used_mb_so_far":884,"gc_ms":375}
+probe end: {"live_heap_mb":181,"heap_total_mb":468,"array_buffers_mb":176,"rss_mb":1212,"peak_heap_used_mb_so_far":884,"gc_ms":186}
+done

@@ -1,0 +1,14 @@
+search index=fortiprint_stress sourcetype=fortigate_traffic
+| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))
+| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start" AND (cidrmatch("10.0.0.0/8",src) OR cidrmatch("172.16.0.0/12",src) OR cidrmatch("192.168.0.0/16",src) OR cidrmatch("100.64.0.0/10",src) OR cidrmatch("fc00::/7",src))
+| eval t=round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6), dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), blocked=if(in(fp_act,"deny","ip-conn","blocked","drop","reject"),1,0), sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0), dst_int=if(cidrmatch("10.0.0.0/8",dst) OR cidrmatch("172.16.0.0/12",dst) OR cidrmatch("192.168.0.0/16",dst) OR cidrmatch("100.64.0.0/10",dst) OR cidrmatch("fc00::/7",dst), dst, null())
+| fields t src dst dport proto | fields - _*
+| sort 0 t
+| streamstats current=f last(t) as prev_t by src
+| eval s0=if(isnull(prev_t) OR t-prev_t>1800, t, null())
+| streamstats last(s0) as s_start by src
+| eval inw=if(t-s_start<=900, 1, 0)
+| eval k1=dst."|".dport."|".proto."|".floor(t), k10=dst."|".dport."|".proto."|".floor(t/10), k60=floor(t/60), ke=dst."|".dport."|".proto
+| stats count as n sum(inw) as n_inw dc(k1) as d1 dc(k10) as d10 dc(k60) as d60 dc(eval(if(inw==1,k1,null()))) as d1_inw dc(eval(if(inw==1,k10,null()))) as d10_inw dc(eval(if(inw==1,k60,null()))) as d60_inw dc(ke) as edges_all dc(eval(if(inw==1,ke,null()))) as edges_inw by src s_start
+| eval ok=if(n_inw>=5,1,0), ok_n=ok*n, ok_inw=ok*n_inw, ok_edges=ok*edges_inw, ok_d1=ok*d1_inw
+| stats count as sessions_all sum(ok) as sessions_minflows dc(src) as sources sum(n) as events sum(n_inw) as inw_events sum(d1) as d1 sum(d10) as d10 sum(d60) as d60 sum(d1_inw) as d1_inw sum(d10_inw) as d10_inw sum(d60_inw) as d60_inw sum(edges_all) as edges_all sum(edges_inw) as edges_inw sum(ok_n) as events_minflows sum(ok_inw) as inw_events_minflows sum(ok_edges) as edge_rows_minflows sum(ok_d1) as d1_inw_minflows

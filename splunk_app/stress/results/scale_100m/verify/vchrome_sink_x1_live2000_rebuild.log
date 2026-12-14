@@ -1,0 +1,24 @@
+0.6 PROBE {"name":"start","live_heap_mb":1,"heap_total_mb":2,"backing_store_mb":1,"peak_heap_used_mb_so_far":1,"probe_ms":318}
+1.5 LOAD {"day":"02","sessions":42328}
+2.1 LOAD {"day":"03","sessions":84508}
+3.0 LOAD {"day":"04","sessions":127013}
+3.8 LOAD {"day":"05","sessions":169405}
+4.5 LOAD {"day":"06","sessions":212063}
+4.6 STAGE {"name":"load_baseline","s":3.95}
+5.7 PROBE {"name":"after_load","live_heap_mb":225,"heap_total_mb":229,"backing_store_mb":1,"peak_heap_used_mb_so_far":232,"probe_ms":1070}
+29.3 PROBE {"name":"pre_commitBaseline_2","live_heap_mb":516,"heap_total_mb":697,"backing_store_mb":53,"peak_heap_used_mb_so_far":856,"probe_ms":3274}
+33.3 PROBE {"name":"build_peak","live_heap_mb":527,"heap_total_mb":602,"backing_store_mb":53,"peak_heap_used_mb_so_far":856,"probe_ms":3489}
+35.6 STAGE {"name":"baseline_build","s":23.16}
+36.7 PROBE {"name":"after_build","live_heap_mb":72,"heap_total_mb":113,"backing_store_mb":53,"peak_heap_used_mb_so_far":856,"probe_ms":1068}
+36.8 STAGE {"name":"index_build","s":0.1}
+37.6 STAGE {"name":"load_live","s":0.77}
+54.0 STAGE {"name":"detect","s":16.4}
+54.6 PROBE {"name":"after_detect","live_heap_mb":75,"heap_total_mb":77,"backing_store_mb":96,"peak_heap_used_mb_so_far":856,"probe_ms":625}
+58.8 STAGE {"name":"reload_baseline_input","s":4.12}
+60.3 PROBE {"name":"rebuild_after_load","live_heap_mb":319,"heap_total_mb":326,"backing_store_mb":96,"peak_heap_used_mb_so_far":856,"probe_ms":1552}
+83.9 PROBE {"name":"pre_commitBaseline_7","live_heap_mb":605,"heap_total_mb":782,"backing_store_mb":148,"peak_heap_used_mb_so_far":994,"probe_ms":3662}
+88.6 PROBE {"name":"build_peak","live_heap_mb":616,"heap_total_mb":681,"backing_store_mb":148,"peak_heap_used_mb_so_far":994,"probe_ms":4195}
+90.7 STAGE {"name":"rebuild","s":22.55}
+91.7 PROBE {"name":"rebuild_after","live_heap_mb":83,"heap_total_mb":98,"backing_store_mb":53,"peak_heap_used_mb_so_far":994,"probe_ms":987}
+91.7 DONE {}
+wall 92.1s exit 0

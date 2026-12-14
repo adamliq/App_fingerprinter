@@ -1,0 +1,67 @@
+{
+ "sid": "1797237175.55",
+ "wall_s": 1.085,
+ "runDuration": 0.052000000000000005,
+ "scanCount": 0,
+ "eventCount": 0,
+ "resultCount": 9,
+ "diskUsage": 81920,
+ "isFailed": false,
+ "isFinalized": false,
+ "messages": [],
+ "earliest": "1793872800",
+ "latest": "1793876400",
+ "search": "| rest /services/authorization/roles splunk_server=local count=0 | table title capabilities imported_capabilities srchDiskQuota srchJobsQuota",
+ "performance": {
+  "command.prerest": {
+   "s": 0.01,
+   "in": 0,
+   "out": 9
+  },
+  "command.rest": {
+   "s": 0.001,
+   "in": 9,
+   "out": 0
+  },
+  "command.rest.execute_input": {
+   "s": 0.001,
+   "in": 9,
+   "out": 0
+  },
+  "command.rest.execute_output": {
+   "in": 0,
+   "out": 0
+  },
+  "command.table": {
+   "s": 0.002,
+   "in": 9,
+   "out": 18
+  },
+  "dispatch.evaluate.rest": {},
+  "dispatch.evaluate.table": {},
+  "dispatch.fetch.rcp.phase_0": {
+   "s": 0.011
+  },
+  "dispatch.finalWriteToDisk": {
+   "s": 0.001
+  },
+  "dispatch.localSearch": {
+   "s": 0.011
+  },
+  "dispatch.stream.local": {
+   "s": 0.01
+  },
+  "dispatch.writeStatus": {
+   "s": 0.004
+  },
+  "search.optimize": {
+   "s": 0.015
+  },
+  "startup.configuration": {
+   "s": 0.015
+  },
+  "startup.handoff": {
+   "s": 0.007
+  }
+ }
+}

@@ -1,0 +1,69 @@
+{
+ "sid": "1797237120.52",
+ "wall_s": 1.133,
+ "runDuration": 0.036000000000000004,
+ "scanCount": 0,
+ "eventCount": 0,
+ "resultCount": 4,
+ "diskUsage": 73728,
+ "isFailed": false,
+ "isFinalized": false,
+ "messages": [],
+ "earliest": "1793872800",
+ "latest": "1793876400",
+ "search": "| makeresults count=4 | streamstats count as i | eval t=case(i==1, 1050.5, i==2, 2950, i==3, 1999.9, i==4, 5000), starts=split(\"100,1000,2900\", \",\")\n| eval s_start=mvmap(starts, if(t>=tonumber(starts) AND t-tonumber(starts)<=900, starts, null())) | table i t starts s_start",
+ "performance": {
+  "command.eval": {
+   "in": 4,
+   "out": 4
+  },
+  "command.makeresults": {
+   "in": 4,
+   "out": 4
+  },
+  "command.makeresults.execute_input": {
+   "in": 4,
+   "out": 0
+  },
+  "command.makeresults.execute_output": {
+   "in": 0,
+   "out": 4
+  },
+  "command.premakeresults": {
+   "in": 0,
+   "out": 4
+  },
+  "command.streamstats": {
+   "in": 4,
+   "out": 4
+  },
+  "command.table": {
+   "in": 4,
+   "out": 8
+  },
+  "dispatch.evaluate.eval": {},
+  "dispatch.evaluate.makeresults": {},
+  "dispatch.evaluate.streamstats": {},
+  "dispatch.evaluate.table": {},
+  "dispatch.fetch.rcp.phase_0": {
+   "s": 0.002
+  },
+  "dispatch.finalWriteToDisk": {
+   "s": 0.001
+  },
+  "dispatch.localSearch": {},
+  "dispatch.stream.local": {},
+  "dispatch.writeStatus": {
+   "s": 0.005
+  },
+  "search.optimize": {
+   "s": 0.013
+  },
+  "startup.configuration": {
+   "s": 0.015
+  },
+  "startup.handoff": {
+   "s": 0.012
+  }
+ }
+}

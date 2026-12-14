@@ -1,0 +1,3 @@
+| tstats count as n min(_time) as lo max(_time) as hi where index=fortiprint_stress sourcetype=fortigate_traffic NOT TERM(0000000020) NOT TERM(start) by PREFIX(srcip=) _time span=1800s
+| rename "srcip=" as src | eval b=floor(_time/1800) | where cidrmatch("10.0.0.0/8",src) OR cidrmatch("172.16.0.0/12",src) OR cidrmatch("192.168.0.0/16",src) OR cidrmatch("100.64.0.0/10",src)
+| fields src b lo hi n

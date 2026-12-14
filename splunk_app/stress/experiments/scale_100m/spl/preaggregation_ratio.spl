@@ -1,0 +1,11 @@
+search index=fortiprint_stress sourcetype=fortigate_traffic
+| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))
+| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start" AND (cidrmatch("10.0.0.0/8",src) OR cidrmatch("172.16.0.0/12",src) OR cidrmatch("192.168.0.0/16",src) OR cidrmatch("100.64.0.0/10",src) OR cidrmatch("fc00::/7",src))
+| eval t=round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6), dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), k1=floor(t)
+| stats count as n by src dst dport proto k1
+| eventstats count as rows_1s
+| eval k10=floor(k1/10), k60=floor(k1/60)
+| stats sum(n) as n max(rows_1s) as rows_1s by src dst dport proto k10 k60
+| eventstats count as rows_10s
+| stats sum(n) as n max(rows_1s) as rows_1s max(rows_10s) as rows_10s by src dst dport proto k60
+| stats count as rows_60s max(rows_1s) as rows_1s max(rows_10s) as rows_10s sum(n) as events

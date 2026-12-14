@@ -1,0 +1,21 @@
+probe start: {"live_heap_mb":6,"heap_total_mb":15,"array_buffers_mb":1,"rss_mb":51,"peak_heap_used_mb_so_far":7,"gc_ms":6}
+  /tmp/claude-0/s/959209566631/scratchpad/big/d02.json: 84656 sessions
+  /tmp/claude-0/s/959209566631/scratchpad/big/d03.json: 169016 sessions
+  /tmp/claude-0/s/959209566631/scratchpad/big/d04.json: 254026 sessions
+  /tmp/claude-0/s/959209566631/scratchpad/big/d05.json: 338810 sessions
+  /tmp/claude-0/s/959209566631/scratchpad/big/d06.json: 424126 sessions
+load_baseline: 6.34s
+probe after_load: {"live_heap_mb":858,"heap_total_mb":911,"array_buffers_mb":1,"rss_mb":1087,"peak_heap_used_mb_so_far":1455,"gc_ms":440}
+probe build_peak_buildBaseline_2: {"live_heap_mb":1915,"heap_total_mb":2297,"array_buffers_mb":106,"rss_mb":2546,"peak_heap_used_mb_so_far":2154,"gc_ms":1785}
+baseline_build: 71.87s
+probe after_build: {"live_heap_mb":373,"heap_total_mb":2200,"array_buffers_mb":113,"rss_mb":2567,"peak_heap_used_mb_so_far":2163,"gc_ms":335}
+index_build: 0.24s
+probe after_index: {"live_heap_mb":373,"heap_total_mb":1800,"array_buffers_mb":191,"rss_mb":2645,"peak_heap_used_mb_so_far":2163,"gc_ms":673}
+load_live: 1.1s
+detect: 18.56s
+probe after_detect: {"live_heap_mb":378,"heap_total_mb":1674,"array_buffers_mb":198,"rss_mb":2662,"peak_heap_used_mb_so_far":2163,"gc_ms":359}
+probe export_docs_in_heap: {"live_heap_mb":892,"heap_total_mb":1567,"array_buffers_mb":198,"rss_mb":2666,"peak_heap_used_mb_so_far":2163,"gc_ms":517}
+export_bundle: 19.86s
+probe export_holding_bundle: {"live_heap_mb":395,"heap_total_mb":1220,"array_buffers_mb":1113,"rss_mb":3671,"peak_heap_used_mb_so_far":2163,"gc_ms":286}
+probe end: {"live_heap_mb":395,"heap_total_mb":1185,"array_buffers_mb":698,"rss_mb":3538,"peak_heap_used_mb_so_far":2163,"gc_ms":609}
+done

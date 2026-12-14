@@ -1,0 +1,100 @@
+{
+ "params": {
+  "replicas": 5,
+  "days": [
+   "02",
+   "03",
+   "04",
+   "05",
+   "06"
+  ],
+  "live": 2000,
+  "backend": "sink",
+  "doExport": true
+ },
+ "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.88 Safari/537.36",
+ "stages": {
+  "load_baseline": {
+   "s": 14.08
+  },
+  "baseline_build": {
+   "s": 109.35
+  },
+  "index_build": {
+   "s": 0.27
+  },
+  "load_live": {
+   "s": 0.86
+  },
+  "detect": {
+   "s": 48.29
+  }
+ },
+ "probes": {
+  "start": {
+   "live_heap_mb": 1,
+   "heap_total_mb": 2,
+   "backing_store_mb": 1,
+   "peak_heap_used_mb_so_far": 1,
+   "probe_ms": 320
+  },
+  "after_load": {
+   "live_heap_mb": 1209,
+   "heap_total_mb": 1222,
+   "backing_store_mb": 73,
+   "peak_heap_used_mb_so_far": 1701,
+   "probe_ms": 3839
+  },
+  "build_peak": {
+   "live_heap_mb": 2683,
+   "heap_total_mb": 3030,
+   "backing_store_mb": 227,
+   "peak_heap_used_mb_so_far": 3066,
+   "probe_ms": 13207
+  },
+  "after_build": {
+   "live_heap_mb": 361,
+   "heap_total_mb": 1627,
+   "backing_store_mb": 227,
+   "peak_heap_used_mb_so_far": 3066,
+   "probe_ms": 2581
+  },
+  "after_detect": {
+   "live_heap_mb": 364,
+   "heap_total_mb": 890,
+   "backing_store_mb": 439,
+   "peak_heap_used_mb_so_far": 3066,
+   "probe_ms": 1795
+  }
+ },
+ "js_heap_size_limit_mb": 4192,
+ "db_backend": "sink",
+ "baseline_input": {
+  "sessions": 1060315,
+  "hosts": 91150
+ },
+ "save_s": 9.12,
+ "store": {
+  "rows": 1060315,
+  "entities": 91150,
+  "nnz": 25593971,
+  "vector_bytes": 171589185
+ },
+ "storage_after_build": {
+  "blobs_mb": 164,
+  "docs_mb": 875,
+  "docs": 1060315
+ },
+ "detection": {
+  "sessions": 2000,
+  "anomalies": 2,
+  "ms_per_live_session": 24.145
+ },
+ "storage_after_detect": {
+  "blobs_mb": 164,
+  "docs_mb": 879,
+  "docs": 1062315
+ },
+ "peak_heap_used_mb": 3066,
+ "peak_backing_store_mb": 511
+}

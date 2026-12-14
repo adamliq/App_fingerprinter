@@ -1,0 +1,67 @@
+{
+ "sid": "1797236591.37",
+ "wall_s": 1.119,
+ "runDuration": 0.115,
+ "scanCount": 0,
+ "eventCount": 0,
+ "resultCount": 3,
+ "diskUsage": 131072,
+ "isFailed": false,
+ "isFinalized": false,
+ "messages": [],
+ "earliest": "1793872800",
+ "latest": "1793876400",
+ "search": "| rest /servicesNS/-/-/datamodel/model splunk_server=local count=0 | table title eai:acl.app acceleration",
+ "performance": {
+  "command.prerest": {
+   "s": 0.055,
+   "in": 0,
+   "out": 3
+  },
+  "command.rest": {
+   "s": 0.007,
+   "in": 3,
+   "out": 0
+  },
+  "command.rest.execute_input": {
+   "s": 0.007,
+   "in": 3,
+   "out": 0
+  },
+  "command.rest.execute_output": {
+   "in": 0,
+   "out": 0
+  },
+  "command.table": {
+   "s": 0.008,
+   "in": 3,
+   "out": 6
+  },
+  "dispatch.evaluate.rest": {},
+  "dispatch.evaluate.table": {},
+  "dispatch.fetch.rcp.phase_0": {
+   "s": 0.056
+  },
+  "dispatch.finalWriteToDisk": {
+   "s": 0.001
+  },
+  "dispatch.localSearch": {
+   "s": 0.055
+  },
+  "dispatch.stream.local": {
+   "s": 0.055
+  },
+  "dispatch.writeStatus": {
+   "s": 0.008
+  },
+  "search.optimize": {
+   "s": 0.018
+  },
+  "startup.configuration": {
+   "s": 0.015
+  },
+  "startup.handoff": {
+   "s": 0.012
+  }
+ }
+}

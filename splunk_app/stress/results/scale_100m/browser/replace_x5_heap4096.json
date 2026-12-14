@@ -1,0 +1,55 @@
+{
+ "args": {
+  "replicas": "5",
+  "mode": "replace",
+  "out": "results/replace_x5_heap4096.json",
+  "backend": "disk",
+  "live": "2000",
+  "live-file": "/tmp/claude-0/s/959209566631/scratchpad/big/d07.json",
+  "days": "02,03,04,05,06",
+  "export": true,
+  "tmp": "/tmp/claude-0/s/959209566631/scratchpad/scale/browser/tmp"
+ },
+ "node": "v22.23.5",
+ "heap_limit_mb": 4144,
+ "loadavg_start": [
+  3.91,
+  3.24,
+  2.22
+ ],
+ "stages": {
+  "load_baseline": {
+   "s": 18.24
+  }
+ },
+ "probes": {
+  "start": {
+   "live_heap_mb": 6,
+   "heap_total_mb": 15,
+   "array_buffers_mb": 1,
+   "rss_mb": 51,
+   "peak_heap_used_mb_so_far": 7,
+   "gc_ms": 4
+  },
+  "after_load": {
+   "live_heap_mb": 2071,
+   "heap_total_mb": 2178,
+   "array_buffers_mb": 1,
+   "rss_mb": 2403,
+   "peak_heap_used_mb_so_far": 2773,
+   "gc_ms": 890
+  }
+ },
+ "status": "running",
+ "baseline_input": {
+  "sessions": 1060315,
+  "hosts": 91150,
+  "flows": 18076535,
+  "edges": 9063525,
+  "from": 1793577600.003219,
+  "to": 1794007841.991423,
+  "source": {
+   "kind": "replicas x5"
+  }
+ }
+}

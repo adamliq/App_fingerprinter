@@ -1,0 +1,134 @@
+08:36:21 built 5d { sessions: 212063, hosts: 18230, s: 31.6 }
+08:36:24 dups {
+  sessions_per_host: { p50: 11, p90: 20, p99: 27, max: 34 },
+  exact_dup_same_host: 2167,
+  exact_dup_same_host_share: 0.0102,
+  distinct_vectors_all_hosts: 195541,
+  distinct_share: 0.9221
+}
+08:36:55 {
+  name: 'full_5d',
+  baseline_rows: 212063,
+  detect_s: 29.7,
+  ms_per_query: 5.93,
+  flagged: 28,
+  flagged_benign: 21,
+  outliers: 28,
+  cluster_members: 0,
+  attack_hosts_found: '7/7'
+}
+08:37:30 {
+  name: 'exact_dedup_per_host',
+  baseline_rows: 209896,
+  detect_s: 31.6,
+  ms_per_query: 6.31,
+  flagged: 28,
+  flagged_benign: 21,
+  outliers: 28,
+  cluster_members: 0,
+  attack_hosts_found: '7/7',
+  build_s: 2.5,
+  vs_full: {
+    nn_changed: 0,
+    nn_max_drop: 0,
+    nn_max_rise: 0,
+    own_changed: 0,
+    flag_changed: 0
+  }
+}
+08:38:01 {
+  name: 'near_dedup_0.999',
+  baseline_rows: 208073,
+  detect_s: 28.6,
+  ms_per_query: 5.71,
+  flagged: 28,
+  flagged_benign: 21,
+  outliers: 28,
+  cluster_members: 0,
+  attack_hosts_found: '7/7',
+  build_s: 2.1,
+  vs_full: {
+    nn_changed: 14,
+    nn_max_drop: -0.0006,
+    nn_max_rise: 0,
+    own_changed: 53,
+    flag_changed: 0
+  }
+}
+08:38:27 {
+  name: 'near_dedup_0.99',
+  baseline_rows: 168262,
+  detect_s: 24.3,
+  ms_per_query: 4.84,
+  flagged: 28,
+  flagged_benign: 21,
+  outliers: 28,
+  cluster_members: 0,
+  attack_hosts_found: '7/7',
+  build_s: 1.5,
+  vs_full: {
+    nn_changed: 814,
+    nn_max_drop: -0.0055,
+    nn_max_rise: 0,
+    own_changed: 996,
+    flag_changed: 0
+  }
+}
+08:38:53 {
+  name: 'cap_20_per_host',
+  baseline_rows: 206038,
+  detect_s: 24.1,
+  ms_per_query: 4.8,
+  flagged: 28,
+  flagged_benign: 21,
+  outliers: 28,
+  cluster_members: 0,
+  attack_hosts_found: '7/7',
+  build_s: 0.9,
+  vs_full: {
+    nn_changed: 35,
+    nn_max_drop: -0.0013,
+    nn_max_rise: 0,
+    own_changed: 42,
+    flag_changed: 0
+  }
+}
+08:39:04 {
+  name: 'cap_5_per_host',
+  baseline_rows: 90395,
+  detect_s: 10.6,
+  ms_per_query: 2.11,
+  flagged: 31,
+  flagged_benign: 24,
+  outliers: 31,
+  cluster_members: 0,
+  attack_hosts_found: '7/7',
+  build_s: 0.4,
+  vs_full: {
+    nn_changed: 1769,
+    nn_max_drop: -0.1215,
+    nn_max_rise: 0,
+    own_changed: 2333,
+    flag_changed: 3
+  }
+}
+08:39:30 {
+  name: 'last_2_days',
+  baseline_rows: 85050,
+  detect_s: 10.7,
+  ms_per_query: 2.13,
+  flagged: 29,
+  flagged_benign: 22,
+  outliers: 26,
+  cluster_members: 3,
+  attack_hosts_found: '7/7',
+  build_s: 25.4,
+  vs_full: {
+    nn_changed: 3504,
+    nn_max_drop: -0.1457,
+    nn_max_rise: 0.1097,
+    own_changed: 4077,
+    flag_changed: 31
+  }
+}
+exit 0

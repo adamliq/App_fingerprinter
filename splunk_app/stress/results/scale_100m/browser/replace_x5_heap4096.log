@@ -1,0 +1,26 @@
+probe start: {"live_heap_mb":6,"heap_total_mb":15,"array_buffers_mb":1,"rss_mb":51,"peak_heap_used_mb_so_far":7,"gc_ms":4}
+  /tmp/claude-0/s/959209566631/scratchpad/big/d02.json: 211640 sessions
+  /tmp/claude-0/s/959209566631/scratchpad/big/d03.json: 422540 sessions
+  /tmp/claude-0/s/959209566631/scratchpad/big/d04.json: 635065 sessions
+  /tmp/claude-0/s/959209566631/scratchpad/big/d05.json: 847025 sessions
+  /tmp/claude-0/s/959209566631/scratchpad/big/d06.json: 1060315 sessions
+load_baseline: 18.24s
+probe after_load: {"live_heap_mb":2071,"heap_total_mb":2178,"array_buffers_mb":1,"rss_mb":2403,"peak_heap_used_mb_so_far":2773,"gc_ms":890}
+
+<--- Last few GCs --->
+
+[23938:0x3dfa4000]   167584 ms: Scavenge 4003.9 (4127.6) -> 3989.9 (4128.1) MB, pooled: 4 MB, 13.33 / 0.00 ms  (average mu = 0.248, current mu = 0.223) allocation failure; 
+[23938:0x3dfa4000]   170878 ms: Mark-Compact 4005.4 (4128.6) -> 3983.6 (4123.4) MB, pooled: 8 MB, 3246.24 / 0.00 ms  (average mu = 0.239, current mu = 0.228) allocation failure; scavenge might not succeed
+
+
+<--- JS stacktrace --->
+
+FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory
+----- Native stack trace -----
+
+ 1: 0x578312c node::OOMErrorHandler(char const*, v8::OOMDetails const&) [node]
+ 2: 0x59af9e8 v8::internal::V8::FatalProcessOutOfMemory(v8::internal::Isolate*, char const*, v8::OOMDetails const&) [node]
+ 3: 0x5b313e5  [node]
+ 4: 0x4630cd8  [node]
+ 5: 0x4630775  [node]
+ 6: 0x40ee577  [node]

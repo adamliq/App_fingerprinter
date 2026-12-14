@@ -1,0 +1,141 @@
+{
+ "params": {
+  "replicas": 1,
+  "days": [
+   "02",
+   "03",
+   "04",
+   "05",
+   "06"
+  ],
+  "live": 2000,
+  "backend": "sink",
+  "doExport": true
+ },
+ "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.88 Safari/537.36",
+ "stages": {
+  "load_baseline": {
+   "s": 3.95
+  },
+  "baseline_build": {
+   "s": 23.16
+  },
+  "index_build": {
+   "s": 0.1
+  },
+  "load_live": {
+   "s": 0.77
+  },
+  "detect": {
+   "s": 16.4
+  },
+  "reload_baseline_input": {
+   "s": 4.12
+  },
+  "rebuild": {
+   "s": 22.55
+  }
+ },
+ "probes": {
+  "start": {
+   "live_heap_mb": 1,
+   "heap_total_mb": 2,
+   "backing_store_mb": 1,
+   "peak_heap_used_mb_so_far": 1,
+   "probe_ms": 318
+  },
+  "after_load": {
+   "live_heap_mb": 225,
+   "heap_total_mb": 229,
+   "backing_store_mb": 1,
+   "peak_heap_used_mb_so_far": 232,
+   "probe_ms": 1070
+  },
+  "pre_commitBaseline_2": {
+   "live_heap_mb": 516,
+   "heap_total_mb": 697,
+   "backing_store_mb": 53,
+   "peak_heap_used_mb_so_far": 856,
+   "probe_ms": 3274
+  },
+  "build_peak": {
+   "live_heap_mb": 527,
+   "heap_total_mb": 602,
+   "backing_store_mb": 53,
+   "peak_heap_used_mb_so_far": 856,
+   "probe_ms": 3489
+  },
+  "after_build": {
+   "live_heap_mb": 72,
+   "heap_total_mb": 113,
+   "backing_store_mb": 53,
+   "peak_heap_used_mb_so_far": 856,
+   "probe_ms": 1068
+  },
+  "after_detect": {
+   "live_heap_mb": 75,
+   "heap_total_mb": 77,
+   "backing_store_mb": 96,
+   "peak_heap_used_mb_so_far": 856,
+   "probe_ms": 625
+  },
+  "rebuild_after_load": {
+   "live_heap_mb": 319,
+   "heap_total_mb": 326,
+   "backing_store_mb": 96,
+   "peak_heap_used_mb_so_far": 856,
+   "probe_ms": 1552
+  },
+  "pre_commitBaseline_7": {
+   "live_heap_mb": 605,
+   "heap_total_mb": 782,
+   "backing_store_mb": 148,
+   "peak_heap_used_mb_so_far": 994,
+   "probe_ms": 3662
+  },
+  "rebuild_build_peak": {
+   "live_heap_mb": 616,
+   "heap_total_mb": 681,
+   "backing_store_mb": 148,
+   "peak_heap_used_mb_so_far": 994,
+   "probe_ms": 4195
+  },
+  "rebuild_after": {
+   "live_heap_mb": 83,
+   "heap_total_mb": 98,
+   "backing_store_mb": 53,
+   "peak_heap_used_mb_so_far": 994,
+   "probe_ms": 987
+  }
+ },
+ "js_heap_size_limit_mb": 4192,
+ "db_backend": "sink",
+ "baseline_input": {
+  "sessions": 212063,
+  "hosts": 18230
+ },
+ "save_s": 2.27,
+ "store": {
+  "rows": 212063,
+  "entities": 18230,
+  "nnz": 5119657,
+  "vector_bytes": 34323017
+ },
+ "storage_after_build": {
+  "blobs_mb": 33,
+  "docs_mb": 175,
+  "docs": 212063
+ },
+ "detection": {
+  "sessions": 2000,
+  "anomalies": 2,
+  "ms_per_live_session": 8.2
+ },
+ "storage_after_detect": {
+  "blobs_mb": 33,
+  "docs_mb": 179,
+  "docs": 214063
+ },
+ "peak_heap_used_mb": 994,
+ "peak_backing_store_mb": 385
+}

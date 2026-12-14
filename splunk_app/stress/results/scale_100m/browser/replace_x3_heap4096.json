@@ -1,0 +1,210 @@
+{
+ "args": {
+  "replicas": "3",
+  "mode": "replace",
+  "out": "results/replace_x3_heap4096.json",
+  "backend": "disk",
+  "live": "2000",
+  "live-file": "/tmp/claude-0/s/959209566631/scratchpad/big/d07.json",
+  "days": "02,03,04,05,06",
+  "export": true,
+  "tmp": "/tmp/claude-0/s/959209566631/scratchpad/scale/browser/tmp"
+ },
+ "node": "v22.23.5",
+ "heap_limit_mb": 4144,
+ "loadavg_start": [
+  3.17,
+  2.49,
+  1.32
+ ],
+ "stages": {
+  "load_baseline": {
+   "s": 9.43
+  },
+  "baseline_build": {
+   "s": 124.05
+  },
+  "index_build": {
+   "s": 0.37
+  },
+  "load_live": {
+   "s": 1.23
+  },
+  "detect": {
+   "s": 30.08
+  },
+  "export_bundle": {
+   "s": 36.88
+  }
+ },
+ "probes": {
+  "start": {
+   "live_heap_mb": 6,
+   "heap_total_mb": 15,
+   "array_buffers_mb": 1,
+   "rss_mb": 51,
+   "peak_heap_used_mb_so_far": 7,
+   "gc_ms": 5
+  },
+  "after_load": {
+   "live_heap_mb": 1263,
+   "heap_total_mb": 1320,
+   "array_buffers_mb": 1,
+   "rss_mb": 1472,
+   "peak_heap_used_mb_so_far": 1601,
+   "gc_ms": 519
+  },
+  "build_peak_buildBaseline_2": {
+   "live_heap_mb": 2887,
+   "heap_total_mb": 3315,
+   "array_buffers_mb": 119,
+   "rss_mb": 3634,
+   "peak_heap_used_mb_so_far": 3195,
+   "gc_ms": 2553
+  },
+  "after_build": {
+   "live_heap_mb": 571,
+   "heap_total_mb": 3160,
+   "array_buffers_mb": 196,
+   "rss_mb": 3784,
+   "peak_heap_used_mb_so_far": 3195,
+   "gc_ms": 574
+  },
+  "after_index": {
+   "live_heap_mb": 571,
+   "heap_total_mb": 2710,
+   "array_buffers_mb": 246,
+   "rss_mb": 3813,
+   "peak_heap_used_mb_so_far": 3195,
+   "gc_ms": 979
+  },
+  "after_detect": {
+   "live_heap_mb": 575,
+   "heap_total_mb": 2563,
+   "array_buffers_mb": 256,
+   "rss_mb": 3813,
+   "peak_heap_used_mb_so_far": 3195,
+   "gc_ms": 653
+  },
+  "export_docs_in_heap": {
+   "live_heap_mb": 1346,
+   "heap_total_mb": 2389,
+   "array_buffers_mb": 294,
+   "rss_mb": 3821,
+   "peak_heap_used_mb_so_far": 3195,
+   "gc_ms": 862
+  },
+  "export_holding_bundle": {
+   "live_heap_mb": 600,
+   "heap_total_mb": 1884,
+   "array_buffers_mb": 1628,
+   "rss_mb": 5218,
+   "peak_heap_used_mb_so_far": 3195,
+   "gc_ms": 944
+  },
+  "end": {
+   "live_heap_mb": 600,
+   "heap_total_mb": 1847,
+   "array_buffers_mb": 1008,
+   "rss_mb": 5160,
+   "peak_heap_used_mb_so_far": 3195,
+   "gc_ms": 982
+  }
+ },
+ "status": "ok",
+ "baseline_input": {
+  "sessions": 636189,
+  "hosts": 54690,
+  "flows": 10845921,
+  "edges": 5438115,
+  "from": 1793577600.003219,
+  "to": 1794007841.991423,
+  "source": {
+   "kind": "replicas x3"
+  }
+ },
+ "store": {
+  "name": "baseline",
+  "dim": 2048,
+  "rows": 636189,
+  "deleted": 0,
+  "entities": 54690,
+  "nnz": 15356507,
+  "avg_nnz": 24.13827809031593,
+  "min_nnz": 9,
+  "max_nnz": 71,
+  "density": 0.011786268598787075,
+  "dims_used": 2048,
+  "longest_posting": 600975,
+  "vector_bytes": 102954259,
+  "dense_equivalent_bytes": 5211660288
+ },
+ "profiles": {
+  "hosts": 54690,
+  "peer_dsts": 18577
+ },
+ "storage_after_build": {
+  "blobs_mb": 98,
+  "docs_mb": 525,
+  "docs": 636189,
+  "kv_mb": 130,
+  "kv_large_values_mb": {
+   "collection:baseline": 27,
+   "value:profiles": 103
+  },
+  "total_mb": 753,
+  "doc_file_mb_deflated": 306,
+  "backend_ms": 39747
+ },
+ "index_bytes_mb": 117,
+ "live_input": {
+  "sessions": 2000,
+  "hosts": 1882,
+  "flows": 34592,
+  "edges": 17349,
+  "from": 1794009600.0118349,
+  "to": 1794094152.8182158,
+  "source": {
+   "kind": "d07 sample"
+  },
+  "day_sessions": 42549
+ },
+ "detect_phases": {
+  "fingerprint_embed": 0.24,
+  "nearest neighbours": 29.84
+ },
+ "detection": {
+  "sessions": 2000,
+  "anomalies": 2,
+  "clusters": 0,
+  "ms_per_live_session": 15.04
+ },
+ "storage_after_detect": {
+  "blobs_mb": 98,
+  "docs_mb": 529,
+  "docs": 638189,
+  "kv_mb": 134,
+  "kv_large_values_mb": {
+   "collection:baseline": 27,
+   "value:profiles": 103,
+   "collection:live": 0,
+   "value:run": 0,
+   "value:run_aggs": 3
+  },
+  "total_mb": 761,
+  "doc_file_mb_deflated": 307,
+  "backend_ms": 39888
+ },
+ "bundle": {
+  "bytes": 788521032,
+  "mb": 752,
+  "sessions": 636189
+ },
+ "peak_heap_used_mb": 3195,
+ "loadavg_end": [
+  3.55,
+  2.96,
+  1.75
+ ],
+ "sim_doc_index_heap_mb": 91
+}

@@ -1,0 +1,67 @@
+{
+ "sid": "1797236593.38",
+ "wall_s": 1.161,
+ "runDuration": 0.148,
+ "scanCount": 0,
+ "eventCount": 0,
+ "resultCount": 37,
+ "diskUsage": 77824,
+ "isFailed": false,
+ "isFinalized": false,
+ "messages": [],
+ "earliest": "1793872800",
+ "latest": "1793876400",
+ "search": "| rest /services/apps/local splunk_server=local count=0 | table title version disabled",
+ "performance": {
+  "command.prerest": {
+   "s": 0.086,
+   "in": 0,
+   "out": 37
+  },
+  "command.rest": {
+   "s": 0.001,
+   "in": 37,
+   "out": 0
+  },
+  "command.rest.execute_input": {
+   "s": 0.001,
+   "in": 37,
+   "out": 0
+  },
+  "command.rest.execute_output": {
+   "in": 0,
+   "out": 0
+  },
+  "command.table": {
+   "s": 0.001,
+   "in": 37,
+   "out": 74
+  },
+  "dispatch.evaluate.rest": {},
+  "dispatch.evaluate.table": {},
+  "dispatch.fetch.rcp.phase_0": {
+   "s": 0.087
+  },
+  "dispatch.finalWriteToDisk": {
+   "s": 0.001
+  },
+  "dispatch.localSearch": {
+   "s": 0.087
+  },
+  "dispatch.stream.local": {
+   "s": 0.086
+  },
+  "dispatch.writeStatus": {
+   "s": 0.007
+  },
+  "search.optimize": {
+   "s": 0.019
+  },
+  "startup.configuration": {
+   "s": 0.015
+  },
+  "startup.handoff": {
+   "s": 0.014
+  }
+ }
+}

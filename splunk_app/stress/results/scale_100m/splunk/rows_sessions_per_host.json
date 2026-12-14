@@ -1,0 +1,43 @@
+{
+ "splunk_2500_hosts_6d_single_job": {
+  "hosts": 2281,
+  "days": 6,
+  "sessions": 20595,
+  "rows": 289932,
+  "events_scanned": 32701968,
+  "sessions_per_host_day": 1.505,
+  "rows_per_host_day": 21.18,
+  "rows_per_session": 14.08,
+  "events_per_host_day": 2389,
+  "transfer_s": 4.1
+ },
+ "splunk_2500_hosts_2026_11_05_ratio_job": {
+  "active_sources": 2432,
+  "sessions_all": 4391,
+  "sessions_min_flows": 3765,
+  "rows": 51301,
+  "sessions_per_source": 1.548,
+  "rows_per_source": 21.09,
+  "inwindow_events_per_session": 35.6
+ },
+ "engine_20000_hosts_per_day_files_d02_d07": {
+  "hosts": 17468,
+  "sessions": 42435,
+  "rows": 362811,
+  "sessions_per_host_day": 2.429,
+  "rows_per_host_day": 20.77,
+  "rows_per_session": 8.55,
+  "inwindow_flow_share": 0.0658,
+  "note": "per-day files cut sessions at midnight (~7% artefact sessions, README section 4); events ~12M lines/day = ~600 per host"
+ },
+ "per_10k_hosts": {
+  "sessions_per_day": [
+   15050,
+   24290
+  ],
+  "rows_per_day": [
+   207700,
+   211800
+  ]
+ }
+}

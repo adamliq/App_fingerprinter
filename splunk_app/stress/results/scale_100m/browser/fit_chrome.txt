@@ -1,0 +1,14 @@
+{'R': 1, 'n': 212063, 'after_load': 225, 'peak': 527, 'peak_backing': 53, 'after_build': 72, 'after_build_backing': 53, 'peak_used': 863, 'build_s': 17.67, 'detect_s': 210.38, 'ms': 4.944, 'live': 42549, 'limit': 4192, 'ratio_after_load': 0.591, 'ratio_peak': 0.555, 'ratio_after_build': 0.444}
+{'R': 2, 'n': 424126, 'after_load': 471, 'peak': 1064, 'peak_backing': 106, 'after_build': 140, 'after_build_backing': 105, 'peak_used': 1770, 'build_s': 37, 'detect_s': 18.65, 'ms': 9.325, 'live': 2000, 'limit': 4192, 'ratio_after_load': 0.549, 'ratio_peak': 0.556, 'ratio_after_build': 0.442}
+{'R': 3, 'n': 636189, 'after_load': 717, 'peak': 1604, 'peak_backing': 114, 'after_build': 213, 'after_build_backing': 114, 'peak_used': 2405, 'build_s': 55.96, 'detect_s': 29.85, 'ms': 14.925, 'live': 2000, 'limit': 4192, 'ratio_after_load': 0.568, 'ratio_peak': 0.556, 'ratio_after_build': 0.444}
+{'R': 4, 'n': 848252, 'after_load': 962, 'peak': 2133, 'peak_backing': 210, 'after_build': 272, 'after_build_backing': 210, 'peak_used': 2679, 'build_s': 75.18, 'detect_s': 42.3, 'ms': 21.15, 'live': 2000, 'limit': 4192, 'ratio_after_load': 0.578, 'ratio_peak': 0.556, 'ratio_after_build': 0.435}
+{'R': 5, 'n': 1060315, 'after_load': 1209, 'peak': 2683, 'peak_backing': 227, 'after_build': 361, 'after_build_backing': 227, 'peak_used': 3066, 'build_s': 109.35, 'detect_s': 48.29, 'ms': 24.145, 'live': 2000, 'limit': 4192, 'ratio_after_load': 0.584, 'ratio_peak': 0.555, 'ratio_after_build': 0.448}
+{'R': 6, 'n': 1272378, 'after_load': 1454, 'peak': 3211, 'peak_backing': 227, 'after_build': 418, 'after_build_backing': 227, 'peak_used': 3439, 'build_s': 134.64, 'detect_s': 75.7, 'ms': 37.85, 'live': 2000, 'limit': 4192}
+chrome after_load: -20.7 + 1159.2 per 1M sessions (r2=1.0000)
+chrome peak: -10.3 + 2533.7 per 1M sessions (r2=1.0000)
+chrome after_build: 0.8 + 330.4 per 1M sessions (r2=0.9977)
+chrome ms: -2.8 + 29.0 per 1M sessions (r2=0.9538)
+chrome build_s: -10.5 + 110.6 per 1M sessions (r2=0.9867)
+chrome replace: sessions where live build peak = 4192 MB: 1658518  (= 39.0 days of a 20k-host fleet at 42.5k sessions/day)
+chrome replace: sessions where live build peak = 3500 MB: 1385405  (= 32.6 days of a 20k-host fleet at 42.5k sessions/day)
+chrome replace: sessions where live build peak = 2048 MB: 812341  (= 19.1 days of a 20k-host fleet at 42.5k sessions/day)

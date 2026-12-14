@@ -1,0 +1,21 @@
+{
+ "sid": "1797235543.27",
+ "earliest": "2026-11-02",
+ "latest": "2026-11-05",
+ "wall_s": 411.82,
+ "run_s": 407.747,
+ "scan": 16358040,
+ "events": 15587649,
+ "results": 146652,
+ "disk_mb_final": 281.649152,
+ "disk_mb_peak_polled": 761.880576,
+ "isFinalized": false,
+ "isFailed": false,
+ "messages": [],
+ "peak": {
+  "mem_mb": "1228.926",
+  "cpu": "117.00",
+  "avg_cpu": "104.8895",
+  "samples": "41"
+ }
+}

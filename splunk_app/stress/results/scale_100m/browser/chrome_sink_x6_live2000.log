@@ -1,0 +1,17 @@
+0.6 PROBE {"name":"start","live_heap_mb":1,"heap_total_mb":2,"backing_store_mb":1,"peak_heap_used_mb_so_far":1,"probe_ms":317}
+3.2 LOAD {"day":"02","sessions":253968}
+6.0 LOAD {"day":"03","sessions":507048}
+8.6 LOAD {"day":"04","sessions":762078}
+11.7 LOAD {"day":"05","sessions":1016430}
+14.2 LOAD {"day":"06","sessions":1272378}
+14.6 STAGE {"name":"load_baseline","s":14.03}
+18.8 PROBE {"name":"after_load","live_heap_mb":1454,"heap_total_mb":1469,"backing_store_mb":73,"peak_heap_used_mb_so_far":2212,"probe_ms":4154}
+156.5 PROBE {"name":"build_peak","live_heap_mb":3211,"heap_total_mb":3428,"backing_store_mb":227,"peak_heap_used_mb_so_far":3439,"probe_ms":18411}
+171.8 STAGE {"name":"baseline_build","s":134.64}
+175.6 PROBE {"name":"after_build","live_heap_mb":418,"heap_total_mb":2139,"backing_store_mb":227,"peak_heap_used_mb_so_far":3439,"probe_ms":3812}
+176.3 STAGE {"name":"index_build","s":0.41}
+177.5 STAGE {"name":"load_live","s":1.11}
+253.2 STAGE {"name":"detect","s":75.7}
+256.9 PROBE {"name":"after_detect","live_heap_mb":421,"heap_total_mb":1233,"backing_store_mb":481,"peak_heap_used_mb_so_far":3439,"probe_ms":3695}
+257.0 DONE {}
+wall 257.6s exit 0

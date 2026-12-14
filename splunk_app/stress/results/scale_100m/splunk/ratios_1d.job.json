@@ -1,0 +1,1154 @@
+{
+ "sid": "1797234774.11",
+ "wall_s": 170.999,
+ "content": {
+  "canSummarize": false,
+  "cursorTime": "1970-01-01T00:00:00.000+00:00",
+  "defaultSaveTTL": "604800",
+  "defaultTTL": "600",
+  "delegate": "",
+  "diskUsage": 52969472,
+  "dispatchState": "DONE",
+  "doneProgress": 1,
+  "dropCount": 0,
+  "earliestTime": "2026-11-05T00:00:00.000+00:00",
+  "eventAvailableCount": 0,
+  "eventCount": 5182709,
+  "eventFieldCount": 0,
+  "eventIsStreaming": false,
+  "eventIsTruncated": false,
+  "eventSearch": "search (index=fortiprint_stress sourcetype=fortigate_traffic) | where ((coalesce(tonumber(logid),0) != 20) AND ((type == \"traffic\") OR isnull(type))) | eval src=coalesce(srcip,src_ip), dst=coalesce(dstip,dest_ip), fp_act=lower(coalesce(vendor_action,action)) | where ((((coalesce(fp_act,\"\") != \"start\") AND ((((cidrmatch(\"10.0.0.0/8\",src) OR cidrmatch(\"100.64.0.0/10\",src)) OR cidrmatch(\"172.16.0.0/12\",src)) OR cidrmatch(\"192.168.0.0/16\",src)) OR cidrmatch(\"fc00::/7\",src))) AND isnotnull(dst)) AND isnotnull(src)) | eval t=round(case((isnum(eventtime) AND (eventtime > (exact(100000000000000000)*1.+0.))),(eventtime / (exact(1000000000)*1.+0.)),(isnum(eventtime) AND (eventtime > (exact(100000000000000)*1.+0.))),(eventtime / (exact(1000000)*1.+0.)),(isnum(eventtime) AND (eventtime > (exact(100000000000)*1.+0.))),(eventtime / (exact(1000)*1.+0.)),isnum(eventtime),eventtime,true(),'_time'),6), dport=coalesce(dstport,dest_port,0), proto=coalesce(proto,6) | fields + t, src, dst, dport, proto | fields - \"_*\" | sort 0 t | streamstats current=f last(t) as prev_t by src | eval s0=if((isnull(prev_t) OR ((t - prev_t) > 1800)),t,null()) | streamstats last(s0) as s_start by src | eval inw=if(((t - s_start) <= 900),1,0), k1=((((((dst . \"|\") . dport) . \"|\") . proto) . \"|\") . floor(t)), k10=((((((dst . \"|\") . dport) . \"|\") . proto) . \"|\") . floor((t / 10))), k60=floor((t / 60)), ke=((((dst . \"|\") . dport) . \"|\") . proto) ",
+  "eventSorting": "none",
+  "isBatchModeSearch": true,
+  "isDone": true,
+  "isEventsPreviewEnabled": false,
+  "isFailed": false,
+  "isFinalized": false,
+  "isPaused": false,
+  "isPreviewEnabled": false,
+  "isRealTimeSearch": false,
+  "isRemoteTimeline": false,
+  "isSaved": false,
+  "isSavedSearch": false,
+  "isTimeCursored": true,
+  "isZombie": false,
+  "is_prjob": false,
+  "keywords": "index::fortiprint_stress sourcetype::fortigate_traffic",
+  "label": "",
+  "latestTime": "2026-11-06T00:00:00.000+00:00",
+  "normalizedSearch": "litsearch (index=fortiprint_stress sourcetype=fortigate_traffic) | eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action)) | where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type==\"traffic\") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, \"\")!=\"start\" AND (cidrmatch(\"10.0.0.0/8\",src) OR cidrmatch(\"172.16.0.0/12\",src) OR cidrmatch(\"192.168.0.0/16\",src) OR cidrmatch(\"100.64.0.0/10\",src) OR cidrmatch(\"fc00::/7\",src)) | eval t=round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6), dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), blocked=if(in(fp_act,\"deny\",\"ip-conn\",\"blocked\",\"drop\",\"reject\"),1,0), sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0), dst_int=if(cidrmatch(\"10.0.0.0/8\",dst) OR cidrmatch(\"172.16.0.0/12\",dst) OR cidrmatch(\"192.168.0.0/16\",dst) OR cidrmatch(\"100.64.0.0/10\",dst) OR cidrmatch(\"fc00::/7\",dst), dst, null()) | fields t src dst dport proto | fields - _* | fields keepcolorder=t \"dport\" \"dst\" \"prestats_reserved_*\" \"prev_t\" \"proto\" \"psrsvd_*\" \"s_start\" \"src\" \"t\" | presort 0 auto(t)",
+  "numPreviews": 0,
+  "optimizedSearch": "| search (index=fortiprint_stress sourcetype=fortigate_traffic) | where ((coalesce(tonumber(logid),0) != 20) AND ((type == \"traffic\") OR isnull(type))) | eval src=coalesce(srcip,src_ip), dst=coalesce(dstip,dest_ip), fp_act=lower(coalesce(vendor_action,action)) | where ((((coalesce(fp_act,\"\") != \"start\") AND ((((cidrmatch(\"10.0.0.0/8\",src) OR cidrmatch(\"100.64.0.0/10\",src)) OR cidrmatch(\"172.16.0.0/12\",src)) OR cidrmatch(\"192.168.0.0/16\",src)) OR cidrmatch(\"fc00::/7\",src))) AND isnotnull(dst)) AND isnotnull(src)) | eval t=round(case((isnum(eventtime) AND (eventtime > (exact(100000000000000000)*1.+0.))),(eventtime / (exact(1000000000)*1.+0.)),(isnum(eventtime) AND (eventtime > (exact(100000000000000)*1.+0.))),(eventtime / (exact(1000000)*1.+0.)),(isnum(eventtime) AND (eventtime > (exact(100000000000)*1.+0.))),(eventtime / (exact(1000)*1.+0.)),isnum(eventtime),eventtime,true(),'_time'),6), dport=coalesce(dstport,dest_port,0), proto=coalesce(proto,6) | fields + t, src, dst, dport, proto | fields - \"_*\" | sort 0 t | streamstats current=f last(t) as prev_t by src | eval s0=if((isnull(prev_t) OR ((t - prev_t) > 1800)),t,null()) | streamstats last(s0) as s_start by src | eval inw=if(((t - s_start) <= 900),1,0), k1=((((((dst . \"|\") . dport) . \"|\") . proto) . \"|\") . floor(t)), k10=((((((dst . \"|\") . dport) . \"|\") . proto) . \"|\") . floor((t / 10))), k60=floor((t / 60)), ke=((((dst . \"|\") . dport) . \"|\") . proto) | stats count as n sum(inw) as n_inw dc(k1) as d1 dc(k10) as d10 dc(k60) as d60 dc(eval(if(inw==1,k1,null()))) as d1_inw dc(eval(if(inw==1,k10,null()))) as d10_inw dc(eval(if(inw==1,k60,null()))) as d60_inw dc(ke) as edges_all dc(eval(if(inw==1,ke,null()))) as edges_inw by src s_start | eval ok=if((n_inw >= 5),1,0), ok_n=(ok * n), ok_inw=(ok * n_inw), ok_edges=(ok * edges_inw), ok_d1=(ok * d1_inw) | stats count as sessions_all sum(ok) as sessions_minflows dc(src) as sources sum(n) as events sum(n_inw) as inw_events sum(d1) as d1 sum(d10) as d10 sum(d60) as d60 sum(d1_inw) as d1_inw sum(d10_inw) as d10_inw sum(d60_inw) as d60_inw sum(edges_all) as edges_all sum(edges_inw) as edges_inw sum(ok_n) as events_minflows sum(ok_inw) as inw_events_minflows sum(ok_edges) as edge_rows_minflows sum(ok_d1) as d1_inw_minflows",
+  "phase0": "litsearch (index=fortiprint_stress sourcetype=fortigate_traffic) | where  ((coalesce(tonumber(logid),0) != 20) AND ((type == \"traffic\") OR isnull(type)))  | eval  src=coalesce(srcip,src_ip), dst=coalesce(dstip,dest_ip), fp_act=lower(coalesce(vendor_action,action))  | where  ((((coalesce(fp_act,\"\") != \"start\") AND ((((cidrmatch(\"10.0.0.0/8\",src) OR cidrmatch(\"100.64.0.0/10\",src)) OR cidrmatch(\"172.16.0.0/12\",src)) OR cidrmatch(\"192.168.0.0/16\",src)) OR cidrmatch(\"fc00::/7\",src))) AND isnotnull(dst)) AND isnotnull(src))  | eval  t=round(case((isnum(eventtime) AND (eventtime > (exact(100000000000000000)*1.+0.))),(eventtime / (exact(1000000000)*1.+0.)),(isnum(eventtime) AND (eventtime > (exact(100000000000000)*1.+0.))),(eventtime / (exact(1000000)*1.+0.)),(isnum(eventtime) AND (eventtime > (exact(100000000000)*1.+0.))),(eventtime / (exact(1000)*1.+0.)),isnum(eventtime),eventtime,true(),'_time'),6), dport=coalesce(dstport,dest_port,0), proto=coalesce(proto,6)  | fields  + t, src, dst, dport, proto  | fields  - \"_*\" | fields  keepcolorder=t \"dport\" \"dst\" \"prestats_reserved_*\" \"prev_t\" \"proto\" \"psrsvd_*\" \"s_start\" \"src\" \"t\" | presort  0 auto(t)",
+  "phase1": "sort  0 t  | streamstats  current=f last(t) as prev_t by src  | eval  s0=if((isnull(prev_t) OR ((t - prev_t) > 1800)),t,null())  | streamstats  last(s0) as s_start by src  | eval  inw=if(((t - s_start) <= 900),1,0), k1=((((((dst . \"|\") . dport) . \"|\") . proto) . \"|\") . floor(t)), k10=((((((dst . \"|\") . dport) . \"|\") . proto) . \"|\") . floor((t / 10))), k60=floor((t / 60)), ke=((((dst . \"|\") . dport) . \"|\") . proto)  | addinfo  type=count label=prereport_events track_fieldmeta_events=true | stats  count as n sum(inw) as n_inw dc(k1) as d1 dc(k10) as d10 dc(k60) as d60 dc(eval(if(inw==1,k1,null()))) as d1_inw dc(eval(if(inw==1,k10,null()))) as d10_inw dc(eval(if(inw==1,k60,null()))) as d60_inw dc(ke) as edges_all dc(eval(if(inw==1,ke,null()))) as edges_inw by src s_start  | eval  ok=if((n_inw >= 5),1,0), ok_n=(ok * n), ok_inw=(ok * n_inw), ok_edges=(ok * edges_inw), ok_d1=(ok * d1_inw)  | stats  count as sessions_all sum(ok) as sessions_minflows dc(src) as sources sum(n) as events sum(n_inw) as inw_events sum(d1) as d1 sum(d10) as d10 sum(d60) as d60 sum(d1_inw) as d1_inw sum(d10_inw) as d10_inw sum(d60_inw) as d60_inw sum(edges_all) as edges_all sum(edges_inw) as edges_inw sum(ok_n) as events_minflows sum(ok_inw) as inw_events_minflows sum(ok_edges) as edge_rows_minflows sum(ok_d1) as d1_inw_minflows",
+  "pid": "19284",
+  "priority": 5,
+  "provenance": "rest:jobs",
+  "remoteSearch": "litsearch (index=fortiprint_stress sourcetype=fortigate_traffic) | where  ((coalesce(tonumber(logid),0) != 20) AND ((type == \"traffic\") OR isnull(type)))  | eval  src=coalesce(srcip,src_ip), dst=coalesce(dstip,dest_ip), fp_act=lower(coalesce(vendor_action,action))  | where  ((((coalesce(fp_act,\"\") != \"start\") AND ((((cidrmatch(\"10.0.0.0/8\",src) OR cidrmatch(\"100.64.0.0/10\",src)) OR cidrmatch(\"172.16.0.0/12\",src)) OR cidrmatch(\"192.168.0.0/16\",src)) OR cidrmatch(\"fc00::/7\",src))) AND isnotnull(dst)) AND isnotnull(src))  | eval  t=round(case((isnum(eventtime) AND (eventtime > (exact(100000000000000000)*1.+0.))),(eventtime / (exact(1000000000)*1.+0.)),(isnum(eventtime) AND (eventtime > (exact(100000000000000)*1.+0.))),(eventtime / (exact(1000000)*1.+0.)),(isnum(eventtime) AND (eventtime > (exact(100000000000)*1.+0.))),(eventtime / (exact(1000)*1.+0.)),isnum(eventtime),eventtime,true(),'_time'),6), dport=coalesce(dstport,dest_port,0), proto=coalesce(proto,6)  | fields  + t, src, dst, dport, proto  | fields  - \"_*\" | fields  keepcolorder=t \"dport\" \"dst\" \"prestats_reserved_*\" \"prev_t\" \"proto\" \"psrsvd_*\" \"s_start\" \"src\" \"t\" | presort  0 auto(t)",
+  "reportSearch": "stats  count as n sum(inw) as n_inw dc(k1) as d1 dc(k10) as d10 dc(k60) as d60 dc(eval(if(inw==1,k1,null()))) as d1_inw dc(eval(if(inw==1,k10,null()))) as d10_inw dc(eval(if(inw==1,k60,null()))) as d60_inw dc(ke) as edges_all dc(eval(if(inw==1,ke,null()))) as edges_inw by src s_start | eval  ok=if((n_inw >= 5),1,0), ok_n=(ok * n), ok_inw=(ok * n_inw), ok_edges=(ok * edges_inw), ok_d1=(ok * d1_inw) | stats  count as sessions_all sum(ok) as sessions_minflows dc(src) as sources sum(n) as events sum(n_inw) as inw_events sum(d1) as d1 sum(d10) as d10 sum(d60) as d60 sum(d1_inw) as d1_inw sum(d10_inw) as d10_inw sum(d60_inw) as d60_inw sum(edges_all) as edges_all sum(edges_inw) as edges_inw sum(ok_n) as events_minflows sum(ok_inw) as inw_events_minflows sum(ok_edges) as edge_rows_minflows sum(ok_d1) as d1_inw_minflows",
+  "resultCount": 1,
+  "resultIsStreaming": false,
+  "resultPreviewCount": 1,
+  "runDuration": 169.701,
+  "sampleRatio": "1",
+  "sampleSeed": "0",
+  "scanCount": 5438683,
+  "search": "search index=fortiprint_stress sourcetype=fortigate_traffic\n| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))\n| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type==\"traffic\") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, \"\")!=\"start\" AND (cidrmatch(\"10.0.0.0/8\",src) OR cidrmatch(\"172.16.0.0/12\",src) OR cidrmatch(\"192.168.0.0/16\",src) OR cidrmatch(\"100.64.0.0/10\",src) OR cidrmatch(\"fc00::/7\",src))\n| eval t=round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6), dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), blocked=if(in(fp_act,\"deny\",\"ip-conn\",\"blocked\",\"drop\",\"reject\"),1,0), sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0), dst_int=if(cidrmatch(\"10.0.0.0/8\",dst) OR cidrmatch(\"172.16.0.0/12\",dst) OR cidrmatch(\"192.168.0.0/16\",dst) OR cidrmatch(\"100.64.0.0/10\",dst) OR cidrmatch(\"fc00::/7\",dst), dst, null())\n| fields t src dst dport proto | fields - _*\n| sort 0 t\n| streamstats current=f last(t) as prev_t by src\n| eval s0=if(isnull(prev_t) OR t-prev_t>1800, t, null())\n| streamstats last(s0) as s_start by src\n| eval inw=if(t-s_start<=900, 1, 0)\n| eval k1=dst.\"|\".dport.\"|\".proto.\"|\".floor(t), k10=dst.\"|\".dport.\"|\".proto.\"|\".floor(t/10), k60=floor(t/60), ke=dst.\"|\".dport.\"|\".proto\n| stats count as n sum(inw) as n_inw dc(k1) as d1 dc(k10) as d10 dc(k60) as d60 dc(eval(if(inw==1,k1,null()))) as d1_inw dc(eval(if(inw==1,k10,null()))) as d10_inw dc(eval(if(inw==1,k60,null()))) as d60_inw dc(ke) as edges_all dc(eval(if(inw==1,ke,null()))) as edges_inw by src s_start\n| eval ok=if(n_inw>=5,1,0), ok_n=ok*n, ok_inw=ok*n_inw, ok_edges=ok*edges_inw, ok_d1=ok*d1_inw\n| stats count as sessions_all sum(ok) as sessions_minflows dc(src) as sources sum(n) as events sum(n_inw) as inw_events sum(d1) as d1 sum(d10) as d10 sum(d60) as d60 sum(d1_inw) as d1_inw sum(d10_inw) as d10_inw sum(d60_inw) as d60_inw sum(edges_all) as edges_all sum(edges_inw) as edges_inw sum(ok_n) as events_minflows sum(ok_inw) as inw_events_minflows sum(ok_edges) as edge_rows_minflows sum(ok_d1) as d1_inw_minflows",
+  "searchCanBeEventType": false,
+  "searchEarliestTime": 1793836800,
+  "searchLatestTime": 1793923200,
+  "searchTotalBucketsCount": 3,
+  "searchTotalEliminatedBucketsCount": 0,
+  "sid": "1797234774.11",
+  "statusBuckets": 0,
+  "ttl": 600,
+  "workload_action_information": "",
+  "workload_pool": "",
+  "performance": {
+   "command.addinfo": {
+    "invocations": 8,
+    "input_count": 5182709,
+    "output_count": 5182709
+   },
+   "command.eval": {
+    "duration_secs": 27.359,
+    "invocations": 3507,
+    "input_count": 20837238,
+    "output_count": 20837238
+   },
+   "command.fields": {
+    "duration_secs": 0.046,
+    "invocations": 5235,
+    "input_count": 15548127,
+    "output_count": 15548127
+   },
+   "command.presort": {
+    "duration_secs": 4.565,
+    "invocations": 1745,
+    "input_count": 5182709,
+    "output_count": 5182709
+   },
+   "command.search": {
+    "duration_secs": 45.559,
+    "invocations": 1745,
+    "input_count": 0,
+    "output_count": 5438683
+   },
+   "command.search.calcfields": {
+    "duration_secs": 0.002,
+    "invocations": 1744,
+    "input_count": 5438683,
+    "output_count": 5438683
+   },
+   "command.search.expand_search": {
+    "duration_secs": 0.012,
+    "invocations": 1
+   },
+   "command.search.expand_search.calcfield": {
+    "invocations": 1
+   },
+   "command.search.expand_search.fieldaliaser": {
+    "invocations": 1
+   },
+   "command.search.expand_search.indexed_fields": {
+    "invocations": 1
+   },
+   "command.search.expand_search.kv": {
+    "invocations": 1
+   },
+   "command.search.expand_search.lookup": {
+    "invocations": 1
+   },
+   "command.search.expand_search.sourcetype": {
+    "duration_secs": 0.005,
+    "invocations": 1
+   },
+   "command.search.fieldalias": {
+    "duration_secs": 0.002,
+    "invocations": 1744,
+    "input_count": 5438683,
+    "output_count": 5438683
+   },
+   "command.search.filter": {
+    "duration_secs": 1.157,
+    "invocations": 1744,
+    "input_count": 5438683,
+    "output_count": 5438683
+   },
+   "command.search.index": {
+    "duration_secs": 1.219,
+    "invocations": 3
+   },
+   "command.search.index.usec_1_8": {
+    "invocations": 44
+   },
+   "command.search.index.usec_64_512": {
+    "invocations": 59
+   },
+   "command.search.kv": {
+    "duration_secs": 13.694,
+    "invocations": 1744
+   },
+   "command.search.lookups": {
+    "duration_secs": 0.003,
+    "invocations": 1744,
+    "input_count": 5438683,
+    "output_count": 5438683
+   },
+   "command.search.parse_directives": {
+    "invocations": 1
+   },
+   "command.search.rawdata": {
+    "duration_secs": 28.505,
+    "invocations": 436
+   },
+   "command.search.summary": {
+    "invocations": 1745
+   },
+   "command.search.tags": {
+    "duration_secs": 0.002,
+    "invocations": 1744,
+    "input_count": 5438683,
+    "output_count": 5438683
+   },
+   "command.search.track_sourcetypes": {
+    "duration_secs": 0.528,
+    "invocations": 1745
+   },
+   "command.search.typer": {
+    "duration_secs": 0.001,
+    "invocations": 1744,
+    "input_count": 5438683,
+    "output_count": 5438683
+   },
+   "command.sort": {
+    "duration_secs": 20.495,
+    "invocations": 1,
+    "input_count": 87150000,
+    "output_count": 350000
+   },
+   "command.stats": {
+    "duration_secs": 53.156,
+    "invocations": 11,
+    "input_count": 5187100,
+    "output_count": 4392
+   },
+   "command.stats.execute_input": {
+    "duration_secs": 48.589,
+    "invocations": 9,
+    "input_count": 5187100,
+    "output_count": 0
+   },
+   "command.stats.execute_output": {
+    "duration_secs": 4.567,
+    "invocations": 2,
+    "input_count": 0,
+    "output_count": 4392
+   },
+   "command.streamstats": {
+    "duration_secs": 7.605,
+    "invocations": 16,
+    "input_count": 10365418,
+    "output_count": 10365418
+   },
+   "command.where": {
+    "duration_secs": 6.321,
+    "invocations": 3490,
+    "input_count": 10723403,
+    "output_count": 10467429
+   },
+   "dispatch.check_disk_usage": {
+    "duration_secs": 0.072,
+    "invocations": 16
+   },
+   "dispatch.evaluate.eval": {
+    "invocations": 5
+   },
+   "dispatch.evaluate.fields": {
+    "invocations": 2
+   },
+   "dispatch.evaluate.search": {
+    "duration_secs": 0.027,
+    "invocations": 1
+   },
+   "dispatch.evaluate.sort": {
+    "invocations": 1
+   },
+   "dispatch.evaluate.stats": {
+    "invocations": 2
+   },
+   "dispatch.evaluate.streamstats": {
+    "invocations": 2
+   },
+   "dispatch.evaluate.where": {
+    "invocations": 2
+   },
+   "dispatch.fetch.rcp.phase_0": {
+    "duration_secs": 57.641,
+    "invocations": 1746
+   },
+   "dispatch.finalWriteToDisk": {
+    "duration_secs": 0.002,
+    "invocations": 1
+   },
+   "dispatch.localSearch": {
+    "duration_secs": 66.758,
+    "invocations": 1
+   },
+   "dispatch.stream.local": {
+    "duration_secs": 66.51,
+    "invocations": 1745
+   },
+   "dispatch.tmpevents": {
+    "duration_secs": 8.414,
+    "invocations": 1744
+   },
+   "dispatch.writeStatus": {
+    "duration_secs": 0.496,
+    "invocations": 172
+   },
+   "search.optimize": {
+    "duration_secs": 0.015,
+    "invocations": 1
+   },
+   "startup.configuration": {
+    "duration_secs": 0.1,
+    "invocations": 1
+   },
+   "startup.handoff": {
+    "duration_secs": 0.007,
+    "invocations": 1
+   }
+  },
+  "fieldMetadataEvents": {
+   "dport": {
+    "type": "str"
+   },
+   "dst": {
+    "type": "str"
+   },
+   "fp_act": {
+    "type": "str"
+   },
+   "inw": {
+    "type": "str"
+   },
+   "k1": {
+    "type": "str"
+   },
+   "k10": {
+    "type": "str"
+   },
+   "k60": {
+    "type": "num"
+   },
+   "ke": {
+    "type": "str"
+   },
+   "proto": {
+    "type": "str"
+   },
+   "s0": {
+    "type": "num"
+   },
+   "src": {
+    "type": "str"
+   },
+   "t": {
+    "type": "num"
+   }
+  },
+  "messages": [],
+  "request": {
+   "auto_cancel": "300",
+   "earliest_time": "1793836800",
+   "exec_mode": "normal",
+   "latest_time": "1793923200",
+   "search": "search index=fortiprint_stress sourcetype=fortigate_traffic\n| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))\n| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type==\"traffic\") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, \"\")!=\"start\" AND (cidrmatch(\"10.0.0.0/8\",src) OR cidrmatch(\"172.16.0.0/12\",src) OR cidrmatch(\"192.168.0.0/16\",src) OR cidrmatch(\"100.64.0.0/10\",src) OR cidrmatch(\"fc00::/7\",src))\n| eval t=round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6), dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), blocked=if(in(fp_act,\"deny\",\"ip-conn\",\"blocked\",\"drop\",\"reject\"),1,0), sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0), dst_int=if(cidrmatch(\"10.0.0.0/8\",dst) OR cidrmatch(\"172.16.0.0/12\",dst) OR cidrmatch(\"192.168.0.0/16\",dst) OR cidrmatch(\"100.64.0.0/10\",dst) OR cidrmatch(\"fc00::/7\",dst), dst, null())\n| fields t src dst dport proto | fields - _*\n| sort 0 t\n| streamstats current=f last(t) as prev_t by src\n| eval s0=if(isnull(prev_t) OR t-prev_t>1800, t, null())\n| streamstats last(s0) as s_start by src\n| eval inw=if(t-s_start<=900, 1, 0)\n| eval k1=dst.\"|\".dport.\"|\".proto.\"|\".floor(t), k10=dst.\"|\".dport.\"|\".proto.\"|\".floor(t/10), k60=floor(t/60), ke=dst.\"|\".dport.\"|\".proto\n| stats count as n sum(inw) as n_inw dc(k1) as d1 dc(k10) as d10 dc(k60) as d60 dc(eval(if(inw==1,k1,null()))) as d1_inw dc(eval(if(inw==1,k10,null()))) as d10_inw dc(eval(if(inw==1,k60,null()))) as d60_inw dc(ke) as edges_all dc(eval(if(inw==1,ke,null()))) as edges_inw by src s_start\n| eval ok=if(n_inw>=5,1,0), ok_n=ok*n, ok_inw=ok*n_inw, ok_edges=ok*edges_inw, ok_d1=ok*d1_inw\n| stats count as sessions_all sum(ok) as sessions_minflows dc(src) as sources sum(n) as events sum(n_inw) as inw_events sum(d1) as d1 sum(d10) as d10 sum(d60) as d60 sum(d1_inw) as d1_inw sum(d10_inw) as d10_inw sum(d60_inw) as d60_inw sum(edges_all) as edges_all sum(edges_inw) as edges_inw sum(ok_n) as events_minflows sum(ok_inw) as inw_events_minflows sum(ok_edges) as edge_rows_minflows sum(ok_d1) as d1_inw_minflows",
+   "ttl": "3600"
+  },
+  "runtime": {
+   "auto_cancel": "300",
+   "auto_pause": "0"
+  },
+  "searchProviders": [
+   "vm"
+  ],
+  "searchTelemetry": {
+   "timestamp": "1797234944.149371",
+   "type": "ad-hoc",
+   "search_id": "1797234774.11",
+   "root_search_id": "1797234774.11",
+   "status": "success",
+   "ast": {
+    "ast_optimize": true,
+    "ast_visitor": [
+     "predicate_push",
+     "search_expansion",
+     "predicate_merge",
+     "predicate_split",
+     "search_sort_normalization",
+     "search_flip_normalization",
+     "eval_merge",
+     "projection_elimination",
+     "replace_datamodel_stats_cmds_with_tstats",
+     "replace_table_with_fields"
+    ],
+    "ast_modified": [
+     "predicate_push",
+     "predicate_merge",
+     "predicate_split",
+     "eval_merge"
+    ]
+   },
+   "desc": {
+    "app": "fortiprint",
+    "provenance": "rest:jobs",
+    "earliest_time": 1793836800,
+    "latest_time": 1793923200,
+    "comments": false,
+    "batch_mode_search": true,
+    "nested_subsearches_flag": false,
+    "sourcetypes": {
+     "fortigate_traffic": 5438683
+    },
+    "search_process_modes": {
+     "undefined": 0,
+     "freestanding": 0,
+     "forked": 0,
+     "preforked_first": 0,
+     "preforked_same_user": 1,
+     "preforked_different_user": 0
+    }
+   },
+   "perf": {
+    "bytes_read": 2209165971,
+    "scan_count": 5438683,
+    "info_object_total_kb": 0,
+    "info_object_count": 0,
+    "max_disk_usage_b": 115908608,
+    "results_count": 1,
+    "subsearch_count": 0,
+    "subsearch_auto_finalized_count": 0,
+    "subsearch_properties": {},
+    "non_time_ordered_results_dropped": 0,
+    "search_runtime_secs": 169.701,
+    "search_cputime_secs": 0,
+    "calc_alert_req_fields_secs": 0,
+    "search_preview_time_secs": 0,
+    "execution_cost": {
+     "dispatch.finalWriteToDisk": 0.001717941,
+     "dispatch.evaluate": 0.032519322,
+     "dispatch.createdSearchResultInfrastructure": 0.00063731,
+     "dispatch.localSearch": 66.758112043,
+     "dispatch.writeStatus": 0.000628944,
+     "dispatch.stream.local": 66.513064708,
+     "searchHeadInitSearchTime": 0.001156822
+    }
+   },
+   "phases": {
+    "phases_count": 2,
+    "phase_1": {
+     "elapsed_time_aggregations": {
+      "avg": 169.744,
+      "max": 169.744,
+      "min": 169.744,
+      "sum": 169.744,
+      "count": 1
+     },
+     "nodes_count": 1
+    }
+   },
+   "buckets": {
+    "bloom_eliminated_rawsize": 0,
+    "bloom_eliminated_buckets": 0,
+    "meta_eliminated_buckets": 0,
+    "searched_buckets": 3,
+    "searched_hot_buckets": 0,
+    "bloom_probable_hits": 3,
+    "buckets_without_bloomfilter": 0,
+    "max_bucket_fetch_secs": 0,
+    "tsidx_shortcut_hits_zero_capacity": 0,
+    "tsidx_shortcut_hits_inexact_below_threshold": 0
+   },
+   "search_commands": [
+    {
+     "name": "litsearch",
+     "telemetryID": "10745583063766561927.0.0",
+     "dagID": "",
+     "duration": 46.64,
+     "maxPeerDuration": 46.64,
+     "outputCount": 5438683,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "count": {
+      "evalargs_seconds": 25.577042594999487
+     },
+     "span": {
+      "start": 1797234774.519,
+      "end": 1797234841.278
+     }
+    },
+    {
+     "name": "fieldaliaser",
+     "telemetryID": "10745583063766561927.0.0.0.0",
+     "dagID": "",
+     "duration": 1.744,
+     "maxPeerDuration": 1.744,
+     "inputCount": 5438683,
+     "outputCount": 5438683,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.807,
+      "end": 1797234841.2350001
+     }
+    },
+    {
+     "name": "calcfield",
+     "telemetryID": "10745583063766561927.0.0.0.1",
+     "dagID": "",
+     "duration": 1.744,
+     "maxPeerDuration": 1.744,
+     "inputCount": 5438683,
+     "outputCount": 5438683,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.807,
+      "end": 1797234841.2350001
+     }
+    },
+    {
+     "name": "lookup",
+     "telemetryID": "10745583063766561927.0.0.0.2",
+     "dagID": "",
+     "duration": 1.744,
+     "maxPeerDuration": 1.744,
+     "inputCount": 5438683,
+     "outputCount": 5438683,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "count": {
+      "init_time": 5.271110943999983
+     },
+     "span": {
+      "start": 1797234775.807,
+      "end": 1797234841.2350001
+     }
+    },
+    {
+     "name": "kv",
+     "telemetryID": "10745583063766561927.0.0.0.3",
+     "dagID": "",
+     "duration": 14.514000000000001,
+     "maxPeerDuration": 14.514000000000001,
+     "maxMemoryAllocatedMB": 3.125,
+     "count": {
+      "autoKV_seconds": 0,
+      "configured_seconds": 0,
+      "multiKV_seconds": 0,
+      "set_required_fields_seconds": 13.472787167999789,
+      "spath_seconds": 0
+     },
+     "span": {
+      "start": 1797234775.798,
+      "end": 1797234841.234
+     }
+    },
+    {
+     "name": "where",
+     "telemetryID": "10745583063766561927.0.1",
+     "dagID": "",
+     "duration": 3.614,
+     "maxPeerDuration": 3.614,
+     "inputCount": 5438683,
+     "outputCount": 5284720,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.836,
+      "end": 1797234841.278
+     }
+    },
+    {
+     "name": "eval",
+     "telemetryID": "10745583063766561927.0.2",
+     "dagID": "",
+     "duration": 3.8930000000000002,
+     "maxPeerDuration": 3.8930000000000002,
+     "inputCount": 5284720,
+     "outputCount": 5284720,
+     "maxMemoryAllocatedMB": 5.859375,
+     "span": {
+      "start": 1797234775.838,
+      "end": 1797234841.278
+     },
+     "gauge": {
+      "coalesce": 1,
+      "lower": 1
+     }
+    },
+    {
+     "name": "where",
+     "telemetryID": "10745583063766561927.0.3",
+     "dagID": "",
+     "duration": 4.499,
+     "maxPeerDuration": 4.499,
+     "inputCount": 5284720,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.841,
+      "end": 1797234841.278
+     }
+    },
+    {
+     "name": "eval",
+     "telemetryID": "10745583063766561927.0.4",
+     "dagID": "",
+     "duration": 8.084,
+     "maxPeerDuration": 8.084,
+     "inputCount": 5182709,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 5.859375,
+     "span": {
+      "start": 1797234775.843,
+      "end": 1797234841.278
+     },
+     "gauge": {
+      "case": 1,
+      "coalesce": 1,
+      "exact": 6,
+      "isnum": 4,
+      "round": 1,
+      "true": 1
+     }
+    },
+    {
+     "name": "fields",
+     "telemetryID": "10745583063766561927.0.5",
+     "dagID": "",
+     "duration": 1.745,
+     "maxPeerDuration": 1.745,
+     "inputCount": 5182709,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.849,
+      "end": 1797234841.278
+     }
+    },
+    {
+     "name": "fields",
+     "telemetryID": "10745583063766561927.0.6",
+     "dagID": "",
+     "duration": 1.745,
+     "maxPeerDuration": 1.745,
+     "inputCount": 5182709,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.849,
+      "end": 1797234841.278
+     }
+    },
+    {
+     "name": "fields",
+     "telemetryID": "10745583063766561927.0.7",
+     "dagID": "",
+     "duration": 1.744,
+     "maxPeerDuration": 1.744,
+     "inputCount": 5182709,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.849,
+      "end": 1797234841.278
+     }
+    },
+    {
+     "name": "presort",
+     "telemetryID": "10745583063766561927.0.8",
+     "dagID": "",
+     "duration": 5.539,
+     "maxPeerDuration": 5.539,
+     "inputCount": 5182709,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.849,
+      "end": 1797234841.278
+     }
+    },
+    {
+     "name": "typer",
+     "telemetryID": "15849410590227250372.0.0",
+     "dagID": "",
+     "duration": 1.744,
+     "maxPeerDuration": 1.744,
+     "inputCount": 5438683,
+     "outputCount": 5438683,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.808,
+      "end": 1797234841.2350001
+     }
+    },
+    {
+     "name": "tags",
+     "telemetryID": "15849410590227250372.0.1",
+     "dagID": "",
+     "duration": 1.745,
+     "maxPeerDuration": 1.745,
+     "inputCount": 5438683,
+     "outputCount": 5438683,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.808,
+      "end": 1797234841.2350001
+     }
+    },
+    {
+     "name": "resultsCollationProcessor",
+     "telemetryID": "16586891705445375471.0.0",
+     "dagID": "1.0",
+     "duration": 58.655,
+     "maxPeerDuration": 58.655,
+     "outputCount": 10365418,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234774.496,
+      "end": 1797234841.2810001
+     }
+    },
+    {
+     "name": "sort",
+     "telemetryID": "17029585232430270950.0.0",
+     "dagID": "1.1",
+     "duration": 29.78,
+     "maxPeerDuration": 29.78,
+     "inputCount": 87150000,
+     "outputCount": 350000,
+     "maxMemoryAllocatedMB": 24.12109375,
+     "span": {
+      "start": 1797234775.853,
+      "end": 1797234861.776
+     }
+    },
+    {
+     "name": "streamstats",
+     "telemetryID": "17029585232430270950.0.1",
+     "dagID": "1.2",
+     "duration": 8.088000000000001,
+     "maxPeerDuration": 8.088000000000001,
+     "inputCount": 5182709,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 304.35833740234375,
+     "span": {
+      "start": 1797234861.775,
+      "end": 1797234934.318
+     },
+     "gauge": {
+      "groupby_fields_size": 1
+     }
+    },
+    {
+     "name": "eval",
+     "telemetryID": "17029585232430270950.0.2",
+     "dagID": "1.3",
+     "duration": 4.23,
+     "maxPeerDuration": 4.23,
+     "inputCount": 5182709,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 412.85443115234375,
+     "span": {
+      "start": 1797234862.6660001,
+      "end": 1797234934.697
+     },
+     "gauge": {
+      "if": 1,
+      "isnull": 1,
+      "null": 1
+     }
+    },
+    {
+     "name": "streamstats",
+     "telemetryID": "17029585232430270950.0.3",
+     "dagID": "1.4",
+     "duration": 2.851,
+     "maxPeerDuration": 2.851,
+     "inputCount": 5182709,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 304.35833740234375,
+     "span": {
+      "start": 1797234863.1660001,
+      "end": 1797234934.908
+     },
+     "gauge": {
+      "groupby_fields_size": 1
+     }
+    },
+    {
+     "name": "eval",
+     "telemetryID": "17029585232430270950.0.4",
+     "dagID": "1.5",
+     "duration": 13.248000000000001,
+     "maxPeerDuration": 13.248000000000001,
+     "inputCount": 5182709,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 412.85443115234375,
+     "span": {
+      "start": 1797234863.454,
+      "end": 1797234936.154
+     },
+     "gauge": {
+      "floor": 1,
+      "if": 1
+     }
+    },
+    {
+     "name": "stats",
+     "telemetryID": "17029585232430270950.0.5",
+     "dagID": "1.7",
+     "duration": 53.907000000000004,
+     "maxPeerDuration": 53.907000000000004,
+     "inputCount": 5182709,
+     "outputCount": 4391,
+     "maxMemoryAllocatedMB": 304.35833740234375,
+     "span": {
+      "start": 1797234865.023,
+      "end": 1797234944.082
+     },
+     "gauge": {
+      "groupby_fields_size": 2
+     }
+    },
+    {
+     "name": "eval",
+     "telemetryID": "17029585232430270950.0.6",
+     "dagID": "1.8",
+     "duration": 0.005,
+     "maxPeerDuration": 0.005,
+     "inputCount": 4391,
+     "outputCount": 4391,
+     "maxMemoryAllocatedMB": 412.85443115234375,
+     "span": {
+      "start": 1797234944.081,
+      "end": 1797234944.086
+     },
+     "gauge": {
+      "if": 1
+     }
+    },
+    {
+     "name": "stats",
+     "telemetryID": "17029585232430270950.0.7",
+     "dagID": "1.9",
+     "duration": 0.013000000000000001,
+     "maxPeerDuration": 0.013000000000000001,
+     "inputCount": 4391,
+     "outputCount": 1,
+     "maxMemoryAllocatedMB": 304.35833740234375,
+     "span": {
+      "start": 1797234944.086,
+      "end": 1797234944.098
+     },
+     "gauge": {
+      "groupby_fields_size": 0
+     }
+    },
+    {
+     "name": "addinfo",
+     "telemetryID": "3341115186977243142.0.0",
+     "dagID": "1.6",
+     "duration": 0.008,
+     "maxPeerDuration": 0.008,
+     "inputCount": 5182709,
+     "outputCount": 5182709,
+     "maxMemoryAllocatedMB": 712.8544311523438,
+     "span": {
+      "start": 1797234865.023,
+      "end": 1797234936.155
+     }
+    }
+   ],
+   "feature_flags": {
+    "enabled": [
+     "parallelreduce:enablePreview",
+     "searchresults:srs2",
+     "search:read_final_results_from_timeliner",
+     "search:fetch_remote_search_telemetry",
+     "search_optimization::set_required_fields:foreach",
+     "testing:percent_flag",
+     "testing:legacy_flag"
+    ],
+    "nonBooleanFlagNames": [],
+    "nonBooleanFlagValues": []
+   }
+  }
+ },
+ "progress": [
+  {
+   "wall_s": 5.101,
+   "state": "RUNNING",
+   "scan": 312500,
+   "ev": 0,
+   "run_s": 4.984,
+   "disk_mb": 3.03104,
+   "done": 0.68267
+  },
+  {
+   "wall_s": 10.123,
+   "state": "RUNNING",
+   "scan": 712500,
+   "ev": 0,
+   "run_s": 9.002,
+   "disk_mb": 7.626752,
+   "done": 0.70315
+  },
+  {
+   "wall_s": 15.137,
+   "state": "RUNNING",
+   "scan": 1237500,
+   "ev": 0,
+   "run_s": 14.931000000000001,
+   "disk_mb": 7.626752,
+   "done": 0.73003
+  },
+  {
+   "wall_s": 20.154,
+   "state": "RUNNING",
+   "scan": 1687500,
+   "ev": 0,
+   "run_s": 19.964000000000002,
+   "disk_mb": 7.626752,
+   "done": 0.75307
+  },
+  {
+   "wall_s": 25.176,
+   "state": "RUNNING",
+   "scan": 2087500,
+   "ev": 0,
+   "run_s": 24.965,
+   "disk_mb": 16.543744,
+   "done": 0.77355
+  },
+  {
+   "wall_s": 30.197,
+   "state": "RUNNING",
+   "scan": 2487500,
+   "ev": 0,
+   "run_s": 30.018,
+   "disk_mb": 16.543744,
+   "done": 0.79403
+  },
+  {
+   "wall_s": 35.214,
+   "state": "RUNNING",
+   "scan": 2900000,
+   "ev": 0,
+   "run_s": 34.985,
+   "disk_mb": 24.879104,
+   "done": 0.81515
+  },
+  {
+   "wall_s": 40.248,
+   "state": "RUNNING",
+   "scan": 3275000,
+   "ev": 0,
+   "run_s": 39.94,
+   "disk_mb": 24.879104,
+   "done": 0.83435
+  },
+  {
+   "wall_s": 45.276,
+   "state": "RUNNING",
+   "scan": 3662500,
+   "ev": 0,
+   "run_s": 45.023,
+   "disk_mb": 33.087488,
+   "done": 0.85419
+  },
+  {
+   "wall_s": 50.316,
+   "state": "RUNNING",
+   "scan": 4000000,
+   "ev": 0,
+   "run_s": 50.041000000000004,
+   "disk_mb": 33.087488,
+   "done": 0.87147
+  },
+  {
+   "wall_s": 55.348,
+   "state": "RUNNING",
+   "scan": 4387500,
+   "ev": 0,
+   "run_s": 55.001,
+   "disk_mb": 40.57088,
+   "done": 0.89131
+  },
+  {
+   "wall_s": 60.369,
+   "state": "RUNNING",
+   "scan": 4812500,
+   "ev": 0,
+   "run_s": 59.939,
+   "disk_mb": 40.57088,
+   "done": 0.91307
+  },
+  {
+   "wall_s": 65.418,
+   "state": "RUNNING",
+   "scan": 5275000,
+   "ev": 0,
+   "run_s": 64.935,
+   "disk_mb": 48.488448,
+   "done": 0.93675
+  },
+  {
+   "wall_s": 70.434,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 0,
+   "run_s": 69.99,
+   "disk_mb": 48.488448,
+   "done": 1
+  },
+  {
+   "wall_s": 75.459,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 0,
+   "run_s": 74.993,
+   "disk_mb": 67.674112,
+   "done": 1
+  },
+  {
+   "wall_s": 80.477,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 0,
+   "run_s": 79.99,
+   "disk_mb": 67.674112,
+   "done": 1
+  },
+  {
+   "wall_s": 85.515,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 0,
+   "run_s": 84.99,
+   "disk_mb": 115.908608,
+   "done": 1
+  },
+  {
+   "wall_s": 90.557,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 0,
+   "run_s": 89.991,
+   "disk_mb": 115.908608,
+   "done": 1
+  },
+  {
+   "wall_s": 95.573,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 685312,
+   "run_s": 94.99,
+   "disk_mb": 97.214464,
+   "done": 1
+  },
+  {
+   "wall_s": 100.595,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 685312,
+   "run_s": 99.99000000000001,
+   "disk_mb": 97.214464,
+   "done": 1
+  },
+  {
+   "wall_s": 105.618,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 1355536,
+   "run_s": 104.991,
+   "disk_mb": 90.775552,
+   "done": 1
+  },
+  {
+   "wall_s": 110.646,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 1355536,
+   "run_s": 110.009,
+   "disk_mb": 90.775552,
+   "done": 1
+  },
+  {
+   "wall_s": 115.703,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 2027018,
+   "run_s": 114.99000000000001,
+   "disk_mb": 84.037632,
+   "done": 1
+  },
+  {
+   "wall_s": 120.725,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 2027018,
+   "run_s": 119.99000000000001,
+   "disk_mb": 84.037632,
+   "done": 1
+  },
+  {
+   "wall_s": 125.773,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 2702933,
+   "run_s": 124.99000000000001,
+   "disk_mb": 77.258752,
+   "done": 1
+  },
+  {
+   "wall_s": 130.805,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 2702933,
+   "run_s": 130.002,
+   "disk_mb": 70.426624,
+   "done": 1
+  },
+  {
+   "wall_s": 135.82,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 2702933,
+   "run_s": 134.993,
+   "disk_mb": 70.426624,
+   "done": 1
+  },
+  {
+   "wall_s": 140.851,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 3384070,
+   "run_s": 139.989,
+   "disk_mb": 70.426624,
+   "done": 1
+  },
+  {
+   "wall_s": 145.873,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 3384070,
+   "run_s": 145.014,
+   "disk_mb": 63.54944,
+   "done": 1
+  },
+  {
+   "wall_s": 150.897,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 4070493,
+   "run_s": 149.993,
+   "disk_mb": 56.70912,
+   "done": 1
+  },
+  {
+   "wall_s": 155.921,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 4070493,
+   "run_s": 154.99,
+   "disk_mb": 56.70912,
+   "done": 1
+  },
+  {
+   "wall_s": 160.943,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 4780407,
+   "run_s": 159.99,
+   "disk_mb": 56.70912,
+   "done": 1
+  },
+  {
+   "wall_s": 165.978,
+   "state": "RUNNING",
+   "scan": 5438683,
+   "ev": 4780407,
+   "run_s": 164.99,
+   "disk_mb": 52.965376,
+   "done": 1
+  },
+  {
+   "wall_s": 170.999,
+   "state": "DONE",
+   "scan": 5438683,
+   "ev": 5182709,
+   "run_s": 169.701,
+   "disk_mb": 52.969472,
+   "done": 1
+  }
+ ]
+}

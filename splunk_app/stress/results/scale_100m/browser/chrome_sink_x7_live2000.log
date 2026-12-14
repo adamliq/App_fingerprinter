@@ -1,0 +1,13 @@
+0.7 PROBE {"name":"start","live_heap_mb":1,"heap_total_mb":2,"backing_store_mb":1,"peak_heap_used_mb_so_far":1,"probe_ms":326}
+6.2 LOAD {"day":"02","sessions":296296}
+11.2 LOAD {"day":"03","sessions":591556}
+16.8 LOAD {"day":"04","sessions":889091}
+21.4 LOAD {"day":"05","sessions":1185835}
+26.5 LOAD {"day":"06","sessions":1484441}
+27.1 STAGE {"name":"load_baseline","s":26.44}
+34.0 PROBE {"name":"after_load","live_heap_mb":1702,"heap_total_mb":1717,"backing_store_mb":73,"peak_heap_used_mb_so_far":2320,"probe_ms":6857}
+253.2 PROBE {"name":"build_peak","live_heap_mb":3748,"heap_total_mb":3945,"backing_store_mb":419,"peak_heap_used_mb_so_far":3828,"probe_ms":22108}
+286.8 PAGE CRASHED
+ERROR page.evaluate: Target crashed 
+    at /tmp/claude-0/s/959209566631/scratchpad/scale/browser/chrome/chrome_run.cjs:50:28
+wall 287.1s exit 2

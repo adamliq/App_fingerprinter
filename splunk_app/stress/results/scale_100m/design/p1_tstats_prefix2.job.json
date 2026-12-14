@@ -1,0 +1,85 @@
+{
+ "sid": "1797237085.50",
+ "wall_s": 1.088,
+ "runDuration": 0.402,
+ "scanCount": 353516,
+ "eventCount": 353516,
+ "resultCount": 4676,
+ "diskUsage": 135168,
+ "isFailed": false,
+ "isFinalized": false,
+ "messages": [],
+ "earliest": "1793872800",
+ "latest": "1793876400",
+ "search": "| tstats count as n min(_time) as lo max(_time) as hi where index=fortiprint_stress sourcetype=fortigate_traffic NOT TERM(0000000020) NOT TERM(start) by PREFIX(srcip=) _time span=1800s\n| rename \"srcip=\" as src | eval b=floor(_time/1800) | where cidrmatch(\"10.0.0.0/8\",src) OR cidrmatch(\"172.16.0.0/12\",src) OR cidrmatch(\"192.168.0.0/16\",src) OR cidrmatch(\"100.64.0.0/10\",src)\n| fields src b lo hi n",
+ "performance": {
+  "command.eval": {
+   "in": 4676,
+   "out": 4676
+  },
+  "command.fields": {
+   "in": 4676,
+   "out": 4676
+  },
+  "command.noop": {
+   "in": 4676,
+   "out": 4676
+  },
+  "command.rename": {
+   "in": 4676,
+   "out": 4676
+  },
+  "command.tstats": {
+   "s": 0.316,
+   "in": 4676,
+   "out": 9352
+  },
+  "command.tstats.execute_input": {
+   "s": 0.005,
+   "in": 4676,
+   "out": 0
+  },
+  "command.tstats.execute_output": {
+   "s": 0.005,
+   "in": 0,
+   "out": 4676
+  },
+  "command.tstats.query_tsidx": {
+   "s": 0.306
+  },
+  "command.where": {
+   "s": 0.001,
+   "in": 4676,
+   "out": 4676
+  },
+  "dispatch.evaluate.eval": {},
+  "dispatch.evaluate.fields": {},
+  "dispatch.evaluate.rename": {},
+  "dispatch.evaluate.tstats": {},
+  "dispatch.evaluate.where": {},
+  "dispatch.fetch.rcp.phase_0": {
+   "s": 0.352
+  },
+  "dispatch.finalWriteToDisk": {
+   "s": 0.003
+  },
+  "dispatch.localSearch": {
+   "s": 0.306
+  },
+  "dispatch.stream.local": {
+   "s": 0.306
+  },
+  "dispatch.writeStatus": {
+   "s": 0.005
+  },
+  "search.optimize": {
+   "s": 0.013
+  },
+  "startup.configuration": {
+   "s": 0.015
+  },
+  "startup.handoff": {
+   "s": 0.007
+  }
+ }
+}

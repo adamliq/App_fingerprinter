@@ -1,0 +1,5 @@
+{"perDayM":100,"days":1,"jobs":10,"scanned_M":129.8,"ratio":1.298,"max_job_M":30.6,"mean_job_M":13,"first_job_M":4.69}
+{"perDayM":300,"days":1,"jobs":10,"scanned_M":389.3,"ratio":1.298,"max_job_M":91.8,"mean_job_M":38.9,"first_job_M":14.07}
+{"perDayM":1000,"days":1,"jobs":10,"scanned_M":1297.5,"ratio":1.298,"max_job_M":306,"mean_job_M":129.8,"first_job_M":46.91}
+{"perDayM":21.43,"days":14,"jobs":166,"scanned_M":411.3,"ratio":1.371,"max_job_M":6.6,"mean_job_M":2.5,"first_job_M":1.01}
+{"perDayM":1000,"days":1,"jobs":24,"scanned_M":1743.5,"ratio":1.743,"max_job_M":118.9,"mean_job_M":72.6,"first_job_M":46.91}

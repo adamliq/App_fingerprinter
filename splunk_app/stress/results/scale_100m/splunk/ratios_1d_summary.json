@@ -1,0 +1,62 @@
+{
+ "day": "2026-11-05",
+ "sid": "1797234774.11",
+ "scanned": 5438683,
+ "a_events_after_where": {
+  "events": 5182709,
+  "share_of_scanned": 0.9529
+ },
+ "b_distinct_src_dst_dport_proto_1s": {
+  "rows": 3956692,
+  "share_of_filtered_events": 0.7634,
+  "reduction_x": 1.31
+ },
+ "c_distinct_src_dst_dport_proto_10s": {
+  "rows": 3315318,
+  "share_of_filtered_events": 0.6397,
+  "reduction_x": 1.56
+ },
+ "d_distinct_src_1min": {
+  "rows": 1000971,
+  "share_of_filtered_events": 0.1931,
+  "reduction_x": 5.18
+ },
+ "e_events_in_session_window": {
+  "rows": 156538,
+  "share_of_filtered_events": 0.0302,
+  "reduction_x": 33.11,
+  "sessions_all": 4391,
+  "sessions_min_flows": 3765,
+  "in_window_events_of_min_flow_sessions": 154314
+ },
+ "in_window_only": {
+  "distinct_1s": {
+   "rows": 131422,
+   "share_of_filtered_events": 0.0254,
+   "reduction_x": 39.44
+  },
+  "distinct_10s": {
+   "rows": 104256,
+   "share_of_filtered_events": 0.0201,
+   "reduction_x": 49.71
+  },
+  "distinct_src_1min": {
+   "rows": 26690,
+   "share_of_filtered_events": 0.0051,
+   "reduction_x": 194.18
+  }
+ },
+ "distinct_edges_src_dst_dport_proto_whole_day": 149178,
+ "distinct_edges_in_window": 53359,
+ "edge_rows_returned_min_flows": 51301,
+ "cross_check": "edge_rows_returned_min_flows equals the app job resultCount for the same day (51301, raw/profile_1d_app.summary.json)",
+ "two_pass_central_rows_per_day": {
+  "pass1_src_1min": 1000971,
+  "pass2_in_window_events": 156538,
+  "total": 1157509,
+  "reduction_vs_all_events_x": 4.48,
+  "analytic_bound_pass1_src_30min_buckets": "<= active sources x 48 = 116736 (exact session starts: a >1800 s gap always spans buckets of <=1800 s, so per-bucket min/max t suffice)",
+  "with_30min_bound_total_max": 273274,
+  "reduction_x_min": 19
+ }
+}

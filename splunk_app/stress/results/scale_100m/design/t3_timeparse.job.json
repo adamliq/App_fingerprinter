@@ -1,0 +1,64 @@
+{
+ "sid": "1797237122.53",
+ "wall_s": 1.103,
+ "runDuration": 0.035,
+ "scanCount": 0,
+ "eventCount": 0,
+ "resultCount": 1,
+ "diskUsage": 69632,
+ "isFailed": false,
+ "isFinalized": false,
+ "messages": [],
+ "earliest": "1793872800",
+ "latest": "1793876400",
+ "search": "| makeresults | eval now_=relative_time(1793880000, \"@h\"), e=relative_time(1793880000, \"-1h@h-30m\"), l=relative_time(1793880000, \"@h+15m\") | eval ref=strftime(1793880000,\"%FT%T\"), e_s=strftime(e,\"%FT%T\"), l_s=strftime(l,\"%FT%T\") | table ref e_s l_s",
+ "performance": {
+  "command.eval": {
+   "in": 1,
+   "out": 1
+  },
+  "command.makeresults": {
+   "in": 1,
+   "out": 1
+  },
+  "command.makeresults.execute_input": {
+   "in": 1,
+   "out": 0
+  },
+  "command.makeresults.execute_output": {
+   "in": 0,
+   "out": 1
+  },
+  "command.premakeresults": {
+   "in": 0,
+   "out": 1
+  },
+  "command.table": {
+   "in": 1,
+   "out": 2
+  },
+  "dispatch.evaluate.eval": {},
+  "dispatch.evaluate.makeresults": {},
+  "dispatch.evaluate.table": {},
+  "dispatch.fetch.rcp.phase_0": {
+   "s": 0.002
+  },
+  "dispatch.finalWriteToDisk": {
+   "s": 0.001
+  },
+  "dispatch.localSearch": {},
+  "dispatch.stream.local": {},
+  "dispatch.writeStatus": {
+   "s": 0.004
+  },
+  "search.optimize": {
+   "s": 0.008
+  },
+  "startup.configuration": {
+   "s": 0.015
+  },
+  "startup.handoff": {
+   "s": 0.007
+  }
+ }
+}
