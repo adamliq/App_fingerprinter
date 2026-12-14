@@ -87,8 +87,17 @@ def cmd_baseline(a):
               f"(apply with: fortiprint tune --apply)")
 
 
+def _load_state(path: str) -> State:
+    state = State.load(Path(path))
+    if state.fingerprints != "in-order":
+        print(f"warning: {path} was built by an older fortiprint, which fingerprinted the baseline "
+              "against each host's final history; rebuild it with `fortiprint baseline` "
+              "before tuning or detecting", file=sys.stderr)
+    return state
+
+
 def cmd_tune(a):
-    state = State.load(Path(a.state))
+    state = _load_state(a.state)
     t = tune(state, a.outlier_pct, a.margin)
     print(json.dumps(t, indent=2))
     if a.apply:
@@ -98,7 +107,7 @@ def cmd_tune(a):
 
 
 def cmd_detect(a):
-    state = State.load(Path(a.state))
+    state = _load_state(a.state)
     cfg = state.cfg
     if a.outlier_threshold is not None:
         cfg.outlier_threshold = a.outlier_threshold

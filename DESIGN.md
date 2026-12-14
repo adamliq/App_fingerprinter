@@ -83,6 +83,15 @@ Novelty is only judged once a host has `min_history` (3) sessions. Before that t
 weak `new_host` signal. Blocked flows never enter a host's history, so a host doesn't "learn"
 its own failed scans.
 
+**Baseline sessions are fingerprinted in time order**, each against the host history *before*
+it, exactly as live sessions are (`fingerprint_in_order`). The baseline therefore contains
+ordinary novelty, such as a host's first print job or first visit to an app server, and a live
+session with the same kind of novelty finds a neighbour. Fingerprinting the baseline against
+the hosts' *final* profiles would strip every novelty token from it. On the 2,500-host stress
+set that flagged 12% of a live day's benign sessions, against 1.6% in time order, while every
+planted attack still ranked below all benign sessions
+([splunk_app/stress/README.md](splunk_app/stress/README.md#3-detection-quality-at-scale)).
+
 ### Embedding
 
 The default **hashing embedder** turns the fingerprint's weighted tokens into a 2048-dimension
@@ -106,17 +115,28 @@ or `openai`), as in the original post. Thresholds are embedder-specific, so re-r
   imaged desktops. Fortiprint therefore calls a **cluster** only when:
   1. sessions from **different source IPs** reach similarity ≥ `cluster_threshold`
      (they are linked with union-find),
-  2. the cluster spans ≥ `cluster_min_hosts` (3) hosts, and
-  3. (default) each member carries at least one key signal of severity ≥2.
+  2. the cluster spans ≥ `cluster_min_hosts` (3) hosts,
+  3. (default) each member carries at least one key signal of severity ≥2, and
+  4. no member has a near-exact match in the baseline: its nearest-neighbour score is below
+     `cluster_max_nn` (0.98). Hosts that all do something the baseline already holds, on any
+     host, are following a fleet routine, not running a campaign.
 
   The result is an "army of clones doing something unusual", which is the worm, botnet or
-  credential-spraying pattern.
+  credential-spraying pattern. Rule 4 matters at scale. Among thousands of workstations, a few
+  always do the same mildly new thing on the same day, such as a first print job or a newly
+  used app port. On the 2,500-host stress set, rules 1–3 alone flagged 245 benign sessions a day
+  and rule 4 cut that to 6, with the planted botnet still clustered.
 * **Auto-tuning (`fortiprint tune`).** Computes leave-one-out nearest-neighbour similarities
-  over the baseline. The outlier threshold is the 0.5th percentile minus a 0.02 margin. The
-  cluster threshold is the 99.5th percentile of cross-host matches plus 0.01, capped at 0.995.
-  This is the "auto-tuning thresholds" item from the blog's roadmap.
+  over the baseline. The outlier threshold is the 0.5th percentile minus a 0.02 margin. This is
+  the "auto-tuning thresholds" item from the blog's roadmap. The cluster threshold is *not*
+  tuned. Every real fleet has near-identical cross-host sessions (NTP, updates, logons), so any
+  high percentile of cross-host similarity sits at about 1.0. The earlier rule (99.5th
+  percentile + 0.01, capped at 0.995) always hit the cap, and then missed the planted botnet on
+  both the demo and the stress set. Cross-host similarities are still reported for reference.
+  The default outlier threshold is 0.90, which is close to what `tune` picks on the demo (0.93)
+  and on the stress set (0.91).
 * **Learning (`detect --learn`).** Sessions that weren't flagged are added to the baseline and
-  to host profiles, so the baseline follows drift. Flagged sessions are never learned
+  to host profiles, in time order like the baseline itself, so the baseline follows drift. Flagged sessions are never learned
   automatically, which leaves room for analyst feedback.
 
 ## 5. AI analyst

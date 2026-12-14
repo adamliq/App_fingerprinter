@@ -74,9 +74,9 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
       await tick();
       if (signal?.aborted) throw new DOMException("aborted", "AbortError");
     }
-    const { nn, own } = store.searchWithOwn
-      ? store.searchWithOwn(SV[i], 3, fps[i].entity)
-      : { nn: await store.search(dense[i], 3), own: await store.search(dense[i], 1, { onlyEntity: fps[i].entity }) };
+    const { nn, own } = store.searchWithOwn // only the nearest neighbour is used
+      ? store.searchWithOwn(SV[i], 1, fps[i].entity)
+      : { nn: await store.search(dense[i], 1), own: await store.search(dense[i], 1, { onlyEntity: fps[i].entity }) };
     results.push({
       fp: fps[i], agg: aggs[i],
       nn_score: nn.length ? nn[0].score : -1,

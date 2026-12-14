@@ -215,7 +215,9 @@ export class SplunkClient {
       if (got !== total) throw new SplunkError(`fetched ${got} of ${total} result rows from job ${sid}`);
       return { sid, results: got, status: st, warnings: SplunkClient.jobWarnings(st) };
     } finally {
-      this.cancel(sid); // results are in memory now; free the job's disk quota
+      // results are in memory now: free the job's disk quota before the next job (a retry
+      // after a finalized slice would otherwise race the old job's artifact for the quota)
+      await this.cancel(sid);
     }
   }
 }

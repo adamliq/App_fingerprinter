@@ -14,7 +14,7 @@ import {
 import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
 import { SplunkClient } from "../splunk/rest.js";
-import { buildEdgesSpl, buildRawEventsSpl, DEFAULT_BASE_SEARCH } from "../splunk/spl.js";
+import { buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, DEFAULT_BASE_SEARCH } from "../splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
 import { pca2, umapLayout } from "./project.js";
 import { buildGraph, columnsLayout, forceLayout } from "./graph.js";
@@ -22,7 +22,8 @@ import { parseNpy, encodeBundle, decodeBundle } from "./formats.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 // Peak dispatch disk of one edge search per million events scanned (sort spill files).
-// Measured on Splunk 10.6, 43 jobs of 0.2-0.7M events: 40-46 MB per million (stress/README.md).
+// Measured on Splunk 10.6: 32-46 MB per million for jobs of 0.5M events or more (48 jobs over
+// three runs), 10-26 MB for smaller jobs (stress/README.md). 45 is near the top of that range.
 const DISK_MB_PER_M_EVENTS = 45;
 
 const DEFAULT_SETTINGS = Object.freeze({
@@ -134,15 +135,22 @@ export class EngineHost {
     this.runAggs = new Map(((await this.db.getValue("run_aggs")) || []).map((a) => [a.session_id, a]));
     this.tuneResult = (await this.db.getValue("tune")) || null;
     if (splunk) this.splunk = new SplunkClient(splunk);
+    if (this.baselineOutdated()) {
+      this.log("The stored baseline was built by an older version, which fingerprinted each session against its "
+        + "host's final history. It scores live traffic too low and flags too much: rebuild it (Data & baseline → Build baseline).", "warn");
+    }
     return this.rpc_status();
   }
+
+  /** A stored baseline from before time-ordered fingerprinting (see rpc_buildBaseline). */
+  baselineOutdated() { return this.baseline.size > 0 && this.baselineInfo?.fingerprints !== "in-order"; }
 
   async rpc_status() {
     const est = await this.db.estimate();
     return {
       persistent: this.db.persistent, backend: this.db.backend.kind, storage: est ? { usage: est.usage, quota: est.quota } : null,
       splunk: !!this.splunk, cfg: this.cfg, settings: this.settings,
-      baseline: { ...(this.baselineInfo || {}), sessions: this.baseline.size, hosts: this.profiles.hosts.size },
+      baseline: { ...(this.baselineInfo || {}), sessions: this.baseline.size, hosts: this.profiles.hosts.size, outdated: this.baselineOutdated() },
       datasets: Object.fromEntries(Object.entries(this.datasets).map(([k, v]) => [k, v ? v.summary : null])),
       run: this.run ? this.runSummary() : null,
       tune: this.tuneResult,
@@ -194,13 +202,19 @@ export class EngineHost {
         this.log(`Could not resolve ${earliest} → ${latest} (${e.message}); running one unsliced search`, "warn");
       }
     }
+    if (range && !(Number(this.cfg.window) > 0)) {
+      // window 0 = the whole session: a session has no upper bound, so no slice could be exact
+      this.log("The session window is 0 (whole sessions), so the range is searched as one job", "info");
+      range = null;
+    }
     if (!range || !(range[1] > range[0])) {
       this.log(`Dispatching ${purpose} search (${earliest || "all time"} to ${latest || "now"})`);
       const res = await this.runEdgeSearch(asm, { earliest, latest, label: "search" });
       jobs.push(res); warnings.push(...res.warnings);
     } else {
       const quotaMB = await this.splunk.diskQuotaMB?.({ signal: this.signal }) ?? null;
-      for (const slice of this.sliceRange(range, { quotaMB })) {
+      const skew = await this.timeSkew(range);
+      for (const slice of this.sliceRange(range, { quotaMB, skew })) {
         let res;
         try {
           // a slice that can still be split is retried smaller rather than read finalized (partial)
@@ -227,6 +241,36 @@ export class EngineHost {
   }
 
   /**
+   * Seconds by which a flow's own time (eventtime, which sessions use) can
+   * differ from Splunk's _time (which bounds a job), measured on the newest
+   * 50,000 events of the range. Normally under a second; a FortiGate whose
+   * local time was indexed as UTC is off by hours, and slices are widened by
+   * that much so that no session is lost or invented at their edges.
+   */
+  async timeSkew([E, L]) {
+    let lo = 0, hi = 0, n = 0;
+    try {
+      await this.splunk.run(buildSkewSpl({ baseSearch: this.settings.baseSearch }), {
+        earliest: String(E), latest: String(L), signal: this.signal,
+        onPage: (page) => {
+          const col = (f) => Number(page.columns[page.fields.indexOf(f)]?.[0]);
+          lo = col("sk_lo") || 0; hi = col("sk_hi") || 0; n = col("n") || 0;
+        },
+      });
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      this.log(`Could not compare eventtime with _time (${e.message}); slices assume they agree`, "warn");
+      return 0;
+    }
+    const skew = Math.ceil(Math.max(Math.abs(lo), Math.abs(hi)));
+    if (skew > 60) {
+      this.log(`eventtime and _time differ by up to ${skew.toLocaleString()} s in ${n.toLocaleString()} recent events `
+        + "(a time zone setting?); each search slice is widened by that much", "warn");
+    }
+    return skew;
+  }
+
+  /**
    * Cut [E, L) into consecutive slices of session start times, each searched
    * as its own job over [a - idle_gap, b + window] (capped at L), so a slice
    * sees exactly what a single search would for its sessions - except that
@@ -237,26 +281,42 @@ export class EngineHost {
    * hours), 1.25x after that. Overshooting costs nothing without a quota and
    * one retried job with one.
    *
-   * target is settings.sliceEvents, capped by the user's search disk quota
-   * (quotaMB): a job peaks at about DISK_MB_PER_M_EVENTS of dispatch disk per
-   * million events (sort spills), and splunkd finalizes - cuts short - a job
-   * that fills the quota. A slice that gets finalized anyway is retried
-   * (slice.retry) with target lowered to half of what that job had scanned
-   * and a length sized for it - at most half the old one, at least 15 minutes.
+   * target is settings.sliceEvents, capped at half the user's search disk
+   * quota (quotaMB): a job peaks at about DISK_MB_PER_M_EVENTS of dispatch
+   * disk per million events (sort spills), and splunkd finalizes - cuts short
+   * - a job that fills the quota. When the target allows less than an hour,
+   * the slice is instead the longest (15 min to 1 h) that fits under the
+   * quota itself: with slices that short, the 45 minutes of look-back and
+   * look-ahead cost more than the target's margin buys. A slice that gets
+   * finalized anyway is retried (slice.retry) with the quota estimate lowered
+   * to what that job had scanned, the target to half of that, and a length
+   * sized for them - at most half the old one, at least 15 minutes.
    * Sessions that started before E are left out, so the idle_gap before E is
    * searched only to tell real session starts from the edge of the range.
+   * Those bounds are on the flows' own time (eventtime): the job's _time range
+   * is wider by `skew` seconds and the SPL cuts it back (tRange).
    */
-  *sliceRange([E, L], { quotaMB = null } = {}) {
+  *sliceRange([E, L], { quotaMB = null, skew = 0 } = {}) {
     const idle = Number(this.cfg.idle_gap), win = Number(this.cfg.window) || 0;
     let target = Math.max(1e5, Number(this.settings.sliceEvents) || DEFAULT_SETTINGS.sliceEvents);
-    if (quotaMB > 0) target = Math.max(1e5, Math.min(target, Math.floor((0.5 * quotaMB / DISK_MB_PER_M_EVENTS) * 1e6)));
-    let a = E, len = Math.min(3600, L - E), peak = 0, k = 0, seen = 0;
+    let cap = quotaMB > 0 ? (quotaMB / DISK_MB_PER_M_EVENTS) * 1e6 : Infinity; // events a job holds before it is finalized
+    if (quotaMB > 0) target = Math.max(1e5, Math.min(target, Math.floor(0.5 * cap)));
+    // seconds of session starts per job at `rate` events/s (with headroom h), in whole quarter hours
+    const lenFor = (rate, h) => {
+      const fit = target / (h * rate) - idle - win;
+      if (fit >= 3600) return Math.floor(Math.min(fit, 366 * 86400) / 900) * 900;
+      return Math.max(900, Math.floor(Math.min(3600, cap / rate - idle - win) / 900) * 900);
+    };
+    let a = E, len = Math.min(3600, L - E), peak = 0, k = 0, seen = 0, split = false;
     while (a < L) {
-      const b = L - a - len < 600 ? L : a + len; // no tiny tail slice
-      const from = a - idle, to = Math.min(L, b + win);
+      // no tiny tail slice - except right after a split, which must come out shorter than the slice it replaces
+      const b = !split && L - a - len < 600 ? L : Math.min(L, a + len);
+      split = false;
+      const from = a - idle - skew, to = Math.min(L, b + win) + skew;
       let retried = 0; // events the finalized attempt had scanned
       const slice = {
         earliest: String(from), latest: String(to), starts: [a, b], index: ++k, progress: [a - E, L - E],
+        tRange: [a - idle, Math.min(L, b + win)],
         label: `slice ${k} (${new Date(a * 1000).toISOString().slice(0, 16).replace("T", " ")} → ${new Date(b * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC)`,
         target, canSplit: b - a > 900,
         done: (res) => {
@@ -266,28 +326,28 @@ export class EngineHost {
         retry: (job) => {
           const n = Number(job?.scanCount || job?.eventCount || 0);
           retried = Math.max(1, n);
-          if (n > 0) target = Math.max(1e5, Math.min(target, Math.floor(n / 2)));
+          if (n > 0) {
+            cap = Math.min(cap, n);
+            target = Math.max(1e5, Math.min(target, Math.floor(n / 2)));
+          }
         },
       };
       yield slice;
-      if (retried) { // same start: at most half the length, sized for the lowered target (whole quarter hours)
+      if (retried) { // same start: at most half the length, sized for the lowered target and quota
         const rate = Math.max(peak, retried / Math.max(1, to - from));
-        const fitR = target / rate - idle - win;
-        len = Math.max(900, Math.floor(Math.min((b - a) / 2, fitR) / 900) * 900);
+        len = Math.max(900, Math.min(Math.floor((b - a) / 2 / 900) * 900, lenFor(rate, 1)));
+        split = true;
         continue;
       }
       seen += b - a;
       a = b;
-      // seconds of session starts per job; whole hours, at least one (a quarter hour after a split)
-      const fit = peak > 0 ? target / ((seen >= 86400 ? 1.25 : 1.5) * peak) - idle - win : Infinity;
-      const unit = len < 3600 ? 900 : 3600;
-      len = Math.max(unit, Math.floor(Math.min(fit, 366 * 86400) / unit) * unit);
+      len = peak > 0 ? lenFor(peak, seen >= 86400 ? 1.25 : 1.5) : 366 * 86400;
     }
   }
 
   /** One edge search job; rows go straight into the assembler page by page. */
-  async runEdgeSearch(asm, { earliest, latest, starts = null, label, progress = null }, { stopIfFinalized = false } = {}) {
-    const spl = buildEdgesSpl(this.cfg, { baseSearch: this.settings.baseSearch, starts });
+  async runEdgeSearch(asm, { earliest, latest, starts = null, tRange = null, label, progress = null }, { stopIfFinalized = false } = {}) {
+    const spl = buildEdgesSpl(this.cfg, { baseSearch: this.settings.baseSearch, starts, tRange });
     const [off, total] = progress || [0, 0];
     const span = starts ? starts[1] - starts[0] : 0;
     return this.splunk.run(spl, {
@@ -367,7 +427,8 @@ export class EngineHost {
     for (let i = 0; i < shape[0]; i++) rows.push(toSparse(data.subarray(i * shape[1], (i + 1) * shape[1])));
     store.add(rows, meta.map((m) => ({ session_id: m.session_id, entity: m.entity, start: m.start, signals: m.signals || [] })));
     const docs = meta.map((m) => ({ session_id: m.session_id, entity: m.entity, start: m.start, text: m.text, signals: (m.signals || []).map((k) => ({ kind: k })) }));
-    const info = { built_at: Date.now(), source: { kind: "python-state", files: [...byName.keys()] }, sessions: store.size };
+    const info = { built_at: Date.now(), source: { kind: "python-state", files: [...byName.keys()] }, sessions: store.size,
+                   fingerprints: conf.fingerprints ?? null };
     await this.commitBaseline(store, { replace: true, docs, profiles, info, values: { config: { cfg, settings: this.settings } } });
     this.cfg = cfg;
     this.log(`Imported Python baseline: ${store.size} sessions, ${profiles.hosts.size} host profiles`);
@@ -416,7 +477,10 @@ export class EngineHost {
       this.checkAbort();
     }
     this.progress("buildBaseline", aggs.length, aggs.length, "saving to IndexedDB");
-    const info = { built_at: Date.now(), mode, source: ds.summary.source, from: ds.summary.from, to: ds.summary.to, sessions: store.size, added: aggs.length };
+    // "in-order": each session fingerprinted against the history before it (fingerprintInOrder);
+    // an appended-to baseline keeps whatever the older part was built with
+    const fingerprints = mode === "replace" || this.baselineInfo?.fingerprints === "in-order" || !this.baseline.size ? "in-order" : null;
+    const info = { built_at: Date.now(), mode, source: ds.summary.source, from: ds.summary.from, to: ds.summary.to, sessions: store.size, added: aggs.length, fingerprints };
     await this.commitBaseline(store, { replace: !append, docs, profiles, info });
     this.datasets.baseline = null;
     this.log(`Baseline ${mode === "append" ? "extended" : "built"}: ${aggs.length} sessions added, ${store.size} total`);
@@ -601,13 +665,16 @@ export class EngineHost {
 
   async rpc_embeddingMap({ method = "pca", maxBaseline = 4000, maxLive = 4000, k = 15 }) {
     const items = [];
+    const flagged = new Set((this.run?.anomalies || []).map((a) => a.session_id));
+    // an even sample of each store - but every flagged live session is drawn, however many sessions there are
     const pick = (store, max, kind) => {
       const rows = [...store.rows()];
-      const step = Math.max(1, Math.ceil(rows.length / max));
-      for (let i = 0; i < rows.length; i += step) {
-        const r = rows[i];
-        items.push({ kind, row: r, sparse: store.sparse(r), entity: store.entities[store.entityOf[r]], session_id: store.sessionIds[r] });
-      }
+      const must = kind === "live" ? rows.filter((r) => flagged.has(store.sessionIds[r])) : [];
+      const rest = must.length ? rows.filter((r) => !flagged.has(store.sessionIds[r])) : rows;
+      const step = Math.max(1, Math.ceil(rest.length / Math.max(1, max - must.length)));
+      const add = (r) => items.push({ kind, row: r, sparse: store.sparse(r), entity: store.entities[store.entityOf[r]], session_id: store.sessionIds[r] });
+      must.forEach(add);
+      for (let i = 0; i < rest.length; i += step) add(rest[i]);
       return rows.length;
     };
     const nb = pick(this.baseline, maxBaseline, "baseline");
@@ -625,7 +692,8 @@ export class EngineHost {
       return { session_id: x.session_id, entity: x.entity, kind: x.kind, x: xy[2 * i], y: xy[2 * i + 1],
                types: r?.types || [], cluster: r?.cluster || null, nn_score: r?.nn_score ?? null };
     });
-    return { method, points, edges, sampled: { baseline: [Math.min(nb, maxBaseline), nb], live: [Math.min(nl, maxLive), nl] } };
+    const drawn = (kind) => points.reduce((a, p) => a + (p.kind === kind), 0);
+    return { method, points, edges, sampled: { baseline: [drawn("baseline"), nb], live: [drawn("live"), nl] } };
   }
 
   // ------------------------------------------------------------------ portability

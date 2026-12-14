@@ -1,0 +1,36 @@
+{
+ "steps": {
+  "baseline_splunk_load": 564.5,
+  "baseline_build_and_save": 3.3,
+  "auto_tune": 1.8,
+  "live_splunk_load": 131.8,
+  "detect_and_save": 3.1,
+  "anomalies_view": 0.4,
+  "anomaly_detail": 0.1,
+  "graph_view": 1.3,
+  "map_pca": 0.5,
+  "map_umap": 7.9,
+  "vdb_query": 0.5,
+  "reload_from_indexeddb": 1
+ },
+ "info": {
+  "baseline_loaded": "Loaded 17,232 sessions from 2,281 hosts · 242,125 edges Span 2026-11-02 00:00:00Z → 2026-11-06 23:30:02Z Source Splunk 1793577600 → 1794009600 (10 time-sliced searches, 28,910,294 events → 242,125 rows)",
+  "idb_mb_after_baseline": 24,
+  "tune": "suggested outlier 0.9082 ",
+  "live_loaded": "Loaded 3,363 sessions from Splunk",
+  "idb_mb_after_run": 32,
+  "tiles": [
+   "Sessions analysed 3,363 12/14/2026, 4:22:50 AM",
+   "Anomalous sessions 18 0.5% of sessions",
+   "OUTLIER 12 NN similarity < 0.9082",
+   "CLUSTER groups 3 ≥ 3 hosts at ≥ 0.97",
+   "Hosts affected 18 of 1,787 active",
+   "Baseline 17,232 2,281 host profiles"
+  ],
+  "anomaly_rows": 18,
+  "vdb_query": "10 hits from 17,232 vectors in 0.8 ms · query vector has 142 non-zero dimensions",
+  "after_reload": "store IndexedDB / HTTP · storage best-effort / engine Web Worker / baseline 17,232 sessions · 2,281 hosts / last run 12/14/2026, 4:22:50 AM",
+  "peak_renderer_rss_mb": 641,
+  "errors": []
+ }
+}

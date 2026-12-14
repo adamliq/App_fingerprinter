@@ -158,6 +158,7 @@ export function DataView() {
           }}>Analyse</button>
           <label class="fp-check"><input type="checkbox" checked={learn} onChange={(e) => setLearn(e.target.checked)} /> fold clean sessions into the baseline afterwards</label>
           {!b.sessions && <span class="fp-muted fp-small">Build or import a baseline first.</span>}
+          {b.outdated && <span class="fp-warntext fp-small">This baseline was built by an older version and flags too much: rebuild it above.</span>}
           {status.run && <button class="fp-btn sm" type="button" onClick={() => runOp("detect", { rescore: true }).then(() => toast("Last run re-scored with the current thresholds")).catch(() => {})}>Re-score last run</button>}
         </div>
       </Card>

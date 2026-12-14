@@ -25,14 +25,32 @@ export function cidrExpr(field, nets) {
 
 export const DEFAULT_BASE_SEARCH = "`fortiprint_traffic`";
 
+// a flow's time: FortiOS eventtime (s, ms, us or ns) when present, else _time
+const T_EXPR = "round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, "
+  + "isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6)";
+
+/**
+ * The largest gap between a flow's time (eventtime) and Splunk's _time, over
+ * the newest 50,000 events: slices are bounded on _time but sessions on
+ * eventtime, so the slices are widened by this much (see buildEdgesSpl tRange).
+ * One row: sk_lo, sk_hi (seconds, eventtime - _time), n.
+ */
+export function buildSkewSpl({ baseSearch = DEFAULT_BASE_SEARCH } = {}) {
+  const base = baseSearch.trim().replace(/^search\s+/i, "");
+  return `search ${base} | head 50000 | eval sk=${T_EXPR}-_time | stats min(sk) as sk_lo max(sk) as sk_hi count as n`;
+}
+
 const PROTO_NAME = `case(proto==1,"icmp",proto==6,"tcp",proto==17,"udp",proto==47,"gre",proto==50,"esp",proto==58,"icmp6",proto==132,"sctp",true(),tostring(proto))`;
 
 /**
  * opts.starts = [a, b]: keep only sessions that start in [a, b) (epoch s). Used
- * for time-sliced loading: the slice's search must then cover
- * [a - idle_gap, b + window] so session starts and windows are exact.
+ * for time-sliced loading: the slice's flows must then cover
+ * [a - idle_gap, b + window) so session starts and windows are exact.
+ * opts.tRange = [lo, hi]: keep only flows whose own time (eventtime) is in
+ * [lo, hi) - the slice's job searches a wider _time range when the two clocks
+ * disagree, and this cuts it back exactly.
  */
-export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources = null, starts = null } = {}) {
+export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources = null, starts = null, tRange = null } = {}) {
   const nets = cfg.internal_nets;
   const srcFilter = cfg.sources === "internal" ? ` AND (${cidrExpr("src", nets)})` : "";
   const onlySources = sources && sources.length
@@ -40,6 +58,7 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources =
   const W = Number(cfg.burst_window), IDLE = Number(cfg.idle_gap), MIN = Number(cfg.min_flows);
   const inWindow = cfg.window ? `if(t-s_start<=${Number(cfg.window)}, 1, 0)` : "1";
   const slice = starts ? ` AND s_start>=${Number(starts[0])} AND s_start<${Number(starts[1])}` : "";
+  const tCut = tRange ? `| where t>=${Number(tRange[0])} AND t<${Number(tRange[1])}` : null;
   const base = baseSearch.trim().replace(/^search\s+/i, "");
   // Cost: every command below `sort` runs on the search head over every flow,
   // so per-flow work is kept to four evals (several assignments each) and the
@@ -54,9 +73,10 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources =
     `| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start"${srcFilter}${onlySources}`,
     // one pass over _raw for both cumulative byte counters (FortiOS writes sentbyte first)
     `| rex field=_raw "(?:^|[\\s,])sentbyte=\\"?(?<fp_sb>\\d+)(?:.*?[\\s,]rcvdbyte=\\"?(?<fp_rb>\\d+))?"`,
-    `| eval t=round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6), `
+    `| eval t=${T_EXPR}, `
       + `dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), blocked=if(in(fp_act,"deny","ip-conn","blocked","drop","reject"),1,0), `
       + `sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0), dst_int=if(${cidrExpr("dst", nets)}, dst, null())`,
+    ...(tCut ? [tCut] : []),
     `| fields t src dst dport proto blocked sent rcvd dst_int | fields - _*`,
     `| sort 0 t`,
     // sessions: a new one starts after idle_gap seconds of silence from the source

@@ -61,7 +61,7 @@ export function SettingsView() {
         <label class="fp-field">Base search
           <textarea rows="2" value={baseSearch} onInput={(e) => setBaseSearch(e.target.value)} spellcheck={false} />
         </label>
-        <label class="fp-field" style={{ marginTop: "10px" }} title="Long time ranges are searched in consecutive slices, each its own Splunk job sized to about this many events, so no single job needs more search-head disk (about 17 MB per million events) or memory than the role allows. Lower it if jobs are finalized early by a disk quota.">Events per Splunk search job (time slicing)
+        <label class="fp-field" style={{ marginTop: "10px" }} title="Long time ranges are searched in consecutive slices, each its own Splunk job aimed at about this many events. The app also keeps each job under your role's search disk quota (a job peaks at up to about 45 MB per million events) and retries a slice smaller if Splunk finalizes it. At tens of millions of events a day, set this to about a quarter of a day's events and give analysts about 90 MB of disk quota per million of it.">Events per Splunk search job (time slicing)
           <input type="number" min="100000" step="500000" value={sliceEvents} onInput={(e) => setSliceEvents(e.target.value)} />
         </label>
         <label class="fp-field" style={{ marginTop: "10px" }}>Internal networks (CIDR, one per line)

@@ -29,16 +29,18 @@ fortiprint detect sample_data/live.log --state state --report live.report.json
 Expected result on the demo data (90 live sessions, no false positives):
 
 ```
-[OUTLIER+CLUSTER] 10.10.1.40@20261210T030000Z  nn=0.2035 cluster=C1(4 hosts)  risk=10/10 LIKELY_MALICIOUS
+[OUTLIER+CLUSTER] 10.10.1.40@20261210T030000Z  nn=0.5363 cluster=C1(4 hosts)  risk=10/10 LIKELY_MALICIOUS
     - [novelty] Novel services for this host: 5985/tcp, 8443/tcp
-    - [pace] Metronomic periodic connections: 45.77.12.9 every 60s (cv 0.01)
+    - [pace] Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01)
 ...
-[OUTLIER] 10.10.1.23@20261210T084100Z  nn=0.3949  risk=10/10 LIKELY_MALICIOUS
+[OUTLIER] 10.10.1.23@20261210T084100Z  nn=0.5633  risk=10/10 LIKELY_MALICIOUS
+    - [novelty] Novel services for this host: 3389/tcp
     - [pace] Machine-speed internal fan-out: 88 distinct internal peers within 10s
     - [structure] Horizontal sweep: 88 hosts on 445/tcp, 88 hosts on 3389/tcp
 ...
-[OUTLIER] 10.10.1.15@20261210T160500Z  nn=0.6321  risk=5/10 SUSPICIOUS
+[OUTLIER] 10.10.1.15@20261210T160500Z  nn=0.8136  risk=5/10 SUSPICIOUS
     - [novelty] Novel services for this host: 3389/tcp
+    - [novelty] Novel internal peers: 3 (10.10.0.32, 10.10.0.35, 10.10.0.37)
 ```
 
 `detect` exits with status 2 when it finds anomalies, so scripts can act on the result.
@@ -79,6 +81,9 @@ tar czf ../fortiprint.tgz fortiprint   # install via Apps > Manage Apps > Instal
 Then point the `fortiprint_traffic` macro at your FortiGate index. See
 [splunk_app/README.md](splunk_app/README.md) for usage, storage notes, and the browser-only
 libraries that were evaluated, with the reasons for each choice.
+[splunk_app/stress/README.md](splunk_app/stress/README.md) has the scale test, which ran millions
+of events per day through a real Splunk instance and a headless browser, with the measured results
+and the sizing advice that came from it.
 
 ## Tests
 

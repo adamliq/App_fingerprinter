@@ -29,6 +29,9 @@ class State:
     profiles: ProfileStore
     store: NumpyStore
     _embedder: Embedder | None = field(default=None, repr=False)
+    # "in-order": baseline sessions were fingerprinted against the history before them
+    # (fingerprint_in_order). States saved before that change lack it and score differently.
+    fingerprints: str | None = None
 
     @property
     def embedder(self) -> Embedder:
@@ -39,7 +42,8 @@ class State:
     def save(self, d: Path) -> None:
         d.mkdir(parents=True, exist_ok=True)
         (d / "config.json").write_text(json.dumps(
-            {"config": self.cfg.to_dict(), "embedder": self.embedder_name}, indent=2))
+            {"config": self.cfg.to_dict(), "embedder": self.embedder_name,
+             "fingerprints": self.fingerprints}, indent=2))
         self.profiles.save(d / "profiles.json")
         self.store.save(d)
 
@@ -47,7 +51,8 @@ class State:
     def load(cls, d: Path) -> "State":
         meta = json.loads((d / "config.json").read_text())
         return cls(Config.from_dict(meta["config"]), meta["embedder"],
-                   ProfileStore.load(d / "profiles.json"), NumpyStore.load(d))
+                   ProfileStore.load(d / "profiles.json"), NumpyStore.load(d),
+                   fingerprints=meta.get("fingerprints"))
 
 
 def _meta(fp: Fingerprint) -> dict:
@@ -82,7 +87,7 @@ def build_baseline(aggs: list[SessionAgg], cfg: Config, embedder_name: str = "ha
     store = NumpyStore(emb.dim)
     if fps:
         store.add(emb.embed(fps), [_meta(fp) for fp in fps])
-    return State(cfg, embedder_name, profiles, store, emb)
+    return State(cfg, embedder_name, profiles, store, emb, fingerprints="in-order")
 
 
 def _cluster_signals(fp: Fingerprint) -> bool:

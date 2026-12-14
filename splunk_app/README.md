@@ -295,9 +295,34 @@ through `tstats`, even though it would be faster. The data model has:
 
 ## Limitations
 
-* **Scale.** The browser holds the baseline in memory. Tens of thousands of baseline sessions
-  are comfortable. For hundreds of thousands, shorten the baseline window or narrow the macro to
-  the networks you care about.
+* **Scale.** The app was stress-tested with 5.4 million events a day from 2,500 hosts: a 5-day
+  baseline of 27 million events plus a live day. The measurements, the method and how to rerun
+  them are in [stress/README.md](stress/README.md). In short:
+  * **The Splunk search sets the pace.** It costs about 20 µs per event on one search-head
+    core, so a 5.4M-event day takes about 2 minutes. Extrapolated, a 50M-event day would take
+    about 17 minutes as one job, or 23–30 minutes once slicing overlap (below) is added.
+    Search-head memory stays flat at 1.0–1.2 GB.
+  * **Long ranges are time-sliced.** Each slice runs as its own search job, sized to
+    *Settings → Events per Splunk search job* (default 4 million).
+  * **The search disk quota limits slice size.** Slices are capped by the user's role quota
+    (`srchDiskQuota`; a job peaks at about 45 MB per million events). A slice that Splunk still
+    cuts short is retried smaller, never read as partial data. Each slice also searches 45
+    extra minutes, so short slices cost more. Under the default 100 MB `user` role, loading
+    stays complete up to about 30M events a day, but it scans 1.5× the events at 5M a day, 2×
+    at 20M and 4× at 30M. Beyond that, some 15-minute slices cannot fit; they are accepted
+    with Splunk's warning, which the app shows.
+  * **Sizing for high volumes:** set *Events per Splunk search job* to about a quarter of a
+    day's events, and give the analysts' role about 90 MB of quota per million of it. That is
+    about 225 MB per 10M events a day, and it keeps slices at about 2 hours (1.4× scanned).
+  * **The browser side is fast.** On that 5-day baseline (17,000 sessions, 242,000 edge rows),
+    the in-browser engine builds the baseline in 2 s and scores a day in under 2 s.
+  * **20,000 hosts (engine only).** A 5-day baseline of 212,000 sessions builds in 22 s, and the
+    heap peaks at 1.7 GB. Detection compares every live session with every baseline session, so
+    a 42,500-session day takes about 3 minutes; it runs in the background with a progress bar.
+    Detect over a few hours at a time, or shorten the baseline, to keep runs short. The
+    embedding map and the graph sample large sets.
+  * **Beyond that,** narrow the macro to the networks you care about or shorten the baseline
+    window.
 * **Edge-heavy sessions.** A wide scan produces one row per peer and service. Very large sweeps
   inflate the result set, although their structure signals stay exact.
 * **Per browser.** The baseline lives in one browser profile. There is no shared server copy;

@@ -1,0 +1,67 @@
+# Slice-planner simulation: stress/experiments/quota_sizing.mjs on results/event_profile_15m.csv
+# (one day's 15-minute event counts from the stress index, scaled to each volume; 5-day range).
+# Check against the real run: 2 days at 5.44M under 100 MB -> simulated 30 jobs / 1.47x; measured 29 jobs / 1.45x.
+
+## Before: the planner as committed in 29d40a0 (whole-hour slices; 15 minutes for the rest of the range after any split)
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":100,"mb_per_m":46.5,"slice_events":4000000}
+{"per_day_M":2,"jobs":19,"retries":0,"partial_slices":0,"scanned_ratio":1.12,"commonest_slice_h":6,"shortest_slice_h":1}
+{"per_day_M":4,"jobs":57,"retries":0,"partial_slices":0,"scanned_ratio":1.35,"commonest_slice_h":2,"shortest_slice_h":1}
+{"per_day_M":5.44,"jobs":112,"retries":0,"partial_slices":0,"scanned_ratio":1.7,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":6,"jobs":114,"retries":0,"partial_slices":0,"scanned_ratio":1.72,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":8,"jobs":116,"retries":0,"partial_slices":0,"scanned_ratio":1.73,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":10,"jobs":119,"retries":0,"partial_slices":0,"scanned_ratio":1.74,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":15,"jobs":120,"retries":0,"partial_slices":0,"scanned_ratio":1.75,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":18,"jobs":120,"retries":0,"partial_slices":0,"scanned_ratio":1.75,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":19,"jobs":451,"retries":1,"partial_slices":0,"scanned_ratio":3.87,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":20,"jobs":454,"retries":1,"partial_slices":0,"scanned_ratio":3.9,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":25,"jobs":457,"retries":1,"partial_slices":0,"scanned_ratio":3.92,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":30,"jobs":457,"retries":1,"partial_slices":0,"scanned_ratio":3.91,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":35,"jobs":457,"retries":1,"partial_slices":130,"scanned_ratio":3.8,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":40,"jobs":460,"retries":1,"partial_slices":155,"scanned_ratio":3.59,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":50,"jobs":481,"retries":1,"partial_slices":185,"scanned_ratio":3.31,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":50,"jobs":120,"retries":0,"partial_slices":0,"scanned_ratio":1.75,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":100,"jobs":454,"retries":1,"partial_slices":0,"scanned_ratio":3.9,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+
+## After: quarter-hour slices; below an hour, the longest slice that still fits under the quota itself
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":100,"mb_per_m":46.5,"slice_events":4000000}
+{"per_day_M":2,"jobs":16,"retries":0,"partial_slices":0,"scanned_ratio":1.09,"commonest_slice_h":7.75,"shortest_slice_h":1}
+{"per_day_M":4,"jobs":47,"retries":0,"partial_slices":0,"scanned_ratio":1.29,"commonest_slice_h":2.5,"shortest_slice_h":1}
+{"per_day_M":5.44,"jobs":78,"retries":0,"partial_slices":0,"scanned_ratio":1.49,"commonest_slice_h":1.5,"shortest_slice_h":1}
+{"per_day_M":6,"jobs":94,"retries":0,"partial_slices":0,"scanned_ratio":1.59,"commonest_slice_h":1.25,"shortest_slice_h":0.5}
+{"per_day_M":8,"jobs":115,"retries":0,"partial_slices":0,"scanned_ratio":1.72,"commonest_slice_h":1,"shortest_slice_h":0.75}
+{"per_day_M":10,"jobs":117,"retries":0,"partial_slices":0,"scanned_ratio":1.73,"commonest_slice_h":1,"shortest_slice_h":0.5}
+{"per_day_M":15,"jobs":120,"retries":0,"partial_slices":0,"scanned_ratio":1.75,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":18,"jobs":120,"retries":0,"partial_slices":0,"scanned_ratio":1.75,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":19,"jobs":158,"retries":1,"partial_slices":0,"scanned_ratio":2.01,"commonest_slice_h":0.75,"shortest_slice_h":0.5}
+{"per_day_M":20,"jobs":160,"retries":2,"partial_slices":0,"scanned_ratio":2.04,"commonest_slice_h":0.75,"shortest_slice_h":0.5}
+{"per_day_M":25,"jobs":236,"retries":3,"partial_slices":0,"scanned_ratio":2.52,"commonest_slice_h":0.5,"shortest_slice_h":0.25}
+{"per_day_M":30,"jobs":459,"retries":4,"partial_slices":0,"scanned_ratio":3.95,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":35,"jobs":457,"retries":2,"partial_slices":130,"scanned_ratio":3.81,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":40,"jobs":463,"retries":5,"partial_slices":155,"scanned_ratio":3.63,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":50,"jobs":466,"retries":4,"partial_slices":185,"scanned_ratio":3.26,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":2,"jobs":4,"retries":0,"partial_slices":0,"scanned_ratio":1.02,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":4,"jobs":8,"retries":0,"partial_slices":0,"scanned_ratio":1.04,"commonest_slice_h":16.75,"shortest_slice_h":1}
+{"per_day_M":5.44,"jobs":12,"retries":0,"partial_slices":0,"scanned_ratio":1.07,"commonest_slice_h":10.5,"shortest_slice_h":1}
+{"per_day_M":6,"jobs":14,"retries":0,"partial_slices":0,"scanned_ratio":1.08,"commonest_slice_h":8.5,"shortest_slice_h":1}
+{"per_day_M":8,"jobs":21,"retries":0,"partial_slices":0,"scanned_ratio":1.12,"commonest_slice_h":5.75,"shortest_slice_h":1}
+{"per_day_M":10,"jobs":30,"retries":0,"partial_slices":0,"scanned_ratio":1.18,"commonest_slice_h":4,"shortest_slice_h":0.75}
+{"per_day_M":15,"jobs":51,"retries":0,"partial_slices":0,"scanned_ratio":1.31,"commonest_slice_h":2.25,"shortest_slice_h":1}
+{"per_day_M":18,"jobs":68,"retries":0,"partial_slices":0,"scanned_ratio":1.42,"commonest_slice_h":1.75,"shortest_slice_h":1}
+{"per_day_M":19,"jobs":75,"retries":0,"partial_slices":0,"scanned_ratio":1.47,"commonest_slice_h":1.5,"shortest_slice_h":0.25}
+{"per_day_M":20,"jobs":78,"retries":0,"partial_slices":0,"scanned_ratio":1.49,"commonest_slice_h":1.5,"shortest_slice_h":1}
+{"per_day_M":25,"jobs":114,"retries":0,"partial_slices":0,"scanned_ratio":1.72,"commonest_slice_h":1,"shortest_slice_h":0.75}
+{"per_day_M":30,"jobs":115,"retries":0,"partial_slices":0,"scanned_ratio":1.72,"commonest_slice_h":1,"shortest_slice_h":0.75}
+{"per_day_M":35,"jobs":116,"retries":0,"partial_slices":0,"scanned_ratio":1.73,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":40,"jobs":118,"retries":0,"partial_slices":0,"scanned_ratio":1.74,"commonest_slice_h":1,"shortest_slice_h":0.5}
+{"per_day_M":50,"jobs":120,"retries":0,"partial_slices":0,"scanned_ratio":1.75,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":100,"jobs":160,"retries":2,"partial_slices":0,"scanned_ratio":2.04,"commonest_slice_h":0.75,"shortest_slice_h":0.5}
+
+## Recommended settings: events per job ~ daily volume / 4, quota ~ 90 MB per million of it
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":225,"mb_per_m":46.5,"slice_events":2500000}
+{"per_day_M":10,"jobs":58,"retries":0,"partial_slices":0,"scanned_ratio":1.36,"commonest_slice_h":2,"shortest_slice_h":0.25}
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":450,"mb_per_m":46.5,"slice_events":5000000}
+{"per_day_M":20,"jobs":58,"retries":0,"partial_slices":0,"scanned_ratio":1.36,"commonest_slice_h":2,"shortest_slice_h":0.25}
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":1125,"mb_per_m":46.5,"slice_events":12500000}
+{"per_day_M":50,"jobs":58,"retries":0,"partial_slices":0,"scanned_ratio":1.36,"commonest_slice_h":2,"shortest_slice_h":0.25}
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":10000,"mb_per_m":46.5,"slice_events":4000000}
+{"per_day_M":50,"jobs":120,"retries":0,"partial_slices":0,"scanned_ratio":1.75,"commonest_slice_h":1,"shortest_slice_h":1}

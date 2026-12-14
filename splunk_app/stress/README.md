@@ -1,0 +1,470 @@
+# Scalability stress test
+
+This folder holds the stress test for FortiPrint for Splunk at millions of firewall events a
+day. It covers the three places the work happens:
+
+1. the SPL search in Splunk, which is the only server-side part;
+2. the in-browser engine and vector database;
+3. the UI in a real browser.
+
+The raw results are in [`results/`](results/). The scripts that produced them are in this
+folder and in [`experiments/`](experiments/).
+
+## Summary
+
+The test used a single 4-vCPU Splunk 10.6 instance. The data was 2,500 hosts producing
+5.4 million events a day: a 5-day baseline of 27 million events plus one live day with planted
+attacks.
+
+| | Result |
+|---|---|
+| Splunk search | About 20 µs per event on one search-head core; a 5.4M-event day takes about 2 minutes. Memory stays flat at about 1.0–1.2 GB. |
+| 5-day baseline through the real UI | 565 s across 10 time-sliced searches (28.9M events scanned for 27.3M in range). Building and saving to IndexedDB took 3.3 s, 24 MB. |
+| Live day through the real UI | 132 s in Splunk, then 3.1 s to detect and save. |
+| Interactive views | All under 1.5 s, except UMAP at 8 s. Reload from IndexedDB takes 1 s. The renderer peaked at 641 MB. |
+| Default Splunk `user` role (100 MB search disk quota) | One unsliced 2-day search was **cut short silently**: 7.6M of 10.9M events. Sliced loading is complete and identical to the admin run, but scans about 1.45× the events. |
+| Detection on the live day | **Before the fixes:** 400 of 3,351 benign sessions flagged (12%). **After:** 8–11 (0.3%), with all 7 attack hosts found and the botnet labelled CLUSTER. |
+| 20,000 hosts, 12M events a day (engine only) | A 5-day baseline of 212,000 sessions builds in 22 s. Detecting a 42,500-session day takes 165 s, which grows with live × baseline sessions. Peak heap 1.7 GB. All 7 attack hosts found, with 0.21–0.31% of sessions flagged ([section 4](#4-a-20000-host-fleet-engine-only)). |
+
+The test found six problems, all now fixed. Every one depended on scale:
+
+1. **Disk quota.** At the default `user` role's 100 MB quota, Splunk *finalizes* (stops) a big
+   search, and the app read the partial results as if they were complete. The app now slices
+   long ranges into several jobs. It sizes the slices from the user's quota, and if Splunk still
+   finalizes a slice, it retries that slice smaller instead of accepting partial data.
+2. **Baseline calibration.** The baseline was fingerprinted against each host's *final*
+   history, so it never contained "first time" behaviour, while live sessions did. Ordinary
+   novelty, which is common across 2,000 hosts, then looked like an outlier. Baselines are now
+   fingerprinted in time order, the same way live sessions are.
+3. **Coincidental clusters.** Among thousands of workstations, a few always do the same mildly
+   new thing on the same day. A cluster now also needs its members to have no near-exact match
+   in the baseline (`cluster_max_nn`).
+4. **Cluster threshold tuning.** The auto-tuned cluster threshold always landed on its 0.995
+   cap and then missed real clusters. The cluster threshold is no longer auto-tuned.
+5. **Embedding map sampling.** With large live sets, the map's even sample could leave out
+   flagged sessions. Every flagged session is now drawn.
+6. **Slice planning at 19–30M events a day.** After one finalized slice, every later slice
+   dropped to 15 minutes, which scanned about 4× the events. Short slices are now sized to the
+   quota itself, giving 2.0–2.5× at 19–25M a day. The fix also closed a loop: a finalized last
+   slice of 15–25 minutes was "split" back into the same slice and retried for ever.
+
+An adversarial review of these fixes found two more ways slicing could lose sessions, also
+fixed:
+
+7. **Whole-session mode.** With *session window* set to 0 (score whole sessions), a session
+   can run past any slice's lookahead, so slices would cut sessions short. Such ranges now run
+   as one job.
+8. **`_time` and `eventtime` disagree.** Splunk picks events by `_time`, but the app builds
+   sessions on the FortiGate's `eventtime`. If an input's time zone setting puts them hours
+   apart, events near a slice's edges would be missed. The app now measures the difference on
+   the latest 50,000 events in the range, widens each slice's `_time` range by it, and then
+   cuts exactly on `eventtime`. It warns when the difference is over a minute.
+
+A baseline built before fix 2 keeps flagging too much. The app and the `fortiprint` CLI now
+mark baselines built in time order and warn about older ones, asking for a rebuild.
+
+## Test set-up
+
+* **Machine:** 4 vCPU, 15 GB RAM.
+* **Splunk:** Splunk Enterprise 10.6.2 in Docker. One instance is both search head and
+  indexer, with default limits.
+* **Browser:** headless Chromium driven by Playwright.
+* **Data:** [`gen.mjs`](gen.mjs) generates FortiGate forward-traffic logs in key=value form,
+  about 406 bytes a line. There are 2,500 hosts:
+  * 1,875 workstations, with a logon burst, office hours, an optional lunch break, and some
+    left on overnight;
+  * 375 servers;
+  * 250 IoT devices.
+
+  Each host keeps its own peers and schedule from day to day. About 5% extra lines are FortiOS
+  noise that the app must skip: interim (`logid 20`) and session-start logs.
+* **Volume:** 6 days of about 5.45M lines each, 32.7M events in total, indexed into
+  `fortiprint_stress`. Each day is about 2.2 GB raw and 0.93 GB in the index.
+* **Live day (2026-11-07):** four planted attacks on 7 hosts, listed in
+  [`results/truth_2026-11-07.json`](results/truth_2026-11-07.json):
+  * lateral movement from one workstation at 02:41;
+  * a 4-host botnet at 03:00;
+  * a workstation doing admin work at 14:00;
+  * an exfiltration at 09:00.
+
+To rerun (the Splunk password is read from a file; the scripts never print it):
+
+```sh
+node stress/gen.mjs --day 2026-11-02 --hosts 2500 --events 5000000 --out d1.log.gz        # x5 days
+node stress/gen.mjs --day 2026-11-07 --hosts 2500 --events 5000000 --attacks --truth truth.json --out live.log.gz
+# index the files into fortiprint_stress (sourcetype fortigate_traffic), then:
+SPLUNK_PASSWORD_FILE=pw node stress/spl_bench.mjs --base 'index=fortiprint_stress sourcetype=fortigate_traffic' \
+    --earliest 2026-11-02 --latest 2026-11-04                                  # one search job
+SPLUNK_PASSWORD_FILE=pw node stress/spl_bench.mjs --sliced --base '...' --earliest 2026-11-02 --latest 2026-11-07 \
+    --rows aggs_baseline5.json                                                 # what the app does
+SPLUNK_PASSWORD_FILE=pw node stress/spl_bench.mjs --sliced --base '...' --earliest 2026-11-07 --latest 2026-11-08 \
+    --rows aggs_live.json                                                      # the live day
+node stress/engine_bench.mjs --baseline aggs_baseline5.json --live aggs_live.json --truth truth.json --tune
+BASE=http://localhost:8000 SPLUNK_PASSWORD_FILE=pw INDEX_SEARCH='index=fortiprint_stress sourcetype=fortigate_traffic' \
+    BASELINE=2026-11-02/2026-11-07 LIVE=2026-11-07/2026-11-08 APPLY_TUNE=1 node stress/ui_bench.cjs
+```
+
+## 1. The Splunk search
+
+### One job
+
+The edge search ([`src/splunk/spl.js`](../src/splunk/spl.js)) has two parts:
+
+* **A streaming part:** search, `eval`, `where`, `rex`, `fields`.
+* **A time-ordered part:** `sort 0 t`, then the `streamstats` that cut sessions, then the
+  `stats` per edge.
+
+| Range | Events scanned | Job run time | Result rows | Sessions | Peak search memory | Final dispatch size |
+|---|---|---|---|---|---|---|
+| 1 day | 5.46M | 113 s | 51,377 | 3,755 | 1.01 GB | 77 MB |
+| 2 days | 10.9M | 225 s | 99,277 | 7,163 | 1.07 GB | 163 MB |
+| 3 days | 16.4M | 331 s | 146,652 | 10,483 | 1.22 GB | 282 MB |
+
+The 2- and 3-day rows are in [`results/single_job_2d_3d.jsonl`](results/single_job_2d_3d.jsonl).
+
+* **Run time is linear at about 20 µs an event.** On a single instance, every command runs on
+  one search-head core. A day's search takes about 2 minutes at 5M events a day. Extrapolated,
+  one job would take about 17 minutes at 50M. Sliced loading also scans the overlap described
+  below: at 50M a day that is about 23 minutes with the recommended settings and about
+  30 minutes with the defaults.
+* **Memory is flat,** because `sort` spills to disk.
+* **The browser receives little.** Reading and reassembling 51,000 rows takes under half a
+  second.
+
+The job's per-command profile for one day (5.46M events) showed where the time goes:
+
+| Component | Time |
+|---|---|
+| Reading events (search, field extraction, raw data) | about 27 s |
+| `eval` | 19 s |
+| `sort` | 18–20 s |
+| `streamstats` | 11 s |
+| `rex` | 6 s (9 s before the SPL was reworked) |
+| Everything else | the rest |
+
+The SPL was reworked to merge passes, giving the same rows. The remaining `eval` cost is in
+the expressions themselves, not the number of passes.
+
+On a distributed deployment the streaming part runs on the indexers in parallel. Only `sort`
+and later run on the search head.
+
+### Time slicing
+
+A long range is cut into slices of session *start* times, and each slice is searched as its
+own job. A slice `[a, b)` is searched over `[a − 30 min, b + 15 min]`:
+
+* the 30-minute lookback (`idle_gap`) tells a real session start from activity that continues
+  from before `a`;
+* the 15-minute lookahead (`window`) completes the sessions that start just before `b`.
+
+The SPL then keeps only the sessions with `a ≤ start < b`. A slice therefore returns exactly
+what a single search returns for those sessions. The one exception is the display-only count
+of flows after the window, which stops at the slice's end.
+
+Slices are sized from the busiest event rate seen so far, aiming at *Settings → Events per
+Splunk search job* (default 4M). They use 1.5× headroom until a full day has been seen and
+1.25× after that.
+
+Through the real UI, the 5-day baseline ran as **10 jobs: 28.9M events scanned for 27.3M in
+range (6% overlap), 565 s.** The rows, 242,125 edge rows for 17,232 sessions, were identical to
+the Node benchmark's.
+
+### Search disk quota (the default `user` role)
+
+Splunk limits the dispatch disk a user's jobs may hold (`srchDiskQuota`):
+
+| Role | `srchDiskQuota` |
+|---|---|
+| `user` | 100 MB |
+| `power` | 500 MB |
+| `admin` | 10,000 MB |
+
+When a job fills the quota, splunkd **finalizes** it: it stops reading events and returns what
+it has, with a warning. Measured as a `user`-role account:
+
+| | Jobs | Events scanned | Sessions | Rows | Result |
+|---|---|---|---|---|---|
+| One 2-day job | 1 | 7.59M of 10.9M | 6,616 | 91,611 | Finalized, **partial** ([`quota_unsliced.json`](results/quota_unsliced.json)) |
+| Sliced, before the fix | 6 | 11.8M | 7,163 | 99,277 | 3 of 6 slices finalized and accepted ([`quota_sliced_before_fix.json`](results/quota_sliced_before_fix.json)) |
+| Sliced, quota-aware, whole-hour slices | 40 | 17.8M | 7,163 | 99,277 | **Complete**: no finalized slices, peak 62 MB ([`quota_sliced.json`](results/quota_sliced.json)) |
+| Sliced, quota-aware, quarter-hour slices (current) | 29 | 15.8M | 7,163 | 99,277 | **Complete**: no finalized slices, peak 56 MB, 321 s ([`quota_sliced_quarter_hours.json`](results/quota_sliced_quarter_hours.json)) |
+
+The finalized slices before the fix happened to be complete. Splunk hit the limit after the
+last event had been read, during the sort. Nothing guarantees that, and the one-job case shows
+the opposite. The fix:
+
+* **Quota-aware sizing.** The app reads the user's quota from their roles and the roles those
+  import (`authentication/current-context` and `authorization/roles`, both readable by a
+  `user`). It aims each job at half the quota, assuming 45 MB of peak dispatch disk per
+  million events. When that would allow less than an hour of session starts, it uses the whole
+  quota instead (see below). 45 MB is near the top of the measured range: jobs of 500,000 events or more peaked
+  at 32–46 MB per million (48 jobs over three runs, for example
+  [`quota_sliced_hourly_2_5x_headroom.json`](results/quota_sliced_hourly_2_5x_headroom.json)),
+  and smaller jobs at 10–26 MB. The sort spill files make the peak about three times the final
+  size.
+* **Retry instead of partial data.** A job that is finalized anyway is cancelled before any of
+  its rows are read. The slice is retried at most half as long, sized to what the finalized
+  job had scanned. Only a 15-minute slice that still cannot fit is accepted with its warning.
+
+The cost is overlap. Under a 100 MB quota the app aims a job at about 1.1M events. The first
+slices are sized before the busiest hours have been seen and can overshoot: the largest
+scanned 1.42M events and peaked at 56 MB. This data peaks at about 100 events a second,
+measured over each job's window; the daily average is 63. Every slice also searches 45 extra
+minutes for lookback and lookahead. With slices rounded to whole hours, that gave 1-hour
+slices and 17.8M events scanned for 10.9M (1.6×). Slices are now sized in quarter hours. The
+first three, sized from the quieter night-time rate, were 1, 6.25 and 4 hours. After that the
+planner used 1.25-hour slices for the rest of the first day, and 1.5-hour slices once it had
+seen a full day and dropped its headroom from 1.5× to 1.25×. In all, **15.8M events were
+scanned for 10.9M (1.45×)**, in 29 jobs and 321 s, about 2.7 minutes a day. As `admin` a day
+takes about 2 minutes.
+
+### How the cost grows with volume
+
+[`experiments/quota_sizing.mjs`](experiments/quota_sizing.mjs) replays the app's own slice
+planner against this data's measured 15-minute event counts
+([`event_profile_15m.csv`](results/event_profile_15m.csv)), scaled to other volumes. It counts
+the events each job would scan, and treats a job as finalized once it would pass 46.5 MB per
+million events, the top of the measured range. It reproduces the measured run: for the 2-day
+range above it gives 30 jobs and 1.47×, against 29 jobs and 1.45× measured. For a 5-day range
+([`quota_sizing_sim.txt`](results/quota_sizing_sim.txt)):
+
+| Events a day | Under 100 MB (`user`) | Under 500 MB (`power`) |
+|---|---|---|
+| 2M | 1.09× (slices of about 8 hours) | 1.02× |
+| 5.4M | 1.49× (1.5 hours) | 1.07× (10.5 hours) |
+| 10M | 1.73× (1 hour) | 1.18× (4 hours) |
+| 20M | 2.04× (45 minutes) | 1.49× (1.5 hours) |
+| 25M | 2.52× (30 minutes) | 1.72× (1 hour) |
+| 30M | 3.95× (15 minutes) | 1.72× |
+| 35M and more | Some 15-minute slices still do not fit: 130 of 457 jobs at 35M a day. They are accepted with Splunk's "finalized" warning, which the app shows, because they cannot be split further. | 1.75× at 50M |
+
+The simulation also found a weakness in the planner, now fixed. After one finalized slice,
+every later slice dropped to 15 minutes, so at 19–25M events a day under 100 MB, loading
+scanned 3.9× the events. Below an hour, the planner now takes the longest slice that still fits
+under the quota itself, instead of under half of it, which gives 2.0–2.5× at those volumes.
+
+**Recommendation.** Overlap stops mattering at slices of about 2 hours. That needs a job to
+hold about a quarter of a day's events:
+
+* set *Settings → Events per Splunk search job* to about a quarter of the daily volume;
+* give the analysts who run FortiPrint a role with about 90 MB of `srchDiskQuota` per million
+  of that, which is about 225 MB per 10M events a day.
+
+Simulated at 10M, 20M and 50M events a day, this gives 2-hour slices and 1.36× the events
+scanned. With the default 4M events per job, 50M a day runs in 1-hour slices and 1.75×, even
+as `admin`. Allow more if your busiest quarter hour is sharper than this data's 1.65× the daily
+average.
+
+## 2. The in-browser engine
+
+[`engine_bench.mjs`](engine_bench.mjs) times the same `EngineHost` that runs in the Web Worker,
+in Node, with the in-memory storage backend. The input is the 5-day baseline and the live day
+as loaded from Splunk ([`results/engine_tuned.json`](results/engine_tuned.json)):
+
+| Stage | Time | Heap after |
+|---|---|---|
+| Baseline build: 17,232 sessions, 242,125 edges → 2048-d sparse vectors | 2.1 s | 209 MB |
+| Auto-tune: 3,447 leave-one-out queries | 1.2 s | 127 MB |
+| Detect: 3,363 live sessions, nearest neighbours, own-history and cluster hunt | 1.5 s | 177 MB |
+| Session detail / top-10 query | 1.2 ms / 0.3 ms | |
+| Graph of every session (capped at 2,500), force layout | 5.0 s | 421 MB |
+| Embedding map, PCA / UMAP (an even sample of up to 4,000 baseline points, 3,447 here, plus the live day) | 0.3 s / 11.4 s | 587 MB |
+| Export / import the `.fpvdb` bundle (25 MB) | 0.3 s / 0.2 s | |
+
+The vector store holds 17,232 vectors with an average of 33 non-zero dimensions each: 3.7 MB,
+against 141 MB as dense float32.
+
+The real UI matched this ([`results/ui_bench.json`](results/ui_bench.json)):
+
+| Step | Time |
+|---|---|
+| Build and save to IndexedDB (24 MB) | 3.3 s |
+| Auto-tune | 1.8 s |
+| Detect and save | 3.1 s |
+| Graph view | 1.3 s |
+| Embedding map, PCA / UMAP | 0.5 s / 7.9 s |
+| Vector query | 0.8 ms |
+| Reload and restore from IndexedDB | 1 s |
+
+IndexedDB used 32 MB after the run, and the renderer peaked at 641 MB.
+
+Two memory fixes came out of this:
+
+* Live vectors are built sparse directly (`embedSparse`), instead of a dense 8 KB copy per
+  session.
+* The nearest-neighbour and own-history searches share one scan (`searchWithOwn`).
+
+## 3. Detection quality at scale
+
+Scale changes what the detector sees. With 2,500 hosts, one day holds thousands of harmless
+"first times". Measured on the live day, with the auto-tuned outlier threshold unless noted:
+
+| | Benign sessions flagged | Attack hosts found | Botnet as CLUSTER |
+|---|---|---|---|
+| Before ([`engine_before_fix.json`](results/engine_before_fix.json)) | 400 of 3,351 (11.9%): 351 OUTLIER, 49 OUTLIER + CLUSTER | 7 / 7 | no (outliers only) |
+| Time-ordered baseline only | 54 (1.6%): 5 OUTLIER, 49 CLUSTER | 7 / 7 | no |
+| Plus `cluster_max_nn`, no cluster tuning ([`engine_tuned.json`](results/engine_tuned.json)) | **11** (5 OUTLIER, 6 CLUSTER) | 7 / 7 | yes |
+| Same, default thresholds 0.90 / 0.97 ([`engine_default.json`](results/engine_default.json)) | **8** (2 OUTLIER, 6 CLUSTER) | 7 / 7 | yes |
+
+### Why 12% were flagged
+
+All 400 benign flagged sessions were workstations, mostly at 07:00–09:00 and 13:00
+([`anomalies_before_fix.jsonl`](results/anomalies_before_fix.jsonl), 408 lines including the
+attack sessions). Their signals were
+`novel_service` (a first print job on 9100/tcp, a first database port) and
+`novel_internal_peer`.
+
+The baseline had been fingerprinted against each host's *final* history. A baseline session
+therefore never carried a novelty token, and every live session with one had no neighbour.
+Fingerprinting the baseline in time order, each session against the history *before* it,
+matches how live sessions are scored. It moves the bulk of benign scores from 0.56–0.88 up to
+0.94–0.98 at the 0.5–10th percentiles.
+
+It also improves the ranking. Each planted attack session now scores below every one of the
+3,351 benign sessions. Before, 160 benign sessions scored below the exfiltration and 11 below
+the admin session
+([`rank_final_vs_time_ordered.txt`](results/rank_final_vs_time_ordered.txt),
+[`experiments/rank_baseline_modes.mjs`](experiments/rank_baseline_modes.mjs)).
+
+### Why clusters needed another rule
+
+Once outliers were calibrated, 49 sessions were flagged as clusters. They were 14 groups of 3–6
+workstations whose 15-minute logon sessions were near-identical and carried a mild novelty
+signal. Their nearest baseline neighbour scored 0.991–0.999, meaning other hosts had already
+done exactly this in the baseline.
+
+The new rule, `cluster_max_nn` (0.98), requires every cluster member to have no near-exact
+baseline match. That cut benign cluster flags from 245 at the default threshold (0.97) to 6.
+The botnet's sessions score 0.75–0.78 against the baseline, so they are unaffected
+([`cluster_rules.txt`](results/cluster_rules.txt),
+[`experiments/cluster_rules.mjs`](experiments/cluster_rules.mjs)). The experiment also tried a
+time window between members; that rule was not adopted, because it would miss staggered
+campaigns.
+
+The cluster threshold is no longer auto-tuned. The old rule (99.5th percentile of cross-host
+similarity + 0.01, capped at 0.995) landed on the cap on both the demo and this data. The
+botnet's pairwise similarity is 0.985–0.996 here and 0.988–1.0 on the demo, so the capped
+threshold split it into pairs below the 3-host minimum.
+
+### Limits that remain
+
+* **Only the first 15 minutes are scored.** An attack that starts more than 15 minutes into
+  an existing session is not in the window. This is a property of the PLoB design.
+  * In an early run of the generator, a night-time update check at 02:19 opened a session, and
+    the 02:41 lateral movement fell outside it and was missed.
+  * The `flows_after_window` count shows that later activity exists, but it is not scored.
+* **Quiet devices form no sessions.** IoT devices with a few beacons an hour never reach
+  `min_flows` (5) in 15 minutes.
+* **The baseline needs history.** Hosts with fewer than `min_history` (3) sessions are marked
+  `new_host`, not judged on novelty. This data averages 1.5 sessions per host a day, so that
+  covers about the first 2 days of a host's baseline.
+
+## 4. A 20,000-host fleet (engine only)
+
+A single test Splunk instance cannot index 72M events in reasonable time, so this run skips
+Splunk. [`gen.mjs`](gen.mjs) generated 20,000 hosts (15,000 workstations, 3,000 servers,
+2,000 IoT devices) at about 12M lines a day. [`sessionize_logs.mjs`](sessionize_logs.mjs)
+turned each day into the same session rows the SPL returns, using the engine's own parser and
+sessionizer: about 42,500 sessions from 17,400 hosts a day
+([`sessionize_20k_hosts.log`](results/sessionize_20k_hosts.log)). The baseline was 5 days
+(2026-11-02 to 11-06) and the live day 2026-11-07, with the same four planted attacks
+([`truth_20k_hosts_2026-11-07.json`](results/truth_20k_hosts_2026-11-07.json)). Results are in
+[`engine_20k_hosts.json`](results/engine_20k_hosts.json):
+
+| Stage | Time | Heap after |
+|---|---|---|
+| Read the baseline: 212,063 sessions from 18,230 hosts, 1.81M edge rows | 2.8 s | 538 MB |
+| Baseline build (fingerprint in time order, embed, index) | 22.4 s | 1.0 GB |
+| Auto-tune: 3,030 leave-one-out queries | 11.2 s | 1.0 GB |
+| Detect: 42,549 live sessions from 17,464 hosts | **165 s** (161 s of it nearest-neighbour search) | 1.4 GB |
+| Session detail / top-10 query | 7.2 ms / 2.4 ms | |
+| Graph of the anomalies / of every session (capped at 2,500: 8,266 nodes, 28,921 edges) | 1.2 s / 4.8 s | 1.5 GB |
+| Embedding map, PCA / UMAP (up to 4,000 points from each store) | 0.5 s / 13.1 s | 1.7 GB |
+| Export / import the `.fpvdb` bundle (250 MB) | 8.9 s / 3.6 s | 1.6 GB (process 2.4 GB) |
+
+The vector store holds 212,063 vectors with an average of 24 non-zero dimensions: 34 MB,
+against 1.74 GB as dense float32. This ran in Node with the in-memory store; it was not run
+through the UI at this size. At 2,500 hosts IndexedDB held about as much as the bundle (24 MB
+against 25 MB), so expect about 250 MB here.
+
+### Detection is the slow step
+
+Detection compares every live session with every baseline session, so its time grows with
+*live × baseline* sessions. Here that is 156 times the 2,500-host run, and detection took 110
+times as long (165 s against 1.5 s). Each query took about 3.8 ms. Most of that is the sparse
+dot products: a few hashed dimensions occur in most sessions (11 of the 2,048 are in more than
+half, and the longest posting list holds 200,286 of the 212,063 rows), so each query touches
+about 2.1M posting entries.
+
+Two ways to speed up the search were built and measured on this data, and neither was kept:
+
+* **An exact pruned search,** which skips rows whose upper bound cannot beat the best match so
+  far. It matched the full scan on all 5,319 test queries, but it was only 1.2× faster. About
+  10% of queries, ordinary sessions whose best match scores about 0.998, carry about 70% of
+  the work, and bounds cannot prune those.
+* **Dense columns for the commonest dimensions.** These were slower (0.34–0.88× the speed).
+
+Detection runs in the Web Worker with a progress bar, so the page stays usable while it runs.
+To make it shorter:
+
+* **Detect more often, over shorter ranges.** A run's time is proportional to its live
+  sessions. An hour of this fleet takes about 7 s on average, and about 25 s for the busiest
+  hour (6,496 sessions).
+* **Use a shorter baseline,** or narrow the `fortiprint_traffic` macro to the hosts you need.
+
+### Detection quality
+
+141 sessions were flagged (0.33%), all as OUTLIER, one per host
+([`anomalies_20k_hosts.jsonl`](results/anomalies_20k_hosts.jsonl)). The tuned outlier
+threshold was 0.9371.
+
+* **All 7 attack hosts were found.** Their nearest-neighbour scores were 0.60–0.82; the 134
+  benign flags scored 0.83–0.937.
+* **43 of the benign flags are a test artifact.** All 43 are servers whose session starts in
+  the first 30 seconds after midnight. This benchmark sessionized each day's file on its own,
+  so every session running across midnight was cut, and about 3,000 a day (7% of all
+  sessions) appear to start at 00:00. The app's Splunk search does not cut there: it looks back
+  30 minutes before a range and drops sessions that started earlier.
+* **The other 91 (0.21%)** are workstations between 07:00 and 21:00, mostly with a first-time
+  internal peer or service, as at 2,500 hosts.
+
+**The botnet was flagged as four OUTLIERs, not as a CLUSTER.** A CLUSTER needs at least three
+hosts linked by similarity of at least 0.97. The four bots did the same thing at 03:00, but
+novelty is judged against each host's own history, so their signals differ
+([`botnet_20k_hosts.txt`](results/botnet_20k_hosts.txt),
+[`experiments/botnet_similarity.mjs`](experiments/botnet_similarity.mjs)):
+
+| Host | Best baseline match | Signals besides novel service, beacon and rare external peer |
+|---|---|---|
+| 10.20.1.85 | 0.776 | novel internal peer (severity 1) |
+| 10.20.1.86 | 0.815 | novel internal peer (2), novel internal subnet (2) |
+| 10.20.1.87 | 0.791 | novel internal peer (2) |
+| 10.20.1.88 | 0.815 | novel internal peer (2), novel internal subnet (2) |
+
+Their pairwise similarities are 0.946–0.9999. Only two pairs reach 0.97, .86 with .88 and .85
+with .87, and two pairs are below the 3-host minimum. At 2,500 hosts the bots' histories were
+alike and they linked at 0.985–0.996. A threshold of 0.94 would link all four here, but at
+2,500 hosts lowering it to 0.95 tripled the benign cluster flags, from 6 to 19
+([`cluster_rules.txt`](results/cluster_rules.txt)). The default stays at 0.97.
+
+To rerun:
+
+```sh
+for d in 02 03 04 05 06; do
+  node stress/gen.mjs --day 2026-11-$d --hosts 20000 --events 10000000 --out /dev/stdout \
+    | node --max-old-space-size=7000 stress/sessionize_logs.mjs - > d$d.json
+done
+node stress/gen.mjs --day 2026-11-07 --hosts 20000 --events 10000000 --attacks --truth truth_20k.json --out /dev/stdout \
+  | node --max-old-space-size=7000 stress/sessionize_logs.mjs - > d07.json
+node --max-old-space-size=12000 stress/engine_bench.mjs --baseline d02.json,d03.json,d04.json,d05.json,d06.json \
+  --live d07.json --truth truth_20k.json --tune --anomalies anomalies_20k.jsonl
+node --max-old-space-size=8000 stress/experiments/botnet_similarity.mjs . d02.json,d03.json,d04.json,d05.json,d06.json d07.json
+```
+
+## 5. Recommendations by volume
+
+| Events a day | Splunk | Browser |
+|---|---|---|
+| Up to about 6M | Works on default roles. A day loads in about 2 minutes on one search-head core. | A 1–2 week baseline is comfortable. |
+| 6–50M | Set *Events per Splunk search job* to about a quarter of a day's events, and give analysts about 225 MB of `srchDiskQuota` per 10M events a day (section 1). A day takes about 3–23 minutes on a single instance, overlap included; indexers parallelise the streaming half. | Tested up to 20,000 hosts and a 5-day baseline of 212,000 sessions: the baseline builds in 22 s, a day's detection takes about 3 minutes and the heap peaks at 1.7 GB (section 4). Detect over a few hours at a time. |
+| Over 50M | Narrow the `fortiprint_traffic` macro (internal sources, one site), or precompute the edge rows. A scheduled search can write them to a summary index, and the app's base search then reads that instead of raw events. That is not built yet. | Shorten the baseline window: detection time grows with live × baseline sessions. |

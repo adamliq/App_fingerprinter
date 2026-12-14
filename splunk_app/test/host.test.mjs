@@ -62,6 +62,12 @@ test("EngineHost: files -> baseline -> tune -> detect -> graph/map -> bundle rou
   assert.ok(pca.points.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)));
   const um = await host.call("embeddingMap", { method: "umap", maxBaseline: 300, maxLive: 100 });
   assert.ok(um.points.length >= 300 && um.points.every((p) => Number.isFinite(p.x)));
+  // a tight live sample still draws every flagged session
+  const few = await host.call("embeddingMap", { method: "pca", maxBaseline: 50, maxLive: 8 });
+  const drawn = new Set(few.points.filter((p) => p.kind === "live").map((p) => p.session_id));
+  assert.ok(run.anomalies.every((a) => drawn.has(a.session_id)));
+  assert.equal(few.sampled.live[0], drawn.size);
+  assert.ok(drawn.size <= Math.max(8, run.anomalies.length + 1));
 
   const stats = await host.call("vdbStats", {});
   assert.ok(stats.baseline.avg_nnz > 10 && stats.baseline.density < 0.1);
@@ -255,6 +261,87 @@ test("a slice that Splunk finalizes (disk quota) is retried smaller; the quota c
   // a small quota caps the target before any job runs: 0.5 * 100 MB / 45 MB per M = 1.11M events
   const plan = host.sliceRange([E, L], { quotaMB: 100 });
   assert.equal(plan.next().value.target, 1_111_111);
+});
+
+test("slices are widened by the eventtime/_time skew and cut back on eventtime; window 0 runs one job", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "t8" });
+  const E = 1_800_000_000, L = E + 86400, jobs = [], warned = [];
+  host.emit = (e) => { if (e.type === "log" && e.level === "warn") warned.push(e.message); };
+  let skew = [-3600.4, -3599.6];
+  host.splunk = {
+    parseTimes: async () => [E, L],
+    run: async (spl, { earliest, latest, onPage }) => {
+      if (/sk_lo/.test(spl)) { // the skew probe: eventtime - _time over recent events
+        onPage({ fields: ["sk_lo", "sk_hi", "n"], columns: [[skew[0]], [skew[1]], [50000]] });
+        return { sid: "P", results: 1, warnings: [], status: {} };
+      }
+      const m = spl.match(/s_start>=(\d+) AND s_start<(\d+)/), c = spl.match(/where t>=(\d+) AND t<(\d+)/);
+      jobs.push({ earliest: Number(earliest), latest: Number(latest), a: m && Number(m[1]), b: m && Number(m[2]), lo: c && Number(c[1]), hi: c && Number(c[2]) });
+      return { sid: `S${jobs.length}`, results: 0, warnings: [], status: { scanCount: 50 * (Number(latest) - Number(earliest)) } };
+    },
+  };
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
+  assert.ok(jobs.length > 1);
+  for (const [i, j] of jobs.entries()) {
+    assert.equal(j.lo, j.a - 1800, "flows cut back to idle_gap before the slice, on eventtime");
+    assert.equal(j.hi, Math.min(L, j.b + 900), "and to window after it");
+    assert.equal(j.earliest, j.lo - 3601, "the _time range is wider by the skew (rounded up)");
+    assert.equal(j.latest, j.hi + 3601);
+    if (i) assert.equal(j.a, jobs[i - 1].b);
+  }
+  assert.ok(warned.some((w) => /differ by up to 3,601 s/.test(w)), warned.join("; "));
+
+  // clocks that agree to the second: no widening beyond rounding, no warning
+  jobs.length = 0; warned.length = 0; skew = [-0.2, 0.7];
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
+  assert.ok(jobs.every((j) => j.earliest === j.lo - 1 && j.latest === j.hi + 1));
+  assert.equal(warned.length, 0);
+
+  // window 0 (whole sessions): a session has no end bound, so one unsliced job
+  jobs.length = 0;
+  await host.call("setConfig", { cfg: { window: 0 } });
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].a, null, "no session-start filter");
+  assert.equal(jobs[0].lo, null, "no eventtime cut");
+});
+
+test("below an hour, slices are sized to the quota itself; a finalized tail slice still splits", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "t7" });
+  // 400 events/s under a 100 MB quota: a job holds about 2.22M events (100 / 45 MB per M)
+  const E = 1_800_000_000, L = E + 86400, rate = 400, cap = 100 / 45 * 1e6;
+  const accepted = [];
+  let attempts = 0;
+  for (const s of host.sliceRange([E, L], { quotaMB: 100 })) {
+    assert.ok(++attempts < 500, "the plan terminates");
+    const n = rate * (Number(s.latest) - Number(s.earliest));
+    if (n > cap && s.canSplit) { s.retry({ scanCount: Math.floor(cap) }); continue; }
+    accepted.push([...s.starts, n]);
+    s.done({ status: { scanCount: n } });
+  }
+  for (const [i, [a]] of accepted.entries()) assert.equal(a, i ? accepted[i - 1][1] : E, "contiguous");
+  assert.equal(accepted.at(-1)[1], L);
+  assert.ok(accepted.every(([, , n]) => n <= cap), "every accepted job fits under the quota");
+  // the half-quota target (1.11M) would allow no slice at all at this rate; 45-minute slices
+  // (1.5 h searched, 2.16M events) still fit, where 15-minute ones would search 4x the range
+  const lens = accepted.slice(2, -1).map(([a, b]) => b - a);
+  assert.ok(lens.length > 20 && lens.every((l) => l === 2700), `45-minute slices, got ${[...new Set(lens)]}`);
+  assert.equal(attempts - accepted.length, 1, "one finalized attempt (the first, probing hour)");
+
+  // a finalized 20-minute tail is split into 15 + 5 minutes instead of being merged back whole
+  const tail = host.sliceRange([E, E + 1200], { quotaMB: 100 });
+  const s1 = tail.next().value;
+  assert.deepEqual(s1.starts, [E, E + 1200]);
+  assert.ok(s1.canSplit);
+  s1.retry({ scanCount: 2_000_000 });
+  const s2 = tail.next().value;
+  assert.deepEqual(s2.starts, [E, E + 900]);
+  assert.equal(s2.canSplit, false);
+  s2.done({ status: { scanCount: 1_000_000 } });
+  assert.deepEqual(tail.next().value.starts, [E + 900, E + 1200]);
+  assert.ok(tail.next().done);
 });
 
 // a fake splunkd behind the SplunkClient's fetch

@@ -1,0 +1,11 @@
+baseline 212063 sessions; thresholds: outlier < 0.9, cluster link >= 0.97, cluster_max_nn 0.98
+10.20.1.86@03:00 nn=0.8154 signals: novel_internal_peer:2 novel_internal_subnet:2 novel_service:3 periodic_beacon:3 rare_external_peer:2
+10.20.1.87@03:00 nn=0.7910 signals: novel_internal_peer:2 novel_service:3 periodic_beacon:3 rare_external_peer:2
+10.20.1.85@03:00 nn=0.7755 signals: novel_internal_peer:1 novel_service:3 periodic_beacon:3 rare_external_peer:2
+10.20.1.88@03:00 nn=0.8153 signals: novel_internal_peer:2 novel_internal_subnet:2 novel_service:3 periodic_beacon:3 rare_external_peer:2
+10.20.1.86 ~ 10.20.1.87: 0.9605
+10.20.1.86 ~ 10.20.1.85: 0.9461
+10.20.1.86 ~ 10.20.1.88: 0.9999
+10.20.1.87 ~ 10.20.1.85: 0.9900
+10.20.1.87 ~ 10.20.1.88: 0.9604
+10.20.1.85 ~ 10.20.1.88: 0.9460

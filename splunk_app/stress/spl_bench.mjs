@@ -2,11 +2,15 @@
 // Run the app's edge search against a Splunk instance and measure it, using
 // the app's own REST client (paging, warnings) and row assembler.
 //
-//   SPLUNK_PASSWORD_FILE=... node stress/spl_bench.mjs --base 'index=fortiprint_stress `fortiprint_traffic`' \
-//       --earliest 2026-11-02 --latest 2026-11-03 [--chunk-days 1] [--mgmt https://localhost:8089] [--rows out.json]
+//   SPLUNK_PASSWORD_FILE=... node stress/spl_bench.mjs --base 'index=fortiprint_stress sourcetype=fortigate_traffic' \
+//       --earliest 2026-11-02 --latest 2026-11-03 [--user admin] [--mgmt https://localhost:8089] [--rows out.json]
 //
-// Prints one JSON line: events scanned, job run time, result rows, sessions,
-// peak search-process memory (from _introspection), warnings, transfer time.
+// One job (default): prints one JSON line with the events scanned, job run
+// time, result rows, sessions, peak search-process memory (from
+// _introspection), warnings and transfer time.
+// --sliced [--slice-events N]: loads the range the way the app does, through
+// EngineHost.loadSplunk (time slices sized to the user's disk quota, retried
+// smaller when Splunk finalizes one), and prints the per-job figures.
 // The management port's self-signed certificate is accepted for this one
 // local connection only (like `curl -k`); point --mgmt only at a test instance.
 import https from "node:https";
