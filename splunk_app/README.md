@@ -177,7 +177,7 @@ npm run check                # heuristic AppInspect-style checks of the newest d
 | `fortiprint/` | The Splunk app: config, views and nav, the `fortiprint_traffic` macro, and the built bundles. |
 | `package.mjs` | Packages `fortiprint/` as `dist/fortiprint-<version>.spl`. It checks that `[install] build` follows the version (major × 10000 + minor × 100 + patch), so every release changes Splunk Web's static-file cache key. |
 | `tools/check_package.mjs` | `npm run check`: heuristic, AppInspect-style checks of the packaged `.spl` (layout, permissions, `app.conf` and `default.meta` rules, XML, icons, risky JavaScript patterns). It does not replace AppInspect. |
-| `licenses/` | Upstream licence texts for bundled packages whose npm package ships none (sigma). `build.mjs` adds them, and every NOTICE file, to `THIRD-PARTY-NOTICES.txt`. |
+| `licenses/` | `<name>.LICENSE.txt`: upstream licence texts for bundled packages whose npm package ships none (sigma). `<name>.NOTICE.txt`: attributions only the upstream sources carry (umap-js's Apache-2.0 and BSD-3-Clause headers). `build.mjs` adds them, every package NOTICE file and every licence comment esbuild finds in the bundled code to `THIRD-PARTY-NOTICES.txt`. |
 
 The build writes three files and the notices:
 

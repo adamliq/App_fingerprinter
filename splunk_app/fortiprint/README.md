@@ -25,8 +25,10 @@ Install the app on your search heads only. It has no parts for indexers or forwa
 1. Edit the `fortiprint_traffic` macro (Settings → Advanced search → Search macros) so that it
    selects your FortiGate traffic events, for example:
    `index=firewall sourcetype IN ("fortigate_traffic", "fgt_traffic")`.
-2. Open **FortiPrint** and set your internal networks on the **Settings** tab (RFC1918 by
-   default).
+2. Open **FortiPrint** and set your internal networks on the **Settings** tab. By default
+   they are the RFC 1918 ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) plus
+   100.64.0.0/10 (carrier-grade NAT) and fc00::/7 (IPv6 unique local). Only hosts in these
+   ranges are fingerprinted.
 3. On **Data & baseline**, search 1–4 weeks of history, build the baseline, then search recent
    traffic and press **Analyse**.
 
@@ -35,6 +37,12 @@ Install the app on your search heads only. It has no parts for indexers or forwa
 * Splunk Enterprise 10.4 or later; tested on 10.6.2. The app opens on a full-page view that
   uses Splunk Web's built-in page template, which arrived in 10.4. *FortiPrint (classic)* in
   the app bar shows the same app inside a Simple XML dashboard, as a fallback.
+* Splunk Cloud Platform: not yet vetted. Splunk AppInspect has not been run on this package.
+* Install on search heads only.
+* FortiGate traffic logs in Splunk, as raw key=value events or through the Fortinet FortiGate
+  Add-on for Splunk. The search uses `srcip` or `src_ip`, `dstip` or `dest_ip`, `dstport` or
+  `dest_port`, `proto`, `action` or `vendor_action`, `type`, `logid`, `eventtime` (else
+  `_time`), and the `sentbyte` and `rcvdbyte` counters, read from the raw event.
 * Any role that can run searches. The app reads the user's own roles to size its searches to
   the role's search disk quota.
 * A current Chrome, Edge, Firefox or Safari. The network graph needs WebGL2.
@@ -52,7 +60,15 @@ few hours at a time.
 
 ## Data and privacy
 
-* Baselines and results are stored per user in this browser's IndexedDB.
+* What is stored: the baseline (session fingerprints, embedding vectors and per-host profiles,
+  all with internal IP addresses), thresholds and settings, and the last detection run, in this
+  browser's IndexedDB database `fortiprint:<Splunk username>`. The theme choice is kept in
+  local storage (`fortiprint:theme`). Nothing is written to Splunk indexes, the KV Store or
+  configuration files. The search jobs the app runs are cancelled after their results are
+  read, and Splunk removes abandoned ones within minutes.
+* Log files you load from disk are read in the browser and are not uploaded anywhere.
+* On HTTPS the app asks the browser to keep its storage persistent once a baseline is built;
+  some browsers show a prompt for this.
 * That storage belongs to the Splunk Web origin (its scheme, host and port), not to this app.
   JavaScript from other apps on the same Splunk Web, and anyone using the same browser profile,
   can read it. The Splunk username in the database name keeps users apart; it is not access
@@ -62,6 +78,24 @@ few hours at a time.
 * Over plain-HTTP Splunk Web the browser may evict that storage. Export a `.fpvdb` bundle on
   the **Vector DB** tab as a backup.
 * Bundles and copied LLM prompts contain internal IP addresses, so handle them accordingly.
+
+## Troubleshooting
+
+* **"No sessions found":** the shipped `fortiprint_traffic` macro names no index, so it only
+  searches your role's default indexes. Add your FortiGate index to the macro (see Setup), or
+  set the base search on the **Settings** tab.
+* **The FortiPrint page is blank or shows a template error:** Splunk Web is older than 10.4.
+  Open *FortiPrint (classic)* from the app bar.
+* **Splunk warns that a search was finalized or hit its disk quota:** the app retries the
+  slice smaller and shows Splunk's warning if that is not enough. Lower *Events per Splunk
+  search job* on the **Settings** tab, or raise the role's search disk quota (see Sizing).
+* **"The graph needs WebGL2":** turn on hardware acceleration in the browser, or use another
+  browser. The other tabs work without it.
+* **"HTTP · storage best-effort" in the header:** Splunk Web is on plain HTTP, so the browser
+  may evict the stored baseline. Export a `.fpvdb` bundle on the **Vector DB** tab as a
+  backup, or enable HTTPS on Splunk Web.
+* **A stored baseline is reported as built by an older version:** rebuild it on the
+  **Data & baseline** tab.
 
 ## Upgrading
 
@@ -80,8 +114,10 @@ or clear the site data for Splunk Web.
 
 ## Support
 
-The source code, build steps and issue tracker are at
-<https://github.com/adamliq/App_fingerprinter>. The minified files in `appserver/static/pages`
+FortiPrint is developer-supported. It is not supported by Splunk or by Fortinet. The source
+code, build steps and issue tracker are at <https://github.com/adamliq/App_fingerprinter>.
+When you report a problem, include the app version, the Splunk version, the browser and its
+version, and the text of any error message. The minified files in `appserver/static/pages`
 are built from `splunk_app/src` there with `npm run package`.
 
 ## Release notes
@@ -90,11 +126,17 @@ are built from `splunk_app/src` there with `npm run package`.
   marks setup as done or sets reload triggers for Splunk's own files, and its `build` now
   changes with each version. The classic view loads its scripts from versioned URLs, so
   upgrades reach browsers without a cache flush. The third-party notices now include every
-  required licence and NOTICE text. Unused worker code is no longer bundled. CSV exports
+  required licence and NOTICE text, the licence comments found in the bundled code and the
+  umap-js source headers. Unused worker code is no longer bundled. CSV exports
   neutralise cells that a spreadsheet would run as formulas, and imported `.fpvdb` bundles
-  keep only known, well-typed settings and metadata.
+  keep only known, well-typed settings and metadata. A search that returns no sessions points
+  to the macro. The README adds troubleshooting, data requirements, sizing and storage notes.
 * **0.1.0:** first release.
 
-## Licences
+## Licences and trademarks
 
 Third-party licences are listed in `THIRD-PARTY-NOTICES.txt`.
+
+Fortinet, FortiGate and FortiOS are trademarks of Fortinet, Inc. FortiPrint is an independent
+project and is not affiliated with, sponsored by or endorsed by Fortinet. Splunk is a trademark
+of Splunk LLC.

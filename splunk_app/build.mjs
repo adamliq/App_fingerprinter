@@ -7,7 +7,7 @@
 //   node build.mjs            production build
 //   node build.mjs --dev      unminified, with inline source maps
 import * as esbuild from "esbuild";
-import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,7 +42,9 @@ const common = {
   // expressions or strings, so a few library lines run to about 2,000 characters)
   lineLimit: 500,
   target: ["chrome109", "edge109", "firefox115", "safari16.4"],
-  legalComments: "none", // collected into THIRD-PARTY-NOTICES.txt instead
+  // licence comments inside bundled code go to <outfile>.LEGAL.txt, which is folded into
+  // THIRD-PARTY-NOTICES.txt below and then deleted
+  legalComments: "external",
   logLevel: "info",
   metafile: true,
   define: { __FP_VERSION__: JSON.stringify(version), "process.env.NODE_ENV": JSON.stringify(dev ? "development" : "production") },
@@ -76,6 +78,12 @@ const notices = [
   `FortiPrint ${version} bundles the following third-party packages (from npm).`,
   "Each is redistributed under its own licence, reproduced below.", "",
 ];
+// npm "repository" is an object with a git URL or a shorthand string such as "owner/repo"
+function repoUrl(r) {
+  const u = typeof r === "string" ? r : r?.url || "";
+  if (/^[\w.-]+\/[\w.-]+$/.test(u)) return `https://github.com/${u}`;
+  return u.replace(/^github:/, "https://github.com/").replace(/^git\+/, "").replace(/^git:\/\//, "https://").replace(/\.git$/, "");
+}
 // A package that ships no licence file gets the upstream text kept in licenses/<name>.LICENSE.txt.
 // NOTICE files (Apache-2.0 section 4d) and the extra licences a package keeps in licenses/ are
 // reproduced too, and a licence file that disagrees with package.json's declaration is named.
@@ -91,16 +99,33 @@ for (const [name, dir] of [...used.entries()].sort()) {
   const declared = p.license || "unspecified";
   const actual = /Apache License\s+Version 2\.0/i.test(text) ? "Apache-2.0" : null;
   const label = actual && actual !== declared ? `${actual} (the licence file; package.json declares ${declared})` : declared;
-  notices.push("=".repeat(78), `${name} ${p.version}  -  ${label}`, p.homepage || p.repository?.url || "", "-".repeat(78));
+  notices.push("=".repeat(78), `${name} ${p.version}  -  ${label}`, p.homepage || repoUrl(p.repository), "-".repeat(78));
   if (from) notices.push(from, "");
   notices.push(text, "");
   const notice = files.find((f) => /^notice(\.|$)/i.test(f));
   if (notice) notices.push("-".repeat(78), `${name} ${notice}`, "-".repeat(78), readFileSync(join(dir, notice), "utf8").trim(), "");
+  // attributions that only the upstream source files carry (e.g. umap-js's BSD-3-Clause origin)
+  const extraNotice = join(here, "licenses", `${name}.NOTICE.txt`);
+  if (existsSync(extraNotice)) notices.push("-".repeat(78), `${name} source headers`, "-".repeat(78), readFileSync(extraNotice, "utf8").trim(), "");
   if (existsSync(join(dir, "licenses"))) {
     for (const extra of readdirSync(join(dir, "licenses")).sort()) {
       notices.push("-".repeat(78), `${name} licenses/${extra}`, "-".repeat(78), readFileSync(join(dir, "licenses", extra), "utf8").trim(), "");
     }
   }
+}
+// licence comments esbuild found inside the bundled code (e.g. regenerator-runtime in sigma)
+// (esbuild lists them as "<file>:" followed by the indented comment; the same file can appear
+// in more than one bundle)
+const legal = new Set();
+for (const f of ["fortiprint.js", "engine.host.mjs", "engine.worker.mjs"]) {
+  const path = join(outDir, `${f}.LEGAL.txt`);
+  if (!existsSync(path)) continue;
+  const text = readFileSync(path, "utf8").replace(/^\s*Bundled license information:\s*/, "");
+  for (const entry of text.split(/\n(?=\S[^\n]*:\n)/)) if (entry.trim()) legal.add(entry.trim());
+  rmSync(path);
+}
+if (legal.size) {
+  notices.push("=".repeat(78), "Licence comments found in the bundled code", "-".repeat(78), [...legal].join("\n\n"), "");
 }
 writeFileSync(join(here, "fortiprint", "THIRD-PARTY-NOTICES.txt"), notices.join("\n"));
 
