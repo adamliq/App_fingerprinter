@@ -19,8 +19,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   deny_ratio: 0.30, beacon_min_flows: 6, beacon_max_cv: 0.10,
   upload_bytes: 100_000_000, upload_ratio: 10,
   // detection
-  outlier_threshold: 0.80, cluster_threshold: 0.97,
-  cluster_min_hosts: 3, cluster_require_signals: true,
+  outlier_threshold: 0.90, cluster_threshold: 0.97, // see config.py
+  cluster_min_hosts: 3, cluster_require_signals: true, cluster_max_nn: 0.98,
 });
 
 export function makeConfig(overrides = {}) {
@@ -40,6 +40,7 @@ const RULES = {
   deny_ratio: [0, 1], beacon_min_flows: [2, Infinity, true], beacon_max_cv: [0, Infinity],
   upload_bytes: [0, Infinity], upload_ratio: [0, Infinity],
   outlier_threshold: [-1, 1], cluster_threshold: [-1, 1], cluster_min_hosts: [2, Infinity, true],
+  cluster_max_nn: [-1, 1],
 };
 
 /** Problems with a config, as readable strings (empty when valid). */

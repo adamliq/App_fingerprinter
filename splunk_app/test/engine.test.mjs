@@ -69,4 +69,11 @@ test("end-to-end in JS on the synthetic demo", async () => {
   assert.equal(report.anomalies.filter((a) => a.types.includes("CLUSTER")).length, 4);
   const t = tune(store);
   assert.ok(t.suggested_outlier_threshold > 0.5 && t.suggested_outlier_threshold < 1);
+
+  // cluster_max_nn: only sessions without a near-exact baseline match may form a CLUSTER (bots score ~0.54)
+  const nnOf = new Map(report.results.map((r) => [r.session_id, r.nn_score]));
+  const botNN = report.anomalies.filter((a) => a.types.includes("CLUSTER")).map((a) => nnOf.get(a.session_id));
+  assert.ok(botNN.every((s) => s < cfg.cluster_max_nn));
+  const r3 = await detect(liveAggs, { cfg: { ...cfg, cluster_max_nn: Math.min(...botNN) - 0.01 }, profiles, embedder: emb, store });
+  assert.equal(r3.anomalies.filter((a) => a.types.includes("CLUSTER")).length, 0, "a group the baseline already knows is not a cluster");
 });

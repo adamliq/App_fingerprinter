@@ -39,10 +39,17 @@ class Config:
     upload_ratio: float = 10.0     # sent/rcvd to an external peer
 
     # --- detection ------------------------------------------------------------
-    outlier_threshold: float = 0.80   # NN cosine similarity below this => OUTLIER
+    # NN cosine similarity below this => OUTLIER. 0.90 matches what `tune` picks on the demo
+    # (0.93) and on the 2,500-host stress set (0.91) with time-ordered baselines.
+    outlier_threshold: float = 0.90
     cluster_threshold: float = 0.97   # cross-host similarity above this => CLUSTER member
     cluster_min_hosts: int = 3        # distinct source IPs needed to call a cluster
     cluster_require_signals: bool = True  # identical *benign* fleets are not interesting
+    # A cluster member's best baseline match must be below this: hosts that all do
+    # something the baseline has already seen (on any host) are a fleet routine, not a
+    # campaign. Without it, coincidences grow with fleet size - 245 benign CLUSTER
+    # sessions a day on the 2,500-host stress set; 6 with it (splunk_app/stress/README.md).
+    cluster_max_nn: float = 0.98
 
     def to_dict(self) -> dict:
         return asdict(self)

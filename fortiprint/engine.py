@@ -55,14 +55,29 @@ def _meta(fp: Fingerprint) -> dict:
             "signals": [s.kind for s in fp.signals], "text": fp.text}
 
 
-def build_baseline(aggs: list[SessionAgg], cfg: Config, embedder_name: str = "hashing") -> State:
-    """Two passes: learn every host's history first, then fingerprint each
-    session against it, so the baseline encodes *normal* behaviour (no
-    spurious novelty from a host's first-ever session)."""
-    profiles = ProfileStore()
-    for a in aggs:
+def fingerprint_in_order(aggs: list[SessionAgg], profiles: ProfileStore, cfg: Config) -> list[Fingerprint]:
+    """Fingerprint sessions in time order, each against the host history
+    *before* it, folding it into ``profiles`` afterwards.
+
+    Live sessions are fingerprinted this way, so baseline sessions must be
+    too: fingerprinting the baseline against final profiles strips every
+    novelty signal from it, and ordinary novelty (a first print job, a new
+    app server) then has no neighbour and reads as an outlier. On the
+    2,500-host stress set (splunk_app/stress/README.md) that flagged 12% of a
+    day's sessions; in time order 1.6%, with every planted attack still
+    ranked below all benign sessions."""
+    fps = []
+    for a in sorted(aggs, key=lambda a: (a.start, a.entity)):
+        fps.append(fingerprint_agg(a, profiles, cfg))
         profiles.update(a)
-    fps = [fingerprint_agg(a, profiles, cfg) for a in aggs]
+    return fps
+
+
+def build_baseline(aggs: list[SessionAgg], cfg: Config, embedder_name: str = "hashing") -> State:
+    """Fingerprint every session against the history before it (see
+    fingerprint_in_order), embed and store."""
+    profiles = ProfileStore()
+    fps = fingerprint_in_order(aggs, profiles, cfg)
     emb = get_embedder(embedder_name)
     store = NumpyStore(emb.dim)
     if fps:
@@ -102,8 +117,9 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
 
     # ---- CLUSTER hunt: near-identical sessions from *different* hosts.
     # Single-host repetition is normal for machines (NTP, backups), so a
-    # cluster needs >= cluster_min_hosts distinct sources, and by default the
-    # shared behaviour must carry at least one meaningful key signal.
+    # cluster needs >= cluster_min_hosts distinct sources, by default the
+    # shared behaviour must carry at least one meaningful key signal, and it
+    # must not be something the baseline already holds (cluster_max_nn).
     S = V @ V.T
     ents = [fp.entity for fp in fps]
     parent = list(range(len(fps)))
@@ -114,7 +130,9 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
             x = parent[x]
         return x
 
-    eligible = [not cfg.cluster_require_signals or _cluster_signals(fp) for fp in fps]
+    # signals (if required) and no near-exact match in the baseline: see Config.cluster_max_nn
+    eligible = [(not cfg.cluster_require_signals or _cluster_signals(fp)) and r["nn_score"] < cfg.cluster_max_nn
+                for fp, r in zip(fps, results)]
     ii, jj = np.where(np.triu(S, 1) >= cfg.cluster_threshold)
     for i, j in zip(ii.tolist(), jj.tolist()):
         if ents[i] != ents[j] and eligible[i] and eligible[j]:
@@ -160,10 +178,8 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
 
     if learn:
         clean = [r["session"] for r in results if not r["types"]]
-        for a in clean:
-            state.profiles.update(a)
         if clean:
-            fps2 = [fingerprint_agg(a, state.profiles, cfg) for a in clean]
+            fps2 = fingerprint_in_order(clean, state.profiles, cfg)
             state.store.add(state.embedder.embed(fps2), [_meta(fp) for fp in fps2])
 
     return {
@@ -177,13 +193,20 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
     }
 
 
-def tune(state: State, outlier_pct: float = 0.5, cluster_pct: float = 99.5, margin: float = 0.02) -> dict:
-    """Auto-tune thresholds from the baseline's own leave-one-out NN scores.
+def tune(state: State, outlier_pct: float = 0.5, margin: float = 0.02) -> dict:
+    """Auto-tune the outlier threshold from the baseline's own leave-one-out NN scores.
 
     outlier: the `outlier_pct` percentile of each baseline session's best
     match elsewhere in the baseline, minus `margin` (a live session must be
-    clearly less typical than the strangest normal sessions). cluster: the `cluster_pct` percentile of
-    cross-host best matches (so normal fleet similarity sits below it).
+    clearly less typical than the strangest normal sessions).
+
+    The cluster threshold is not tuned (suggested_cluster_threshold is None);
+    cross-host similarities are reported for reference only. Any real fleet
+    has near-identical sessions on different hosts (NTP, updates, logons), so
+    a high percentile of them sits at ~1.0: the old rule (p99.5 + 0.01, capped
+    at 0.995) always landed on the cap and then missed the planted botnet on
+    both the demo and the stress set. Benign clusters are kept out by
+    cluster_require_signals and cluster_max_nn instead.
     """
     V = state.store.vectors
     if len(V) < 10:
@@ -199,6 +222,5 @@ def tune(state: State, outlier_pct: float = 0.5, cluster_pct: float = 99.5, marg
         "loo_nn": {p: round(float(np.percentile(loo, p)), 4) for p in (0.5, 1, 5, 50)},
         "cross_host_nn": {p: round(float(np.percentile(cross, p)), 4) for p in (50, 95, 99, 99.5)} if len(cross) else {},
         "suggested_outlier_threshold": round(float(np.percentile(loo, outlier_pct)) - margin, 4),
-        "suggested_cluster_threshold": (round(min(0.995, float(np.percentile(cross, cluster_pct)) + 0.01), 4)
-                                        if len(cross) else None),
+        "suggested_cluster_threshold": None,
     }

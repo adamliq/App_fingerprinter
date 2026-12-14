@@ -20,15 +20,35 @@ export function edgeTable(agg, limit = 40) {
   return out;
 }
 
-/** Two passes: learn all host histories first, then fingerprint against them. */
+const byTime = (a, b) => a.start - b.start || (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0);
+
+/**
+ * Fingerprint sessions for the baseline in time order, each against the host
+ * history *before* it, then fold it into that history (profiles is updated in
+ * place). This is how live sessions are fingerprinted, so a first visit to a
+ * printer looks the same in the baseline as it does live: fingerprinting the
+ * baseline against final profiles instead strips every novelty signal from it,
+ * and ordinary novelty then reads as an outlier (stress/README.md: 12% of
+ * sessions flagged vs 1.6%). Returns the fingerprints in time order.
+ */
+export function fingerprintInOrder(aggs, profiles, cfg) {
+  const fps = [];
+  for (const a of [...aggs].sort(byTime)) {
+    fps.push(fingerprintAgg(a, profiles, cfg));
+    profiles.update(a);
+  }
+  return fps;
+}
+
+/** Fingerprint every session against the history before it (fingerprintInOrder), embed, store. */
 export async function buildBaseline(aggs, cfg, embedder, store, { onProgress } = {}) {
   const profiles = new ProfileStore();
-  for (const a of aggs) profiles.update(a);
+  const all = fingerprintInOrder(aggs, profiles, cfg);
   const batch = 500;
-  for (let i = 0; i < aggs.length; i += batch) {
-    const fps = aggs.slice(i, i + batch).map((a) => fingerprintAgg(a, profiles, cfg));
+  for (let i = 0; i < all.length; i += batch) {
+    const fps = all.slice(i, i + batch);
     await store.add(embedder.embed(fps), fps.map(metaOf));
-    onProgress?.(Math.min(i + batch, aggs.length), aggs.length);
+    onProgress?.(Math.min(i + batch, all.length), all.length);
   }
   return profiles;
 }
@@ -43,7 +63,9 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
     return { sessions: 0, thresholds: { outlier: cfg.outlier_threshold, cluster: cfg.cluster_threshold },
              anomalies: [], results: [], fingerprints: [], vectors: [], scores: [] };
   }
-  const V = embedder.embed(fps);
+  // sparse vectors only: a dense 2048-float copy per live session costs 8 KB each
+  const SV = fps.map((fp) => (embedder.embedSparse ? embedder.embedSparse(fp) : toSparse(embedder.embedOne(fp))));
+  const dense = store.searchWithOwn ? null : embedder.embed(fps); // reference FlatIndex path (tests)
 
   const results = [];
   for (let i = 0; i < fps.length; i++) {
@@ -52,8 +74,9 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
       await tick();
       if (signal?.aborted) throw new DOMException("aborted", "AbortError");
     }
-    const nn = await store.search(V[i], 3);
-    const own = await store.search(V[i], 1, { onlyEntity: fps[i].entity });
+    const { nn, own } = store.searchWithOwn
+      ? store.searchWithOwn(SV[i], 3, fps[i].entity)
+      : { nn: await store.search(dense[i], 3), own: await store.search(dense[i], 1, { onlyEntity: fps[i].entity }) };
     results.push({
       fp: fps[i], agg: aggs[i],
       nn_score: nn.length ? nn[0].score : -1,
@@ -70,10 +93,11 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
   // over pairs found by an exact range search in a temporary sparse index).
   const parent = fps.map((_, i) => i);
   const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
-  const eligible = fps.map((fp) => !cfg.cluster_require_signals || clusterEligible(fp));
-  const live = new SparseVectorStore({ dim: V.length ? V[0].length : 2048, name: "live" });
+  // signals (if required) and no near-exact match in the baseline: see cluster_max_nn in config.py
+  const maxNN = Number.isFinite(cfg.cluster_max_nn) ? cfg.cluster_max_nn : Infinity;
+  const eligible = fps.map((fp, i) => (!cfg.cluster_require_signals || clusterEligible(fp)) && results[i].nn_score < maxNN);
+  const live = new SparseVectorStore({ dim: embedder.dim || 2048, name: "live" });
   const rowOf = new Map();
-  const SV = V.map(toSparse);
   fps.forEach((fp, i) => {
     if (!eligible[i]) return;
     const [r] = live.add([SV[i]], [{ entity: fp.entity, start: fp.start }]);
@@ -128,9 +152,8 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
 
   if (learn) {
     const clean = results.filter((r) => !r.types.length).map((r) => r.agg);
-    for (const a of clean) profiles.update(a);
     if (clean.length) {
-      const fps2 = clean.map((a) => fingerprintAgg(a, profiles, cfg));
+      const fps2 = fingerprintInOrder(clean, profiles, cfg);
       await store.add(embedder.embed(fps2), fps2.map(metaOf));
     }
   }
@@ -147,7 +170,7 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
       nn_score: r.nn_score, own_history_score: r.own_history_score, types: r.types,
       cluster: r.cluster?.id || null, signals: r.fp.signals.map((s) => s.kind), vectorIndex: i,
     })),
-    vectors: V,
+    vectors: SV,
     fingerprints: fps,
     aggs,
     score_distribution: { p50: sorted[Math.floor(sorted.length / 2)] },
@@ -163,10 +186,12 @@ function percentile(xs, p) {
 }
 
 /**
- * Thresholds from the baseline's own leave-one-out NN scores (see engine.tune
- * in Python). `index` is a SparseVectorStore (fast path) or a FlatIndex.
+ * Outlier threshold from the baseline's own leave-one-out NN scores (see
+ * engine.tune in Python, which also says why the cluster threshold is not
+ * tuned - cross-host scores are returned for reference only). `index` is a
+ * SparseVectorStore (fast path) or a FlatIndex.
  */
-export function tune(index, { outlierPct = 0.5, clusterPct = 99.5, margin = 0.02, maxQueries = 3000, onProgress } = {}) {
+export function tune(index, { outlierPct = 0.5, margin = 0.02, maxQueries = 3000, onProgress } = {}) {
   const rows = index.rows ? [...index.rows()] : Array.from({ length: index.size }, (_, i) => i);
   const n = rows.length;
   if (n < 10) throw new Error("need at least 10 baseline sessions to tune");
@@ -196,8 +221,7 @@ export function tune(index, { outlierPct = 0.5, clusterPct = 99.5, margin = 0.02
     loo_nn: { 0.5: percentile(loo, 0.5), 1: percentile(loo, 1), 5: percentile(loo, 5), 50: percentile(loo, 50) },
     cross_host_nn: cross.length ? { 50: percentile(cross, 50), 99: percentile(cross, 99), 99.5: percentile(cross, 99.5) } : {},
     suggested_outlier_threshold: Math.round((percentile(loo, outlierPct) - margin) * 1e4) / 1e4,
-    // null: a one-host baseline has no cross-host pairs to learn a cluster threshold from
-    suggested_cluster_threshold: cross.length ? Math.round(Math.min(0.995, percentile(cross, clusterPct) + 0.01) * 1e4) / 1e4 : null,
+    suggested_cluster_threshold: null, // not tuned, see above
     loo, cross,
   };
 }

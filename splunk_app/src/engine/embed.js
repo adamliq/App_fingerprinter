@@ -36,6 +36,28 @@ export class HashingEmbedder {
   }
 
   embed(fps) { return fps.map((fp) => this.embedOne(fp)); }
+
+  /** Same vector as toSparse(embedOne(fp)) without the dense Float32 copy ({idx, val}). */
+  embedSparse(fp) {
+    const acc = (this._scratch ??= new Float64Array(this.dim));
+    const seen = (this._seen ??= new Uint8Array(this.dim));
+    acc.fill(0);
+    const touched = [];
+    for (const tok of Object.keys(fp.tokens).sort()) {
+      const h = tokenHash(tok), d = h % this.dim;
+      if (!seen[d]) { seen[d] = 1; touched.push(d); }
+      acc[d] += (h >>> 31 ? 1 : -1) * fp.tokens[tok];
+    }
+    for (const d of touched) seen[d] = 0;
+    let ss = 0;
+    for (let i = 0; i < acc.length; i++) ss += acc[i] * acc[i];
+    const norm = Math.sqrt(ss) || 1;
+    touched.sort((a, b) => a - b);
+    const keep = touched.filter((d) => Math.fround(acc[d] / norm) !== 0);
+    const idx = new Uint16Array(keep.length), val = new Float32Array(keep.length);
+    keep.forEach((d, j) => { idx[j] = d; val[j] = acc[d] / norm; });
+    return { idx, val };
+  }
 }
 
 export function cosine(a, b) {

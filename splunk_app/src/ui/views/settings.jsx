@@ -37,7 +37,9 @@ export function SettingsView() {
   const [cfg, setCfg] = useState(status.cfg);
   const [nets, setNets] = useState(status.cfg.internal_nets.join("\n"));
   const [baseSearch, setBaseSearch] = useState(status.settings.baseSearch);
-  useEffect(() => { setCfg(status.cfg); setNets(status.cfg.internal_nets.join("\n")); setBaseSearch(status.settings.baseSearch); }, [status.cfg, status.settings.baseSearch]);
+  const [sliceEvents, setSliceEvents] = useState(status.settings.sliceEvents);
+  useEffect(() => { setCfg(status.cfg); setNets(status.cfg.internal_nets.join("\n")); setBaseSearch(status.settings.baseSearch); setSliceEvents(status.settings.sliceEvents); },
+            [status.cfg, status.settings.baseSearch, status.settings.sliceEvents]);
 
   const save = async () => {
     const internal = nets.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
@@ -46,7 +48,9 @@ export function SettingsView() {
     const out = {};
     for (const [, , fields] of GROUPS) for (const [k, , , type] of fields) out[k] = type === "number" ? Number(cfg[k]) : cfg[k];
     if (Object.values(out).some((v) => typeof v === "number" && !Number.isFinite(v))) { toast("Every number must be filled in", "error"); return; }
-    await engine.call("setConfig", { cfg: { ...out, internal_nets: internal }, settings: { baseSearch: baseSearch.trim() || "`fortiprint_traffic`" } });
+    const slice = Number(sliceEvents);
+    if (!Number.isFinite(slice) || slice < 100000) { toast("Events per search must be at least 100,000", "error"); return; }
+    await engine.call("setConfig", { cfg: { ...out, internal_nets: internal }, settings: { baseSearch: baseSearch.trim() || "`fortiprint_traffic`", sliceEvents: slice } });
     await refresh();
     toast("Settings saved");
   };
@@ -56,6 +60,9 @@ export function SettingsView() {
       <Card title="Data source" sub="The base search that returns FortiGate traffic logs. The default is the fortiprint_traffic macro, which you can redefine in Settings → Advanced search → Search macros for every user of the app.">
         <label class="fp-field">Base search
           <textarea rows="2" value={baseSearch} onInput={(e) => setBaseSearch(e.target.value)} spellcheck={false} />
+        </label>
+        <label class="fp-field" style={{ marginTop: "10px" }} title="Long time ranges are searched in consecutive slices, each its own Splunk job sized to about this many events, so no single job needs more search-head disk (about 17 MB per million events) or memory than the role allows. Lower it if jobs are finalized early by a disk quota.">Events per Splunk search job (time slicing)
+          <input type="number" min="100000" step="500000" value={sliceEvents} onInput={(e) => setSliceEvents(e.target.value)} />
         </label>
         <label class="fp-field" style={{ marginTop: "10px" }}>Internal networks (CIDR, one per line)
           <textarea rows="4" value={nets} onInput={(e) => setNets(e.target.value)} spellcheck={false} />

@@ -61,7 +61,8 @@ test("tune: sparse fast path equals the FlatIndex reference", () => {
   s.add(V, metas); f.add(V, metas);
   const a = tune(s), b = tune(f);
   assert.ok(Math.abs(a.suggested_outlier_threshold - b.suggested_outlier_threshold) < 1e-4);
-  assert.ok(Math.abs(a.suggested_cluster_threshold - b.suggested_cluster_threshold) < 1e-4);
+  assert.ok(Math.abs(a.cross_host_nn[99.5] - b.cross_host_nn[99.5]) < 1e-4);
+  assert.equal(a.suggested_cluster_threshold, null); // not tuned: see engine.tune in Python
 });
 
 test("VectorDB commit/load round-trip through chunked binary storage", async () => {
@@ -164,4 +165,24 @@ test("tune with a single host has no cross-host pairs", () => {
   assert.equal(t.suggested_cluster_threshold, null);
   assert.deepEqual(t.cross_host_nn, {});
   assert.ok(Number.isFinite(t.suggested_outlier_threshold));
+});
+
+test("searchWithOwn equals search(k) + search(1, onlyEntity); embedSparse equals toSparse(embedOne)", async () => {
+  const dim = 256, V = randomVectors(500, dim, 12, 21);
+  const s = new SparseVectorStore({ dim });
+  s.add(V, V.map((_, i) => ({ session_id: `s${i}`, entity: `h${i % 23}` })));
+  s.remove(["s7", "s8"]);
+  for (const [qi, q] of randomVectors(40, dim, 12, 5).entries()) {
+    const ent = qi % 5 === 0 ? "nobody" : `h${qi % 23}`;
+    const { nn, own } = s.searchWithOwn(q, 3, ent);
+    assert.deepEqual(nn.map((h) => [h.row, h.score]), s.search(q, 3).map((h) => [h.row, h.score]));
+    assert.deepEqual(own.map((h) => [h.row, h.score]), s.search(q, 1, { onlyEntity: ent }).map((h) => [h.row, h.score]));
+  }
+  const { HashingEmbedder } = await import("../src/engine/embed.js");
+  const emb = new HashingEmbedder(2048);
+  for (const tokens of [{ a: 1, b: 2.5, "svc:53/udp": 3 }, {}, { x: 1e-300 }, Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`t${i}`, (i % 7) - 3]))]) {
+    const a = emb.embedSparse({ tokens }), b = toSparse(emb.embedOne({ tokens }));
+    assert.deepEqual([...a.idx], [...b.idx]);
+    assert.deepEqual([...a.val], [...b.val]);
+  }
 });

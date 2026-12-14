@@ -156,7 +156,7 @@ test("SPL builder follows the engine config", () => {
   const spl = buildEdgesSpl(makeConfig({ idle_gap: 600, window: 0, internal_nets: ["10.0.0.0/8"], burst_window: 5 }));
   assert.ok(spl.startsWith("search `fortiprint_traffic`"));
   assert.ok(spl.includes("t-prev_t>600"));
-  assert.ok(spl.includes("| eval inw=1\n") && !spl.includes("t-s_start<="));
+  assert.ok(spl.includes("| eval inw=1,") && !spl.includes("t-s_start<="));
   assert.ok(buildEdgesSpl(makeConfig({ window: 900 })).includes("t-s_start<=900"));
   assert.ok(spl.includes('cidrmatch("10.0.0.0/8",src)') && !spl.includes("192.168"));
   assert.ok(spl.includes("t-b_prev>5,") && spl.includes("b_hi+5,") && !spl.includes("time_window"));
@@ -170,6 +170,91 @@ test("SPL builder follows the engine config", () => {
   const firstBuffer = lines.findIndex((l) => /^\| (sort|streamstats|eventstats|appendpipe)/.test(l));
   assert.ok(lines.findIndex((l) => l.includes("fields - _*")) < firstBuffer);
   assert.ok(lines.findIndex((l) => l.startsWith("| eventstats")) > lines.findIndex((l) => l.startsWith("| stats")));
+  // search-head cost: few per-flow evals; the service name is built on aggregated rows only
+  const firstStats = lines.findIndex((l) => l.startsWith("| stats"));
+  assert.ok(lines.slice(0, firstStats).filter((l) => l.startsWith("| eval")).length <= 4);
+  assert.ok(lines.findIndex((l) => l.includes("service=if(")) > firstStats);
+  assert.equal(lines.filter((l) => l.startsWith("| rex")).length, 1);
+  // time slices keep only the sessions that start inside the slice
+  const sl = buildEdgesSpl(makeConfig({}), { starts: [1000, 4600] });
+  assert.ok(sl.includes("AND s_start>=1000 AND s_start<4600"));
+});
+
+test("Splunk loading is cut into time slices sized from the observed event rate", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "t5" });
+  const E = 1_800_000_000, L = E + 3 * 86400, rate = 50; // events per second
+  const jobs = [];
+  host.splunk = {
+    parseTimes: async (times) => times.map((t) => (t === "-3d" ? E : L)),
+    run: async (spl, { earliest, latest, onPage }) => {
+      const m = spl.match(/s_start>=(\d+) AND s_start<(\d+)/);
+      const [a, b] = [Number(m[1]), Number(m[2])];
+      jobs.push({ earliest: Number(earliest), latest: Number(latest), a, b });
+      const s0 = a + 5; // one 5-flow session per slice
+      onPage({ fields: ["src", "s_start", "s_end", "s_flows", "truncated", "burst", "dst", "service", "flows", "blocked", "sent", "rcvd", "first", "last", "iv_mean", "iv_cv"],
+               columns: [["10.1.1.1"], [s0], [s0 + 4], [5], [0], [1], ["10.0.0.1"], ["53/udp"], [5], [0], [100], [200], [s0], [s0 + 4], [1], [0]] });
+      return { sid: `S${jobs.length}`, results: 1, warnings: [], status: { scanCount: rate * (Number(latest) - Number(earliest)) } };
+    },
+  };
+  await host.call("setConfig", { settings: { sliceEvents: 4_000_000 } });
+  const ds = await host.call("loadSplunk", { purpose: "baseline", earliest: "-3d", latest: "now" });
+  assert.equal(jobs[0].b - jobs[0].a, 3600, "first slice probes one hour");
+  for (const [i, j] of jobs.entries()) {
+    assert.equal(j.earliest, j.a - 1800, "idle_gap of look-back before each slice");
+    assert.equal(j.latest, Math.min(L, j.b + 900), "window of look-ahead, never past the range");
+    if (i) assert.equal(j.a, jobs[i - 1].b, "slices are contiguous");
+  }
+  assert.equal(jobs[0].a, E);
+  assert.equal(jobs.at(-1).b, L);
+  // 4M events / (1.5 x 50/s) - 2700 s = 50,633 s -> 14 whole hours
+  assert.equal(jobs[1].b - jobs[1].a, 14 * 3600);
+  assert.equal(ds.sessions, jobs.length);
+  assert.equal(ds.source.searches, jobs.length);
+});
+
+test("a slice that Splunk finalizes (disk quota) is retried smaller; the quota caps slice size up front", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "t6" });
+  const E = 1_800_000_000, L = E + 2 * 86400, rate = 50;
+  const jobs = [], warned = [];
+  host.emit = (e) => { if (e.type === "log" && e.level === "warn") warned.push(e.message); };
+  const CAP = 1_200_000; // events a job may scan before splunkd finalizes it
+  host.splunk = {
+    diskQuotaMB: async () => 500, // 0.5 * 500 MB / 45 MB per M = 5.6M: does not bind below sliceEvents
+    parseTimes: async (times) => times.map((t) => (t === "-2d" ? E : L)),
+    run: async (spl, { earliest, latest, onPage, stopIfFinalized }) => {
+      const m = spl.match(/s_start>=(\d+) AND s_start<(\d+)/);
+      const [a, b] = [Number(m[1]), Number(m[2])];
+      const scan = rate * (Number(latest) - Number(earliest));
+      const finalized = scan > CAP;
+      jobs.push({ a, b, scan, finalized, stopIfFinalized });
+      if (finalized && stopIfFinalized) {
+        throw Object.assign(new Error("finalized"), { finalized: true, messages: ["WARN: Search auto-finalized after disk usage limit (100MB) reached."], job: { scanCount: CAP } });
+      }
+      const s0 = a + 5;
+      onPage({ fields: ["src", "s_start", "s_end", "s_flows", "truncated", "burst", "dst", "service", "flows", "blocked", "sent", "rcvd", "first", "last", "iv_mean", "iv_cv"],
+               columns: [["10.1.1.1"], [s0], [s0 + 4], [5], [0], [1], ["10.0.0.1"], ["53/udp"], [5], [0], [100], [200], [s0], [s0 + 4], [1], [0]] });
+      return { sid: `S${jobs.length}`, results: 1, warnings: finalized ? ["finalized"] : [], status: { scanCount: scan, isFinalized: finalized } };
+    },
+  };
+  await host.call("setConfig", { settings: { sliceEvents: 4_000_000 } });
+  const ds = await host.call("loadSplunk", { purpose: "baseline", earliest: "-2d", latest: "now" });
+  const ok = jobs.filter((j) => !(j.finalized && j.stopIfFinalized));
+  assert.ok(jobs.length > ok.length, "at least one slice was finalized and retried");
+  assert.ok(warned.some((w) => /retrying in smaller slices/.test(w)));
+  for (const [i, j] of ok.entries()) if (i) assert.equal(j.a, ok[i - 1].b, "accepted slices are contiguous, none lost or repeated");
+  assert.equal(ok[0].a, E);
+  assert.equal(ok.at(-1).b, L);
+  assert.ok(ok.every((j) => !j.finalized), "no partial (finalized) slice was accepted");
+  assert.equal(ds.sessions, ok.length, "rows of the rejected attempts were never read");
+  assert.equal(ds.source.searches, ok.length);
+  // after a split, slices are sized to half of what the finalized job had scanned, so it does not keep happening
+  assert.equal(jobs.length - ok.length, 1, "one finalized attempt");
+
+  // a small quota caps the target before any job runs: 0.5 * 100 MB / 45 MB per M = 1.11M events
+  const plan = host.sliceRange([E, L], { quotaMB: 100 });
+  assert.equal(plan.next().value.target, 1_111_111);
 });
 
 // a fake splunkd behind the SplunkClient's fetch
@@ -203,6 +288,29 @@ test("REST client pages until the reported total even when splunkd caps page siz
   assert.deepEqual(seen, Array.from({ length: 25 }, (_, i) => i));
   assert.deepEqual(r.warnings, []);
   assert.ok(calls.some((c) => c.includes("/control")), "finished job is discarded");
+});
+
+test("REST client can refuse a finalized job before reading any of its results", async () => {
+  const { client, calls } = fakeSplunk({ rows: 3, finalized: true, messages: [{ type: "WARN", text: "Search auto-finalized after disk usage limit (100MB) reached." }] });
+  const seen = [];
+  await assert.rejects(client.run("search x", { onPage: (p) => seen.push(p), stopIfFinalized: true }),
+    (e) => e.finalized === true && e.job?.isFinalized === true && /disk usage limit/.test(e.messages.join(" ")));
+  assert.equal(seen.length, 0);
+  assert.ok(!calls.some((c) => c.includes("/results")), "no result page requested");
+  assert.ok(calls.some((c) => c.includes("/control")), "the job is cancelled to free its disk");
+});
+
+test("REST client reads the user's search disk quota from their roles, best effort", async () => {
+  const roles = { user: { srchDiskQuota: 100, imported_roles: [] }, analyst: { srchDiskQuota: 50, imported_roles: ["power"] }, power: { srchDiskQuota: 500, imported_roles: ["user"] } };
+  const mk = (deny) => new SplunkClient({ fetchImpl: async (url) => {
+    const json = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
+    if (url.includes("authentication/current-context")) return json(200, { entry: [{ content: { username: "u", roles: ["analyst"] } }] });
+    const m = url.match(/authorization\/roles\/([^?]+)/);
+    if (m) return deny ? json(403, { messages: [{ type: "ERROR", text: "no" }] }) : json(200, { entry: [{ content: roles[m[1]] }] });
+    return json(404, {});
+  } });
+  assert.equal(await mk(false).diskQuotaMB(), 500, "largest quota among the roles and the roles they import");
+  assert.equal(await mk(true).diskQuotaMB(), null);
 });
 
 test("REST client reports finalized jobs and peer errors as warnings", async () => {

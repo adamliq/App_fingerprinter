@@ -55,7 +55,7 @@ function DatasetSummary({ ds }) {
     <dl class="fp-kv" style={{ margin: "10px 0" }}>
       <dt>Loaded</dt><dd><b>{fmtNum(ds.sessions)}</b> sessions from <b>{fmtNum(ds.hosts)}</b> hosts{ds.edges ? ` · ${fmtNum(ds.edges)} edges` : ""}</dd>
       {ds.from && <><dt>Span</dt><dd>{fmtTime(ds.from)} → {fmtTime(ds.to)}</dd></>}
-      <dt>Source</dt><dd>{src.kind === "splunk" ? `Splunk ${src.earliest} → ${src.latest} (job ${src.sid}, ${fmtNum(src.rows)} rows)` : (src.files || []).join(", ")}</dd>
+      <dt>Source</dt><dd>{src.kind === "splunk" ? `Splunk ${src.earliest} → ${src.latest} (${src.searches > 1 ? `${src.searches} time-sliced searches` : `job ${src.sid}`}, ${src.events ? `${fmtNum(src.events)} events → ` : ""}${fmtNum(src.rows)} rows)` : (src.files || []).join(", ")}</dd>
       {src.warnings?.length > 0 && <><dt>Warnings</dt><dd class="fp-warntext">{src.warnings.map((w) => <div key={w}>⚠ {w}</div>)}</dd></>}
     </dl>
   );
@@ -120,14 +120,14 @@ export function DataView() {
         </div>
       </Card>
 
-      <Card title="Thresholds" sub="OUTLIER = nearest baseline session less similar than the outlier threshold. CLUSTER = sessions from 3+ different hosts more similar to each other than the cluster threshold. Auto-tune derives both from the baseline's own leave-one-out similarities.">
+      <Card title="Thresholds" sub="OUTLIER = nearest baseline session less similar than the outlier threshold. CLUSTER = sessions from 3+ different hosts more similar to each other than the cluster threshold. Auto-tune derives the outlier threshold from the baseline's own leave-one-out similarities; clusters also need key signals and no near-exact baseline match (cluster_max_nn), so their threshold is set by hand.">
         <div class="fp-row">
           <span>Outlier <b>{status.cfg.outlier_threshold}</b> · Cluster <b>{status.cfg.cluster_threshold}</b></span>
           <button class="fp-btn" type="button" disabled={b.sessions < 10} onClick={async () => { const t = await runOp("tune", {}).catch(() => null); if (t) setTuned(t); }}>Auto-tune from baseline</button>
           {tuned && <>
-            <span class="fp-muted">suggested outlier <b>{tuned.suggested_outlier_threshold}</b> · cluster <b>{tuned.suggested_cluster_threshold}</b></span>
+            <span class="fp-muted">suggested outlier <b>{tuned.suggested_outlier_threshold}</b></span>
             <button class="fp-btn sm" type="button" onClick={async () => {
-              await engine.call("setConfig", { cfg: { outlier_threshold: tuned.suggested_outlier_threshold, cluster_threshold: tuned.suggested_cluster_threshold } });
+              await engine.call("setConfig", { cfg: { outlier_threshold: tuned.suggested_outlier_threshold } });
               await refresh(); toast("Thresholds applied");
             }}>Apply</button>
           </>}

@@ -55,13 +55,19 @@ def test_sessionize_idle_gap_and_window():
 
 
 @pytest.fixture(scope="module")
-def demo(tmp_path_factory):
+def demo_data(tmp_path_factory):
     d = tmp_path_factory.mktemp("demo")
     base, live = generate(d, days=6)
     cfg = Config()
     state = build_baseline(to_aggs(sessionize(read_flows([base]), cfg), cfg), cfg)
-    report = detect(to_aggs(sessionize(read_flows([live]), cfg), cfg), state)
-    return state, analyse_all(report)
+    live_aggs = to_aggs(sessionize(read_flows([live]), cfg), cfg)
+    return state, live_aggs, analyse_all(detect(live_aggs, state))
+
+
+@pytest.fixture(scope="module")
+def demo(demo_data):
+    state, _, report = demo_data
+    return state, report
 
 
 def test_end_to_end_detects_planted_scenarios(demo):
@@ -81,8 +87,23 @@ def test_end_to_end_detects_planted_scenarios(demo):
     assert set(by_host) <= bots | {"10.10.1.23", "10.10.1.15"}
 
 
+def test_cluster_needs_no_near_exact_baseline_match(demo_data):
+    """cluster_max_nn: a member's best baseline match must be below it."""
+    from dataclasses import replace
+    state, live, report = demo_data
+    bots = [a for a in report["anomalies"] if "CLUSTER" in a["types"]]
+    assert len(bots) == 4 and all(a["nn_score"] < state.cfg.cluster_max_nn for a in bots)
+    cfg = state.cfg
+    try:
+        state.cfg = replace(cfg, cluster_max_nn=min(a["nn_score"] for a in bots) - 0.01)
+        assert not [a for a in detect(live, state)["anomalies"] if "CLUSTER" in a["types"]]
+    finally:
+        state.cfg = cfg
+
+
 def test_tune_suggests_sane_thresholds(demo):
     state, _ = demo
     t = tune(state)
     assert 0 < t["suggested_outlier_threshold"] < 1
-    assert t["suggested_cluster_threshold"] <= 0.995
+    assert t["suggested_cluster_threshold"] is None  # not tuned: see engine.tune
+    assert t["cross_host_nn"]

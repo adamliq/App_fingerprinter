@@ -83,20 +83,18 @@ def cmd_baseline(a):
     print(f"Baseline stored in {a.state} ({len(state.store)} vectors, embedder={a.embedder})")
     if len(state.store) >= 10:
         t = tune(state)
-        print(f"Suggested thresholds: outlier < {t['suggested_outlier_threshold']}, "
-              f"cluster > {t['suggested_cluster_threshold']} (apply with: fortiprint tune --apply)")
+        print(f"Suggested outlier threshold: {t['suggested_outlier_threshold']} "
+              f"(apply with: fortiprint tune --apply)")
 
 
 def cmd_tune(a):
     state = State.load(Path(a.state))
-    t = tune(state, a.outlier_pct, a.cluster_pct, a.margin)
+    t = tune(state, a.outlier_pct, a.margin)
     print(json.dumps(t, indent=2))
     if a.apply:
         state.cfg.outlier_threshold = t["suggested_outlier_threshold"]
-        if t["suggested_cluster_threshold"] is not None:  # None: baseline has a single host
-            state.cfg.cluster_threshold = t["suggested_cluster_threshold"]
         state.save(Path(a.state))
-        print("thresholds applied")
+        print("outlier threshold applied")
 
 
 def cmd_detect(a):
@@ -189,7 +187,6 @@ def main(argv=None) -> int:
     s.add_argument("--state", required=True)
     s.add_argument("--outlier-pct", type=float, default=0.5)
     s.add_argument("--margin", type=float, default=0.02)
-    s.add_argument("--cluster-pct", type=float, default=99.5)
     s.add_argument("--apply", action="store_true")
     s.set_defaults(func=cmd_tune)
 

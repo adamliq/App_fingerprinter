@@ -234,6 +234,32 @@ export class SparseVectorStore {
     return out;
   }
 
+  /**
+   * detect's hot path: the top-k rows overall and the best row of `entity`
+   * from ONE accumulation and scan (search(q, k) + search(q, 1, {onlyEntity})
+   * would do both twice). Same results and tie order as those two calls.
+   */
+  searchWithOwn(q, k, entity) {
+    if (!this.n) return { nn: [], own: [] };
+    const acc = this._scores(q);
+    const own = this._entityId(entity, false);
+    const bs = new Float64Array(k).fill(-Infinity), bi = new Int32Array(k).fill(-1);
+    let os = -Infinity, oi = -1;
+    for (let r = 0; r < this.n; r++) {
+      const s = acc[r];
+      acc[r] = 0;
+      if (!(this.flags[r] & ALIVE)) continue;
+      if (this.entityOf[r] === own && s > os) { os = s; oi = r; }
+      if (s <= bs[k - 1]) continue;
+      let p = k - 1;
+      while (p > 0 && bs[p - 1] < s) { bs[p] = bs[p - 1]; bi[p] = bi[p - 1]; p--; }
+      bs[p] = s; bi[p] = r;
+    }
+    const nn = [];
+    for (let j = 0; j < k && bi[j] >= 0; j++) nn.push({ row: bi[j], score: bs[j], meta: this.meta(bi[j]) });
+    return { nn, own: oi >= 0 ? [{ row: oi, score: os, meta: this.meta(oi) }] : [] };
+  }
+
   /** All rows with cosine >= minScore (same filters as search), best first. */
   range(q, minScore, opts = {}) {
     if (!this.n) return [];

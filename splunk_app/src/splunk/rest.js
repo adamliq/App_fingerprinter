@@ -11,11 +11,13 @@ export function csrfFromCookie(cookie, port) {
 }
 
 export class SplunkError extends Error {
-  constructor(message, { status, messages } = {}) {
+  constructor(message, { status, messages, finalized = false, job = null } = {}) {
     super(message);
     this.name = "SplunkError";
     this.status = status;
     this.messages = messages || [];
+    this.finalized = finalized; // the job was stopped early (disk quota, time limit, a user)
+    this.job = job; // its last status, when there is one
   }
 }
 
@@ -102,14 +104,25 @@ export class SplunkClient {
     return out;
   }
 
-  async waitForJob(sid, { onProgress, signal, interval = 750 } = {}) {
+  /**
+   * Poll until the job is done. With stopIfFinalized a job that splunkd
+   * finalized (it does that when the role's search disk quota fills up) is
+   * reported as a SplunkError with finalized = true as soon as it is seen,
+   * before any result is read, so the caller can retry with a smaller range.
+   */
+  async waitForJob(sid, { onProgress, signal, interval = 750, stopIfFinalized = false } = {}) {
     for (;;) {
       const c = await this.jobStatus(sid, { signal });
-      onProgress?.({ sid, state: c.dispatchState, progress: Number(c.doneProgress || 0),
+      onProgress?.({ sid, state: c.dispatchState, progress: Number(c.doneProgress || 0), disk: Number(c.diskUsage || 0),
                      events: Number(c.eventCount || 0), scanned: Number(c.scanCount || 0), results: Number(c.resultCount || 0) });
       if (c.isFailed || c.dispatchState === "FAILED") {
         const msgs = (c.messages || []).map((m) => `${m.type}: ${m.text}`);
         throw new SplunkError(`search failed${msgs.length ? `: ${msgs.join("; ")}` : ""}`, { messages: msgs });
+      }
+      if (stopIfFinalized && (c.isFinalized === true || c.isFinalized === "1" || c.dispatchState === "FINALIZING")) {
+        const msgs = (c.messages || []).map((m) => `${m.type}: ${m.text}`);
+        throw new SplunkError(`search was finalized before it finished${msgs.length ? `: ${msgs.join("; ")}` : ""}`,
+          { messages: msgs, finalized: true, job: c });
       }
       if (c.isDone || c.dispatchState === "DONE") return c;
       await sleep(interval, signal);
@@ -143,15 +156,55 @@ export class SplunkClient {
   }
 
   /**
+   * The search disk quota (MB) of the logged-in user: the largest
+   * srchDiskQuota of their roles and the roles those import. null when it
+   * cannot be read (no permission, older Splunk) - callers then rely on
+   * finalized-job retries alone.
+   */
+  async diskQuotaMB({ signal } = {}) {
+    try {
+      const me = await this.request(this.ns("authentication/current-context"), { params: { output_mode: "json" }, signal });
+      const todo = [...(me?.entry?.[0]?.content?.roles || [])], seen = new Set();
+      let best = null;
+      while (todo.length && seen.size < 50) {
+        const r = todo.shift();
+        if (seen.has(r)) continue;
+        seen.add(r);
+        const j = await this.request(this.ns(`authorization/roles/${encodeURIComponent(r)}`), { params: { output_mode: "json" }, signal });
+        const c = j?.entry?.[0]?.content || {};
+        const q = Number(c.srchDiskQuota);
+        if (Number.isFinite(q) && q > 0) best = Math.max(best ?? 0, q);
+        todo.push(...(c.imported_roles || []));
+      }
+      return best;
+    } catch (e) {
+      if (e?.name === "AbortError") throw e;
+      return null;
+    }
+  }
+
+  /** Resolve Splunk time modifiers ("-7d@d", "now", epoch) to epoch seconds, in the user's time zone. */
+  async parseTimes(times, { signal } = {}) {
+    const params = new URLSearchParams([...times.map((t) => ["time", String(t)]), ["output_mode", "json"], ["output_time_format", "%s.%Q"]]);
+    const json = await this.request(this.ns("search/timeparser"), { params, signal });
+    return times.map((t) => {
+      const v = Number(json?.[String(t)]);
+      if (!Number.isFinite(v)) throw new SplunkError(`Splunk could not parse the time "${t}"`);
+      return v;
+    });
+  }
+
+  /**
    * Run a search to completion and stream its result pages to onPage.
    * Returns {sid, results, status, warnings}; warnings list anything that makes
    * the results incomplete (finalized job, peer errors). The job is cancelled
-   * on any failure and discarded once its results are read.
+   * on any failure and discarded once its results are read. With
+   * stopIfFinalized a finalized job throws (see waitForJob) instead.
    */
-  async run(search, { earliest, latest, onProgress, onPage, signal } = {}) {
+  async run(search, { earliest, latest, onProgress, onPage, signal, stopIfFinalized = false } = {}) {
     const sid = await this.createJob(search, { earliest, latest, signal });
     try {
-      const st = await this.waitForJob(sid, { onProgress, signal });
+      const st = await this.waitForJob(sid, { onProgress, signal, stopIfFinalized });
       const total = Number(st.resultCount || 0);
       let got = 0;
       for await (const page of this.resultPages(sid, { total, signal })) {

@@ -25,39 +25,47 @@ export function cidrExpr(field, nets) {
 
 export const DEFAULT_BASE_SEARCH = "`fortiprint_traffic`";
 
-export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources = null } = {}) {
+const PROTO_NAME = `case(proto==1,"icmp",proto==6,"tcp",proto==17,"udp",proto==47,"gre",proto==50,"esp",proto==58,"icmp6",proto==132,"sctp",true(),tostring(proto))`;
+
+/**
+ * opts.starts = [a, b]: keep only sessions that start in [a, b) (epoch s). Used
+ * for time-sliced loading: the slice's search must then cover
+ * [a - idle_gap, b + window] so session starts and windows are exact.
+ */
+export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources = null, starts = null } = {}) {
   const nets = cfg.internal_nets;
   const srcFilter = cfg.sources === "internal" ? ` AND (${cidrExpr("src", nets)})` : "";
   const onlySources = sources && sources.length
     ? ` AND (${sources.map((s) => `src==${q(s)}`).join(" OR ")})` : "";
   const W = Number(cfg.burst_window), IDLE = Number(cfg.idle_gap), MIN = Number(cfg.min_flows);
   const inWindow = cfg.window ? `if(t-s_start<=${Number(cfg.window)}, 1, 0)` : "1";
+  const slice = starts ? ` AND s_start>=${Number(starts[0])} AND s_start<${Number(starts[1])}` : "";
   const base = baseSearch.trim().replace(/^search\s+/i, "");
-  // Memory: every command that buffers (sort, streamstats state, appendpipe)
-  // sees only the eight fields below - _raw and the other internal fields are
-  // dropped first - and eventstats only ever runs on the aggregated edge rows.
-  // Session totals ride along as sentinel edges: dst "~o" counts the flows
-  // after the window, dst "~b" carries the burst.
+  // Cost: every command below `sort` runs on the search head over every flow,
+  // so per-flow work is kept to four evals (several assignments each) and the
+  // service name is only built on the aggregated rows. Memory: the buffering
+  // commands (sort, streamstats state, appendpipe) see only the nine fields
+  // kept - _raw and the other internal fields are dropped first - and
+  // eventstats only ever runs on edge rows. Session totals ride along as
+  // sentinel edges: dst "~o" counts the flows after the window, "~b" carries the burst.
   return [
     `search ${base}`,
-    `| eval fp_t=round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6)`,
-    `| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), fp_act=lower(coalesce(vendor_action, action))`,
+    `| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))`,
     `| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start"${srcFilter}${onlySources}`,
-    `| rex field=_raw "(?:^|[\\s,])sentbyte=\\"?(?<fp_sb>\\d+)" | rex field=_raw "(?:^|[\\s,])rcvdbyte=\\"?(?<fp_rb>\\d+)"`,
-    `| eval pname=case(proto==1,"icmp",proto==6,"tcp",proto==17,"udp",proto==47,"gre",proto==50,"esp",proto==58,"icmp6",proto==132,"sctp",true(),tostring(proto))`,
-    `| eval service=if(proto==1 OR proto==58, pname, dport."/".pname)`,
-    `| eval blocked=if(in(fp_act,"deny","ip-conn","blocked","drop","reject"),1,0), sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0)`,
-    `| eval dst_int=if(${cidrExpr("dst", nets)}, dst, null()), t=fp_t`,
-    `| fields t src dst service blocked sent rcvd dst_int | fields - _*`,
+    // one pass over _raw for both cumulative byte counters (FortiOS writes sentbyte first)
+    `| rex field=_raw "(?:^|[\\s,])sentbyte=\\"?(?<fp_sb>\\d+)(?:.*?[\\s,]rcvdbyte=\\"?(?<fp_rb>\\d+))?"`,
+    `| eval t=round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, isnum(eventtime) AND eventtime>1e11, eventtime/1e3, isnum(eventtime), eventtime, true(), _time), 6), `
+      + `dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), blocked=if(in(fp_act,"deny","ip-conn","blocked","drop","reject"),1,0), `
+      + `sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0), dst_int=if(${cidrExpr("dst", nets)}, dst, null())`,
+    `| fields t src dst dport proto blocked sent rcvd dst_int | fields - _*`,
     `| sort 0 t`,
     // sessions: a new one starts after idle_gap seconds of silence from the source
     `| streamstats current=f last(t) as prev_t by src`,
     `| eval s0=if(isnull(prev_t) OR t-prev_t>${IDLE}, t, null())`,
     `| streamstats last(s0) as s_start by src`,
-    `| eval inw=${inWindow}`,
     // inter-arrival per edge within one session (state keyed by edge, not session)
-    `| streamstats current=f last(t) as e_prev last(s_start) as e_s by src dst service`,
-    `| eval iv=if(inw==1 AND e_s==s_start, t-e_prev, null())`,
+    `| streamstats current=f last(t) as e_prev last(s_start) as e_s by src dst dport proto`,
+    `| eval inw=${inWindow}, iv=if(inw==1 AND e_s==s_start, t-e_prev, null()), dst=if(inw==1, dst, "~o"), dport=if(inw==1, dport, 0), proto=if(inw==1, proto, 0)`,
     // Burst = most distinct internal peers within any burst_window seconds (as
     // max_distinct_in_window). streamstats time_window is not used: its window is
     // capped at max_stream_window (10k) events across ALL groups, so a busy
@@ -73,13 +81,13 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources =
       + ` | eval b_end=tonumber(b_end), b_t=if(b_end==1, b_hi+${W}, b_lo), b_d=if(b_end==1, -1, 1)`
       + ` | sort 0 src s_start b_t b_end`
       + ` | streamstats sum(b_d) as b_open by src s_start`
-      + ` | stats max(b_open) as burst by src s_start | eval dst="~b", service="~b", inw=1 ]`,
-    `| eval dst=if(inw==1, dst, "~o"), service=if(inw==1, service, "~o")`,
-    `| stats count as flows sum(blocked) as blocked sum(sent) as sent sum(rcvd) as rcvd min(t) as first max(t) as last avg(iv) as iv_mean stdevp(iv) as iv_sd max(burst) as burst by src s_start dst service`,
+      + ` | stats max(b_open) as burst by src s_start | eval dst="~b", dport=0, proto=0, inw=1 ]`,
+    `| stats count as flows sum(blocked) as blocked sum(sent) as sent sum(rcvd) as rcvd min(t) as first max(t) as last avg(iv) as iv_mean stdevp(iv) as iv_sd max(burst) as burst by src s_start dst dport proto`,
     `| eval fp_edge=if(dst=="~o" OR dst=="~b", 0, 1), in_n=if(fp_edge==1, flows, 0), out_n=if(dst=="~o", flows, 0), in_last=if(fp_edge==1, last, null())`,
     `| eventstats sum(in_n) as s_flows sum(out_n) as truncated max(in_last) as s_end max(burst) as burst by src s_start`,
-    `| where fp_edge==1 AND s_flows>=${MIN}`,
-    `| eval burst=coalesce(burst, 0), iv_mean=coalesce(iv_mean, 0), iv_cv=if(iv_mean>0, iv_sd/iv_mean, null())`,
+    `| where fp_edge==1 AND s_flows>=${MIN}${slice}`,
+    `| eval pname=${PROTO_NAME}, service=if(proto==1 OR proto==58, pname, dport."/".pname), `
+      + `burst=coalesce(burst, 0), iv_mean=coalesce(iv_mean, 0), iv_cv=if(iv_mean>0, iv_sd/iv_mean, null())`,
     `| table src s_start s_end s_flows truncated burst dst service flows blocked sent rcvd first last iv_mean iv_cv`,
   ].join("\n");
 }

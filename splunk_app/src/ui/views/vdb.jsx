@@ -71,28 +71,27 @@ function QueryConsole() {
 function TuneCard() {
   const { status, runOp, engine, refresh, toast, theme } = useContext(Ctx);
   const t = status.tune;
-  const [params, setParams] = useState({ outlierPct: t?.params?.outlierPct ?? 0.5, clusterPct: t?.params?.clusterPct ?? 99.5, margin: t?.params?.margin ?? 0.02 });
+  const [params, setParams] = useState({ outlierPct: t?.params?.outlierPct ?? 0.5, margin: t?.params?.margin ?? 0.02 });
   const set = (k) => (e) => setParams((p) => ({ ...p, [k]: Number(e.target.value) }));
   const opts = useMemo(() => (t ? {
     loo: histogramOption({ hist: t.loo_hist, thresholds: { outlier: status.cfg.outlier_threshold }, logY: true, xName: "Leave-one-out NN similarity (baseline vs rest of baseline)" }),
     cross: histogramOption({ hist: t.cross_hist, thresholds: { cluster: status.cfg.cluster_threshold }, logY: true, xName: "Best similarity to another host's session", color: themeVars().s3 }),
   } : null), [t, status.cfg.outlier_threshold, status.cfg.cluster_threshold, theme]);
   return (
-    <Card title="Threshold tuning" sub="Each baseline session is removed in turn and searched against the rest. OUTLIER threshold = a low percentile of those scores minus a margin; CLUSTER threshold = a high percentile of cross-host similarity plus 0.01.">
+    <Card title="Threshold tuning" sub="Each baseline session is removed in turn and searched against the rest. OUTLIER threshold = a low percentile of those scores minus a margin. Cross-host similarity is shown for reference: every fleet has near-identical sessions on different hosts, so it cannot set the CLUSTER threshold (clusters also need key signals and no near-exact baseline match).">
       <div class="fp-row">
         <label class="fp-field">Outlier percentile<input type="number" step="0.1" min="0" max="50" value={params.outlierPct} onInput={set("outlierPct")} /></label>
-        <label class="fp-field">Cluster percentile<input type="number" step="0.1" min="50" max="100" value={params.clusterPct} onInput={set("clusterPct")} /></label>
         <label class="fp-field">Margin<input type="number" step="0.01" min="0" max="0.5" value={params.margin} onInput={set("margin")} /></label>
         <button class="fp-btn" type="button" style={{ alignSelf: "flex-end" }} disabled={status.baseline.sessions < 10} onClick={() => runOp("tune", params).catch(() => {})}>Run tuning</button>
         {t && <button class="fp-btn primary" type="button" style={{ alignSelf: "flex-end" }} onClick={async () => {
-          await engine.call("setConfig", { cfg: { outlier_threshold: t.suggested_outlier_threshold, cluster_threshold: t.suggested_cluster_threshold } });
+          await engine.call("setConfig", { cfg: { outlier_threshold: t.suggested_outlier_threshold } });
           await refresh(); toast("Suggested thresholds applied - re-score the last run to see the effect");
         }}>Apply suggestion</button>}
       </div>
       {t ? <>
         <p class="fp-small" style={{ margin: "10px 0 0" }}>
-          Tuned {fmtWhen(t.at)} on {fmtNum(t.sampled)} of {fmtNum(t.baseline_sessions)} sessions. Suggested OUTLIER <b>{t.suggested_outlier_threshold}</b> (current {status.cfg.outlier_threshold}),
-          CLUSTER <b>{t.suggested_cluster_threshold}</b> (current {status.cfg.cluster_threshold}).
+          Tuned {fmtWhen(t.at)} on {fmtNum(t.sampled)} of {fmtNum(t.baseline_sessions)} sessions. Suggested OUTLIER <b>{t.suggested_outlier_threshold}</b> (current {status.cfg.outlier_threshold});
+          CLUSTER stays at {status.cfg.cluster_threshold}.
         </p>
         <div class="fp-grid cols-2" style={{ marginTop: "8px" }}>
           <Chart height={240} option={opts.loo} label="Histogram of leave-one-out similarity" />

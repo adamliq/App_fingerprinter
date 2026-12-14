@@ -8,7 +8,7 @@
 //   value:config  {cfg, settings}  value:profiles  value:baseline_info
 //   value:run (last detection run) value:run_aggs   value:tune
 import {
-  makeConfig, sanitizeConfig, validateConfig, ProfileStore, fingerprintAgg, HashingEmbedder, detect, tune, analyseAll,
+  makeConfig, sanitizeConfig, validateConfig, ProfileStore, fingerprintInOrder, HashingEmbedder, detect, tune, analyseAll,
   parseText, sessionize, aggregate, NetClassifier, edgeTable, buildPrompt,
 } from "../engine/index.js";
 import { VectorDB, ConflictError } from "../vdb/db.js";
@@ -21,11 +21,17 @@ import { buildGraph, columnsLayout, forceLayout } from "./graph.js";
 import { parseNpy, encodeBundle, decodeBundle } from "./formats.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+// Peak dispatch disk of one edge search per million events scanned (sort spill files).
+// Measured on Splunk 10.6, 43 jobs of 0.2-0.7M events: 40-46 MB per million (stress/README.md).
+const DISK_MB_PER_M_EVENTS = 45;
+
 const DEFAULT_SETTINGS = Object.freeze({
   baseSearch: DEFAULT_BASE_SEARCH,
   baselineEarliest: "-8d@d", baselineLatest: "-1d@d",
   detectEarliest: "-24h@h", detectLatest: "now",
   learn: false,
+  // time-sliced Splunk loading: aim for at most this many events per search job
+  sliceEvents: 4000000,
 });
 
 function summarize(aggs, source) {
@@ -179,21 +185,122 @@ export class EngineHost {
   async rpc_loadSplunk({ purpose = "live", earliest, latest, csrf = null }) {
     if (!this.splunk) throw new Error("not running inside Splunk Web - use file upload instead");
     if (csrf) this.splunk.csrf = csrf; // the page re-reads the cookie each time (it changes on re-login)
-    const spl = buildEdgesSpl(this.cfg, { baseSearch: this.settings.baseSearch });
     const asm = new EdgeRowAssembler(this.cfg);
-    this.log(`Dispatching ${purpose} search (${earliest} to ${latest})`);
-    const res = await this.splunk.run(spl, {
-      earliest, latest, signal: this.signal,
-      onProgress: (p) => this.emit({ type: "progress", op: "loadSplunk", phase: p.state, done: p.fetched ?? Math.round(p.progress * 100),
-                                     total: p.fetched !== undefined ? p.results : 100, detail: p }),
+    const jobs = [], warnings = [];
+    let range = null;
+    if (earliest && latest !== undefined && latest !== "") {
+      try { range = await this.splunk.parseTimes([earliest, latest || "now"], { signal: this.signal }); } catch (e) {
+        if (e.name === "AbortError") throw e;
+        this.log(`Could not resolve ${earliest} → ${latest} (${e.message}); running one unsliced search`, "warn");
+      }
+    }
+    if (!range || !(range[1] > range[0])) {
+      this.log(`Dispatching ${purpose} search (${earliest || "all time"} to ${latest || "now"})`);
+      const res = await this.runEdgeSearch(asm, { earliest, latest, label: "search" });
+      jobs.push(res); warnings.push(...res.warnings);
+    } else {
+      const quotaMB = await this.splunk.diskQuotaMB?.({ signal: this.signal }) ?? null;
+      for (const slice of this.sliceRange(range, { quotaMB })) {
+        let res;
+        try {
+          // a slice that can still be split is retried smaller rather than read finalized (partial)
+          res = await this.runEdgeSearch(asm, slice, { stopIfFinalized: slice.canSplit });
+        } catch (e) {
+          if (!e?.finalized || !slice.canSplit) throw e;
+          slice.retry(e.job);
+          this.log(`${slice.label} was stopped early by Splunk (${e.messages.find((m) => /disk|quota|limit/i.test(m)) || "finalized"}); retrying in smaller slices`, "warn");
+          continue;
+        }
+        jobs.push(res);
+        warnings.push(...res.warnings.map((w) => `${slice.label}: ${w}`));
+        slice.done(res);
+      }
+    }
+    const aggs = asm.aggs();
+    const scanned = jobs.reduce((a, j) => a + Number(j.status?.scanCount || 0), 0);
+    const source = { kind: "splunk", earliest, latest, sid: jobs.map((j) => j.sid).join(", "), searches: jobs.length,
+                     rows: asm.rows, events: scanned, warnings };
+    this.datasets[purpose] = { aggs, summary: summarize(aggs, source) };
+    this.log(`Loaded ${aggs.length} sessions (${asm.rows} edge rows from ${scanned} events, ${jobs.length} search${jobs.length > 1 ? "es" : ""}) from Splunk`);
+    for (const w of warnings) this.log(`Splunk results may be incomplete: ${w}`, "warn");
+    return this.datasets[purpose].summary;
+  }
+
+  /**
+   * Cut [E, L) into consecutive slices of session start times, each searched
+   * as its own job over [a - idle_gap, b + window] (capped at L), so a slice
+   * sees exactly what a single search would for its sessions - except that
+   * flows after the window are only counted up to the slice's end. The first
+   * slice is one hour; later ones are sized from the busiest slice rate seen
+   * so far so a job handles about `target` events - with 1.5x headroom until
+   * a whole day has been seen (night-time rates say little about office
+   * hours), 1.25x after that. Overshooting costs nothing without a quota and
+   * one retried job with one.
+   *
+   * target is settings.sliceEvents, capped by the user's search disk quota
+   * (quotaMB): a job peaks at about DISK_MB_PER_M_EVENTS of dispatch disk per
+   * million events (sort spills), and splunkd finalizes - cuts short - a job
+   * that fills the quota. A slice that gets finalized anyway is retried
+   * (slice.retry) with target lowered to half of what that job had scanned
+   * and a length sized for it - at most half the old one, at least 15 minutes.
+   * Sessions that started before E are left out, so the idle_gap before E is
+   * searched only to tell real session starts from the edge of the range.
+   */
+  *sliceRange([E, L], { quotaMB = null } = {}) {
+    const idle = Number(this.cfg.idle_gap), win = Number(this.cfg.window) || 0;
+    let target = Math.max(1e5, Number(this.settings.sliceEvents) || DEFAULT_SETTINGS.sliceEvents);
+    if (quotaMB > 0) target = Math.max(1e5, Math.min(target, Math.floor((0.5 * quotaMB / DISK_MB_PER_M_EVENTS) * 1e6)));
+    let a = E, len = Math.min(3600, L - E), peak = 0, k = 0, seen = 0;
+    while (a < L) {
+      const b = L - a - len < 600 ? L : a + len; // no tiny tail slice
+      const from = a - idle, to = Math.min(L, b + win);
+      let retried = 0; // events the finalized attempt had scanned
+      const slice = {
+        earliest: String(from), latest: String(to), starts: [a, b], index: ++k, progress: [a - E, L - E],
+        label: `slice ${k} (${new Date(a * 1000).toISOString().slice(0, 16).replace("T", " ")} → ${new Date(b * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC)`,
+        target, canSplit: b - a > 900,
+        done: (res) => {
+          const n = Number(res.status?.scanCount || res.status?.eventCount || 0);
+          peak = Math.max(peak, n / Math.max(1, to - from));
+        },
+        retry: (job) => {
+          const n = Number(job?.scanCount || job?.eventCount || 0);
+          retried = Math.max(1, n);
+          if (n > 0) target = Math.max(1e5, Math.min(target, Math.floor(n / 2)));
+        },
+      };
+      yield slice;
+      if (retried) { // same start: at most half the length, sized for the lowered target (whole quarter hours)
+        const rate = Math.max(peak, retried / Math.max(1, to - from));
+        const fitR = target / rate - idle - win;
+        len = Math.max(900, Math.floor(Math.min((b - a) / 2, fitR) / 900) * 900);
+        continue;
+      }
+      seen += b - a;
+      a = b;
+      // seconds of session starts per job; whole hours, at least one (a quarter hour after a split)
+      const fit = peak > 0 ? target / ((seen >= 86400 ? 1.25 : 1.5) * peak) - idle - win : Infinity;
+      const unit = len < 3600 ? 900 : 3600;
+      len = Math.max(unit, Math.floor(Math.min(fit, 366 * 86400) / unit) * unit);
+    }
+  }
+
+  /** One edge search job; rows go straight into the assembler page by page. */
+  async runEdgeSearch(asm, { earliest, latest, starts = null, label, progress = null }, { stopIfFinalized = false } = {}) {
+    const spl = buildEdgesSpl(this.cfg, { baseSearch: this.settings.baseSearch, starts });
+    const [off, total] = progress || [0, 0];
+    const span = starts ? starts[1] - starts[0] : 0;
+    return this.splunk.run(spl, {
+      earliest, latest, signal: this.signal, stopIfFinalized,
+      onProgress: (p) => {
+        const frac = p.fetched !== undefined ? 1 : Math.min(1, Number(p.progress) || 0);
+        const pct = total ? Math.round((100 * (off + frac * span)) / total) : Math.round(frac * 100);
+        const what = p.fetched !== undefined ? `reading ${p.fetched.toLocaleString()} / ${p.results.toLocaleString()} rows`
+          : `${String(p.state || "").toLowerCase()}${p.scanned ? `, ${p.scanned.toLocaleString()} events` : ""}`;
+        this.emit({ type: "progress", op: "loadSplunk", phase: `${label}: ${what}`, done: pct, total: 100, detail: p });
+      },
       onPage: (page) => asm.addAll(colsToRows(page)),
     });
-    const aggs = asm.aggs();
-    const source = { kind: "splunk", earliest, latest, sid: res.sid, rows: asm.rows, warnings: res.warnings };
-    this.datasets[purpose] = { aggs, summary: summarize(aggs, source) };
-    this.log(`Loaded ${aggs.length} sessions (${asm.rows} edge rows) from Splunk job ${res.sid}`);
-    for (const w of res.warnings) this.log(`Splunk results may be incomplete: ${w}`, "warn");
-    return this.datasets[purpose].summary;
   }
 
   /** files: [{name, data: ArrayBuffer}] */
@@ -296,13 +403,13 @@ export class EngineHost {
       store = new SparseVectorStore({ name: "baseline" });
       profiles = new ProfileStore();
     }
-    // two passes, like the Python tool: learn every host's history, then fingerprint against it
-    for (const a of aggs) profiles.update(a);
+    // in time order, each session against the history before it - as live sessions are (fingerprintInOrder)
     const docs = [];
-    const B = 250;
+    const B = 500;
+    aggs = [...aggs].sort((x, y) => x.start - y.start || (x.entity < y.entity ? -1 : x.entity > y.entity ? 1 : 0));
     for (let i = 0; i < aggs.length; i += B) {
-      const fps = aggs.slice(i, i + B).map((a) => fingerprintAgg(a, profiles, this.cfg));
-      store.add(this.embedder.embed(fps), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
+      const fps = fingerprintInOrder(aggs.slice(i, i + B), profiles, this.cfg);
+      store.add(fps.map((fp) => this.embedder.embedSparse(fp)), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
       for (const fp of fps) docs.push(docOf(fp));
       this.progress("buildBaseline", Math.min(i + B, aggs.length), aggs.length, "fingerprint + embed");
       await tick();
@@ -316,22 +423,19 @@ export class EngineHost {
     return this.rpc_status();
   }
 
-  async rpc_tune({ outlierPct = 0.5, clusterPct = 99.5, margin = 0.02, apply = false }) {
-    const t = tune(this.baseline, { outlierPct, clusterPct, margin, onProgress: (d, n) => this.progress("tune", d, n, "leave-one-out NN") });
+  async rpc_tune({ outlierPct = 0.5, margin = 0.02, apply = false }) {
+    const t = tune(this.baseline, { outlierPct, margin, onProgress: (d, n) => this.progress("tune", d, n, "leave-one-out NN") });
     const result = {
       at: Date.now(), baseline_sessions: t.baseline_sessions, sampled: t.sampled, loo_nn: t.loo_nn, cross_host_nn: t.cross_host_nn,
       suggested_outlier_threshold: t.suggested_outlier_threshold, suggested_cluster_threshold: t.suggested_cluster_threshold,
       loo_hist: histogram(t.loo, { bins: 50, lo: Math.min(0, minOf(t.loo)), hi: 1 }),
       cross_hist: histogram(t.cross, { bins: 50, lo: Math.min(0, minOf(t.cross)), hi: 1 }),
-      params: { outlierPct, clusterPct, margin },
+      params: { outlierPct, margin },
     };
     this.tuneResult = result;
     await this.db.setValue("tune", result);
     if (apply) {
-      const cfg = { outlier_threshold: result.suggested_outlier_threshold };
-      if (Number.isFinite(result.suggested_cluster_threshold)) cfg.cluster_threshold = result.suggested_cluster_threshold;
-      else this.log("No cross-host pairs in the baseline (one host?) - the cluster threshold was left unchanged.", "warn");
-      await this.rpc_setConfig({ cfg });
+      await this.rpc_setConfig({ cfg: { outlier_threshold: result.suggested_outlier_threshold } });
     }
     return result;
   }
@@ -365,9 +469,8 @@ export class EngineHost {
         .filter((a) => this.baseline.rowOf(a.session_id) === undefined);
       if (clean.length) {
         const store = this.baseline.clone(), profiles = ProfileStore.fromJSON(this.profiles.toJSON());
-        for (const a of clean) profiles.update(a);
-        const fps = clean.map((a) => fingerprintAgg(a, profiles, this.cfg));
-        store.add(this.embedder.embed(fps), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
+        const fps = fingerprintInOrder(clean, profiles, this.cfg);
+        store.add(fps.map((fp) => this.embedder.embedSparse(fp)), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
         const info = { ...(this.baselineInfo || {}), sessions: store.size, learned_at: Date.now() };
         try {
           await this.commitBaseline(store, { replace: false, docs: fps.map((fp) => docOf(fp)), profiles, info });
