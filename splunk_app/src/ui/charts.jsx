@@ -1,17 +1,19 @@
 // ECharts (tree-shaken) wrapper + chart builders. Colours come from the CSS
 // custom properties on .fp-root so light/dark mode swap in one place.
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import * as echarts from "echarts/core";
 import { BarChart, ScatterChart, HeatmapChart } from "echarts/charts";
 import {
   GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, DataZoomComponent,
-  BrushComponent, ToolboxComponent, VisualMapComponent,
+  BrushComponent, VisualMapComponent,
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { fmtTime, fmtScore } from "./format.js";
 
+// No ToolboxComponent: it always registers saveAsImage and dataView, whose fallbacks use an
+// iframe, window.open and document.write. The brush is driven by the app's own buttons instead.
 echarts.use([BarChart, ScatterChart, HeatmapChart, GridComponent, TooltipComponent, LegendComponent,
-  MarkLineComponent, DataZoomComponent, BrushComponent, ToolboxComponent, VisualMapComponent, CanvasRenderer]);
+  MarkLineComponent, DataZoomComponent, BrushComponent, VisualMapComponent, CanvasRenderer]);
 
 export function themeVars() {
   const el = document.querySelector(".fp-root") || document.body;
@@ -28,11 +30,15 @@ export function themeVars() {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-export function Chart({ option, height = 280, onClick, onBrush, label }) {
+const BRUSH_TOOLS = [["rect", "Box select"], ["polygon", "Lasso"]];
+
+export function Chart({ option, height = 280, onClick, onBrush, label, brushTools = false }) {
   const ref = useRef(null);
   const inst = useRef(null);
   const handlers = useRef({});
   handlers.current = { onClick, onBrush };
+  const [tool, setTool] = useState(null); // active brush type, or null for pan/zoom
+  const takeCursor = (type) => inst.current?.dispatchAction({ type: "takeGlobalCursor", key: "brush", brushOption: { brushType: type || false, brushMode: "single" } });
   useEffect(() => {
     const c = echarts.init(ref.current, null, { renderer: "canvas" });
     inst.current = c;
@@ -42,8 +48,26 @@ export function Chart({ option, height = 280, onClick, onBrush, label }) {
     ro.observe(ref.current);
     return () => { ro.disconnect(); c.dispose(); };
   }, []);
-  useEffect(() => { if (inst.current && option) inst.current.setOption(option, true); }, [option]);
-  return <div ref={ref} style={{ height: `${height}px`, width: "100%" }} role="img" aria-label={label} />;
+  useEffect(() => {
+    if (!inst.current || !option) return;
+    inst.current.setOption(option, true);
+    if (tool) takeCursor(tool); // a full setOption drops the brush cursor
+  }, [option]);
+  const plot = <div ref={ref} style={{ height: `${height}px`, width: "100%" }} role="img" aria-label={label} />;
+  if (!brushTools) return plot;
+  const pick = (type) => { const next = tool === type ? null : type; takeCursor(next); setTool(next); };
+  return (
+    <div>
+      <div class="fp-row" style={{ marginBottom: "6px" }} role="toolbar" aria-label="Selection tools">
+        {BRUSH_TOOLS.map(([type, name]) => (
+          <button key={type} type="button" class={`fp-btn sm${tool === type ? " primary" : ""}`} aria-pressed={tool === type} onClick={() => pick(type)}>{name}</button>
+        ))}
+        <button type="button" class="fp-btn sm" onClick={() => inst.current?.dispatchAction({ type: "brush", areas: [] })}>Clear selection</button>
+        <span class="fp-small fp-muted">{tool ? "Drag on the plot to select; press the tool again to pan and zoom." : "Drag to pan, scroll to zoom."}</span>
+      </div>
+      {plot}
+    </div>
+  );
 }
 
 const axisCommon = (t) => ({
@@ -164,8 +188,6 @@ export function mapOption({ points, method }) {
       const pt = points[p.value[2]];
       return `${esc(pt.entity)}<br/><span style="color:${t.text2}">${esc(pt.session_id)}<br/>${esc(pt.kind)}${pt.types?.length ? ` · ${esc(pt.types.join(", "))}` : ""}${pt.nn_score !== null ? ` · NN ${fmtScore(pt.nn_score)}` : ""}</span>`;
     } },
-    toolbox: { left: 36, top: -4, feature: { brush: { type: ["rect", "polygon", "clear"], title: { rect: "Box select", polygon: "Lasso", clear: "Clear" } } },
-               iconStyle: { borderColor: t.text2 } },
     brush: { xAxisIndex: 0, yAxisIndex: 0, throttleType: "debounce", throttleDelay: 300, brushStyle: { borderColor: t.s1, color: "rgba(37,125,224,0.08)" } },
     dataZoom: [{ type: "inside", xAxisIndex: 0 }, { type: "inside", yAxisIndex: 0 }],
     xAxis: { type: "value", scale: true, name: method === "umap" ? "UMAP 1" : "PC 1", nameLocation: "middle", nameGap: 22, ...axisCommon(t), axisLine: { onZero: false, lineStyle: { color: t.axis } }, splitLine: { show: false } },

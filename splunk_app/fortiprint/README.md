@@ -131,7 +131,9 @@ are built from `splunk_app/src` there with `npm run package`.
   changes with each version. The classic view loads its scripts from versioned URLs, so
   upgrades reach browsers without a cache flush. The third-party notices now include every
   required licence and NOTICE text, the licence comments found in the bundled code and the
-  umap-js source headers. Unused worker code is no longer bundled. CSV exports
+  umap-js source headers. Unused worker code is no longer bundled, nor is ECharts' toolbox,
+  whose save-image fallback used an iframe; the embedding map has its own **Box select**,
+  **Lasso** and **Clear selection** buttons. CSV exports
   neutralise cells that a spreadsheet would run as formulas, and imported `.fpvdb` bundles
   keep only known, well-typed settings and metadata. A search that returns no sessions points
   to the macro. The README adds troubleshooting, data requirements, sizing and storage notes.

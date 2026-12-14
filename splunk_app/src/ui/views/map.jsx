@@ -46,7 +46,7 @@ export function MapView() {
 
   return (
     <div class="fp-grid split">
-      <Card title="Embedding map" sub={<>Every dot is one session's fingerprint vector, projected to 2-D. Close dots behave alike. Baseline sessions are grey context; the last run is drawn on top. <b>PCA</b> is a linear projection (fast, faithful to global spread); <b>UMAP</b> keeps local neighbourhoods and uses exact nearest neighbours from the vector database. Use the box or lasso tool to select a region.</>}
+      <Card title="Embedding map" sub={<>Every dot is one session's fingerprint vector, projected to 2-D. Close dots behave alike. Baseline sessions are grey context; the last run is drawn on top. <b>PCA</b> is a linear projection (fast, faithful to global spread); <b>UMAP</b> keeps local neighbourhoods and uses exact nearest neighbours from the vector database. Use <b>Box select</b> or <b>Lasso</b> above the plot to select a region.</>}
             actions={<>
               <Seg value={method} options={[["pca", "PCA"], ["umap", "UMAP"]]} onChange={(m) => { setMethod(m); compute(m); }} />
             </>}>
@@ -56,7 +56,7 @@ export function MapView() {
           <button class="fp-btn sm" type="button" onClick={() => compute()}>Recompute</button>
           {data && <span class="fp-small fp-muted">baseline {fmtNum(data.sampled.baseline[0])} of {fmtNum(data.sampled.baseline[1])} · live {fmtNum(data.sampled.live[0])} of {fmtNum(data.sampled.live[1])}</span>}
         </div>
-        {option ? <Chart height={560} option={option} label="Scatter plot of session embeddings" onBrush={onBrush}
+        {option ? <Chart height={560} option={option} label="Scatter plot of session embeddings" onBrush={onBrush} brushTools
                          onClick={(p) => { const pt = data.points[p.value?.[2]]; if (pt) showDetail(pt.session_id); }} />
           : <div class="fp-empty" style={{ height: "560px" }}>Projecting…</div>}
         {pickedSummary && (

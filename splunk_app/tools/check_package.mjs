@@ -197,13 +197,14 @@ scan(/(?<![\w$.])new\s+Function\s*\(|(?<![\w$.])Function\s*\(\s*["'`]/g, "no Fun
 scan(/\bset(Timeout|Interval)\s*\(\s*["'`]/g, "no string-evaluated timers", fail);
 scan(/\bimportScripts\s*\(/g, "no importScripts()", warn);
 scan(/\bimport\s*\(\s*["'`]https?:/g, "no import() of remote URLs", fail);
-scan(/\bdocument\.write\s*\(/g, "no document.write()", warn, (ctx) => /window\.open\(\)/.test(ctx) || /\w\.document\.write/.test(ctx));
+scan(/\.write\s*\(\s*\w+\s*\)\s*[,;]\s*\w+\.close\s*\(|\bdocument\.write(ln)?\s*\(/g, "no document.write()", warn);
 // workers: only the app's own module worker, never one built from a function's source
 scan(/\bnew\s+(Shared)?Worker\s*\(/g, "workers start only from the app's engine.worker.mjs", fail,
   (ctx, m) => /^new\s+(Shared)?Worker\s*\(\s*`\$\{[^}]{1,40}\}engine\.worker\.mjs`/.test(ctx.slice(ctx.indexOf(m[0]))));
 scan(/createObjectURL\s*\(\s*new\s+Blob\s*\(\s*\[[^\]]{0,400}\]\s*,\s*\{\s*type\s*:\s*["'`](text|application)\/(java|ecma)script/g,
   "no scripts built from blob: URLs", fail);
 scan(/["'`]data:(text|application)\/(java|ecma)script/g, "no scripts from data: URLs", fail);
+scan(/createElement\s*\(\s*["'`]iframe["'`]\s*\)|<iframe\b/gi, "no iframes (Splunk Cloud-ready guideline)", warn);
 scan(/sourceMappingURL=/g, "no source maps", warn);
 scan(/(?<![\w$.])debugger\s*;/g, "no debugger statements", warn);
 scan(/(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*["'][A-Za-z0-9+/_\-]{12,}["']/gi, "no hard-coded credentials", fail);
