@@ -75,9 +75,12 @@ On the bundled synthetic data, the Splunk path gives exactly the same results as
 
 ## Install
 
+The package is `splunk_app/dist/fortiprint-<version>.spl`, with its SHA-256 beside it. In
+Splunk Web, open **Apps → Manage Apps → Install app from file** and upload it. You can also
+build the package yourself, or copy the app folder in directly:
+
 ```bash
-# from this repository
-tar czf fortiprint.tgz -C splunk_app fortiprint      # then Apps > Manage Apps > Install app from file
+cd splunk_app && npm ci --ignore-scripts && npm run package   # builds the bundles, then dist/fortiprint-<version>.spl
 # or copy splunk_app/fortiprint to $SPLUNK_HOME/etc/apps/ and restart Splunk
 ```
 
@@ -155,6 +158,7 @@ npm ci --ignore-scripts      # pinned, exact versions
 npm test                     # node --test: engine parity, vector DB, worker host (generates demo data with python3 -m fortiprint synth)
 npm run build                # esbuild -> fortiprint/appserver/static/pages/*, fortiprint/THIRD-PARTY-NOTICES.txt
 npm run build -- --dev       # unminified with inline source maps
+npm run package              # build, then dist/fortiprint-<version>.spl (reproducible: same tree, same bytes)
 ```
 
 | Path | What it is |

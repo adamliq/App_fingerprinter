@@ -6,7 +6,8 @@
   "description": "Browser-side engine and UI for the fortiprint Splunk app",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "package": "node build.mjs && node package.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
