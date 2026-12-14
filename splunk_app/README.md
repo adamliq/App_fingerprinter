@@ -159,6 +159,7 @@ npm test                     # node --test: engine parity, vector DB, worker hos
 npm run build                # esbuild -> fortiprint/appserver/static/pages/*, fortiprint/THIRD-PARTY-NOTICES.txt
 npm run build -- --dev       # unminified with inline source maps
 npm run package              # build, then dist/fortiprint-<version>.spl (reproducible: same tree, same bytes)
+npm run check                # heuristic AppInspect-style checks of the newest dist/*.spl
 ```
 
 | Path | What it is |
@@ -169,6 +170,9 @@ npm run package              # build, then dist/fortiprint-<version>.spl (reprod
 | `src/worker/` | `host.js` (EngineHost: every operation the UI calls), `graph.js` (graph data plus ForceAtlas2), `project.js` (PCA, and UMAP seeded with exact kNN from the vector DB), `formats.js` (.fpvdb bundles, .npy), `entry.js` (worker shell). |
 | `src/ui/` | Preact UI: `main.jsx` entry, `app.jsx` shell, `charts.jsx` (ECharts builders), `views/*`. |
 | `fortiprint/` | The Splunk app: config, views and nav, the `fortiprint_traffic` macro, and the built bundles. |
+| `package.mjs` | Packages `fortiprint/` as `dist/fortiprint-<version>.spl`. It checks that `[install] build` follows the version (major × 10000 + minor × 100 + patch), so every release changes Splunk Web's static-file cache key. |
+| `tools/check_package.mjs` | `npm run check`: heuristic, AppInspect-style checks of the packaged `.spl` (layout, permissions, `app.conf` and `default.meta` rules, XML, icons, risky JavaScript patterns). It does not replace AppInspect. |
+| `licenses/` | Upstream licence texts for bundled packages whose npm package ships none (sigma). `build.mjs` adds them, and every NOTICE file, to `THIRD-PARTY-NOTICES.txt`. |
 
 The build writes three files and the notices:
 
