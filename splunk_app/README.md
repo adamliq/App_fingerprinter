@@ -316,7 +316,9 @@ through `tstats`, even though it would be faster. The data model has:
   * **The Splunk search sets the pace.** It costs about 20 µs per event on one search-head
     core, so a 5.4M-event day takes about 2 minutes. Extrapolated, a 50M-event day would take
     about 17 minutes as one job, or 23–30 minutes once slicing overlap (below) is added.
-    Search-head memory stays flat at 1.0–1.2 GB.
+    Search-head memory was 1.0–1.35 GB for jobs up to 16M events and 1.6 GB at 32.7M.
+    Several hundred million events a day need precomputed edge rows; see
+    [stress/README.md section 6](stress/README.md#6-hundreds-of-millions-of-events).
   * **Long ranges are time-sliced.** Each slice runs as its own search job, sized to
     *Settings → Events per Splunk search job* (default 4 million).
   * **The search disk quota limits slice size.** Slices are capped by the user's role quota
