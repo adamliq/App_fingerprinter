@@ -104,10 +104,25 @@ if (!appConf) fail("default/app.conf exists"); else {
   /^\d+\.\d+\.\d+$/.test(v ?? "") ? pass("app.conf [id] version is MAJOR.MINOR.PATCH", v) : fail("app.conf [id] version is MAJOR.MINOR.PATCH", String(v));
   a.launcher?.version === v ? pass("app.conf [launcher] version equals [id] version") : fail("app.conf [launcher] version equals [id] version", `${a.launcher?.version} vs ${v}`);
   /^\d+$/.test(a.install?.build ?? "") ? pass("app.conf [install] build is an integer", a.install.build) : warn("app.conf [install] build is an integer", String(a.install?.build));
+  const [M, m, P] = String(v).split(".").map(Number), want = String(M * 10000 + m * 100 + P);
+  a.install?.build === want ? pass("app.conf [install] build follows the version (changes every release)", want)
+    : warn("app.conf [install] build follows the version (changes every release)", `${a.install?.build}, expected ${want}`);
+  const truthy = (x) => /^(1|true|t|yes|y|on)$/i.test(String(x ?? "").trim());
+  truthy(a.install?.is_configured) ? fail("app.conf does not mark setup as performed ([install] is_configured)", a.install.is_configured)
+    : pass("app.conf does not mark setup as performed ([install] is_configured)");
+  const desc = a.launcher?.description ?? "";
+  desc.length <= 200 ? pass("app.conf [launcher] description is 200 characters or fewer", `${desc.length}`) : warn("app.conf [launcher] description is 200 characters or fewer", `${desc.length}`);
   a.launcher?.author && a.launcher?.description ? pass("app.conf [launcher] author and description are set") : fail("app.conf [launcher] author and description are set");
   const label = a.ui?.label ?? "";
   label.length >= 5 && label.length <= 80 ? pass("app.conf [ui] label is 5-80 characters", label) : warn("app.conf [ui] label is 5-80 characters", label);
   a.install?.state ? warn("app.conf does not set [install] state", a.install.state) : pass("app.conf does not set [install] state");
+  const SPLUNK_CONFS = new Set(["alert_actions", "app", "audit", "authentication", "authorize", "checklist", "collections", "commands", "datamodels",
+    "datatypesbnf", "distsearch", "eventtypes", "fields", "indexes", "inputs", "limits", "macros", "multikv", "outputs", "passwords", "props",
+    "restmap", "savedsearches", "searchbnf", "segmenters", "server", "tags", "telemetry", "times", "transactiontypes", "transforms", "ui-prefs",
+    "ui-tour", "user-prefs", "visualizations", "web", "workflow_actions"]);
+  const builtinTriggers = Object.keys(a.triggers ?? {}).filter((k) => k.startsWith("reload.") && SPLUNK_CONFS.has(k.slice(7)));
+  builtinTriggers.length ? fail("app.conf [triggers] has no reload entries for Splunk's own .conf files", builtinTriggers.join(", "))
+    : pass("app.conf [triggers] has no reload entries for Splunk's own .conf files");
   const custom = confs.map((c) => basename(c.path, ".conf")).filter((n) => !["app", "default.meta"].includes(n) && !n.endsWith(".meta"));
   const STANDARD = new Set(["macros", "savedsearches", "eventtypes", "tags", "props", "transforms", "collections", "ui-prefs", "times", "workflow_actions", "datamodels", "web", "inputs", "indexes", "commands", "restmap", "server", "authorize", "limits", "alert_actions", "fields", "data/ui"]);
   const noTrigger = custom.filter((n) => !STANDARD.has(n) && !(a.triggers && `reload.${n}` in a.triggers));

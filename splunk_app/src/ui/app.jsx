@@ -106,6 +106,7 @@ export function App({ engine, env }) {
             {status.storage && <span class="fp-pill" title="Browser storage used by this origin">{fmtBytes(status.storage.usage)} used</span>}
           </>}
           <button class="fp-iconbtn" type="button" title="Toggle light/dark" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "☀" : "☾"}</button>
+          {env.inSplunk && !window.FORTIPRINT_MANUAL && <a class="fp-iconbtn" href={`${env.root}/${env.locale}/app/${env.app}/search`} title="Splunk search in this app">Search ↗</a>}
           {env.inSplunk && <a class="fp-iconbtn" href={`${env.root}/${env.locale}/app/launcher/home`} title="Back to Splunk">Splunk ↗</a>}
         </div>
       </header>

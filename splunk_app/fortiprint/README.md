@@ -12,6 +12,14 @@ Everything after the search runs in your browser: the engine, the vector databas
 the detection and the graphs. The app has no server-side code, scripted inputs, KV Store
 collections or external network calls.
 
+## Install
+
+Install the app on your search heads only. It has no parts for indexers or forwarders.
+
+1. In Splunk Web, open **Apps → Manage Apps → Install app from file**, upload
+   `fortiprint-<version>.spl`, and restart Splunk if it asks you to.
+2. On a search head cluster, deploy the app from the deployer like any other app.
+
 ## Setup
 
 1. Edit the `fortiprint_traffic` macro (Settings → Advanced search → Search macros) so that it
@@ -24,8 +32,11 @@ collections or external network calls.
 
 ## Requirements
 
-* Splunk 10.4 or later for the full-page view. The *FortiPrint (classic)* view works on
-  earlier versions.
+* Splunk Enterprise 10.4 or later; tested on 10.6.2. The app opens on a full-page view that
+  uses Splunk Web's built-in page template, which arrived in 10.4. *FortiPrint (classic)* in
+  the app bar shows the same app inside a Simple XML dashboard, as a fallback.
+* Any role that can run searches. The app reads the user's own roles to size its searches to
+  the role's search disk quota.
 * A current Chrome, Edge, Firefox or Safari. The network graph needs WebGL2.
 
 ## Data and privacy
@@ -37,7 +48,34 @@ collections or external network calls.
 
 ## Upgrading
 
-After installing a new version, restart Splunk Web or visit `/<locale>/_bump` so that browsers
-load the new JavaScript.
+Install the new `.spl` over the old one (**Install app from file**, with **Upgrade app**
+ticked). Each version has a new `build` number in `app.conf`, so browsers fetch the new
+JavaScript. Baselines stored in browsers are kept; a version that needs a rebuild says so on
+the **Data & baseline** tab.
+
+## Uninstall
+
+Remove the app in **Apps → Manage Apps**, or delete `$SPLUNK_HOME/etc/apps/fortiprint`. The
+app keeps nothing on the Splunk server besides its own folder and any macro you edited.
+Baselines and results stay in each user's browser until they delete them: remove the
+IndexedDB database `fortiprint:<username>` and the `fortiprint:theme` local storage entry,
+or clear the site data for Splunk Web.
+
+## Support
+
+The source code, build steps and issue tracker are at
+<https://github.com/adamliq/App_fingerprinter>. The minified files in `appserver/static/pages`
+are built from `splunk_app/src` there with `npm run package`.
+
+## Release notes
+
+* **0.1.1:** packaging fixes from a heuristic AppInspect-style review. `app.conf` no longer
+  marks setup as done or sets reload triggers for Splunk's own files, and its `build` now
+  changes with each version. The classic view loads its scripts from versioned URLs, so
+  upgrades reach browsers without a cache flush. The third-party notices now include every
+  required licence and NOTICE text. Unused worker code is no longer bundled.
+* **0.1.0:** first release.
+
+## Licences
 
 Third-party licences are listed in `THIRD-PARTY-NOTICES.txt`.

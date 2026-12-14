@@ -40,6 +40,10 @@ if (stanzas.package?.id !== APP) fail(`app.conf [package] id is ${stanzas.packag
 if (stanzas.id?.name !== APP) fail(`app.conf [id] name is ${stanzas.id?.name}, expected ${APP}`);
 if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) fail(`app.conf [id] version "${version}" is not MAJOR.MINOR.PATCH`);
 if (stanzas.launcher?.version !== version) fail(`app.conf [launcher] version ${stanzas.launcher?.version} differs from [id] version ${version}`);
+// [install] build keys Splunk Web's static-file cache; tie it to the version so every release changes it
+const [maj, min, pat] = version.split(".").map(Number);
+const build = String(maj * 10000 + min * 100 + pat);
+if (stanzas.install?.build !== build) fail(`app.conf [install] build is ${stanzas.install?.build}; for version ${version} it must be ${build} (major * 10000 + minor * 100 + patch)`);
 
 // ---- collect the files
 const SKIP_NAME = /^\.|~$|\.(swp|swo|pyc|pyo|orig|rej|bak|tmp)$|^(__pycache__|Thumbs\.db|desktop\.ini|__MACOSX)$/i;

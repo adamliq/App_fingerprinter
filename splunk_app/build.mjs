@@ -18,18 +18,35 @@ const pkg = JSON.parse(readFileSync(join(here, "package.json"), "utf8"));
 const appConf = readFileSync(join(here, "fortiprint", "default", "app.conf"), "utf8");
 const version = (appConf.match(/^\s*version\s*=\s*(\S+)/m) || [])[1] || pkg.version;
 
+// graphology's ForceAtlas2 and Noverlap ship helpers.createWorker, which builds a Worker from a
+// blob: URL. FortiPrint runs the synchronous layouts only, so the helper is dead code; replace it
+// with a stub so the bundles hold no blob: worker (and fail the build if the library changes).
+const noBlobWorkers = {
+  name: "fortiprint-no-blob-workers",
+  setup(b) {
+    b.onLoad({ filter: /graphology-layout-(forceatlas2|noverlap)[\\/]helpers\.js$/ }, (args) => {
+      const src = readFileSync(args.path, "utf8");
+      const re = /exports\.createWorker = function createWorker\(fn\) \{[\s\S]*?\n\};/;
+      if (!re.test(src)) throw new Error(`createWorker not found in ${args.path}; review the stub in build.mjs`);
+      return { contents: src.replace(re, 'exports.createWorker = function createWorker() { throw new Error("worker layouts are not bundled"); };'), loader: "js" };
+    });
+  },
+};
+
 const common = {
   bundle: true,
   minify: !dev,
+  plugins: [noBlobWorkers],
   sourcemap: dev ? "inline" : false,
-  // AppInspect scans line by line; keep lines short so minified code stays reviewable
+  // keep minified lines short enough to review; a soft limit (esbuild cannot split long
+  // expressions or strings, so a few library lines run to about 2,000 characters)
   lineLimit: 500,
   target: ["chrome109", "edge109", "firefox115", "safari16.4"],
   legalComments: "none", // collected into THIRD-PARTY-NOTICES.txt instead
   logLevel: "info",
   metafile: true,
   define: { __FP_VERSION__: JSON.stringify(version), "process.env.NODE_ENV": JSON.stringify(dev ? "development" : "production") },
-  charset: "utf8",
+  charset: "ascii", // escape non-ASCII: Splunk Web serves .js and .mjs without a charset
 };
 
 // the worker imports the host as a sibling module instead of bundling a second copy
@@ -44,7 +61,7 @@ const builds = await Promise.all([
     jsx: "automatic", jsxImportSource: "preact", loader: { ".css": "text" },
   }),
   esbuild.build({ ...common, entryPoints: [join(here, "src/worker/host_entry.js")], outfile: join(outDir, "engine.host.mjs"), format: "esm" }),
-  esbuild.build({ ...common, entryPoints: [join(here, "src/worker/entry.js")], outfile: join(outDir, "engine.worker.mjs"), format: "esm", plugins: [hostExternal] }),
+  esbuild.build({ ...common, entryPoints: [join(here, "src/worker/entry.js")], outfile: join(outDir, "engine.worker.mjs"), format: "esm", plugins: [noBlobWorkers, hostExternal] }),
 ]);
 
 // ---- third-party notices for every npm package that was bundled
@@ -59,11 +76,31 @@ const notices = [
   `FortiPrint ${version} bundles the following third-party packages (from npm).`,
   "Each is redistributed under its own licence, reproduced below.", "",
 ];
+// A package that ships no licence file gets the upstream text kept in licenses/<name>.LICENSE.txt.
+// NOTICE files (Apache-2.0 section 4d) and the extra licences a package keeps in licenses/ are
+// reproduced too, and a licence file that disagrees with package.json's declaration is named.
 for (const [name, dir] of [...used.entries()].sort()) {
   const p = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-  const lic = readdirSync(dir).find((f) => /^(licen[cs]e|copying)(\.|$)/i.test(f));
-  notices.push("=".repeat(78), `${name} ${p.version}  -  ${p.license || "see licence text"}`, p.homepage || p.repository?.url || "", "-".repeat(78));
-  notices.push(lic ? readFileSync(join(dir, lic), "utf8").trim() : `(no licence file shipped; package.json declares ${p.license})`, "");
+  const files = readdirSync(dir);
+  const lic = files.find((f) => /^(licen[cs]e|copying)(\.|$)/i.test(f));
+  const fallback = join(here, "licenses", `${name}.LICENSE.txt`);
+  let text, from = "";
+  if (lic) text = readFileSync(join(dir, lic), "utf8").trim();
+  else if (existsSync(fallback)) { text = readFileSync(fallback, "utf8").trim(); from = "The npm package ships no licence file; this is the upstream project's licence."; }
+  else throw new Error(`${name} ships no licence file: add its upstream licence as licenses/${name}.LICENSE.txt`);
+  const declared = p.license || "unspecified";
+  const actual = /Apache License\s+Version 2\.0/i.test(text) ? "Apache-2.0" : null;
+  const label = actual && actual !== declared ? `${actual} (the licence file; package.json declares ${declared})` : declared;
+  notices.push("=".repeat(78), `${name} ${p.version}  -  ${label}`, p.homepage || p.repository?.url || "", "-".repeat(78));
+  if (from) notices.push(from, "");
+  notices.push(text, "");
+  const notice = files.find((f) => /^notice(\.|$)/i.test(f));
+  if (notice) notices.push("-".repeat(78), `${name} ${notice}`, "-".repeat(78), readFileSync(join(dir, notice), "utf8").trim(), "");
+  if (existsSync(join(dir, "licenses"))) {
+    for (const extra of readdirSync(join(dir, "licenses")).sort()) {
+      notices.push("-".repeat(78), `${name} licenses/${extra}`, "-".repeat(78), readFileSync(join(dir, "licenses", extra), "utf8").trim(), "");
+    }
+  }
 }
 writeFileSync(join(here, "fortiprint", "THIRD-PARTY-NOTICES.txt"), notices.join("\n"));
 
