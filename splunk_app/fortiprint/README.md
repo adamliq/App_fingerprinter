@@ -24,13 +24,53 @@ Install the app on your search heads only. It has no parts for indexers or forwa
 
 1. Edit the `fortiprint_traffic` macro (Settings → Advanced search → Search macros) so that it
    selects your FortiGate traffic events, for example:
-   `index=firewall sourcetype IN ("fortigate_traffic", "fgt_traffic")`.
+   `index=firewall sourcetype IN ("fortigate_traffic", "fgt_traffic")`. To read the CIM
+   Network_Traffic data model instead, see *Reading the CIM data model* below.
 2. Open **FortiPrint** and set your internal networks on the **Settings** tab. By default
    they are the RFC 1918 ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) plus
    100.64.0.0/10 (carrier-grade NAT) and fc00::/7 (IPv6 unique local). Only hosts in these
    ranges are fingerprinted.
 3. On **Data & baseline**, search 1–4 weeks of history, build the baseline, then search recent
    traffic and press **Analyse**.
+
+## Reading the CIM data model
+
+*Settings → Read traffic from* picks where the searches read traffic:
+
+* **Raw events** (the default): the base search, normally the `fortiprint_traffic` macro.
+* **CIM data model: events** (`| datamodel`): the raw events that the CIM Network_Traffic
+  data model selects through its tags and its `cim_Network_Traffic_indexes` macro, with all
+  their fields kept. It finds the same sessions as raw events, at about the same speed. Use it
+  when the data model already knows where your FortiGate data is.
+* **CIM data model: accelerated** (`| tstats`): the data model's acceleration summaries.
+  On summarized time ranges the search does much less work per event. It sees only the data
+  model's fields, so FortiPrint merges each FortiOS session's start and statistics logs into
+  one flow, times flows by Splunk's `_time` (usually whole seconds) and counts ip-conn
+  (connections that failed) as allowed rather than blocked. Fingerprints are therefore
+  close to, but not the same as, those from raw events.
+
+Both data-model sources need the Splunk Common Information Model (CIM) app and the Fortinet
+FortiGate Add-on for Splunk, which maps FortiGate traffic into Network_Traffic. They read
+`Network_Traffic.All_Traffic` by default; another `Model.Dataset` can be set on the
+**Settings** tab.
+
+The **Filter** setting keeps only FortiGate events. It defaults to the `fortiprint_dm_filter`
+macro, `(sourcetype="fortigate_traffic" OR sourcetype="fgt_traffic")`; edit the macro, or the
+setting, if your sourcetypes differ or to add an index. For the accelerated source, use fields
+that the summaries hold: `index`, `sourcetype`, `source`, `host` or the data model's own
+fields such as `All_Traffic.vendor_product`.
+
+For the accelerated source:
+
+* Accelerate Network_Traffic over at least the time ranges you search. A baseline usually
+  needs 1–4 weeks, so the acceleration's summary range must reach that far back.
+* With **Accelerated summaries only** ticked, the search reads summaries alone. This is
+  faster, but events that are not yet summarized, including the newest minutes and anything
+  outside the summary range, are silently left out. Unticked, Splunk reads raw events for
+  ranges without summaries, which is slower than either other source.
+* Build the baseline and run detection from the same kind of source. FortiPrint warns when
+  one came from summaries and the other from events (raw or `| datamodel`), because sessions
+  from summaries do not match sessions from events exactly.
 
 ## Requirements
 
@@ -44,7 +84,9 @@ Install the app on your search heads only. It has no parts for indexers or forwa
 * FortiGate traffic logs in Splunk, as raw key=value events or through the Fortinet FortiGate
   Add-on for Splunk. The search uses `srcip` or `src_ip`, `dstip` or `dest_ip`, `dstport` or
   `dest_port`, `proto`, `action` or `vendor_action`, `type`, `logid`, `eventtime` (else
-  `_time`), and the `sentbyte` and `rcvdbyte` counters, read from the raw event.
+  `_time`), and the `sentbyte` and `rcvdbyte` counters, read from the raw event. The
+  data-model sources also need Splunk CIM and the Fortinet FortiGate Add-on (see *Reading the
+  CIM data model*).
 * Any role that can run searches. The app reads the user's own roles to size its searches to
   the role's search disk quota.
 * A current Chrome, Edge, Firefox or Safari. The network graph needs WebGL2.
@@ -86,6 +128,14 @@ few hours at a time.
 * **"No sessions found":** the shipped `fortiprint_traffic` macro names no index, so it only
   searches your role's default indexes. Add your FortiGate index to the macro (see Setup), or
   set the base search on the **Settings** tab.
+* **"No sessions found" from a data-model source:** check that the data model holds your
+  FortiGate traffic, for example with
+  `| tstats count from datamodel=Network_Traffic.All_Traffic by index, sourcetype`, and that
+  the **Filter** keeps it. With **Accelerated summaries only** ticked, the time range must be
+  summarized already: see the data model's acceleration status under Settings → Data models.
+* **"The baseline was built from raw events, but this data came from the accelerated data
+  model" (or the reverse):** build the baseline again from the source set on the **Settings**
+  tab, or switch back to the source the baseline was built from.
 * **The FortiPrint page is blank or shows a template error:** this Splunk Web has no
   `pages/splunk_ui_app.html` template. Open the classic view at
   `/<locale>/app/fortiprint/fortiprint_classic` (also *FortiPrint (classic)* in the app bar of
