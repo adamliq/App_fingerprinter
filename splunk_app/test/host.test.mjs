@@ -252,6 +252,9 @@ test("SPL builder: the CIM data-model sources", () => {
   assert.ok(buildSkewSpl({ source: "datamodel" }).startsWith("| datamodel Network_Traffic All_Traffic strict_fields=false search | search `fortiprint_dm_filter` | head 50000"));
   assert.equal(buildSkewSpl({ source: "tstats" }), null);
   assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", { source: "tstats" }).includes('| search All_Traffic.src="10.0.0.5" `fortiprint_dm_filter`'));
+  // strict mode drops index, so a filter on index would match nothing (measured in Splunk 10.6)
+  assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", { source: "datamodel", dmFilter: "index=fw" })
+    .startsWith('| datamodel Network_Traffic All_Traffic strict_fields=false search\n| search All_Traffic.src="10.0.0.5" index=fw'));
   assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", {}).startsWith("search `fortiprint_traffic` (srcip=\"10.0.0.5\""));
   // validation
   assert.deepEqual(dataModelParts(" Network_Traffic.All_Traffic "), ["Network_Traffic", "All_Traffic"]);

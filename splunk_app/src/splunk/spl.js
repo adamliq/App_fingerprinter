@@ -248,9 +248,10 @@ export function buildRawEventsSpl(cfg, entity, opts = {}) {
   if (src.source === "raw") {
     return `search ${src.baseSearch.replace(/^search\s+/i, "")} (srcip=${q(entity)} OR src_ip=${q(entity)})\n| table _time srcip dstip dstport proto service action sentbyte rcvdbyte policyid app`;
   }
-  // the model's own view of the host's events: what the tstats source reads
+  // the model's own view of the host's events: what the tstats source reads. strict_fields=false
+  // keeps index (and every other event field), so a filter on index still matches
   const [model, ds] = dataModelParts(src.dataModel);
   const f = (x) => `${ds}.${x}`;
-  return `| datamodel ${model} ${ds} search\n| search ${f("src")}=${q(entity)}${src.dmFilter ? ` ${src.dmFilter}` : ""}\n`
-    + `| table _time ${["src", "dest", "dest_port", "transport", "action", "bytes_out", "bytes_in", "session_id", "dvc"].map(f).join(" ")} sourcetype`;
+  return `| datamodel ${model} ${ds} strict_fields=false search\n| search ${f("src")}=${q(entity)}${src.dmFilter ? ` ${src.dmFilter}` : ""}\n`
+    + `| table _time ${["src", "dest", "dest_port", "transport", "action", "bytes_out", "bytes_in", "session_id", "dvc"].map(f).join(" ")} index sourcetype`;
 }

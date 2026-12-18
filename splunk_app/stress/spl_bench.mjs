@@ -83,7 +83,7 @@ if (o.sliced) {
   await host.call("init", { dbName: "splbench" });
   await host.call("setConfig", { settings: { baseSearch: o.base, ...srcOpts, ...(o["slice-events"] ? { sliceEvents: Number(o["slice-events"]) } : {}) } });
   host.splunk = client;
-  const jobs = [];
+  const jobs = [], probes = []; // probes: the raw sources' clock-skew check, which is not a slice
   const run = client.run.bind(client);
   const attempts = []; // every job, including the ones Splunk finalized and the loader retried smaller
   client.run = async (spl, opts) => {
@@ -95,7 +95,8 @@ if (o.sliced) {
       const job = { sid: r.sid, earliest: opts.earliest, latest: opts.latest, events: Number(r.status.scanCount), run_s: Number(r.status.runDuration),
                     wall_s: Number(((performance.now() - t) / 1000).toFixed(1)), rows: r.results, peak_disk_mb: Number((disk / 1e6).toFixed(1)),
                     finalized: Boolean(r.status.isFinalized) };
-      jobs.push(job); attempts.push(job);
+      if (/\bsk_lo\b/.test(spl)) probes.push(job);
+      else { jobs.push(job); attempts.push(job); }
       return r;
     } catch (e) {
       if (e.finalized) attempts.push({ earliest: opts.earliest, latest: opts.latest, events: Number(e.job?.scanCount), retried: true,
@@ -113,7 +114,8 @@ if (o.sliced) {
   console.log(JSON.stringify({ mode: "sliced", source: o.source, base: o.base, earliest: o.earliest, latest: o.latest, wall_s: Number(wall.toFixed(1)),
     jobs: jobs.length, events: jobs.reduce((a, j) => a + j.events, 0), sessions: ds.sessions, hosts: ds.hosts, rows: ds.source.rows,
     max_job_mem_mb: Math.max(...jobs.map((j) => j.peak?.mem_mb || 0)), max_job_disk_mb: Math.max(...jobs.map((j) => j.peak_disk_mb || 0)),
-    retried: attempts.filter((j) => j.retried).length, warnings: ds.source.warnings, per_job: jobs, retries: attempts.filter((j) => j.retried) }));
+    retried: attempts.filter((j) => j.retried).length, warnings: ds.source.warnings, per_job: jobs, retries: attempts.filter((j) => j.retried),
+    skew_probes: probes }));
   process.exit(0);
 }
 

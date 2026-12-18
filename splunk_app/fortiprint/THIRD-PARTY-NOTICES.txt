@@ -1,4 +1,4 @@
-FortiPrint 0.1.1 bundles the following third-party packages (from npm).
+FortiPrint 0.2.0 bundles the following third-party packages (from npm).
 Each is redistributed under its own licence, reproduced below.
 
 ==============================================================================
