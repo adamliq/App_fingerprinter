@@ -15,7 +15,7 @@ import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
 import { SplunkClient } from "../splunk/rest.js";
 import {
-  buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, sourceOf, validateSource,
+  buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, buildSummaryCountSpl, sourceOf, validateSource,
   DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER, SOURCES, dmFilterWarnings,
 } from "../splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
@@ -29,9 +29,11 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 // three runs), 10-26 MB for smaller jobs (stress/README.md). 45 is near the top of that range.
 const DISK_MB_PER_M_EVENTS = 45;
 // tstats merges each FortiOS session's rows (statistics logs, close log) inside one search job, so a
-// slice's job reads this much more before and after it - never past the UTC day, which ends every
-// merge anyway - and sessions shorter than this that cross a slice edge still come out whole
+// slice's job reads up to this much more before and after it - a sixth of the slice at most, so short
+// (high-volume) slices do not multiply what they read, and never past the UTC day, which ends every
+// merge anyway. Sessions shorter than the margin that cross a slice edge still come out whole.
 const TSTATS_MERGE_MARGIN = 3600;
+const marginOf = (len) => Math.min(TSTATS_MERGE_MARGIN, Math.floor(len / 6));
 
 const DEFAULT_SETTINGS = Object.freeze({
   // where flows come from: "raw" (baseSearch), "datamodel" (the CIM model's events, every field)
@@ -255,6 +257,8 @@ export class EngineHost {
     } else {
       const quotaMB = await this.splunk.diskQuotaMB?.({ signal: this.signal }) ?? null;
       const skew = await this.timeSkew(range);
+      const cover = await this.summaryCoverage(range);
+      if (cover) warnings.push(cover);
       for (const slice of this.sliceRange(range, { quotaMB, skew })) {
         let res;
         try {
@@ -282,6 +286,42 @@ export class EngineHost {
     this.log(`Loaded ${aggs.length} sessions (${asm.rows} edge rows from ${scanned} events, ${jobs.length} search${jobs.length > 1 ? "es" : ""}) from Splunk`);
     for (const w of warnings) this.log(`Splunk results may be incomplete: ${w}`, "warn");
     return this.datasets[purpose].summary;
+  }
+
+  /**
+   * With tstats and "summaries only": a warning (string) when the idle_gap
+   * before the range is not fully summarized, else null. Sessions start after
+   * idle_gap seconds of silence, so a host that was busy just before the range
+   * but whose events there are missing from the summaries looks like it starts
+   * a new session at the range's start - on a test day 350 such false sessions
+   * against 3,431. Counts the events there from the summaries and from
+   * everything; the second count reads raw events only where summaries are
+   * missing, i.e. exactly when the warning is due.
+   */
+  async summaryCoverage([E]) {
+    const src = sourceOf(this.settings);
+    if (!buildSummaryCountSpl(src)) return null;
+    const idle = Number(this.cfg.idle_gap);
+    const count = async (only) => {
+      let n = NaN;
+      await this.splunk.run(buildSummaryCountSpl(src, only), {
+        earliest: String(E - idle), latest: String(E), signal: this.signal,
+        onPage: (page) => { n = Number(page.columns[page.fields.indexOf("fp_cov")]?.[0]); },
+      });
+      return n;
+    };
+    try {
+      const summarized = await count(true), all = await count(false);
+      if (!(all > 0) || summarized >= 0.98 * all) return null;
+      const pct = Math.floor((100 * summarized) / all);
+      return `only ${pct}% of the events in the ${Math.round(idle / 60)} minutes before this range are in the accelerated summaries, `
+        + `so hosts already active then look like new sessions at its start. Untick "Accelerated summaries only", `
+        + "or search a range that starts inside the summary range.";
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      this.log(`Could not check how much of the time before the range is summarized (${e.message})`, "info");
+      return null;
+    }
   }
 
   /**
@@ -341,33 +381,39 @@ export class EngineHost {
    * searched only to tell real session starts from the edge of the range.
    * Those bounds are on the flows' own time (eventtime): the job's _time range
    * is wider by `skew` seconds and the SPL cuts it back (tRange).
-   * With tstats the job is also wider by TSTATS_MERGE_MARGIN on each side, so
-   * the rows of a session that crosses the slice's edge are merged into one
-   * flow (as a single search would) before the cut; only sessions longer than
-   * the margin can still be split there.
+   * With tstats the job is also wider on each side by an hour or a sixth of the
+   * slice, whichever is less (marginOf), so the rows of a session that crosses
+   * the slice's edge are merged into one flow (as a single search would) before
+   * the cut; only sessions longer than that can still be split there.
    * Until a slice has held a tenth of the target, the next one is at most 24
    * times as long: a thin first slice (a quiet hour, or time the acceleration
    * has not summarized) says little about the rate further on.
    */
   *sliceRange([E, L], { quotaMB = null, skew = 0 } = {}) {
     const idle = Number(this.cfg.idle_gap), win = Number(this.cfg.window) || 0, DAY = 86400;
-    const margin = sourceOf(this.settings).source === "tstats" ? TSTATS_MERGE_MARGIN : 0;
-    const over = idle + win + 2 * margin; // seconds each job reads besides its own session starts
+    const merge = sourceOf(this.settings).source === "tstats";
+    // the longest slice whose job reads at most `secs` seconds: the slice, idle_gap + window, and
+    // with tstats twice its margin (an hour, or a sixth of the slice below six hours)
+    const lenIn = (secs) => {
+      const free = secs - idle - win;
+      if (!merge) return free;
+      return free >= 8 * TSTATS_MERGE_MARGIN ? free - 2 * TSTATS_MERGE_MARGIN : (free * 3) / 4;
+    };
     let target = Math.max(1e5, Number(this.settings.sliceEvents) || DEFAULT_SETTINGS.sliceEvents);
     let cap = quotaMB > 0 ? (quotaMB / DISK_MB_PER_M_EVENTS) * 1e6 : Infinity; // events a job holds before it is finalized
     if (quotaMB > 0) target = Math.max(1e5, Math.min(target, Math.floor(0.5 * cap)));
     // seconds of session starts per job at `rate` events/s (with headroom h), in whole quarter hours
     const lenFor = (rate, h) => {
-      const fit = target / (h * rate) - over;
+      const fit = lenIn(target / (h * rate));
       if (fit >= 3600) return Math.floor(Math.min(fit, 366 * 86400) / 900) * 900;
-      return Math.max(900, Math.floor(Math.min(3600, cap / rate - over) / 900) * 900);
+      return Math.max(900, Math.floor(Math.min(3600, lenIn(cap / rate)) / 900) * 900);
     };
     let a = E, len = Math.min(3600, L - E), peak = 0, k = 0, seen = 0, split = false, sized = false;
     while (a < L) {
       // no tiny tail slice - except right after a split, which must come out shorter than the slice it replaces
       const b = !split && L - a - len < 600 ? L : Math.min(L, a + len);
       split = false;
-      const lo = a - idle, hi = Math.min(L, b + win);
+      const lo = a - idle, hi = Math.min(L, b + win), margin = merge ? marginOf(b - a) : 0;
       const from = lo - skew - Math.min(margin, lo - Math.floor(lo / DAY) * DAY);
       const to = hi + skew + Math.min(margin, Math.ceil(hi / DAY) * DAY - hi);
       let retried = 0; // events the finalized attempt had scanned

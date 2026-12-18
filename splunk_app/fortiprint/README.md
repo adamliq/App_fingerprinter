@@ -55,9 +55,10 @@ Install the app on your search heads only. It has no parts for indexers or forwa
   * Byte totals are right when FortiOS logs per-interval byte counts (`sentdelta`,
     `rcvddelta`) on its statistics and close logs; where it logs only running totals, the
     bytes of long sessions are over-counted.
-  * Long ranges are searched in slices. Each slice's search reads an hour more on each side,
-    so a session that crosses a slice boundary is still merged whole; one that lasts longer
-    than an hour can become two flows there, each with the bytes logged on its side.
+  * Long ranges are searched in slices. Each slice's search reads more on each side (an hour,
+    or a sixth of the slice for short slices), so a session that crosses a slice boundary is
+    still merged whole. One that lasts longer than that can become two flows there, each with
+    the bytes logged on its side.
 
   It is not faster than raw events for FortiPrint's search: FortiPrint needs one row per
   connection, which the summaries cannot shorten. On a test instance it took about 1.5 times
@@ -83,7 +84,8 @@ For the accelerated source:
   are not yet summarized, including the newest minutes, are silently left out. Summaries are
   built per index bucket, so a range that reaches past the summary range comes back partly
   summarized and looks like quiet days rather than missing ones: keep the baseline range
-  inside the summary range. Unticked, Splunk reads raw events for
+  inside the summary range. The 30 minutes before a range must be summarized too, or hosts
+  already active then look like new sessions at its start; FortiPrint checks this and warns. Unticked, Splunk reads raw events for
   ranges without summaries, which is slower than either other source.
 * Build the baseline and run detection from the same kind of source. FortiPrint warns when
   one came from summaries and the other from events (raw or the `datamodel` command), because

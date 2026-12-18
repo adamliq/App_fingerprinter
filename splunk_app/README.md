@@ -326,9 +326,16 @@ Settings → Data source chooses where the flows come from (`spl.js`, `sourceOf`
   * flows are timed by `_time` (whole seconds), not `eventtime`, so the skew probe is skipped;
   * byte totals are right only where FortiOS logs per-interval deltas (`sentdelta`); cumulative
     counters are over-counted;
-  * each slice's job reads an hour more on each side (`TSTATS_MERGE_MARGIN`, never past the UTC
-    day) and cuts back to the slice, so a session that crosses a slice edge is merged whole.
-    Only a session longer than that can still be split.
+  * each slice's job reads more on each side, an hour or a sixth of the slice, whichever is less
+    (`marginOf`, never past the UTC day), and cuts back to the slice. A session that crosses a
+    slice edge is therefore merged whole unless it lasts longer than that margin. The margin is
+    capped so that short (high-volume) slices do not multiply what each job reads: replaying
+    the measured stress-day profile, a 10M-event day under a 100 MB quota takes 118 jobs that
+    read 2.1 times the events (raw events: 116 jobs, 1.7 times);
+  * with *Accelerated summaries only*, the loader first compares two counts for the `idle_gap`
+    before the range: from the summaries and from everything (`summaryCoverage`). If that time
+    is not summarized, hosts already active then look like new sessions at the range's start
+    (350 false sessions against 3,431 on a test day), so it warns.
 
 The filter (the `fortiprint_dm_filter` macro) selects the FortiGate events. It must be one line,
 must not set `earliest` or `latest`, and for `tstats` should use only fields the summaries hold:

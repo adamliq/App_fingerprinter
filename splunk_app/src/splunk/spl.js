@@ -144,6 +144,21 @@ export function buildSkewSpl(opts = {}) {
   return `${eventsHead(src).join(" ")} | head 50000 | eval sk=${T_EXPR}-_time | stats min(sk) as sk_lo max(sk) as sk_hi count as n`;
 }
 
+/**
+ * tstats with "summaries only": how many events the model selects in a range,
+ * counted from the summaries (summariesOnly) or from everything (summaries,
+ * then raw events where there are none). Run over the idle_gap before a load's
+ * range to tell whether its start can be sessionised (see EngineHost.summaryCoverage).
+ * One row: fp_cov. null for other sources.
+ */
+export function buildSummaryCountSpl(opts = {}, summariesOnly = true) {
+  const src = sourceOf(opts);
+  if (src.source !== "tstats" || !src.dmSummariesOnly) return null;
+  const [model, ds] = dataModelParts(src.dataModel);
+  return `| tstats summariesonly=${summariesOnly ? "true" : "false"} allow_old_summaries=true count as fp_cov `
+    + `from datamodel=${model}.${ds}${src.dmFilter ? ` where ${src.dmFilter}` : ""}`;
+}
+
 const PROTO_NAME = `case(proto==1,"icmp",proto==6,"tcp",proto==17,"udp",proto==47,"gre",proto==50,"esp",proto==58,"icmp6",proto==132,"sctp",true(),tostring(proto))`;
 // the data model's transport name (the Fortinet add-on's protocol lookup) back to FortiOS's protocol
 // number, so services are keyed exactly as on raw events

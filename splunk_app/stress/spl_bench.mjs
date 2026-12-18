@@ -99,7 +99,7 @@ if (o.sliced) {
       const job = { sid: r.sid, earliest: opts.earliest, latest: opts.latest, events: Number(r.status.scanCount), run_s: Number(r.status.runDuration),
                     wall_s: Number(((performance.now() - t) / 1000).toFixed(1)), rows: r.results, peak_disk_mb: Number((disk / 1e6).toFixed(1)),
                     finalized: Boolean(r.status.isFinalized) };
-      if (/\bsk_lo\b/.test(spl)) probes.push(job);
+      if (/\b(?:sk_lo|fp_cov)\b/.test(spl)) probes.push(job); // clock-skew and summary-coverage probes
       else { jobs.push(job); attempts.push(job); }
       return r;
     } catch (e) {
@@ -119,7 +119,7 @@ if (o.sliced) {
     jobs: jobs.length, events: jobs.reduce((a, j) => a + j.events, 0), sessions: ds.sessions, hosts: ds.hosts, rows: ds.source.rows,
     max_job_mem_mb: Math.max(...jobs.map((j) => j.peak?.mem_mb || 0)), max_job_disk_mb: Math.max(...jobs.map((j) => j.peak_disk_mb || 0)),
     retried: attempts.filter((j) => j.retried).length, warnings: ds.source.warnings, per_job: jobs, retries: attempts.filter((j) => j.retried),
-    skew_probes: probes }));
+    probes }));
   process.exit(0);
 }
 

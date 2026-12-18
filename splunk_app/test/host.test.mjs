@@ -516,18 +516,21 @@ test("slices are widened by the eventtime/_time skew and cut back on eventtime; 
   assert.equal(jobs[0].lo, null, "no eventtime cut");
 });
 
-test("tstats slices read an hour more on each side, within the UTC day, and cut back; thin slices grow at most 24x", async () => {
+test("tstats slices read up to an hour more on each side (a sixth of the slice), within the UTC day, and cut back; thin slices grow at most 24x", async () => {
   const host = new EngineHost(() => {});
   await host.call("init", { dbName: "t9" });
   await host.call("setConfig", { settings: { source: "tstats" } });
   const D = 86400, day0 = 1_800_000_000 - (1_800_000_000 % D);
+  const margins = [];
   const check = (E, L, scan) => {
     const out = [];
     for (const s of host.sliceRange([E, L])) {
       const [a, b] = s.starts, lo = a - 1800, hi = Math.min(L, b + 900);
       assert.deepEqual(s.tRange, [lo, hi], "flows are still cut to the slice's own range");
-      assert.equal(Number(s.earliest), Math.max(lo - 3600, Math.floor(lo / D) * D), "an hour of look-back, not before the day");
-      assert.equal(Number(s.latest), Math.min(hi + 3600, Math.ceil(hi / D) * D), "an hour of look-ahead, not past the day");
+      const m = Math.min(3600, Math.floor((b - a) / 6));
+      assert.equal(Number(s.earliest), Math.max(lo - m, Math.floor(lo / D) * D), "look-back, not before the day");
+      assert.equal(Number(s.latest), Math.min(hi + m, Math.ceil(hi / D) * D), "look-ahead, not past the day");
+      margins.push(m);
       out.push(b - a);
       s.done({ status: { scanCount: scan(s) } });
     }
@@ -539,11 +542,56 @@ test("tstats slices read an hour more on each side, within the UTC day, and cut 
   // nothing summarized: 1 h, then 1 day, then the rest - not the whole range after the empty first hour
   assert.deepEqual(lens.slice(0, 2), [3600, 86400]);
   assert.ok(lens.length >= 3);
+  assert.ok(margins.includes(600) && margins.includes(3600), "10 minutes for a 1-hour slice, an hour for a day");
+  // at high volume the margin stays a small share of what each job reads
+  const busy = [];
+  for (const s of host.sliceRange([day0, day0 + 2 * D], { quotaMB: 100 })) {
+    const n = 400 * (Number(s.latest) - Number(s.earliest));
+    if (n > 100 / 45 * 1e6 && s.canSplit) { s.retry({ scanCount: Math.floor(100 / 45 * 1e6) }); continue; }
+    busy.push((Number(s.latest) - Number(s.earliest)) / (s.starts[1] - s.starts[0]));
+    s.done({ status: { scanCount: n } });
+  }
+  assert.ok(busy.slice(1).every((r) => r <= 6), `each job reads at most 6x its slice, got ${Math.max(...busy.slice(1))}`);
   // raw events: the job range is only idle_gap and window wider
   await host.call("setConfig", { settings: { source: "raw" } });
   const s = host.sliceRange([day0 + 7200, day0 + D]).next().value;
   assert.equal(Number(s.earliest), day0 + 7200 - 1800);
   assert.equal(Number(s.latest), day0 + 7200 + 3600 + 900);
+});
+
+test("tstats with summaries only warns when the time before the range is not summarized", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "t10" });
+  await host.call("setConfig", { settings: { source: "tstats", dmSummariesOnly: true } });
+  const E = 1_800_000_000, L = E + 86400, probes = [];
+  let counts = { true: 7255, false: 73346 };
+  host.splunk = {
+    parseTimes: async () => [E, L],
+    run: async (spl, { earliest, latest, onPage }) => {
+      const m = /^\| tstats summariesonly=(true|false) allow_old_summaries=true count as fp_cov from datamodel=Network_Traffic.All_Traffic where `fortiprint_dm_filter`$/.exec(spl);
+      if (m) {
+        probes.push([m[1], Number(earliest), Number(latest)]);
+        onPage({ fields: ["fp_cov"], columns: [[counts[m[1]]]] });
+        return { sid: "C", results: 1, warnings: [], status: {} };
+      }
+      return { sid: "S", results: 0, warnings: [], status: { scanCount: 1000 } };
+    },
+  };
+  let ds = await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  assert.deepEqual(probes, [["true", E - 1800, E], ["false", E - 1800, E]], "the idle_gap before the range, from summaries and from everything");
+  assert.equal(ds.source.warnings.length, 1);
+  assert.match(ds.source.warnings[0], /^only 9% of the events in the 30 minutes before this range are in the accelerated summaries/);
+  // fully summarized (or nothing there at all): no warning
+  for (const c of [{ true: 72033, false: 72033 }, { true: 0, false: 0 }]) {
+    counts = c; probes.length = 0;
+    ds = await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+    assert.deepEqual(ds.source.warnings, []);
+  }
+  // without "summaries only" the search reads raw events where summaries are missing: no probe
+  await host.call("setConfig", { settings: { dmSummariesOnly: false } });
+  probes.length = 0;
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  assert.equal(probes.length, 0);
 });
 
 test("below an hour, slices are sized to the quota itself; a finalized tail slice still splits", async () => {
