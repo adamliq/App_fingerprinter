@@ -140,6 +140,7 @@ export function cleanBaselineInfo(info) {
   for (const k of ["built_at", "learned_at", "from", "to", "added"]) if (finite(info[k])) out[k] = info[k];
   if (info.mode === "replace" || info.mode === "append") out.mode = info.mode;
   if (info.fingerprints === "in-order") out.fingerprints = "in-order";
+  if (Array.isArray(info.readers)) out.readers = [...new Set(info.readers.filter((r) => r === "tstats" || r === "events"))].sort();
   if (plainObj(info.source)) {
     const src = [];
     for (const [k, v] of Object.entries(info.source)) {

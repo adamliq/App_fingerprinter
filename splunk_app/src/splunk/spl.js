@@ -29,8 +29,12 @@
 //                  (same device, session id and 5-tuple, same UTC day) is merged
 //                  into one flow at its latest time, with the add-on's bytes_in /
 //                  bytes_out (FortiOS's per-interval deltas when it logs them) summed.
-//                  ip-conn arrives as CIM "allowed" and is not counted as
-//                  blocked, and time is Splunk's _time, not eventtime.
+//                  "blocked" is the CIM action: policy denies and UTM blocks,
+//                  but not ip-conn (CIM "allowed"). Time is Splunk's _time,
+//                  not eventtime. Summed bytes are right only where FortiOS logs
+//                  per-interval deltas; cumulative counters are over-counted.
+//                  A search job merges only the rows inside its own time range,
+//                  so a long session crossing a slice boundary is split there.
 
 const q = (s) => `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
@@ -71,6 +75,9 @@ export function validateSource(settings = {}) {
   if (settings.dmFilter !== undefined && (typeof settings.dmFilter !== "string" || settings.dmFilter.length > 4000 || /[\r\n|]/.test(settings.dmFilter))) {
     errs.push("the data model filter must be a single-line search expression without pipes");
   }
+  if (typeof settings.dmFilter === "string" && /(?:^|[\s(])(?:earliest|latest|_index_earliest|_index_latest)\s*=/i.test(settings.dmFilter.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) {
+    errs.push("the data model filter must not set earliest or latest: FortiPrint sets each search's time range itself");
+  }
   if (settings.dmSummariesOnly !== undefined && typeof settings.dmSummariesOnly !== "boolean") errs.push("dmSummariesOnly must be true or false");
   return errs;
 }
@@ -92,7 +99,8 @@ export function dmFilterWarnings(settings = {}) {
   if (src.source !== "tstats" || !src.dmFilter) return [];
   let ds;
   try { [, ds] = dataModelParts(src.dataModel); } catch { return []; }
-  const text = src.dmFilter.replace(/`[^`]*`/g, " ").replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/'(?:[^'\\]|\\.)*'/g, "''");
+  // only double quotes delimit strings in SPL search terms; a single quote is an ordinary character
+  const text = src.dmFilter.replace(/`[^`]*`/g, " ").replace(/"(?:[^"\\]|\\.)*"/g, '""');
   const bad = new Set();
   for (const m of text.matchAll(/(?<![\w.])([A-Za-z_][\w.:-]*)\s*(?:!=|<=|>=|=|<|>|\s+IN\s*\()/gi)) {
     const name = m[1];
@@ -134,7 +142,7 @@ const PROTO_NAME = `case(proto==1,"icmp",proto==6,"tcp",proto==17,"udp",proto==4
 // the data model's transport name (the Fortinet add-on's protocol lookup) back to FortiOS's protocol
 // number, so services are keyed exactly as on raw events
 const PROTO_NUM = `case(transport=="tcp",6,transport=="udp",17,transport=="icmp",1,in(transport,"ipv6-icmp","icmp6","icmpv6"),58,`
-  + `transport=="gre",47,transport=="esp",50,transport=="ah",51,transport=="sctp",132,transport=="igmp",2,transport=="ospf",89,`
+  + `transport=="gre",47,transport=="esp",50,transport=="ah",51,transport=="sctp",132,transport=="igmp",2,transport=="ospf",89,transport=="ip",0,`
   + `isnum(tonumber(transport)),tonumber(transport),true(),transport)`;
 
 /**
@@ -151,9 +159,11 @@ function flowLines(cfg, src, { sources = null, tRange = null } = {}) {
   if (src.source === "tstats") {
     const [model, ds] = dataModelParts(src.dataModel);
     const f = (x) => `${ds}.${x}`;
-    // Group by the FortiOS session (device, session id, 5-tuple) AND the second, so rows
-    // without a session id ("~") are never merged with each other; the eval/stats below
-    // then merge each session's rows - statistics and start logs included - into one flow.
+    // Group by the FortiOS session (device, session id, 5-tuple) AND the second; the eval/stats
+    // below then merge each session's rows - statistics and start logs included - into one flow.
+    // Rows without a session id ("~") are not merged across seconds, but tstats has grouped
+    // those of one second and tuple (the source port is not a model key): mvexpand gives each
+    // log line its own flow again, with an equal share of the bytes.
     // Only rows of the same UTC day merge: FortiOS session ids wrap and get reused, and a
     // search slice can span days (a long session crossing midnight becomes two flows).
     return [
@@ -164,8 +174,11 @@ function flowLines(cfg, src, { sources = null, tRange = null } = {}) {
       `| rename ${ds}.* as *`,
       `| eval fp_k=if(session_id=="~", _time, floor(_time/86400))`,
       `| stats sum(fp_n) as fp_n max(t) as t sum(sent) as sent sum(rcvd) as rcvd values(fp_acts) as fp_acts by dvc session_id src dest dest_port transport fp_k`,
+      // fp_r is 0 rather than null on the other rows, so Splunk does not warn that the field is missing
+      `| eval fp_x=if(session_id=="~" AND fp_n>1, fp_n, 1), fp_r=if(fp_x>1, mvrange(0, fp_x), 0)`,
+      `| mvexpand fp_r`,
       `| eval dst=dest, dport=coalesce(tonumber(dest_port), 0), proto=${PROTO_NUM}, blocked=if(isnotnull(mvfind(fp_acts, "^blocked$")), 1, 0), `
-        + `sent=coalesce(sent, 0), rcvd=coalesce(rcvd, 0)`,
+        + `sent=coalesce(sent, 0)/fp_x, rcvd=coalesce(rcvd, 0)/fp_x`,
       `| where isnotnull(t) AND NOT in(src, "unknown", "~") AND NOT in(dst, "unknown", "~")${srcFilter}${onlySources}`,
       `| eval dst_int=if(${cidrExpr("dst", nets)}, dst, null())`,
       ...tCut,
@@ -245,13 +258,18 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources =
 /** SPL to pull the raw events behind one session (for drill-down into Splunk search). */
 export function buildRawEventsSpl(cfg, entity, opts = {}) {
   const src = sourceOf(opts);
-  if (src.source === "raw") {
-    return `search ${src.baseSearch.replace(/^search\s+/i, "")} (srcip=${q(entity)} OR src_ip=${q(entity)})\n| table _time srcip dstip dstport proto service action sentbyte rcvdbyte policyid app`;
-  }
-  // the model's own view of the host's events: what the tstats source reads. strict_fields=false
-  // keeps index (and every other event field), so a filter on index still matches
+  // what the raw and | datamodel sources read: the FortiOS fields (vendor_action is the FortiOS
+  // action where the Fortinet add-on maps action to CIM values)
+  const rawTable = "| table _time srcip dstip dstport proto service action vendor_action logid sentbyte rcvdbyte policyid app";
+  const who = `(srcip=${q(entity)} OR src_ip=${q(entity)})`;
+  if (src.source === "raw") return `search ${src.baseSearch.replace(/^search\s+/i, "")} ${who}\n${rawTable}`;
+  // strict_fields=false keeps index (and every other event field), so a filter on index still matches
   const [model, ds] = dataModelParts(src.dataModel);
+  const head = `| datamodel ${model} ${ds} strict_fields=false search\n| search `;
+  const filter = src.dmFilter ? ` ${src.dmFilter}` : "";
+  if (src.source === "datamodel") return `${head}${who}${filter}\n${rawTable} index sourcetype`;
+  // the model's own fields: what the tstats source reads
   const f = (x) => `${ds}.${x}`;
-  return `| datamodel ${model} ${ds} strict_fields=false search\n| search ${f("src")}=${q(entity)}${src.dmFilter ? ` ${src.dmFilter}` : ""}\n`
+  return `${head}${f("src")}=${q(entity)}${filter}\n`
     + `| table _time ${["src", "dest", "dest_port", "transport", "action", "bytes_out", "bytes_in", "session_id", "dvc"].map(f).join(" ")} index sourcetype`;
 }

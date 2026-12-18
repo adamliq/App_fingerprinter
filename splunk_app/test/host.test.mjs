@@ -27,6 +27,7 @@ test("EngineHost: files -> baseline -> tune -> detect -> graph/map -> bundle rou
   assert.ok(b.sessions > 500 && b.hosts > 20);
   st = await host.call("buildBaseline", { mode: "replace" });
   assert.equal(st.baseline.sessions, b.sessions);
+  assert.deepEqual(st.baseline.readers, ["events"]); // FortiGate logs parsed here read like raw events
 
   const t = await host.call("tune", {});
   assert.ok(t.suggested_outlier_threshold > 0.5 && t.suggested_outlier_threshold < 1);
@@ -99,7 +100,7 @@ test("EngineHost: files -> baseline -> tune -> detect -> graph/map -> bundle rou
   const parts = decodeBundle(bundle.data);
   const meta = JSON.parse(JSON.stringify(parts.meta));
   meta.cfg = JSON.parse('{"__proto__": {"polluted": 1}, "constructor": "x", "toString": 5, "min_flows": 7}');
-  meta.baseline_info = { from: "<img src=x>", to: 1e300, built_at: 5, fingerprints: "in-order", junk: { a: 1 },
+  meta.baseline_info = { from: "<img src=x>", to: 1e300, built_at: 5, fingerprints: "in-order", junk: { a: 1 }, readers: ["tstats", "<b>", "events", "tstats", 3],
                          source: JSON.parse('{"kind": "files", "files": ["a.log"], "__proto__": ["p"], "nested": {"x": 1}}') };
   meta.tune = { ...meta.tune, loo_hist: { ...meta.tune.loo_hist, counts: ["<img src=x onerror=alert(1)>"] } };
   const host5 = new EngineHost(() => {});
@@ -115,6 +116,7 @@ test("EngineHost: files -> baseline -> tune -> detect -> graph/map -> bundle rou
   assert.equal(st5.baseline.outdated, false);
   assert.equal(st5.baseline.junk, undefined);
   assert.deepEqual(st5.baseline.source, { kind: "files", files: ["a.log"] });
+  assert.deepEqual(st5.baseline.readers, ["events", "tstats"]); // known readers only, once each
   assert.equal(st5.tune, null); // unusable histogram: the whole tuning result is dropped
   // a well-formed tuning result survives the round trip unchanged
   const host6 = new EngineHost(() => {});
@@ -239,7 +241,10 @@ test("SPL builder: the CIM data-model sources", () => {
   assert.ok(tl[0].includes("sum(Root.bytes_out) as sent sum(Root.bytes_in) as rcvd values(Root.action) as fp_acts"));
   assert.equal(tl[1], "| rename Root.* as *");
   assert.ok(ts.includes('fp_k=if(session_id=="~", _time, floor(_time/86400))') && ts.includes("by dvc session_id src dest dest_port transport fp_k"));
-  assert.ok(ts.includes('transport=="tcp",6') && ts.includes('in(transport,"ipv6-icmp","icmp6","icmpv6"),58'));
+  assert.ok(ts.includes('transport=="tcp",6') && ts.includes('in(transport,"ipv6-icmp","icmp6","icmpv6"),58') && ts.includes('transport=="ip",0'));
+  // rows without a session id were grouped per second and tuple by tstats: one row per log line again
+  assert.ok(ts.includes('| eval fp_x=if(session_id=="~" AND fp_n>1, fp_n, 1), fp_r=if(fp_x>1, mvrange(0, fp_x), 0)\n| mvexpand fp_r\n'));
+  assert.ok(ts.includes("sent=coalesce(sent, 0)/fp_x, rcvd=coalesce(rcvd, 0)/fp_x"));
   assert.ok(ts.includes('blocked=if(isnotnull(mvfind(fp_acts, "^blocked$")), 1, 0)'));
   assert.ok(ts.includes('cidrmatch("10.0.0.0/8",src)') && ts.includes("| where t>=10 AND t<20"));
   assert.ok(!/vendor_action|logid|_raw|eventtime/.test(ts.split("| sort 0 t")[0]), "tstats sees only model fields");
@@ -253,8 +258,12 @@ test("SPL builder: the CIM data-model sources", () => {
   assert.equal(buildSkewSpl({ source: "tstats" }), null);
   assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", { source: "tstats" }).includes('| search All_Traffic.src="10.0.0.5" `fortiprint_dm_filter`'));
   // strict mode drops index, so a filter on index would match nothing (measured in Splunk 10.6)
-  assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", { source: "datamodel", dmFilter: "index=fw" })
-    .startsWith('| datamodel Network_Traffic All_Traffic strict_fields=false search\n| search All_Traffic.src="10.0.0.5" index=fw'));
+  assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", { source: "tstats", dmFilter: "index=fw" })
+    .startsWith('| datamodel Network_Traffic All_Traffic strict_fields=false search\n| search All_Traffic.src="10.0.0.5" index=fw\n| table _time All_Traffic.src '));
+  // the data model's events drill down to the FortiOS fields that detection read from them
+  assert.equal(buildRawEventsSpl(cfg, "10.0.0.5", { source: "datamodel", dmFilter: "index=fw" }),
+    '| datamodel Network_Traffic All_Traffic strict_fields=false search\n| search (srcip="10.0.0.5" OR src_ip="10.0.0.5") index=fw\n'
+    + "| table _time srcip dstip dstport proto service action vendor_action logid sentbyte rcvdbyte policyid app index sourcetype");
   assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", {}).startsWith("search `fortiprint_traffic` (srcip=\"10.0.0.5\""));
   // validation
   assert.deepEqual(dataModelParts(" Network_Traffic.All_Traffic "), ["Network_Traffic", "All_Traffic"]);
@@ -264,6 +273,9 @@ test("SPL builder: the CIM data-model sources", () => {
   assert.equal(validateSource({ dmFilter: "x | delete" }).length, 1);
   assert.equal(validateSource({ dmFilter: "a\nb" }).length, 1);
   assert.equal(validateSource({ dmSummariesOnly: "yes" }).length, 1);
+  // time modifiers would override each slice's time range and duplicate flows across slices
+  for (const bad of ["earliest=-7d", "index=fw latest=now", "(_index_earliest=-1h)", "sourcetype=x EARLIEST = 0"]) assert.equal(validateSource({ dmFilter: bad }).length, 1, bad);
+  for (const ok of ['sourcetype="earliest=1"', "All_Traffic.earliest_seen=1", "index=fw"]) assert.deepEqual(validateSource({ dmFilter: ok }), [], ok);
 
   // tstats filters: fields the summaries lack match nothing there, so they are flagged (macros are not expanded)
   const warn = (dmFilter, extra = {}) => dmFilterWarnings({ source: "tstats", dmFilter, ...extra });
@@ -278,6 +290,8 @@ test("SPL builder: the CIM data-model sources", () => {
     assert.ok(w[0].includes(field), w[0]);
   }
   assert.deepEqual(warn("Web.action=x", { dataModel: "Web.Web" }), []);
+  // a single quote is an ordinary character in SPL: what follows it is still checked
+  assert.ok(warn("index=fw host=o'brien type=traffic dvc='x'")[0].includes("type, dvc"));
   assert.deepEqual(dmFilterWarnings({ source: "datamodel", dmFilter: 'type="traffic"' }), []); // events keep every field
 });
 
@@ -343,6 +357,28 @@ test("data-model sources: settings are validated, tstats skips the skew probe, a
   await host.call("setConfig", { settings: { source: "tstats", dmFilter: 'type="traffic"' } });
   await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
   assert.ok(warned.some((w) => /filter uses type, which accelerated summaries do not hold/.test(w)), warned.join("; "));
+
+  // provenance: a raw baseline appended with tstats data holds both readers, so tstats live data still warns
+  await host.call("setConfig", { settings: { source: "raw", dmFilter: "`fortiprint_dm_filter`" } });
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
+  await host.call("buildBaseline", { mode: "replace" });
+  assert.deepEqual((await host.call("status")).baseline.readers, ["events"]);
+  await host.call("setConfig", { settings: { source: "tstats" } });
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
+  warned.length = 0;
+  await host.call("buildBaseline", { mode: "append" });
+  assert.ok(warned.some((w) => /^This baseline was built from raw events, but this data came from the accelerated/.test(w)), warned.join("; "));
+  assert.deepEqual((await host.call("status")).baseline.readers, ["events", "tstats"]);
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  warned.length = 0;
+  await host.call("detect", {});
+  assert.ok(warned.some((w) => /^The baseline was built partly from raw events, but this data came from the accelerated/.test(w)), warned.join("; "));
+
+  // drill-down follows the source the session was read with, not the current setting
+  await host.call("setConfig", { settings: { source: "raw" } });
+  const sid = [...host.runAggs.keys()][0];
+  const det = await host.call("sessionDetail", { sessionId: sid });
+  assert.ok(det.spl.startsWith("| datamodel Network_Traffic All_Traffic strict_fields=false search\n| search All_Traffic.src="), det.spl);
 });
 
 test("Splunk loading is cut into time slices sized from the observed event rate", async () => {

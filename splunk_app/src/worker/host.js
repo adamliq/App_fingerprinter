@@ -16,7 +16,7 @@ import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
 import { SplunkClient } from "../splunk/rest.js";
 import {
   buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, sourceOf, validateSource,
-  DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER, dmFilterWarnings,
+  DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER, SOURCES, dmFilterWarnings,
 } from "../splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
 import { pca2, umapLayout } from "./project.js";
@@ -55,8 +55,30 @@ function summarize(aggs, source) {
 // What produced a dataset's flows, for comparing a baseline with live data: event-based
 // sources (raw events, or the data model's events) agree; tstats rows differ from them
 // (statistics logs merged, ip-conn not blocked, whole-second time). null = unknown (files).
-const readerOf = (source) => (source?.kind !== "splunk" ? null : source.mode === "tstats" ? "tstats" : "events");
+// Which reader produced a dataset: "tstats" (the accelerated data model's summaries) or "events"
+// (raw events, the data model's events, FortiGate logs parsed here, a Python state); null when
+// unknown (session exports in JSON or CSV).
+const readerOf = (source) => {
+  if (source?.kind === "splunk") return source.mode === "tstats" ? "tstats" : "events";
+  if (source?.kind === "files") return source.flows > 0 ? "events" : null;
+  if (source?.kind === "python-state") return "events";
+  return null;
+};
 const READER_NAME = { tstats: "the accelerated data model (tstats)", events: "raw events" };
+// every reader a baseline was built from: appending and learning can mix them
+const readersOf = (info) => {
+  const out = new Set(Array.isArray(info?.readers) ? info.readers.filter((r) => r in READER_NAME) : []);
+  const r = readerOf(info?.source);
+  if (r) out.add(r);
+  return out;
+};
+const withReader = (info, source) => {
+  const set = readersOf(info), r = readerOf(source);
+  if (r) set.add(r);
+  return [...set].sort();
+};
+// "The baseline was built from X" when it holds sessions from a reader other than the live data's
+const otherReaders = (info, now) => (now ? [...readersOf(info)].filter((r) => r !== now) : []);
 
 const minOf = (xs) => { let m = Infinity; for (const x of xs) if (x < m) m = x; return m; };
 const maxOf = (xs) => { let m = -Infinity; for (const x of xs) if (x > m) m = x; return m; };
@@ -250,7 +272,8 @@ export class EngineHost {
     const aggs = asm.aggs();
     const scanned = jobs.reduce((a, j) => a + Number(j.status?.scanCount || 0), 0);
     const src = sourceOf(this.settings);
-    const source = { kind: "splunk", mode: src.source, ...(src.source !== "raw" ? { dataModel: src.dataModel } : {}),
+    const source = { kind: "splunk", mode: src.source,
+                     ...(src.source === "raw" ? { baseSearch: src.baseSearch } : { dataModel: src.dataModel, dmFilter: src.dmFilter }),
                      earliest, latest, sid: jobs.map((j) => j.sid).join(", "), searches: jobs.length,
                      rows: asm.rows, events: scanned, warnings };
     this.datasets[purpose] = { aggs, summary: summarize(aggs, source) };
@@ -476,9 +499,9 @@ export class EngineHost {
     let aggs = ds.aggs;
     let store, profiles;
     const append = mode === "append" && this.baseline.size > 0;
-    const was = readerOf(this.baselineInfo?.source), now = readerOf(ds.summary.source);
-    if (append && was && now && was !== now) {
-      this.log(`This baseline was built from ${READER_NAME[was]}, but this data came from ${READER_NAME[now]}. `
+    const now = readerOf(ds.summary.source), was = append ? otherReaders(this.baselineInfo, now) : [];
+    if (was.length) {
+      this.log(`This baseline was built from ${was.map((r) => READER_NAME[r]).join(" and ")}, but this data came from ${READER_NAME[now]}. `
         + "The two describe the same traffic differently, so mixing them blurs the baseline: rebuild it from one source.", "warn");
     }
     if (append) {
@@ -506,7 +529,8 @@ export class EngineHost {
     // "in-order": each session fingerprinted against the history before it (fingerprintInOrder);
     // an appended-to baseline keeps whatever the older part was built with
     const fingerprints = mode === "replace" || this.baselineInfo?.fingerprints === "in-order" || !this.baseline.size ? "in-order" : null;
-    const info = { built_at: Date.now(), mode, source: ds.summary.source, from: ds.summary.from, to: ds.summary.to, sessions: store.size, added: aggs.length, fingerprints };
+    const readers = append ? withReader(this.baselineInfo, ds.summary.source) : withReader(null, ds.summary.source);
+    const info = { built_at: Date.now(), mode, source: ds.summary.source, readers, from: ds.summary.from, to: ds.summary.to, sessions: store.size, added: aggs.length, fingerprints };
     await this.commitBaseline(store, { replace: !append, docs, profiles, info });
     this.datasets.baseline = null;
     this.log(`Baseline ${mode === "append" ? "extended" : "built"}: ${aggs.length} sessions added, ${store.size} total`);
@@ -543,11 +567,11 @@ export class EngineHost {
       aggs = ds.aggs; source = ds.summary.source;
     }
     if (!this.baseline.size) throw new Error("build or import a baseline first");
-    const was = readerOf(this.baselineInfo?.source), now = readerOf(source);
-    if (was && now && was !== now) {
-      this.log(`The baseline was built from ${READER_NAME[was]}, but this data came from ${READER_NAME[now]}. `
-        + "They describe the same traffic differently (statistics logs, ip-conn, timing), so expect extra anomalies: "
-        + "use the same data source for both, or rebuild the baseline.", "warn");
+    const now = readerOf(source), was = otherReaders(this.baselineInfo, now);
+    if (was.length) {
+      this.log(`The baseline was built ${readersOf(this.baselineInfo).size > 1 ? "partly " : ""}from ${was.map((r) => READER_NAME[r]).join(" and ")}, `
+        + `but this data came from ${READER_NAME[now]}. They describe the same traffic differently (statistics and start logs, `
+        + "ip-conn and UTM blocks, timing), so expect extra anomalies: use the same data source for both, or rebuild the baseline.", "warn");
     }
     const report = await detect(aggs, {
       cfg: this.cfg, profiles: this.profiles, embedder: this.embedder, store: this.baseline,
@@ -567,7 +591,7 @@ export class EngineHost {
         const store = this.baseline.clone(), profiles = ProfileStore.fromJSON(this.profiles.toJSON());
         const fps = fingerprintInOrder(clean, profiles, this.cfg);
         store.add(fps.map((fp) => this.embedder.embedSparse(fp)), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
-        const info = { ...(this.baselineInfo || {}), sessions: store.size, learned_at: Date.now() };
+        const info = { ...(this.baselineInfo || {}), readers: withReader(this.baselineInfo, source), sessions: store.size, learned_at: Date.now() };
         try {
           await this.commitBaseline(store, { replace: false, docs: fps.map((fp) => docOf(fp)), profiles, info });
           learned = clean.length;
@@ -618,7 +642,18 @@ export class EngineHost {
     const anomaly = this.run?.anomalies.find((a) => a.session_id === sessionId) || null;
     const neighbours = await this.rpc_neighbours({ sessionId, k: 5 });
     return { collection: name, doc, anomaly, neighbours,
-             spl: buildRawEventsSpl(this.cfg, doc?.entity || sessionId.split("@")[0], sourceOf(this.settings)) };
+             spl: buildRawEventsSpl(this.cfg, doc?.entity || sessionId.split("@")[0], this.drillSource(name)) };
+  }
+
+  /** The source settings a collection's sessions were read with (else the current ones), for drill-down. */
+  drillSource(collection) {
+    const s = collection === "live" ? (this.run?.source || this.datasets.live?.summary.source) : this.baselineInfo?.source;
+    if (s?.kind !== "splunk" || !SOURCES.includes(s.mode)) return sourceOf(this.settings);
+    // never a stored base search: an imported bundle's could carry any SPL into the Search link.
+    // The data model and filter are validated below (one line, no pipes).
+    const keep = Object.fromEntries(["dataModel", "dmFilter"].filter((k) => typeof s[k] === "string").map((k) => [k, s[k]]));
+    const out = sourceOf({ ...this.settings, source: s.mode, ...keep });
+    return validateSource(out).length ? sourceOf(this.settings) : out;
   }
 
   /** Nearest baseline sessions: any host, same host, other hosts. */

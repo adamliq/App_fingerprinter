@@ -19,7 +19,7 @@ import https from "node:https";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { SplunkClient } from "../src/splunk/rest.js";
-import { buildEdgesSpl } from "../src/splunk/spl.js";
+import { buildEdgesSpl, validateSource } from "../src/splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../src/splunk/rows.js";
 import { makeConfig } from "../src/engine/config.js";
 import { EngineHost } from "../src/worker/host.js";
@@ -34,6 +34,10 @@ const { values: o } = parseArgs({ options: {
 } });
 const srcOpts = { source: o.source, ...(o["dm-filter"] !== undefined ? { dmFilter: o["dm-filter"] } : {}),
                   ...(o["data-model"] ? { dataModel: o["data-model"] } : {}), dmSummariesOnly: o["summaries-only"] };
+{ // a typo would otherwise silently run (and be labelled as) another source
+  const errs = validateSource(srcOpts);
+  if (errs.length) { console.error(`spl_bench: ${errs.join("; ")}`); process.exit(2); }
+}
 const password = process.env.SPLUNK_PASSWORD ?? readFileSync(process.env.SPLUNK_PASSWORD_FILE, "utf8").trim();
 const agent = new https.Agent({ rejectUnauthorized: false, keepAlive: true });
 const auth = "Basic " + Buffer.from(`${o.user}:${password}`).toString("base64");

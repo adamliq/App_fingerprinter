@@ -46,10 +46,22 @@ Install the app on your search heads only. It has no parts for indexers or forwa
   It sees only the data model's fields, so it cannot tell a FortiOS session's start and
   statistics logs from its close log. FortiPrint therefore merges all logs with the same
   session id, device and addresses on the same UTC day into one flow, and adds up the
-  add-on's `bytes_in` and `bytes_out` (FortiOS's per-interval byte counts, where it logs
-  them). It also times flows by Splunk's `_time` (usually whole seconds), and counts ip-conn
-  (connections that failed) as allowed rather than blocked. Fingerprints are therefore close
-  to, but not the same as, those from raw events.
+  add-on's `bytes_in` and `bytes_out`. Fingerprints are close to, but not the same as, those
+  from raw events:
+  * Flows are timed by Splunk's `_time`, usually whole seconds.
+  * *Blocked* means the data model's `action=blocked`: policy denies and UTM blocks (web
+    filter, antivirus, IPS, application control), but not ip-conn (connections that failed),
+    which the add-on maps to allowed.
+  * Byte totals are right when FortiOS logs per-interval byte counts (`sentdelta`,
+    `rcvddelta`) on its statistics and close logs; where it logs only running totals, the
+    bytes of long sessions are over-counted.
+  * Long ranges are searched in slices, and each slice merges only the logs inside its own
+    time range. A long session that spans a slice boundary can therefore become two flows,
+    each with the bytes logged inside its slice.
+
+  It is not faster than raw events for FortiPrint's search: FortiPrint needs one row per
+  connection, which the summaries cannot shorten. On a test instance it took about 1.5 times
+  as long as raw events on fully summarized data.
 
 Both data-model sources need the Splunk Common Information Model (CIM) app and the Fortinet
 FortiGate Add-on for Splunk, which maps FortiGate traffic into Network_Traffic. They read
