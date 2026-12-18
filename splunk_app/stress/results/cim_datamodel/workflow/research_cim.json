@@ -1,0 +1,147 @@
+{
+ "summary": "The latest CIM is 8.9.0, released 2026-12-09. Its Network Traffic page is identical to 8.8.\n\nNetwork_Traffic's All_Traffic dataset is selected only by tags: `(`cim_Network_Traffic_indexes`) tag=network tag=communicate`. FortiGate traffic events that carry those two tags, in an index the macro allows, are therefore captured. CIM itself has no way to exclude FortiOS statistics logs (logid 20) or session-start logs. Anything the add-on tags goes in. Whether the Fortinet add-on tags those log types was not verified, because its package needs a Splunkbase login. Its 1.6.9 release note says \"add new action lookup for 'start'\", which suggests start logs are mapped.\n\nThe README's claims hold for the data model schema and for tstats:\n- All_Traffic has 66 documented fields. vendor_action, logid and any type/subtype field are not among them.\n- It does have session_id, duration, packets, packets_in/out, bytes, bytes_in/out, src_port, dest_port (numbers), transport, protocol, action, direction, rule, rule_id, dvc, flow_id, app, vendor_product and tag.\n- action's prescribed values are allowed, blocked and teardown. The pytest-splunk-addon model also accepts \"flow\".\n- tstats time bins cannot be smaller than 1 second (\"timescale does not support subseconds\"). In a local measurement, tstats returned whole-second _time even where raw events had milliseconds.\n- summariesonly=false does fall back to raw events for time ranges that have no summary.\n\n`| datamodel ... search` and `| from datamodel:...` are different. In a local test on a built-in model they returned _raw and sub-second _time, but only the model's own fields (strict_fields defaults to true). Other search-time fields came back only with strict_fields=false, or could be recovered with rex on _raw. These commands become a plain raw search, so they run at raw-search speed, not summary speed.\n\nAcceleration:\n- Needs the accelerate_datamodel capability: admin by default, plus sc_admin on Splunk Cloud.\n- CIM ships with acceleration off. An empty summary range means All Time.\n- ES uses a 3-month range for Network Traffic and sizes storage at 3.4 x daily volume per year.\n- ES enforces acceleration through a modular input. That it accelerates Network_Traffic specifically is likely, but no page found says so explicitly.\n- On Splunk Cloud, a summary range over 3 months can make summarization loop, and some changes need a support ticket.\n\nNo CIM or ES page found says anything about firewall interim/statistics logs or session-start logs. Only community threads (Palo Alto start/end double counting) cover it.\n\nTwo documented hooks could help FortiPrint use the model without editing its structure:\n- Add custom tags (for example one for statistics logs or for ip-conn) to the model's tags allowlist, then filter on All_Traffic.tag in tstats. This is reasoned from the docs, not tested.\n- Use `| datamodel Network_Traffic All_Traffic strict_fields=false search`. This keeps logid, vendor_action and _raw but runs at raw speed.\n\nNotes, page excerpts and measurement outputs are in scratch/dm/research_cim/ (start with scratch/dm/research_cim/NOTES.txt).",
+ "claims": [
+  {
+   "claim": "The latest CIM is 8.9.0, released 2026-12-09, with no new enhancements. CIM version numbers are kept in step with Splunk Enterprise Security.",
+   "source": "https://help.splunk.com/en/data-management/common-information-model/8.9/introduction/release-notes-for-the-splunk-common-information-model-add-on (page last updated 2026-12-03); excerpt scratch/dm/research_cim/rn89.txt",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "The CIM 8.9 Network Traffic page is identical to 8.8. Its tags table lists one dataset, All_Traffic, with tags network and communicate.",
+   "source": "https://help.splunk.com/en/data-management/common-information-model/8.9/data-models/network-traffic (last updated 2026-12-03); measured: diff of the 8.8 and 8.9 extracted text was empty (nt88.txt vs nt89.txt)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "The default All_Traffic constraint search is (`cim_Network_Traffic_indexes`) tag=network tag=communicate. By default the CIM data models search all indexes, and the Indexes allowlist on the CIM Setup page narrows them.",
+   "source": "Splunk blog 2021-10-28 https://www.splunk.com/en_us/blog/tips-and-tricks/splunking-netflow-with-splunk-stream-part-2-basic-netflow-analytics.html ; CIM 8.9 setup https://help.splunk.com/en/data-management/common-information-model/8.9/introduction/set-up-the-splunk-common-information-model-add-on",
+   "confidence": "confirmed",
+   "notes": "Splunk_SA_CIM's own Network_Traffic.json was not read: no CIM locally, Splunkbase needs a login, and docs.splunk.com returned 403."
+  },
+  {
+   "claim": "All_Traffic has child datasets Traffic_By_Action (action=*), Allowed_Traffic (action=allowed) and Blocked_Traffic (action=blocked). The CIM docs say they omit 'other constraints' and the dataset hierarchy, so these children are not shown there.",
+   "source": "pytest-splunk-addon model https://raw.githubusercontent.com/splunk/pytest-splunk-addon/main/pytest_splunk_addon/data_models/Network_Traffic.json (fetched 2026-12-14); docs omission: https://help.splunk.com/en/data-management/common-information-model/8.9/data-models/how-to-use-the-cim-data-model-reference-tables",
+   "confidence": "likely",
+   "notes": "This is pytest-splunk-addon's copy of the model, not Splunk_SA_CIM's JSON. A search snippet attributes the same children to the CIM 3.0 docs, which could not be fetched (403)."
+  },
+  {
+   "claim": "All_Traffic documents 66 fields. Present, with types: action (string), app (string), bytes, bytes_in, bytes_out (number), dest_port and src_port (number), duration (number, seconds), packets, packets_in, packets_out (number), transport (string; prescribed icmp, tcp, udp), protocol (string, layer 3 such as ip), direction (string; inbound, outbound), rule (string), rule_id (string), session_id (string), dvc (string), dvc_ip (string), flow_id (string), vendor_product (string), tcp_flag (string), tag (string). Not present: vendor_action, logid, any type/subtype/log-type field, and any sub-second time field.",
+   "source": "https://help.splunk.com/en/data-management/common-information-model/8.9/data-models/network-traffic ; full list in scratch/dm/research_cim/all_traffic_fields_cim89.tsv",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "No All_Traffic field carries FortiOS's original action or log type. The nearest fields are rule/rule_id (policy), session_id, app, vendor_product and the auto-generated tag field.",
+   "source": "reasoned from the CIM 8.9 field list (https://help.splunk.com/en/data-management/common-information-model/8.9/data-models/network-traffic)",
+   "confidence": "likely"
+  },
+  {
+   "claim": "The prescribed values for action are allowed, blocked and teardown. pytest-splunk-addon also accepts 'flow'.",
+   "source": "CIM 8.9 page HTML (three code elements: allowed, blocked, teardown) https://help.splunk.com/en/data-management/common-information-model/8.9/data-models/network-traffic ; pytest-splunk-addon Network_Traffic.json (raw.githubusercontent, main)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "CIM does not define 'teardown'. In practice it comes from add-ons such as the Cisco ASA add-on, which maps ASA 'Teardown ... connection' syslog messages (a closed connection, with duration and bytes) to action=teardown. The data model does not compute action; it comes from the add-on's normalization.",
+   "source": "community.splunk.com threads 356279/356280 and 490542, seen only as search-result snippets (pages return 403)",
+   "confidence": "unconfirmed",
+   "notes": "No Splunk doc page defining teardown was found."
+  },
+  {
+   "claim": "tstats cannot bin time below 1 second: its timescale units are sec/min/hr/day/month, and 'For the tstats command, <timescale> does not support subseconds'.",
+   "source": "https://help.splunk.com/en/splunk-enterprise/search/spl-search-reference/10.6/search-commands/tstats (last updated 2026-09-09)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "On local index tsidx data, tstats returns _time truncated to whole seconds. Raw max _time was 1797240551.941; tstats latest(_time) was 1797240551.000. span=100ms and span=500ms silently produced 1-second bins.",
+   "source": "measured: local Splunk 10.6.2.5, REST export over index=_internal, last 15 min; files scratch/dm/research_cim/measure/raw_minmax2.csv, tstats_latest.csv, tstats_span_ms.csv, tstats_span_err.csv",
+   "confidence": "confirmed",
+   "notes": "This tested index tsidx, not a data model acceleration summary. No CIM or accelerated data model exists locally, and none was created."
+  },
+  {
+   "claim": "Accelerated data model summaries store _time at whole-second resolution. Users report milliseconds visible only in the recent, not-yet-summarized window, and work around it with a calculated field that copies _time.",
+   "source": "community.splunk.com 'Accelerated data model not storing milliseconds in _time' (435478/549598) and 'Data model time field format' (549121), seen only as search snippets (403); consistent with the tstats doc and the measurement above",
+   "confidence": "likely"
+  },
+  {
+   "claim": "With summariesonly=false (the default), tstats covers the whole search range: summarized data comes fast and unsummarized or out-of-range data comes from raw events, more slowly. With summariesonly=true it returns only summary data and will not run on unaccelerated models. The KM manual says partially covered searches use the summary for the covered part and raw data for the rest.",
+   "source": "tstats 10.6 ref (above); https://help.splunk.com/en/splunk-cloud-platform/manage-knowledge-objects/knowledge-management-manual/10.7/use-data-summaries-to-accelerate-searches/accelerate-data-models (last updated 2026-10-17)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "| datamodel <dm> <dataset> search and | from datamodel:<dm>.<dataset> default to strict_fields=true: they return default fields plus fields named in the model. strict_fields=false (as a search argument, or in datamodels.conf for from) returns all fields, including search-time extractions, calc fields and lookups.",
+   "source": "https://help.splunk.com/en/splunk-enterprise/search/spl-search-reference/10.6/search-commands/datamodel ; .../10.6/search-commands/from ; datamodels.conf.spec in local Splunk 10.6.2.5 (measure/datamodels_conf_spec_excerpt.txt)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Measured on the built-in data model internal_server.splunkdaccess, both commands still return _raw, _time with sub-second precision (_subsecond present) and host/source/sourcetype. Non-model fields (user, bytes) came back empty. rex on _raw recovered them, and strict_fields=false returned bytes. For Network_Traffic, logid/vendor_action would therefore be available via strict_fields=false or rex on _raw.",
+   "source": "measured: scratch/dm/research_cim/measure/b_dm_search.json, c_from.json, h_from_fields.csv, i_from_rex.csv, j_dm_strictf.csv",
+   "confidence": "likely",
+   "notes": "Measured on a built-in model, not on Network_Traffic, which is not installed locally."
+  },
+  {
+   "claim": "| datamodel ... search compiles to an ordinary raw search: '| search (index=* OR index=_*) (<constraints>) | eval ... | rename ... | fields ...'. It and | from therefore run at raw-search speed, not tstats summary speed, even on an accelerated model, because summaries hold no _raw. | from has no summariesonly argument.",
+   "source": "measured: measure/f_dm_search_string.json (search_string mode); reasoned from the KM manual (summaries are .tsidx column stores); community thread 'Is datamodel command as fast as tstats on accelerated' (759071, snippet only)",
+   "confidence": "likely",
+   "notes": "Not measured against an accelerated model."
+  },
+  {
+   "claim": "Enabling data model acceleration needs the accelerate_datamodel capability: admin by default in Splunk Enterprise, admin and sc_admin in Splunk Cloud, not user or power. The CIM Setup page needs accelerate_datamodel for Splunk_SA_CIM 4.12.0 and later. Only app-shared or globally shared models can be accelerated, not private ones.",
+   "source": "https://help.splunk.com/en/splunk-enterprise/administer/manage-users-and-security/10.4/manage-splunk-platform-users-and-roles/define-roles-on-the-splunk-platform-with-capabilities ; https://help.splunk.com/en/splunk-cloud-platform/administer/manage-users-and-security/10.8/manage-splunk-platform-users-and-roles/define-roles-on-the-splunk-platform-with-capabilities ; CIM 8.9 setup page; KM manual Cloud 10.7",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "All CIM data models ship with acceleration off. In datamodels.conf the defaults are acceleration=false, acceleration.earliest_time empty (All Time) and cron */5 * * * *. Summary size grows with event count and field cardinality.",
+   "source": "CIM 8.9 setup and Accelerate CIM data models pages (help.splunk.com .../8.9/...); datamodels.conf.spec from local Splunk 10.6.2.5; KM manual Cloud 10.7",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "In Enterprise Security, the Network traffic summary range is 3 months. Storage is sized as accelerated storage per year = daily volume x 3.4 (100 GB/day is about 340 GB). ES enforces acceleration through the Data Model Acceleration Enforcement modular input, so changes on the CIM Setup page do not persist.",
+   "source": "https://help.splunk.com/en/splunk-enterprise-security-8/install/8.9/installation/configure-data-models-for-splunk-enterprise-security (last updated 2026-12-09); Lantern https://lantern.splunk.com/Security_Use_Cases/Threat_Hunting/Managing_data_models_in_Enterprise_Security",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "ES accelerates Network_Traffic by default.",
+   "source": "reasoned from the ES 8.9 summary-range table (Network traffic 3 months), the CIM setup page ('ES ... automatically accelerate some of the data models') and Lantern ('ES depends heavily on these accelerated models')",
+   "confidence": "likely",
+   "notes": "No fetched page lists the enforced models individually. The developer-portal page 'Data models used by ES' is rendered with JavaScript and could not be read."
+  },
+  {
+   "claim": "Splunk Cloud specifics: running accelerated models can load the search head, and a summary range over 3 months can make summarization searches loop. Parallel summarization changes need a support ticket, and the ES page says Cloud customers file a support case to adjust these acceleration settings.",
+   "source": "https://help.splunk.com/en/data-management/common-information-model/8.9/using-the-common-information-model/accelerate-cim-data-models ; ES 8.9 configure-data-models page",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Neither the CIM Network Traffic page nor the CIM/ES setup pages say anything about firewall interim/statistics logs or session-start logs. The Network Sessions model's Session_Start/Session_End datasets (tags start/end) cover DHCP/VPN sessions, not firewall flows.",
+   "source": "measured: grep of nt89_body.txt, setup89.txt, es_dm89.txt, accelcim89.txt for start/interim/statistic; https://help.splunk.com/en/data-management/common-information-model/8.9/data-models/network-sessions",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Community reports say start and end logs from a firewall both land in Network_Traffic as separate events, double counting sessions and bytes. The suggested fix is logging only at session end; no official guidance exists.",
+   "source": "community.splunk.com Palo Alto threads 367656/377294, seen only as search snippets (403)",
+   "confidence": "unconfirmed"
+  },
+  {
+   "claim": "Because the constraint is tags only, every FortiGate log the add-on's eventtypes tag network+communicate goes into All_Traffic, including statistics (logid 20) and start logs. Nothing in the model can drop them by logid.",
+   "source": "reasoned from the constraint search and field list above",
+   "confidence": "likely",
+   "notes": "The Fortinet add-on's eventtypes/tags/action lookup were not read. Its package needs a Splunkbase login."
+  },
+  {
+   "claim": "Fortinet FortiGate Add-On for Splunk: default version is 1.6.10 (2026-06-09, CIM 4.x-6.x). Release notes: 1.6.9 'add new action lookup for \"start\"'; 1.6.5 'map detected in action lookup to allowed'; 1.6.4 'fix session throughput miscalculation caused by long session'.",
+   "source": "https://splunkbase.splunk.com/app/2846 and https://splunkbase.splunk.com/api/v1/app/2846/release/ (saved at research_cim/dl_sb2846_api/releases.json)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "A documented way to keep extra distinctions usable in tstats without changing the model structure: apply custom tags (for example to logid 20 or vendor_action=ip-conn events), add them to the model's Tags allowlist, then filter on All_Traffic.tag. Sub-second time or logid as model fields would mean extending the model (local JSON), which triggers summary rebuilds and is a support ticket on Cloud.",
+   "source": "reasoned from the CIM 8.9 setup page ('Add additional tags that you need to use to search and filter within searches for a data model'), the CIM 8.9 release-note upgrade requirement on custom tags, and the 'tag' field in All_Traffic",
+   "confidence": "unconfirmed",
+   "notes": "Not tested. Changing tags_allowlist probably changes the model definition and triggers re-summarization; not verified."
+  }
+ ],
+ "open_questions": [
+  "Does the Fortinet FortiGate add-on (1.6.10) tag statistics logs (logid 0000000020) and logtraffic-start logs with network+communicate, and how does its action lookup map ip-conn and start (allowed? blocked?)? Reading the package needs a Splunkbase login.",
+  "The actual Splunk_SA_CIM 8.9 Network_Traffic.json (exact constraint text and child datasets) was not read directly. The pytest-splunk-addon copy and a 2021 Splunk blog were used instead.",
+  "Whole-second _time inside data model acceleration summaries was measured only on index tsidx and reported by the community. It was not measured on an accelerated Network_Traffic, because no CIM is installed locally and nothing was enabled.",
+  "Is ES 8.9 Network_Traffic acceleration enforced by default? Likely, but no page lists the enforced models individually.",
+  "Speed of '| datamodel ... search' or '| from' against an accelerated model, and whether summariesonly=true on '| datamodel' prunes the raw scan, was not measured.",
+  "Would adding custom tags to the Network_Traffic tags allowlist trigger a full summary rebuild, especially under ES rebuild behaviour?"
+ ]
+}

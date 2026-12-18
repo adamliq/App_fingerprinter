@@ -1,0 +1,6 @@
+4367608 logid="0000000013" action="close"
+762931 logid="0000000013" action="accept"
+154173 logid="0000000020" action="accept"
+103039 logid="0000000013" action="start"
+55883 logid="0000000013" action="deny"
+33 logid="0000000013" action="timeout"

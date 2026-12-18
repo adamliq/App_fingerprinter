@@ -1,0 +1,31 @@
+V0: thr=0.8796 sessions=3770 {"benign_outlier_at_thr":5,"benign_flagged_any":11}
+
+== V1: thr=0.888 sessions=3850 (new 82, gone 2)
+  own thr: {"benign_outlier_at_thr":9,"benign_flagged_any":15}; at V0's thr 0.8796: {"benign_outlier_at_thr":6,"benign_flagged_any":15}
+  benign sessions in both: 3756; nn change p1 -0.0095 p50 0.0000 p99 0.0070; changed>0.001: 778
+  new sessions (benign 82): flagged 1; with new_host signal 11; flows<=6: 82
+  + 10.30.0.39 00:00:03 OUTLIER nn=0.8868 flows=33 | in V0: nn=0.8998 flows=30 (score fell)
+  + 10.20.3.22 16:10:38 OUTLIER nn=0.8871 flows=6 | in V0: nn=0.8871 flows=5 (below this variant's thr already)
+  + 10.20.1.55 16:33:11 OUTLIER nn=0.7638 flows=5 | in V0: session did not exist
+  + 10.20.0.214 17:11:49 OUTLIER nn=0.8872 flows=8 | in V0: nn=0.8872 flows=8 (below this variant's thr already)
+  attack flagged sessions: 10.20.0.19 OUTLIER nn=0.6016 margin=0.2864; 10.20.1.86 OUTLIER+CLUSTER nn=0.7729 margin=0.1151; 10.20.1.87 OUTLIER+CLUSTER nn=0.7765 margin=0.1115; 10.20.1.85 OUTLIER+CLUSTER nn=0.7563 margin=0.1317; 10.20.1.88 OUTLIER nn=0.8756 margin=0.0124; 10.20.4.202 OUTLIER nn=0.8379 margin=0.0501; 10.20.3.163 OUTLIER nn=0.746 margin=0.1420
+
+== V3: thr=0.8831 sessions=3771 (new 1, gone 0)
+  own thr: {"benign_outlier_at_thr":6,"benign_flagged_any":12}; at V0's thr 0.8796: {"benign_outlier_at_thr":5,"benign_flagged_any":12}
+  benign sessions in both: 3758; nn change p1 -0.0001 p50 0.0000 p99 0.0002; changed>0.001: 19
+  new sessions (benign 1): flagged 0; with new_host signal 0; flows<=6: 1
+  + 10.20.3.173 12:22:11 OUTLIER nn=0.8815 flows=5 | in V0: nn=0.9957 flows=5 (score fell)
+  attack flagged sessions: 10.20.0.19 OUTLIER nn=0.6007 margin=0.2824; 10.20.1.86 OUTLIER+CLUSTER nn=0.7695 margin=0.1136; 10.20.1.87 OUTLIER+CLUSTER nn=0.7765 margin=0.1066; 10.20.1.85 OUTLIER+CLUSTER nn=0.7563 margin=0.1268; 10.20.1.88 OUTLIER+CLUSTER nn=0.749 margin=0.1341; 10.20.4.202 OUTLIER nn=0.8376 margin=0.0455; 10.20.3.163 OUTLIER nn=0.7406 margin=0.1425
+
+== V5: thr=0.8874 sessions=3851 (new 83, gone 2)
+  own thr: {"benign_outlier_at_thr":10,"benign_flagged_any":16}; at V0's thr 0.8796: {"benign_outlier_at_thr":6,"benign_flagged_any":16}
+  benign sessions in both: 3756; nn change p1 -0.0099 p50 0.0000 p99 0.0073; changed>0.001: 768
+  new sessions (benign 83): flagged 1; with new_host signal 11; flows<=6: 83
+  + 10.30.0.39 00:00:03 OUTLIER nn=0.8868 flows=33 | in V0: nn=0.8998 flows=30 (score fell)
+  + 10.20.3.173 12:22:11 OUTLIER nn=0.8815 flows=5 | in V0: nn=0.9957 flows=5 (score fell)
+  + 10.20.3.22 16:10:38 OUTLIER nn=0.8871 flows=6 | in V0: nn=0.8871 flows=5 (below this variant's thr already)
+  + 10.20.1.55 16:33:11 OUTLIER nn=0.7638 flows=5 | in V0: session did not exist
+  + 10.20.0.214 17:11:49 OUTLIER nn=0.8872 flows=8 | in V0: nn=0.8872 flows=8 (below this variant's thr already)
+  attack flagged sessions: 10.20.0.19 OUTLIER nn=0.6016 margin=0.2858; 10.20.1.86 OUTLIER+CLUSTER nn=0.7729 margin=0.1145; 10.20.1.87 OUTLIER+CLUSTER nn=0.7765 margin=0.1109; 10.20.1.85 OUTLIER+CLUSTER nn=0.7563 margin=0.1311; 10.20.1.88 OUTLIER nn=0.8756 margin=0.0118; 10.20.4.202 OUTLIER nn=0.8379 margin=0.0495; 10.20.3.163 OUTLIER nn=0.746 margin=0.1414
+
+V0 attack flagged sessions: 10.20.0.19 OUTLIER nn=0.6007 margin=0.2789; 10.20.1.86 OUTLIER+CLUSTER nn=0.7695 margin=0.1101; 10.20.1.87 OUTLIER+CLUSTER nn=0.7765 margin=0.1031; 10.20.1.85 OUTLIER+CLUSTER nn=0.7563 margin=0.1233; 10.20.1.88 OUTLIER+CLUSTER nn=0.749 margin=0.1306; 10.20.4.202 OUTLIER nn=0.8376 margin=0.0420; 10.20.3.163 OUTLIER nn=0.7406 margin=0.1390

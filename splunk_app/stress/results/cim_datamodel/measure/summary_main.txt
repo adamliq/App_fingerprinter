@@ -1,0 +1,150 @@
+variant base_sess base_edges base_flows live_sess live_edges live_flows live_blocked outlier_thr anomalies attack_found benign_flagged(out/clu) clusters botnet_cluster        eb_anoms eb_thr 
+V0      18856     257100     775323     3770      51568      154255     1741         0.8796      18        7/7          11 (5/6)                3        4/4 sim 0.9852-0.9956 18       0.8796 
+V0i     18856     257100     775323     3770      51568      154255     1774         0.8796      18        7/7          11 (5/6)                3        4/4 sim 0.9852-0.9956 18       0.8796 
+V1      19200     258361     812988     3850      51872      161918     1742         0.888       22        7/7          15 (9/6)                3        3/3 sim 0.9852-0.9952 22       0.888  
+V2      18856     257100     775323     3770      51568      154255     1741         0.8796      18        7/7          11 (5/6)                3        4/4 sim 0.9852-0.9956 18       0.8796 
+V3      18856     257128     775907     3771      51574      154367     1741         0.8831      19        7/7          12 (6/6)                3        4/4 sim 0.9852-0.9956 19       0.8831 
+V4      18856     257100     775323     3770      51568      154255     1741         0.8796      18        7/7          11 (5/6)                3        4/4 sim 0.9852-0.9956 18       0.8796 
+V5      19200     258389     813610     3851      51878      162036     1742         0.8874      23        7/7          16 (10/6)               3        3/3 sim 0.9852-0.9952 23       0.8874 
+
+# missed attack hosts
+V0: none
+V0i: none
+V1: none
+V2: none
+V3: none
+V4: none
+V5: none
+
+# live sessions per signal (delta vs first variant)
+signal                  V0            V0i           V1            V2            V3            V4            V5            
+high_deny_ratio         0             1 (+1)        0 (+0)        0 (+0)        0 (+0)        0 (+0)        0 (+0)        
+horizontal_sweep        1             1 (+0)        1 (+0)        1 (+0)        1 (+0)        1 (+0)        1 (+0)        
+large_upload            2             2 (+0)        2 (+0)        2 (+0)        2 (+0)        2 (+0)        2 (+0)        
+lateral_admin_fanout    2             2 (+0)        2 (+0)        2 (+0)        2 (+0)        2 (+0)        2 (+0)        
+new_host                3             3 (+0)        13 (+10)      3 (+0)        3 (+0)        3 (+0)        13 (+10)      
+novel_internal_peer     411           411 (+0)      411 (+0)      411 (+0)      411 (+0)      411 (+0)      411 (+0)      
+novel_internal_subnet   114           114 (+0)      114 (+0)      114 (+0)      114 (+0)      114 (+0)      114 (+0)      
+novel_service           324           324 (+0)      324 (+0)      324 (+0)      324 (+0)      324 (+0)      324 (+0)      
+periodic_beacon         5             5 (+0)        4 (-1)        5 (+0)        5 (+0)        5 (+0)        4 (-1)        
+rare_external_peer      126           126 (+0)      132 (+6)      126 (+0)      126 (+0)      126 (+0)      132 (+6)      
+
+# baseline sessions per signal (delta vs first variant)
+lateral_admin_fanout    844           844 (+0)      841 (-3)      844 (+0)      844 (+0)      844 (+0)      841 (-3)      
+new_host                6856          6856 (+0)     6921 (+65)    6856 (+0)     6856 (+0)     6856 (+0)     6921 (+65)    
+novel_internal_peer     2056          2056 (+0)     2087 (+31)    2056 (+0)     2056 (+0)     2056 (+0)     2087 (+31)    
+novel_internal_subnet   757           757 (+0)      777 (+20)     757 (+0)      757 (+0)      757 (+0)      777 (+20)     
+novel_service           1589          1589 (+0)     1621 (+32)    1589 (+0)     1589 (+0)     1589 (+0)     1621 (+32)    
+periodic_beacon         375           375 (+0)      178 (-197)    375 (+0)      375 (+0)      375 (+0)      175 (-200)    
+rare_external_peer      1822          1822 (+0)     1880 (+58)    1822 (+0)     1823 (+1)     1822 (+0)     1881 (+59)    
+
+# benign flagged sessions by signal
+V0: {"novel_internal_peer":6,"novel_service":8}
+V0i: {"novel_internal_peer":6,"novel_service":8}
+V1: {"novel_internal_peer":8,"novel_internal_subnet":1,"novel_service":9}
+V2: {"novel_internal_peer":6,"novel_service":8}
+V3: {"novel_internal_peer":6,"novel_service":8}
+V4: {"novel_internal_peer":6,"novel_service":8}
+V5: {"novel_internal_peer":8,"novel_internal_subnet":1,"novel_service":9}
+
+# attack sessions (first 15 min windows) per variant
+-- V0
+  lateral 10.20.0.19  02:41:24 OUTLIER         nn=0.6007  flows=131  blk=28  sent=150209992   | Novel services for this host; Metronomic periodic connections; Horizontal sweep; Lateral admin-protocol fan-out (RDP/SMB/WinRM) to 95 internal hosts; Lopsided outbound transfer; Novel internal peers; First contact with internal subnets; External peers no host in the baseline has used
+  cluster 10.20.1.86  03:00:03 OUTLIER+CLUSTER nn=0.7695  flows=20   blk=1   sent=23460       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.87  03:00:03 OUTLIER+CLUSTER nn=0.7765  flows=20   blk=0   sent=29985       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.85  03:00:13 OUTLIER+CLUSTER nn=0.7563  flows=20   blk=0   sent=27904       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.88  03:00:16 OUTLIER+CLUSTER nn=0.749   flows=20   blk=1   sent=31058       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.86  06:24:17 -               nn=0.9979  flows=27   blk=1   sent=82053       | 
+  lateral 10.20.0.19  07:57:31 -               nn=0.9965  flows=44   blk=0   sent=152135      | 
+  cluster 10.20.1.88  08:44:51 -               nn=0.9848  flows=48   blk=0   sent=146278      | External peers no host in the baseline has used
+  exfil   10.20.4.202 09:03:21 OUTLIER         nn=0.8376  flows=91   blk=1   sent=2184547066  | Lopsided outbound transfer; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.87  10:02:53 -               nn=0.9807  flows=69   blk=0   sent=1071603     | 
+  admin   10.20.3.163 14:00:56 OUTLIER         nn=0.7406  flows=73   blk=1   sent=3531232     | Novel services for this host; Lateral admin-protocol fan-out (MSSQL/RDP/SSH) to 16 internal hosts; Novel internal peers
+  cluster 10.20.1.86  14:13:25 -               nn=0.9986  flows=5    blk=0   sent=17137       | 
+-- V0i
+  lateral 10.20.0.19  02:41:24 OUTLIER         nn=0.5732  flows=131  blk=61  sent=150209992   | Novel services for this host; Metronomic periodic connections; Horizontal sweep; Lateral admin-protocol fan-out (RDP/SMB/WinRM) to 95 internal hosts; Lopsided outbound transfer; Novel internal peers; First contact with internal subnets; External peers no host in the baseline has used; High blocked-connection ratio
+  cluster 10.20.1.86  03:00:03 OUTLIER+CLUSTER nn=0.7695  flows=20   blk=1   sent=23460       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.87  03:00:03 OUTLIER+CLUSTER nn=0.7765  flows=20   blk=0   sent=29985       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.85  03:00:13 OUTLIER+CLUSTER nn=0.7563  flows=20   blk=0   sent=27904       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.88  03:00:16 OUTLIER+CLUSTER nn=0.749   flows=20   blk=1   sent=31058       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.86  06:24:17 -               nn=0.9979  flows=27   blk=1   sent=82053       | 
+  lateral 10.20.0.19  07:57:31 -               nn=0.9965  flows=44   blk=0   sent=152135      | 
+  cluster 10.20.1.88  08:44:51 -               nn=0.9848  flows=48   blk=0   sent=146278      | External peers no host in the baseline has used
+  exfil   10.20.4.202 09:03:21 OUTLIER         nn=0.8376  flows=91   blk=1   sent=2184547066  | Lopsided outbound transfer; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.87  10:02:53 -               nn=0.9807  flows=69   blk=0   sent=1071603     | 
+  admin   10.20.3.163 14:00:56 OUTLIER         nn=0.7406  flows=73   blk=1   sent=3531232     | Novel services for this host; Lateral admin-protocol fan-out (MSSQL/RDP/SSH) to 16 internal hosts; Novel internal peers
+  cluster 10.20.1.86  14:13:25 -               nn=0.9986  flows=5    blk=0   sent=17137       | 
+-- V1
+  lateral 10.20.0.19  02:41:24 OUTLIER         nn=0.6016  flows=135  blk=28  sent=150211582   | Novel services for this host; Metronomic periodic connections; Horizontal sweep; Lateral admin-protocol fan-out (RDP/SMB/WinRM) to 95 internal hosts; Lopsided outbound transfer; Novel internal peers; First contact with internal subnets; External peers no host in the baseline has used
+  cluster 10.20.1.86  03:00:03 OUTLIER+CLUSTER nn=0.7729  flows=21   blk=1   sent=23460       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.87  03:00:03 OUTLIER+CLUSTER nn=0.7765  flows=20   blk=0   sent=29985       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.85  03:00:13 OUTLIER+CLUSTER nn=0.7563  flows=20   blk=0   sent=27904       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.88  03:00:16 OUTLIER         nn=0.8756  flows=21   blk=1   sent=31408       | Novel services for this host; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.86  06:24:17 -               nn=0.9975  flows=30   blk=1   sent=85013       | 
+  lateral 10.20.0.19  07:57:31 -               nn=0.9967  flows=44   blk=0   sent=152135      | 
+  cluster 10.20.1.88  08:44:51 -               nn=0.9847  flows=50   blk=0   sent=149943      | External peers no host in the baseline has used
+  exfil   10.20.4.202 09:03:21 OUTLIER         nn=0.8379  flows=93   blk=1   sent=2184549469  | Lopsided outbound transfer; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.87  10:02:53 -               nn=0.9824  flows=70   blk=0   sent=1074292     | 
+  admin   10.20.3.163 14:00:56 OUTLIER         nn=0.746   flows=77   blk=1   sent=3532195     | Novel services for this host; Lateral admin-protocol fan-out (MSSQL/RDP/SSH) to 16 internal hosts; Novel internal peers
+  cluster 10.20.1.86  14:13:25 -               nn=0.9988  flows=7    blk=0   sent=20947       | 
+-- V2
+  lateral 10.20.0.19  02:41:24 OUTLIER         nn=0.6007  flows=131  blk=28  sent=150209992   | Novel services for this host; Metronomic periodic connections; Horizontal sweep; Lateral admin-protocol fan-out (RDP/SMB/WinRM) to 95 internal hosts; Lopsided outbound transfer; Novel internal peers; First contact with internal subnets; External peers no host in the baseline has used
+  cluster 10.20.1.86  03:00:03 OUTLIER+CLUSTER nn=0.7695  flows=20   blk=1   sent=23460       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.87  03:00:03 OUTLIER+CLUSTER nn=0.7765  flows=20   blk=0   sent=29985       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.85  03:00:13 OUTLIER+CLUSTER nn=0.7563  flows=20   blk=0   sent=27904       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.88  03:00:16 OUTLIER+CLUSTER nn=0.749   flows=20   blk=1   sent=31058       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.86  06:24:17 -               nn=0.9979  flows=27   blk=1   sent=82053       | 
+  lateral 10.20.0.19  07:57:31 -               nn=0.9965  flows=44   blk=0   sent=152135      | 
+  cluster 10.20.1.88  08:44:51 -               nn=0.9848  flows=48   blk=0   sent=146278      | External peers no host in the baseline has used
+  exfil   10.20.4.202 09:03:21 OUTLIER         nn=0.8376  flows=91   blk=1   sent=2184547066  | Lopsided outbound transfer; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.87  10:02:53 -               nn=0.9807  flows=69   blk=0   sent=1071603     | 
+  admin   10.20.3.163 14:00:56 OUTLIER         nn=0.7406  flows=73   blk=1   sent=3531232     | Novel services for this host; Lateral admin-protocol fan-out (MSSQL/RDP/SSH) to 16 internal hosts; Novel internal peers
+  cluster 10.20.1.86  14:13:25 -               nn=0.9986  flows=5    blk=0   sent=17137       | 
+-- V3
+  lateral 10.20.0.19  02:41:24 OUTLIER         nn=0.6007  flows=131  blk=28  sent=150209992   | Novel services for this host; Metronomic periodic connections; Horizontal sweep; Lateral admin-protocol fan-out (RDP/SMB/WinRM) to 95 internal hosts; Lopsided outbound transfer; Novel internal peers; First contact with internal subnets; External peers no host in the baseline has used
+  cluster 10.20.1.86  03:00:03 OUTLIER+CLUSTER nn=0.7695  flows=20   blk=1   sent=23460       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.87  03:00:03 OUTLIER+CLUSTER nn=0.7765  flows=20   blk=0   sent=29985       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.85  03:00:13 OUTLIER+CLUSTER nn=0.7563  flows=20   blk=0   sent=27904       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.88  03:00:16 OUTLIER+CLUSTER nn=0.749   flows=20   blk=1   sent=31058       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.86  06:24:17 -               nn=0.9979  flows=27   blk=1   sent=82053       | 
+  lateral 10.20.0.19  07:57:31 -               nn=0.9965  flows=44   blk=0   sent=152135      | 
+  cluster 10.20.1.88  08:44:51 -               nn=0.9848  flows=48   blk=0   sent=146278      | External peers no host in the baseline has used
+  exfil   10.20.4.202 09:03:21 OUTLIER         nn=0.8376  flows=91   blk=1   sent=2184547066  | Lopsided outbound transfer; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.87  10:02:53 -               nn=0.9807  flows=69   blk=0   sent=1071603     | 
+  admin   10.20.3.163 14:00:56 OUTLIER         nn=0.7406  flows=73   blk=1   sent=3531232     | Novel services for this host; Lateral admin-protocol fan-out (MSSQL/RDP/SSH) to 16 internal hosts; Novel internal peers
+  cluster 10.20.1.86  14:13:25 -               nn=0.9986  flows=5    blk=0   sent=17137       | 
+-- V4
+  lateral 10.20.0.19  02:41:24 OUTLIER         nn=0.6007  flows=131  blk=28  sent=150208402   | Novel services for this host; Metronomic periodic connections; Horizontal sweep; Lateral admin-protocol fan-out (RDP/SMB/WinRM) to 95 internal hosts; Lopsided outbound transfer; Novel internal peers; First contact with internal subnets; External peers no host in the baseline has used
+  cluster 10.20.1.86  03:00:03 OUTLIER+CLUSTER nn=0.7695  flows=20   blk=1   sent=23460       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.87  03:00:03 OUTLIER+CLUSTER nn=0.7765  flows=20   blk=0   sent=29985       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.85  03:00:13 OUTLIER+CLUSTER nn=0.7563  flows=20   blk=0   sent=27904       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.88  03:00:16 OUTLIER+CLUSTER nn=0.749   flows=20   blk=1   sent=30708       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.86  06:24:17 -               nn=0.9979  flows=27   blk=1   sent=79093       | 
+  lateral 10.20.0.19  07:57:31 -               nn=0.9965  flows=44   blk=0   sent=152135      | 
+  cluster 10.20.1.88  08:44:51 -               nn=0.9848  flows=48   blk=0   sent=142613      | External peers no host in the baseline has used
+  exfil   10.20.4.202 09:03:21 OUTLIER         nn=0.8376  flows=91   blk=1   sent=2184544663  | Lopsided outbound transfer; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.87  10:02:53 -               nn=0.9807  flows=69   blk=0   sent=1068914     | 
+  admin   10.20.3.163 14:00:56 OUTLIER         nn=0.7406  flows=73   blk=1   sent=3529211     | Novel services for this host; Lateral admin-protocol fan-out (MSSQL/RDP/SSH) to 16 internal hosts; Novel internal peers
+  cluster 10.20.1.86  14:13:25 -               nn=0.9986  flows=5    blk=0   sent=13327       | 
+-- V5
+  lateral 10.20.0.19  02:41:24 OUTLIER         nn=0.6016  flows=135  blk=28  sent=150209992   | Novel services for this host; Metronomic periodic connections; Horizontal sweep; Lateral admin-protocol fan-out (RDP/SMB/WinRM) to 95 internal hosts; Lopsided outbound transfer; Novel internal peers; First contact with internal subnets; External peers no host in the baseline has used
+  cluster 10.20.1.86  03:00:03 OUTLIER+CLUSTER nn=0.7729  flows=21   blk=1   sent=23460       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.87  03:00:03 OUTLIER+CLUSTER nn=0.7765  flows=20   blk=0   sent=29985       | Novel services for this host; Metronomic periodic connections; Novel internal peers; External peers no host in the baseline has used
+  cluster 10.20.1.85  03:00:13 OUTLIER+CLUSTER nn=0.7563  flows=20   blk=0   sent=27904       | Novel services for this host; Metronomic periodic connections; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.88  03:00:16 OUTLIER         nn=0.8756  flows=21   blk=1   sent=31058       | Novel services for this host; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.86  06:24:17 -               nn=0.9975  flows=30   blk=1   sent=82053       | 
+  lateral 10.20.0.19  07:57:31 -               nn=0.9967  flows=44   blk=0   sent=152135      | 
+  cluster 10.20.1.88  08:44:51 -               nn=0.9847  flows=50   blk=0   sent=146278      | External peers no host in the baseline has used
+  exfil   10.20.4.202 09:03:21 OUTLIER         nn=0.8379  flows=93   blk=1   sent=2184547066  | Lopsided outbound transfer; External peers no host in the baseline has used; Novel internal peers
+  cluster 10.20.1.87  10:02:53 -               nn=0.9824  flows=70   blk=0   sent=1071603     | 
+  admin   10.20.3.163 14:00:56 OUTLIER         nn=0.746   flows=77   blk=1   sent=3530174     | Novel services for this host; Lateral admin-protocol fan-out (MSSQL/RDP/SSH) to 16 internal hosts; Novel internal peers
+  cluster 10.20.1.86  14:13:25 -               nn=0.9988  flows=7    blk=0   sent=17137       | 
+
+# runtime (run.log) and filter counters
+V0: days 02:119.1s 03:135.9s 04:137.9s 05:136.0s 06:141.9s 07:138.0s | engine_bench 41.8s | detect 3.74s
+V0i: days 07:150.0s | engine_bench 41.9s | detect 3.41s
+V1: days 02:143.8s 03:150.3s 04:164.5s 05:176.8s 06:175.3s 07:168.7s | engine_bench 41.5s | detect 3.41s
+V2: days 02:189.4s 03:183.0s 04:189.3s 05:191.3s 06:172.6s 07:152.1s | engine_bench 42.8s | detect 3.66s
+V3: days 02:195.3s 03:193.2s 04:180.9s 05:158.2s 06:158.2s 07:168.4s | engine_bench 41.0s | detect 4.28s
+V4: days 02:164.6s 03:176.7s 04:177.2s 05:168.8s 06:189.2s 07:176.8s | engine_bench 44.0s | detect 3.83s
+V5: days 02:156.2s 03:154.1s 04:152.2s 05:158.0s 06:160.2s 07:164.5s | engine_bench 37.0s | detect 4.01s

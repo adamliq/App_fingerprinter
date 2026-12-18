@@ -1,0 +1,8 @@
+2026-12-18T10:26:39Z variant V5 flags [--stats-as-flows --cim-action --floor-time --delta-bytes] gen_extra [] days [02 03 04 05 06 07] free=5673MB dm_filter_sha=68d08411d5afa12d
+2026-12-18T10:29:09Z day 02 rc=0 wall=150.5s free=5670MB
+2026-12-18T10:31:52Z day 03 rc=0 wall=162.5s free=5666MB
+2026-12-18T10:34:31Z day 04 rc=0 wall=159.5s free=5663MB
+2026-12-18T10:37:05Z day 05 rc=0 wall=153.5s free=5659MB
+2026-12-18T10:39:41Z day 06 rc=0 wall=156.5s free=5657MB
+2026-12-18T10:42:12Z day 07 rc=0 wall=150.3s free=5654MB
+2026-12-18T10:42:12Z done V5

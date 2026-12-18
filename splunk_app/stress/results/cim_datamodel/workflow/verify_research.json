@@ -1,0 +1,270 @@
+{
+ "verdicts": [
+  {
+   "claim": "CIM-1: The latest CIM is 8.9.0, released 2026-12-09, with no new enhancements. CIM version numbers are synchronized with Enterprise Security.",
+   "verdict": "CONFIRMED",
+   "evidence": "Re-fetched on 2026-12-18: https://help.splunk.com/en/data-management/common-information-model/8.9/introduction/release-notes-for-the-splunk-common-information-model-add-on (last updated 2026-12-03). It says 'released on December 9th, 2026', 'synchronized with the version number of Splunk Enterprise Security' and 'includes no new enhancements'. The version selector stops at 8.9. The Splunkbase API (app 1621) lists 8.9.0 as the newest release, published 2026-12-08T20:22Z UTC, one day before the date the doc gives (scratch/dm/verify_research/dl_sb/app1621_releases.json)."
+  },
+  {
+   "claim": "CIM-2: The CIM 8.9 Network Traffic page is identical to the 8.8 page. Its tags table lists one dataset, All_Traffic, with the tags network and communicate.",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured: running diff on scratch/dm/research_cim/nt88.txt and nt89.txt shows only the title line differs (product label, and last-updated 2026-10-20 vs 2026-12-03). Lines 41-46 of nt89_body.txt show the All_Traffic | network, communicate table."
+  },
+  {
+   "claim": "CIM-3: The default All_Traffic constraint is (`cim_Network_Traffic_indexes`) tag=network tag=communicate. CIM data models search all indexes by default, and the Indexes allowlist narrows them.",
+   "verdict": "CONFIRMED",
+   "evidence": "I found a better primary source: the actual Splunk_SA_CIM model JSON. Copies were downloaded from raw.githubusercontent on 2026-12-18: splunk/pytest-splunk-addon deps/apps/Splunk_SA_CIM (app.conf version 4.20.0) and robert-iw3/containers (app.conf version 6.1.0). In both, All_Traffic has parentName BaseEvent and the constraint '(`cim_Network_Traffic_indexes`) tag=network tag=communicate'. In the 6.1.0 macros.conf, [cim_Network_Traffic_indexes] has 'definition = ()'. The CIM 8.9 setup page (setup89.txt line 413) says 'By default, each data model searches all indexes.' Files: scratch/dm/verify_research/dl_cimjson_psa/ and scratch/dm/verify_research/dl_cimjson_riw3/. I could not read the 8.9 JSON itself (Splunkbase needs a login)."
+  },
+  {
+   "claim": "CIM-4: All_Traffic has child datasets Traffic_By_Action (action=*), Allowed_Traffic (action=allowed) and Blocked_Traffic (action=blocked). The docs leave out other constraints and the hierarchy.",
+   "verdict": "CORRECTED",
+   "evidence": "In the real Splunk_SA_CIM JSON (versions 4.20.0 and 6.1.0, the same GitHub copies as above), Allowed_Traffic and Blocked_Traffic have parentName Traffic_By_Action. They are grandchildren of All_Traffic, not children. pytest-splunk-addon's test model flattens them to one level. All_Traffic also has the calculated field action = if(isnull(action) OR action=\"\",\"unknown\",action), so action=* matches every event. That the docs omit this is confirmed at howto89.txt lines 432 and 458. Parsed with scratch/dm/verify_research/dmtree.py.",
+   "correction": "The hierarchy is All_Traffic -> Traffic_By_Action (action=*) -> {Allowed_Traffic (action=allowed), Blocked_Traffic (action=blocked)}. Events without an action are given action=\"unknown\" by the model, so Traffic_By_Action contains every All_Traffic event. Source: Splunk_SA_CIM default/data/models/Network_Traffic.json, versions 4.20.0 (github.com/splunk/pytest-splunk-addon deps/apps) and 6.1.0 (github.com/robert-iw3/containers)."
+  },
+  {
+   "claim": "CIM-5: All_Traffic documents 66 fields (types as listed). vendor_action, logid, any type/subtype field and any sub-second time field are absent.",
+   "verdict": "CONFIRMED",
+   "evidence": "Recounted from nt89_body.txt and all_traffic_fields_cim89.tsv: 66 fields, and none is vendor_action, logid or a type/subtype field. The CIM 6.1.0 JSON has 65 of them (process_guid is the only difference). The JSON adds calculations that the docs do not show: dest_port and src_port become 0 when not numeric; bytes, bytes_in, bytes_out and packets are derived from each other; action, src, dest, dvc, rule, user and transport become 'unknown' when empty. Source: scratch/dm/verify_research/dl_cimjson_riw3/Network_Traffic.json."
+  },
+  {
+   "claim": "CIM-6: No All_Traffic field carries FortiOS's original action or log type.",
+   "verdict": "CONFIRMED",
+   "evidence": "Reasoned from the field list and the add-on's props.conf. One nuance: part of the original action can be recovered. The add-on maps timeout to action=teardown, and line 45 of its props sets tcp_flag=RST for client-rst and server-rst. But ip-conn, close, accept, start and dns all collapse to action=allowed with no other marker."
+  },
+  {
+   "claim": "CIM-7: The prescribed action values are allowed, blocked and teardown. pytest-splunk-addon also accepts 'flow'.",
+   "verdict": "CONFIRMED",
+   "evidence": "Confirmed on the CIM 8.9 page (nt89_body.txt line 68) and in the CIM 6.1.0 JSON, whose action comment has expected_values ['allowed','blocked','teardown']. I re-fetched pytest-splunk-addon main pytest_splunk_addon/data_models/Network_Traffic.json on 2026-12-18; it is byte-identical to the earlier copy, and its expected_values are ['allowed','blocked','teardown','flow']."
+  },
+  {
+   "claim": "CIM-8: CIM does not define teardown. In practice it comes from add-ons such as Cisco ASA. The data model does not compute action.",
+   "verdict": "CORRECTED",
+   "evidence": "The CIM JSON (4.20.0/6.1.0) does compute action, as a fallback: if(isnull(action) OR action=\"\",\"unknown\",action). A confirmed add-on source of teardown is the FortiGate add-on itself: ftnt_action_info.csv maps 'timeout, teardown'. The Cisco ASA mapping is still unverified. The community pages return 403, and the ASA lookup files were not at the raw GitHub paths I tried. https://splunk.github.io/splunk-add-on-for-cisco-asa/ConfigureLookups does not mention teardown.",
+   "correction": "CIM lists teardown as a prescribed value without defining it. The data model passes the add-on's action through, but sets it to 'unknown' when it is null or empty (Splunk_SA_CIM Network_Traffic.json, 4.20.0/6.1.0). The FortiGate add-on maps FortiOS 'timeout' to teardown (Splunk_TA_fortinet_fortigate lookups/ftnt_action_info.csv, third-party copy of 1.6.9). The ASA mapping is unverified."
+  },
+  {
+   "claim": "CIM-9: tstats cannot bin time below 1 second ('<timescale> does not support subseconds').",
+   "verdict": "CORRECTED",
+   "evidence": "The doc sentence is confirmed: tstats 10.6 reference (last updated 2026-09-09), tstats106.txt line 713. Measurement contradicts it for one path, on local Splunk 10.6.2.5 on 2026-12-18. Against an unaccelerated data model, '| tstats count from datamodel=internal_server.server where nodename=server.splunkdaccess by _time span=100ms' returned 100 ms bins (10:03:45.300, 10:04:02.900 ...) in scratch/dm/verify_research/measure/m3_tstats_dm_span100ms.csv. The same span against index tsidx ('| tstats count where index=_internal ... by _time span=100ms') returned 1-second bins (scratch/dm/verify_research/measure/m1_tstats_span100ms.csv).",
+   "correction": "The docs say tstats timescales do not support sub-seconds. In practice, on Splunk 10.6.2.5, tstats over index tsidx gives whole-second bins, but tstats over an unaccelerated data model (raw fallback) accepted span=100ms and returned 100 ms bins (measured, files above). Whether data model acceleration summaries behave like index tsidx was not measured."
+  },
+  {
+   "claim": "CIM-10: On local index tsidx data, tstats returns _time truncated to whole seconds.",
+   "verdict": "CONFIRMED",
+   "evidence": "Re-measured on 2026-12-18 with run_search.sh (REST export) over index=_internal sourcetype=splunkd_access, last 15 minutes. The raw search gave min/max 1797588217.246/1797589099.848 for 264 events; '| tstats min(_time) max(_time) count where index=_internal sourcetype=splunkd_access' gave 1797588217/1797589099 for the same 264 events. Files: scratch/dm/verify_research/measure/m1_raw_time.csv and m1_tstats_time.csv. This holds only for index tsidx. tstats over an unaccelerated data model kept milliseconds: min/max 1797588217.246/1797589103.253 and latest 1797589117.251 (m2_tstats_dm_unaccel.csv, m3_tstats_dm_latest.csv)."
+  },
+  {
+   "claim": "CIM-11: Accelerated data model summaries store _time at whole-second resolution.",
+   "verdict": "UNVERIFIED",
+   "evidence": "The community evidence conflicts. Search snippets show thread 549121 reporting milliseconds lost after the acceleration build, while thread 435483 reports a member who could not reproduce the loss on the Authentication model and a custom model that kept milliseconds when accelerated. The pages themselves return 403 (scratch/dm/verify_research/dl_comm/). I found no Splunk doc that states it. I tried to measure it with a temporary accelerated data model in the local Splunk (to be deleted afterwards), but the permission classifier blocked that, so it is not measured."
+  },
+  {
+   "claim": "CIM-12: With summariesonly=false, tstats covers the whole range (summary plus raw). With summariesonly=true it uses only summaries and won't run on unaccelerated models. Partially covered searches use the summary plus raw data.",
+   "verdict": "CONFIRMED",
+   "evidence": "Lines 667-669 of the tstats 10.6 reference (tstats106.txt). Line 464 of the KM manual for Cloud 10.7 (accel_cloud107.txt, last updated 2026-10-17). Measured: '| tstats summariesonly=true count from datamodel=internal_server.server' on the unaccelerated model returned count 0 with no error (scratch/dm/verify_research/measure/m3_tstats_dm_summonly.csv)."
+  },
+  {
+   "claim": "CIM-13: '| datamodel ... search' and '| from datamodel' default to strict_fields=true. strict_fields=false returns all fields.",
+   "verdict": "CONFIRMED",
+   "evidence": "Lines 585-588 of the datamodel 10.6 reference and line 589 of the from 10.6 reference. Spec lines 313-321 of datamodels.conf.spec (10.6.2.5). Re-measured in scratch/dm/verify_research/measure/m8_from_fields.csv (from: _raw present, bytes absent) and m8_dm_strictf.csv (strict_fields=false: bytes present)."
+  },
+  {
+   "claim": "CIM-14: On the built-in model, both commands return _raw, sub-second _time and host/source/sourcetype. Non-model fields come back only with strict_fields=false or via rex on _raw.",
+   "verdict": "CONFIRMED",
+   "evidence": "Re-measured on 2026-12-18 in scratch/dm/verify_research/measure/: m2_dm_search.csv and m2_from.csv (min/max _time 1797588217.246/1797589103.253), m8_from_fields.csv (has_raw=1, user and bytes null) and m8_dm_strictf.csv (bytes present). For Network_Traffic this is reasoned, because CIM is not installed locally."
+  },
+  {
+   "claim": "CIM-15: '| datamodel ... search' compiles to a plain raw search, so it and '| from' run at raw-search speed even on an accelerated model. '| from' has no summariesonly argument.",
+   "verdict": "CORRECTED",
+   "evidence": "Re-measured that it compiles to a raw search: scratch/dm/verify_research/measure/m8_dm_search_string.csv shows '| search (index=* OR index=_*) (...) | eval | rename | fields'. The from syntax in the 10.6 reference has no summariesonly argument. But the datamodel 10.6 reference (datamodelcmd106.txt lines 564 and 577-583) gives '| datamodel' the arguments allow_old_summaries and summariesonly, which 'apply only to accelerated data models', and says summariesonly=true 'returns results only from the data that has been summarized in TSIDX format'. Measured: summariesonly=true on the unaccelerated model was ignored and returned 273 events (m2_dm_summonly.csv).",
+   "correction": "'| datamodel ... search' compiles to an ordinary raw search (measured), and '| from' has no summariesonly argument (from 10.6 reference). However, '| datamodel' has summariesonly and allow_old_summaries arguments documented for accelerated models (datamodel 10.6 reference), so it does use acceleration summaries in some way. Whether it gains any speed from them was not measured."
+  },
+  {
+   "claim": "CIM-16: Enabling acceleration needs accelerate_datamodel: admin by default, plus sc_admin on Cloud, not user or power. The CIM setup page needs it from Splunk_SA_CIM 4.12.0. Private models cannot be accelerated.",
+   "verdict": "CONFIRMED",
+   "evidence": "Capability tables: caps104.txt lines 437-446 (Enterprise: Admin column only) and capscloud108.txt lines 443-448 (admin and sc_admin). Line 411 of setup89.txt covers 4.12.0. Line 456 of accel_cloud107.txt says private models cannot be accelerated. Measured locally: of the default roles, only admin has it (splunk-system-role does too; user and power do not), in scratch/dm/verify_research/measure/m7_roles_accel.csv."
+  },
+  {
+   "claim": "CIM-17: All CIM data models ship with acceleration off. datamodels.conf defaults are acceleration=false, an empty earliest_time (All Time) and cron */5.",
+   "verdict": "CORRECTED",
+   "evidence": "'Acceleration off' is confirmed at setup89.txt line 424 and in the local REST output (scratch/dm/verify_research/measure/m3_accel_state.csv). But the empty earliest_time and */5 cron are only the platform defaults from datamodels.conf.spec. Splunk_SA_CIM's own default/datamodels.conf [Network_Traffic], in both the 4.20.0 and 6.1.0 copies, overrides them (scratch/dm/verify_research/dl_cimjson_psa/datamodels.conf and scratch/dm/verify_research/dl_cimjson_riw3/datamodels.conf).",
+   "correction": "In Splunk_SA_CIM default/datamodels.conf [Network_Traffic] (copies of 4.20.0 and 6.1.0), the settings are: acceleration=false, acceleration.earliest_time=-3mon, acceleration.cron_schedule=1-56/5 * * * *, acceleration.manual_rebuilds=true, acceleration.allow_old_summaries=true, acceleration.schedule_priority=highest, tags_whitelist=pci,cloud. The empty earliest_time (All Time) and */5 cron are platform defaults that CIM overrides. The 8.9 file was not read."
+  },
+  {
+   "claim": "CIM-18: ES uses a 3-month summary range for Network traffic and sizes storage at daily volume x 3.4 per year. ES enforces acceleration through a modular input.",
+   "verdict": "CONFIRMED",
+   "evidence": "ES 8.9 'Configure data models' page (last updated 2026-12-09), es_dm89.txt: line 410 has the 3.4x formula, lines 467-468 give Network traffic 3 months, and lines 495-500 describe Data Model Acceleration Enforcement. The CIM setup page (lines 425 and 470) agrees."
+  },
+  {
+   "claim": "CIM-19: ES accelerates Network_Traffic by default.",
+   "verdict": "UNVERIFIED",
+   "evidence": "Still only likely. The ES 8.9 retention table lists Network traffic at 3 months and assumes the 'default Splunk Enterprise Security data models'. A web search for the enforcement stanza (dm_accel_settings) found no primary page that lists the enforced models."
+  },
+  {
+   "claim": "CIM-20: Splunk Cloud specifics: accelerated models can load the search head, a summary range over 3 months can loop, and parallel summarization and acceleration settings need a support ticket or case.",
+   "verdict": "CONFIRMED",
+   "evidence": "Lines 409-410 of accelcim89.txt (CIM 8.9 'Accelerate CIM data models', last updated 2026-12-03). In es_dm89.txt: 'To adjust parallel summarization settings on Splunk Cloud Platform, file a support ticket', and line 491 ('file a support case to adjust these settings')."
+  },
+  {
+   "claim": "CIM-21: No CIM or ES page mentions firewall interim/statistics logs or session-start logs. Network Sessions Session_Start/End cover DHCP/VPN.",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured: grep for interim|statistic|session start|start log returns 0 matches in nt89_body.txt, setup89.txt, es_dm89.txt and accelcim89.txt. Lines 428-448 of ns89.txt cover DHCP and VPN. I also fetched the CIM 8.9 Network Traffic Field Mapping page (https://help.splunk.com/en/data-management/common-information-model/8.9/field-mappings/network-traffic-field-mapping, 2026-12-03) on 2026-12-18. It has only GCP and AWS examples and nothing about Fortinet, interim logs or action."
+  },
+  {
+   "claim": "CIM-22: Community reports say firewall start and end logs both land in Network_Traffic and double-count sessions (Palo Alto threads).",
+   "verdict": "UNVERIFIED",
+   "evidence": "The Palo Alto community pages still return 403. For FortiGate the equivalent is confirmed from configuration: the add-on's eventtype has no logid or action filter, so start and statistics logs enter All_Traffic (see ADDON-5 and ADDON-6)."
+  },
+  {
+   "claim": "CIM-23: Because the constraint is tag-only, every FortiGate log the add-on tags network+communicate, including statistics and start logs, goes into All_Traffic. Nothing in the model can drop them by logid.",
+   "verdict": "CONFIRMED",
+   "evidence": "Confirmed for the stock configuration from the add-on copy. eventtypes.conf line 5 defines ftnt_fortigate_traffic as 'sourcetype=fgt_traffic OR sourcetype=fortigate_traffic', and tags.conf lines 1-3 give it network and communicate. Not tested: an admin could edit the `cim_Network_Traffic_indexes` macro (default '()') or override the eventtype locally to exclude logid 20 and start logs. That would change the model for every consumer (see missing points)."
+  },
+  {
+   "claim": "CIM-24: The add-on's default version is 1.6.10 (2026-06-09, CIM 4.x-6.x). 1.6.9 added an action lookup for 'start', 1.6.5 maps 'detected' to allowed, and 1.6.4 fixed a long-session throughput miscalculation.",
+   "verdict": "CONFIRMED",
+   "evidence": "Splunkbase API re-fetched on 2026-12-18 (scratch/dm/verify_research/dl_sb/app2846_releases.json): 1.6.10 at 2026-06-09T22:41Z with CIM 6.x/5.x/4.x; 1.6.9 at 2025-02-11 with 'fix app.manifest permission / add new action lookup for \"start\"'; 1.6.5 at 2021-08-13; 1.6.4 at 2021-06-03. Splunkbase lists no CIM 8.x compatibility, although the model is unchanged."
+  },
+  {
+   "claim": "CIM-25: A documented route is to add custom tags (for example for logid 20 or ip-conn) to the model's tags allowlist and filter on All_Traffic.tag in tstats. Extending the model with fields would trigger rebuilds or need a Cloud ticket.",
+   "verdict": "CORRECTED",
+   "evidence": "The hook is documented. CIM 8.9 setup page lines 461-463 say so, and the ES 8.9 page says 'configure the tags whitelist setting to include any custom tags you use with CIM data models'. But datamodels.conf.spec in local 10.6.2.5 (scratch/dm/verify_research/measure/dm_spec_tags.txt) says that updating tags_whitelist on an accelerated model makes Splunk rebuild it unless acceleration.manual_rebuilds is enabled. CIM's Network_Traffic stanza sets manual_rebuilds=true and allow_old_summaries=true (CIM-17).",
+   "correction": "Adding a custom tag to the tags_whitelist is documented (CIM 8.9 setup page; ES 8.9 data models page). On an accelerated model, a whitelist change normally forces a rebuild (datamodels.conf.spec, 10.6.2.5). CIM's Network_Traffic ships with manual_rebuilds=true and allow_old_summaries=true, so existing summaries would not gain the new tag until someone rebuilds them by hand, and tstats would keep reading the old summaries in the meantime. This is reasoned and not tested. The Cloud support-ticket part is documented only for acceleration settings."
+  },
+  {
+   "claim": "ADDON-1: The add-on is Splunkbase 2846 (Splunk_TA_fortinet_fortigate), built by Fortinet Inc. Splunkbase marks it 'not_supported', so it is not Splunk-supported. The support contact is splunk_app@fortinet.com.",
+   "verdict": "CONFIRMED",
+   "evidence": "Splunkbase API v2 re-fetched on 2026-12-18 (scratch/dm/verify_research/dl_sb/app2846_v2.json): support 'not_supported', created_by display_name 'Fortinet Inc', is_splunk_built False. The documentation text gives splunk_app@fortinet.com."
+  },
+  {
+   "claim": "ADDON-2: The current version is 1.6.10 (2026-06-09), with the note 'fix the regex to accommodate the mixed ordering of the log fields', for CIM 6.x/5.x/4.x and Splunk 9.0-10.8. 1.6.9 is from 2025-02-11 and 1.6.4 from 2021-06.",
+   "verdict": "CONFIRMED",
+   "evidence": "The releases JSON (above) shows 1.6.10 product_versions 9.0-10.8, CIM 6.x/5.x/4.x, and the exact release note. 1.6.9 is dated 2025-02-11T19:08Z and 1.6.4 is 2021-06-03."
+  },
+  {
+   "claim": "ADDON-3: The config that was read is a third-party public copy (networkslayer/splunk_101, commit e59dbffe). Its app.conf says 1.6.9 and its VERSION file says 1.6.7. The official 1.6.10 package was not read.",
+   "verdict": "CONFIRMED",
+   "evidence": "Re-fetched raw at e59dbffe: app.conf has version = 1.6.9. On main, props.conf and ftnt_action_info.csv are byte-identical to the saved copy (scratch/dm/verify_research/dl_nl_check/). A GitHub code search finds no other public copy. The commit date (2025-09-15) could not be re-checked because the GitHub API is blocked for this repo. The README release notes stop at 1.6.7, so the copy mixes versions. A third-party test (log-10x/splunk-app tests/test_label_check.py) also says 1.6.10 sets action with the same lookup, but that is not authoritative."
+  },
+  {
+   "claim": "ADDON-4: Routing: the index-time transform force_sourcetype_fortigate on fgt_log/fortigate_log rewrites the sourcetype to fortigate_<type> and needs devid=F(G|W|\\dK) before type=. [fgt_traffic] does rename = fortigate_traffic.",
+   "verdict": "CONFIRMED",
+   "evidence": "transforms.conf line 5: '^.+?devid=\\\"?F(?:G|W|\\dK).+?(?:\\s|\\,|\\,\\s)type=\\\"?(traffic|utm|event|anomaly)', DEST_KEY MetaData:Sourcetype. props.conf lines 1-9 and 65-66."
+  },
+  {
+   "claim": "ADDON-5: Two eventtypes carry network+communicate: ftnt_fortigate_traffic (sourcetype only) and ftnt_fortigate_appctrl (utm subtype=app-ctrl). Other eventtypes have network but not communicate.",
+   "verdict": "CONFIRMED",
+   "evidence": "eventtypes.conf lines 4-5 and 34-35. tags.conf lines 1-7; the remaining stanzas tag network without communicate (lines 37-104)."
+  },
+  {
+   "claim": "ADDON-6: Statistics logs (logid 20, action=accept) and start logs (action=start) are included in All_Traffic. Both map to allowed (start since 1.6.9), and the stock model cannot tell them apart from close logs.",
+   "verdict": "CONFIRMED",
+   "evidence": "Config as above, plus the CSV rows 'accept, allowed' and 'start, allowed'. I re-fetched the Fortinet community tip https://community.fortinet.com/fortigate-3/technical-tip-notes-on-traffic-log-generation-and-logging-support-for-ongoing-sessions-92488 (2019-09-11): the statistics example has action=\"accept\", and stat logs are generated every 2 minutes but are packet-driven, so none appear while a session is idle. Before 1.6.9, start had no lookup row, so action was cleared and the data model set it to 'unknown' (props.conf.spec plus the CIM JSON calculation)."
+  },
+  {
+   "claim": "ADDON-7: Action mapping: FIELDALIAS action->vendor_action; ftnt_action = coalesce(utmaction, vendor_action, vendor_status); LOOKUP ftnt_action_lookup OUTPUT action. The CSV maps are as listed, and utmaction wins.",
+   "verdict": "CONFIRMED",
+   "evidence": "props.conf lines 26-29 and lookups/ftnt_action_info.csv, all 21 rows checked. The CSV uses ', ' (comma plus space) separators, both in the header 'ftnt_action, action' and in each row (od -c). The mapping therefore relies on Splunk trimming that space. I did not verify that: a lookup test needed root in the container, so it was not run."
+  },
+  {
+   "claim": "ADDON-8: ip-conn maps to allowed. FortiOS defines ip-conn as 'Failed connection attempts' (logid 11), and Fortinet says the traffic was allowed but got no reply.",
+   "verdict": "CONFIRMED",
+   "evidence": "FortiOS 7.4.6 Log Message Reference pages in scratch/dm/research_addon/text/: logid 13 action list 'ip-conn - Failed connection attempts'; logid 11 LOG_ID_TRAFFIC_FAIL_CONN. Re-fetched https://community.fortinet.com/fortigate-3/technical-tip-ip-conn-traffic-action-in-logs-99859 (2016-09-09): 'traffic was allowed, but the session closed as the FortiGate did not receive any reply packet'."
+  },
+  {
+   "claim": "ADDON-9: The original action survives only as the search-time field vendor_action, which is not a data model field. The order is aliases, then calculated fields, then lookups.",
+   "verdict": "CONFIRMED",
+   "evidence": "props.conf.spec in local Splunk 10.6.2.5, read with docker exec (scratch/dm/verify_research/measure/props_spec_eval.txt and props_spec_lookup.txt): 'processes calculated fields after field extraction and field aliasing but before lookups'. vendor_action is not in the CIM 8.9 field list or the 6.1.0 JSON."
+  },
+  {
+   "claim": "ADDON-10: A lookup with OUTPUT that finds no match nulls the output field, so an unmapped action becomes null.",
+   "verdict": "CONFIRMED",
+   "evidence": "Stated in props.conf.spec 10.6.2.5 (props_spec_lookup.txt): 'Any event that has all of the <match_field> values but no matching entry in the lookup table clears all of the output fields.' Re-measured with '| lookup geo_attr_countries country as key OUTPUT iso2 as action': no match gave null, and OUTPUTNEW kept 'close' (scratch/dm/verify_research/measure/m4_lookup_nomatch.csv and m4_lookup_nomatch_outputnew.csv). In the data model, the null then becomes action='unknown' through the CIM calculated field."
+  },
+  {
+   "claim": "ADDON-11: Bytes use the deltas: bytes_in/out = coalesce(rcvddelta/sentdelta, rcvdbyte/sentbyte), and bytes is their sum. EVAL-sentbyte and EVAL-rcvdbyte shadow the raw names. FortiOS logs 13 and 20 both carry the deltas.",
+   "verdict": "CONFIRMED",
+   "evidence": "props.conf lines 30-34. FortiOS 7.4.6 logid 13 text lines 905/964 and logid 20 lines 784/843 list rcvddelta and sentdelta. Calculated fields run in parallel (spec), so EVAL-bytes reads the original fields, which gives the same result."
+  },
+  {
+   "claim": "ADDON-12: Packets stay cumulative (rcvdpkt+sentpkt). sentpktdelta and durationdelta are not used.",
+   "verdict": "CONFIRMED",
+   "evidence": "props.conf lines 42, 46 and 47. 'delta' appears in props.conf only for the byte fields. FortiOS 7.4.6 lists durationdelta, rcvdpktdelta and sentpktdelta for logids 13 and 20."
+  },
+  {
+   "claim": "ADDON-13: The other mappings (src/dest, ports, session_id, transport/protocol lookup, duration raw, rule=poluuid, rule_id=policyid, dvc=devname (coalesce(devname, devid)), zones, interfaces, NAT fields, tcp_flag, protocol_version, app=coalesce(app, service, transport), user) are as stated.",
+   "verdict": "CORRECTED",
+   "evidence": "Most rows are confirmed in props.conf lines 11-63 and ftnt_protocol_info.csv (6,tcp,ip; 17,udp,ip; 1,icmp,icmp). Two are wrong once Splunk's search-time order is applied (spec: aliases, then calculated fields, then lookups). dvc is FIELDALIAS of the raw devname (line 23), so the coalesce with devid in EVAL-devname never reaches dvc. EVAL-app (line 62) runs before the protocol lookup on line 61, so its transport fallback is FortiOS's raw 'transport' (the NAT source port).",
+   "correction": "dvc is the raw devname; if devname is missing, dvc is null and the data model makes it 'unknown'. app = coalesce(app, service, <FortiOS transport, the NAT source port>), because the lookup that sets transport to tcp/udp runs after calculated fields. Source: add-on props.conf lines 23, 61 and 62, and props.conf.spec 10.6.2.5 on processing order."
+  },
+  {
+   "claim": "ADDON-14: Defect: src_translated_port is aliased from srcport. FortiOS's NAT source port is 'transport', which the add-on aliases to vendor_transport and then overwrites.",
+   "verdict": "CONFIRMED",
+   "evidence": "props.conf lines 25, 57 and 61. FortiOS 7.4.6 logid 13: 'transport — NAT Source Protocol Port', 'tranport — NAT Destination Port', 'transip — NAT Source IP'."
+  },
+  {
+   "claim": "ADDON-15: Timestamps: the add-on does not use eventtime by default. fgt_log/fortigate_log have no TIME_* settings, so automatic recognition gives whole seconds. The TCP eventtime recipe is %s%9N.",
+   "verdict": "CONFIRMED",
+   "evidence": "Config confirmed: props.conf lines 1-9 have no TIME_*, and [fortigate_traffic] has TIME_PREFIX = ^. The Splunkbase 2846 documentation text (app2846_v2.json) gives the [source::tcp:8514] recipe 'TIME_PREFIX = eventtime= TIME_FORMAT = %s%9N' and says 'There is no timestamp header like UDP'. In addition, local inputs.conf.spec 10.6.2.5 says UDP inputs append a timestamp and host by default (no_appending_timestamp default false), so _time on the default UDP path may be Splunk's receipt time. The whole-second precision is reasoned; I did not index any data."
+  },
+  {
+   "claim": "ADDON-16: SC4S (3.50.0, commit 64eea1b1) takes _time from eventtime with regex ^(\\d{10})\\.?(\\d{3,6}) and '%s.%f', so at most microseconds. It falls back to date+time+tz, then itime. It routes type=traffic to fgt_traffic in index netfw, sets host to devname, sends only the message, and does no CIM mapping.",
+   "verdict": "CONFIRMED",
+   "evidence": "I fetched app-syslog-fortigate_fortios.conf from splunk-connect-for-syslog main on 2026-12-18; it is identical to the saved copy (scratch/dm/verify_research/dl_sc4s_main/). The docs table (fortios.md) shows fgt_traffic in netfw and links to Splunkbase 2846. Correction: main is now version 3.50.1 (pyproject and package/etc/VERSION), with the same parser."
+  },
+  {
+   "claim": "ADDON-17: FortiOS 6.2.1 changed eventtime from seconds to nanoseconds, and older logs keep seconds.",
+   "verdict": "CONFIRMED",
+   "evidence": "Re-fetched https://docs.fortinet.com/document/fortigate/6.2.1/new-features/274515/extend-log-timestamp-to-nanoseconds: 'extends the log eventtime field from seconds to nanoseconds' and 'Existing log data before this version ... retain the timestamp in seconds'."
+  },
+  {
+   "claim": "ADDON-18: Neither Fortinet nor Splunk publishes a CIM field-mapping table. The Splunkbase documentation and README only list the supported data models. props.conf is the only mapping reference.",
+   "verdict": "CORRECTED",
+   "evidence": "The Splunkbase documentation text (app2846_v2.json) does not list data models; it lists ES dashboards (Traffic Center and others). The data model list is only in README.txt ('CIM mappings', lines 77-86). The installation and troubleshooting fields are empty. The CIM 8.9 Network Traffic Field Mapping page has only GCP and AWS examples (fetched 2026-12-18).",
+   "correction": "No published CIM field-mapping table for this add-on was found: the CIM 8.9 field-mapping page covers only GCP and AWS. The supported data model list (Authentication ... Web) is in the add-on's README.txt. Splunkbase's documentation lists ES dashboards instead of data models."
+  },
+  {
+   "claim": "ADDON-19: Splunkbase says FOS 5.0 or later; FOS 5.6 needs add-on 1.5 or later. Statistics logs (every 2 min) exist from 5.6.6/6.0.2.",
+   "verdict": "CONFIRMED",
+   "evidence": "Splunkbase description: 'The compatible FOS version is 5.0 and later'. Its doc says FOS 5.6 should upgrade to 1.5. The Fortinet tip (2019-09-11) says 5.6.2/6.0.2 in its description and 5.6.6/6.0.2 in its solution, so the article is internally inconsistent. 'Before that FortiOS logged once at session end' is reasoned only, because logtraffic-start could add start logs."
+  },
+  {
+   "claim": "ADDON-20: Known issues in the config: statistics and start logs count as allowed, ip-conn becomes allowed, timeout becomes teardown, bytes are deltas while packets are cumulative, src_translated_port is wrong, app-ctrl logs are added, utmaction overrides, and unmatched routing leaves events untagged.",
+   "verdict": "CORRECTED",
+   "evidence": "Each config reading is confirmed (see above). One framing is off: Fortinet's own tip says ip-conn traffic 'was allowed' by policy, so mapping it to allowed fits CIM. It conflicts only with FortiPrint's choice to count failed connections as blocked. timeout becomes teardown, which is outside Allowed_Traffic and Blocked_Traffic but inside Traffic_By_Action (CIM JSON hierarchy).",
+   "correction": "Same list, but 'ip-conn -> allowed' is consistent with Fortinet's definition (allowed by policy, no reply; Fortinet tip 99859, 2016-09-09) rather than an add-on defect. It matters only for FortiPrint's semantics."
+  },
+  {
+   "claim": "ADDON-21: Non-forward traffic logs (local, multicast/broadcast, sniffer, ztna, sflow, utm-correlation) also land in Network_Traffic. The sample file contains sniffer logs.",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured: samples/sample.ftnt_fortigate_traffic has 5x subtype=sniffer, logid=0004000017. The FortiOS 7.4.6 pages all say 'Type: Traffic', with categories local, multicast, sniffer, ztna and forward (the forward category includes sflow and utm-correlation). The eventtype has no subtype filter."
+  },
+  {
+   "claim": "ADDON-22: A companion 'CCX Extensions for Fortinet Products', Splunkbase 7230 version 1.0.1 (2025-08-24), runs on search heads only, requires 1.6.9 or later, and claims extra CIM compliance.",
+   "verdict": "CONFIRMED",
+   "evidence": "Splunkbase API re-fetched (scratch/dm/verify_research/dl_sb/app7230_v2.json and app7230_releases.json): 1.0.1 at 2025-08-24; 'version 1.6.9 or higher'; 'Search Heads (only)'; covers fortigate_traffic, utm, anomaly and event. It is listed under an individual developer account with support 'developer', and the description names CyberCX. Its contents were not read."
+  },
+  {
+   "claim": "ADDON-23: tstats on Network_Traffic cannot reproduce FortiPrint's needs: dropping statistics and start logs, treating ip-conn as blocked, using cumulative close-log bytes, and sub-second eventtime. The README's 1-second claim holds for the add-on's default ingestion but not for SC4S or the TCP recipe.",
+   "verdict": "CORRECTED",
+   "evidence": "Mostly reasoned and correct for the stock model. Two parts need changing. (1) Bytes: because the add-on's bytes are per-interval deltas and the statistics logs stay in the model, grouping tstats by All_Traffic.session_id+dvc and summing bytes_in/bytes_out should approximate session totals and collapse start, statistics and close rows into one row. This is reasoned and untested. It would still include sessions that have not closed, faces session_id reuse and high cardinality, and assumes close logs carry deltas. (2) Time: tstats over index tsidx gives whole seconds (measured), and tstats over an unaccelerated data model kept milliseconds (measured). Accelerated summaries are unmeasured.",
+   "correction": "With the stock model and tstats, FortiPrint cannot drop statistics and start logs, cannot separate ip-conn from other allowed flows, and has no eventtime. Per-session byte totals can probably be rebuilt by summing the deltas by session_id+dvc (reasoned, untested). The time precision depends on the path: whole seconds from index tsidx, milliseconds on an unaccelerated data model (both measured on 10.6.2.5), and unknown for acceleration summaries. On the default add-on UDP path, _time is whole seconds regardless."
+  }
+ ],
+ "missing": [
+  "The data model has calculated fields that neither research run mentioned (Splunk_SA_CIM Network_Traffic.json, 4.20.0 and 6.1.0 copies at scratch/dm/verify_research/dl_cimjson_riw3/Network_Traffic.json). action becomes 'unknown' when null. dest_port and src_port become 0 when not numeric. src, dest, dvc, rule, user and transport become 'unknown' when empty. Blocked_Traffic and Allowed_Traffic sit under Traffic_By_Action. For FortiGate this means Blocked_Traffic holds only deny, block, dropped and clear_session. ip-conn, close, accept, start and dns are Allowed_Traffic. timeout is teardown, which falls in neither.",
+  "CIM's own datamodels.conf [Network_Traffic] (4.20.0 and 6.1.0 copies) sets earliest_time=-3mon, cron 1-56/5, manual_rebuilds=true, allow_old_summaries=true and tags_whitelist=pci,cloud. So a custom tag added later would not reach the existing summaries without a manual rebuild, and tstats would keep reading the old summaries.",
+  "Measured on local 10.6.2.5: tstats against an unaccelerated data model kept millisecond _time and accepted span=100ms, which contradicts the tstats doc. Only the index-tsidx path truncates to seconds. Whether acceleration summaries keep sub-seconds, the core of the README's '1-second timestamps' claim, is still unmeasured. Measuring it needs a temporary accelerated data model in the local Splunk, created and then deleted; the permission system blocked that, so the user would have to approve it.",
+  "There are admin-level ways to keep statistics and start logs out of Network_Traffic without tstats tricks (reasoned, untested). One is to edit the `cim_Network_Traffic_indexes` macro (default '()') to add, for example, NOT logid=0000000020 NOT vendor_action=start. Another is to override the add-on's ftnt_fortigate_traffic eventtype in local. Both change the model for every consumer, including ES. Because the add-on's bytes are deltas, dropping statistics logs would also undercount bytes for long sessions.",
+  "Because the add-on's bytes are deltas, sum(bytes) grouped by session_id+dvc in tstats approximates each session's total and collapses its start, statistics and close rows into one (reasoned, untested). The caveats: sessions that are still open, FortiOS session_id reuse, high cardinality, and the open question of whether close logs always carry sentdelta/rcvddelta.",
+  "Mapping ip-conn to allowed matches Fortinet's own definition: allowed by policy, no reply (Fortinet tip 99859). The README frames it as information the data model loses, but it is a semantic choice in FortiPrint, not an add-on error.",
+  "The add-on's ftnt_action_info.csv separates fields with ', ' (comma plus space), in the header and in every row. The mapping to allowed, blocked and teardown works only if Splunk trims that leading space. This was not verified.",
+  "Search-time order affects some add-on fields: dvc is the raw devname, not coalesce(devname, devid), and app's transport fallback is FortiOS's NAT source port (props.conf lines 23, 61 and 62; props.conf.spec 10.6.2.5).",
+  "Ingestion caveats: on Splunk UDP inputs, a timestamp and host are appended by default (inputs.conf.spec no_appending_timestamp default false), so _time may be the receipt time. Logs forwarded from FortiAnalyzer in its default CEF format are not parsed by the add-on (Splunkbase 2846 documentation says to switch to syslog format), so they would never reach the data model.",
+  "FortiOS statistics logs are packet-driven: a session that is idle produces none (Fortinet tip 92488). So the number of statistics rows per session is not simply duration/120.",
+  "The '| datamodel' command takes summariesonly and allow_old_summaries arguments that are documented for accelerated models (datamodel 10.6 reference). Its interaction with acceleration, and its speed, are unmeasured.",
+  "Splunkbase lists add-on 1.6.10 only for CIM 4.x-6.x, while the current CIM is 8.9.0 (published on Splunkbase 2026-12-08 UTC). The model is unchanged, so this is likely harmless but not certified. SC4S main is now 3.50.1, with the same FortiOS parser.",
+  "A side observation on the FortiPrint SPL (reasoned from src/splunk/spl.js line 73 and the FortiOS logid 21 page): it drops logid 20 but not logid 21 (LOG_ID_TRAFFIC_SNIFFER_STAT, sniffer statistics), and it keeps local, multicast and sniffer type=traffic logs. The data model includes all of these plus UTM app-ctrl logs, which FortiPrint's type filter excludes.",
+  "Evidence files: measurements are in scratch/dm/verify_research/measure/ (m1-m8 CSVs and spec excerpts). Downloads are in scratch/dm/verify_research/dl_cimjson_psa/, scratch/dm/verify_research/dl_cimjson_riw3/, scratch/dm/verify_research/dl_sb/, scratch/dm/verify_research/dl_sc4s_main/, scratch/dm/verify_research/dl_nl_check/ and scratch/dm/verify_research/dl_psa_main/. The search helper is scratch/dm/verify_research/run_search.sh. Nothing in the repository or the local Splunk was changed (git status is clean). The attempt to create a temporary data model was blocked before it ran."
+ ]
+}

@@ -1,0 +1,7 @@
+2026-12-18T10:43:53Z variant VN0 flags [] gen_extra [--noise 0.5] days [07 02 03 04 05 06] free=5652MB dm_filter_sha=68d08411d5afa12d
+2026-12-18T10:47:36Z day 07 rc=0 wall=222.9s free=5648MB
+2026-12-18T10:50:55Z day 02 rc=0 wall=198.7s free=5644MB
+2026-12-18T10:54:22Z day 03 rc=0 wall=207.8s free=5640MB
+2026-12-18T10:57:23Z day 04 rc=0 wall=180.6s free=5637MB
+2026-12-18T11:00:15Z day 05 rc=0 wall=171.5s free=5634MB
+2026-12-18T11:02:12Z ABORT during day 06: free 5631MB

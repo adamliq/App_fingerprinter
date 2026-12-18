@@ -1,0 +1,24 @@
+2026-12-14T09:44:05Z variant V5 flags [--stats-as-flows --cim-action --floor-time --delta-bytes] days [02 03 04 05 06 07] free=5901MB
+2026-12-14T09:46:42Z day 02 rc=0 wall=156.2s sessionize_peak_rss=3337MB json=10MB free=5879MB
+2026-12-14T09:49:16Z day 03 rc=0 wall=154.1s sessionize_peak_rss=3281MB json=10MB free=5857MB
+2026-12-14T09:51:48Z day 04 rc=0 wall=152.2s sessionize_peak_rss=3296MB json=10MB free=5835MB
+2026-12-14T09:54:26Z day 05 rc=0 wall=158.0s sessionize_peak_rss=3327MB json=10MB free=5812MB
+2026-12-14T09:57:06Z day 06 rc=0 wall=160.2s sessionize_peak_rss=3359MB json=10MB free=5871MB
+2026-12-14T09:59:51Z day 07 rc=0 wall=164.5s sessionize_peak_rss=3396MB json=10MB free=5865MB
+2026-12-14T09:59:51Z done V5
+2026-12-14T09:59:51Z variant V4 flags [--delta-bytes] days [02 03 04 05 06 07] free=5865MB
+2026-12-14T10:02:35Z day 02 rc=0 wall=164.6s sessionize_peak_rss=3325MB json=11MB free=5858MB
+2026-12-14T10:05:32Z day 03 rc=0 wall=176.7s sessionize_peak_rss=3325MB json=11MB free=5850MB
+2026-12-14T10:08:29Z day 04 rc=0 wall=177.2s sessionize_peak_rss=3336MB json=11MB free=5844MB
+2026-12-14T10:11:18Z day 05 rc=0 wall=168.8s sessionize_peak_rss=3369MB json=11MB free=5837MB
+2026-12-14T10:14:27Z day 06 rc=0 wall=189.2s sessionize_peak_rss=3323MB json=11MB free=5830MB
+2026-12-14T10:17:24Z day 07 rc=0 wall=176.8s sessionize_peak_rss=3326MB json=11MB free=5823MB
+2026-12-14T10:17:24Z done V4
+2026-12-14T10:17:24Z variant V3 flags [--floor-time] days [02 03 04 05 06 07] free=5823MB
+2026-12-14T10:20:40Z day 02 rc=0 wall=195.3s sessionize_peak_rss=3326MB json=10MB free=5817MB
+2026-12-14T10:23:53Z day 03 rc=0 wall=193.2s sessionize_peak_rss=3291MB json=10MB free=5810MB
+2026-12-14T10:26:54Z day 04 rc=0 wall=180.9s sessionize_peak_rss=3254MB json=10MB free=5803MB
+2026-12-14T10:29:32Z day 05 rc=0 wall=158.2s sessionize_peak_rss=3333MB json=10MB free=5798MB
+2026-12-14T10:32:10Z day 06 rc=0 wall=158.2s sessionize_peak_rss=3289MB json=10MB free=5792MB
+2026-12-14T10:34:59Z day 07 rc=0 wall=168.4s sessionize_peak_rss=3301MB json=10MB free=5725MB
+2026-12-14T10:34:59Z done V3

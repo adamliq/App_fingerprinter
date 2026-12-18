@@ -1,0 +1,540 @@
+{
+ "variant": "V4",
+ "baseline": {
+  "sessions": 18856,
+  "hosts": 2288,
+  "edges": 257100,
+  "flows": 775323,
+  "blocked_flows": 9050,
+  "signals_sessions": {
+   "lateral_admin_fanout": 844,
+   "new_host": 6856,
+   "novel_internal_peer": 2056,
+   "novel_internal_subnet": 757,
+   "novel_service": 1589,
+   "periodic_beacon": 375,
+   "rare_external_peer": 1822
+  }
+ },
+ "tune": {
+  "outlier": 0.8796,
+  "loo_nn": {
+   "1": 0.9233262465348382,
+   "5": 0.9630377163976895,
+   "50": 0.9960063757552354,
+   "0.5": 0.8995665958393463
+  }
+ },
+ "live": {
+  "sessions": 3770,
+  "hosts": 2194,
+  "edges": 51568,
+  "flows": 154255,
+  "blocked_flows": 1741,
+  "signals_sessions": {
+   "horizontal_sweep": 1,
+   "large_upload": 2,
+   "lateral_admin_fanout": 2,
+   "new_host": 3,
+   "novel_internal_peer": 411,
+   "novel_internal_subnet": 114,
+   "novel_service": 324,
+   "periodic_beacon": 5,
+   "rare_external_peer": 126
+  }
+ },
+ "detection": {
+  "anomalies": 18,
+  "outliers": 12,
+  "clusters": 3,
+  "thresholds": {
+   "outlier": 0.8796,
+   "cluster": 0.97
+  },
+  "attack_hosts_found": 7,
+  "attack_hosts_found_list": [
+   "lateral:10.20.0.19",
+   "cluster:10.20.1.85",
+   "cluster:10.20.1.86",
+   "cluster:10.20.1.87",
+   "cluster:10.20.1.88",
+   "admin:10.20.3.163",
+   "exfil:10.20.4.202"
+  ],
+  "attack_hosts_missed": [],
+  "benign_flagged": 11,
+  "benign_outlier_only": 5,
+  "benign_in_cluster": 6,
+  "benign_flagged_signals": {
+   "novel_internal_peer": 6,
+   "novel_service": 8
+  }
+ },
+ "clusters": {
+  "C1": {
+   "hosts": [
+    "10.20.1.85",
+    "10.20.1.86",
+    "10.20.1.87",
+    "10.20.1.88"
+   ],
+   "size": 4,
+   "sim": "0.9852-0.9956",
+   "attack_hosts": 4
+  },
+  "C3": {
+   "hosts": [
+    "10.20.1.48",
+    "10.20.3.205",
+    "10.20.6.250"
+   ],
+   "size": 3,
+   "sim": "0.9481-0.9728",
+   "attack_hosts": 0
+  },
+  "C2": {
+   "hosts": [
+    "10.20.0.166",
+    "10.20.0.180",
+    "10.20.6.232"
+   ],
+   "size": 3,
+   "sim": "0.9772-0.9911",
+   "attack_hosts": 0
+  }
+ },
+ "attack_sessions": [
+  {
+   "attack": "lateral",
+   "entity": "10.20.0.19",
+   "start": "02:41:24",
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.6007,
+   "own": 0.4037,
+   "cluster": null,
+   "signals": [
+    "Novel services for this host: 3389/tcp, 5985/tcp",
+    "Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01)",
+    "Horizontal sweep: 81 hosts on 445/tcp",
+    "Lateral admin-protocol fan-out (RDP/SMB/WinRM) to 95 internal hosts",
+    "Lopsided outbound transfer: 143MB to 91.243.44.130",
+    "Novel internal peers: 68 (10.0.2.13, 10.0.2.18, 10.0.2.24, 10.0.2.28 (+64 more))",
+    "First contact with internal subnets: 10.20.0.0/24, 10.20.1.0/24, 10.20.2.0/24, 10.20.3.0/24 (+4 more)",
+    "External peers no host in the baseline has used: 91.243.44.130"
+   ],
+   "features": {
+    "flows": 131,
+    "flows_after_window": 2,
+    "peers": 109,
+    "blocked": 28,
+    "deny_ratio": 0.214,
+    "bytes_sent": 150208402,
+    "bytes_rcvd": 2482909,
+    "burst": 16
+   }
+  },
+  {
+   "attack": "cluster",
+   "entity": "10.20.1.86",
+   "start": "03:00:03",
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.7695,
+   "own": 0.6181,
+   "cluster": "C1 hosts=4 sim=0.9852-0.9956",
+   "signals": [
+    "Novel services for this host: 5985/tcp, 8443/tcp",
+    "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02)",
+    "Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13)",
+    "External peers no host in the baseline has used: 185.220.101.47"
+   ],
+   "features": {
+    "flows": 20,
+    "flows_after_window": 0,
+    "peers": 6,
+    "blocked": 1,
+    "deny_ratio": 0.05,
+    "bytes_sent": 23460,
+    "bytes_rcvd": 149858,
+    "burst": 5
+   }
+  },
+  {
+   "attack": "cluster",
+   "entity": "10.20.1.87",
+   "start": "03:00:03",
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.7765,
+   "own": 0.5558,
+   "cluster": "C1 hosts=4 sim=0.9852-0.9956",
+   "signals": [
+    "Novel services for this host: 5985/tcp, 8443/tcp",
+    "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02)",
+    "Novel internal peers: 3 (10.0.1.10, 10.0.2.11, 10.0.2.13)",
+    "External peers no host in the baseline has used: 185.220.101.47"
+   ],
+   "features": {
+    "flows": 20,
+    "flows_after_window": 0,
+    "peers": 6,
+    "blocked": 0,
+    "deny_ratio": 0,
+    "bytes_sent": 29985,
+    "bytes_rcvd": 139142,
+    "burst": 5
+   }
+  },
+  {
+   "attack": "cluster",
+   "entity": "10.20.1.85",
+   "start": "03:00:13",
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.7563,
+   "own": 0.5236,
+   "cluster": "C1 hosts=4 sim=0.9852-0.9956",
+   "signals": [
+    "Novel services for this host: 5985/tcp, 8443/tcp",
+    "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02)",
+    "External peers no host in the baseline has used: 185.220.101.47",
+    "Novel internal peers: 2 (10.0.2.11, 10.0.2.12)"
+   ],
+   "features": {
+    "flows": 20,
+    "flows_after_window": 0,
+    "peers": 6,
+    "blocked": 0,
+    "deny_ratio": 0,
+    "bytes_sent": 27904,
+    "bytes_rcvd": 191034,
+    "burst": 5
+   }
+  },
+  {
+   "attack": "cluster",
+   "entity": "10.20.1.88",
+   "start": "03:00:16",
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.749,
+   "own": 0.5777,
+   "cluster": "C1 hosts=4 sim=0.9852-0.9956",
+   "signals": [
+    "Novel services for this host: 5985/tcp, 8443/tcp",
+    "Metronomic periodic connections: 185.220.101.47 443/tcp every 61s (cv 0.01)",
+    "External peers no host in the baseline has used: 185.220.101.47",
+    "Novel internal peers: 2 (10.0.1.10, 10.0.2.12)"
+   ],
+   "features": {
+    "flows": 20,
+    "flows_after_window": 0,
+    "peers": 6,
+    "blocked": 1,
+    "deny_ratio": 0.05,
+    "bytes_sent": 30708,
+    "bytes_rcvd": 139472,
+    "burst": 5
+   }
+  },
+  {
+   "attack": "cluster",
+   "entity": "10.20.1.86",
+   "start": "06:24:17",
+   "types": [],
+   "nn": 0.9979,
+   "own": 0.9811,
+   "cluster": null,
+   "signals": [],
+   "features": {
+    "flows": 27,
+    "flows_after_window": 99,
+    "peers": 12,
+    "blocked": 1,
+    "deny_ratio": 0.037,
+    "bytes_sent": 79093,
+    "bytes_rcvd": 1059164,
+    "burst": 6
+   }
+  },
+  {
+   "attack": "lateral",
+   "entity": "10.20.0.19",
+   "start": "07:57:31",
+   "types": [],
+   "nn": 0.9965,
+   "own": 0.975,
+   "cluster": null,
+   "signals": [],
+   "features": {
+    "flows": 44,
+    "flows_after_window": 380,
+    "peers": 14,
+    "blocked": 0,
+    "deny_ratio": 0,
+    "bytes_sent": 152135,
+    "bytes_rcvd": 1940544,
+    "burst": 5
+   }
+  },
+  {
+   "attack": "cluster",
+   "entity": "10.20.1.88",
+   "start": "08:44:51",
+   "types": [],
+   "nn": 0.9848,
+   "own": 0.8925,
+   "cluster": null,
+   "signals": [
+    "External peers no host in the baseline has used: 162.64.132.149"
+   ],
+   "features": {
+    "flows": 48,
+    "flows_after_window": 681,
+    "peers": 17,
+    "blocked": 0,
+    "deny_ratio": 0,
+    "bytes_sent": 142613,
+    "bytes_rcvd": 2054256,
+    "burst": 5
+   }
+  },
+  {
+   "attack": "exfil",
+   "entity": "10.20.4.202",
+   "start": "09:03:21",
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8376,
+   "own": 0.7153,
+   "cluster": null,
+   "signals": [
+    "Lopsided outbound transfer: 2GB to 45.153.160.2",
+    "External peers no host in the baseline has used: 45.153.160.2",
+    "Novel internal peers: 1 (10.0.2.40)"
+   ],
+   "features": {
+    "flows": 91,
+    "flows_after_window": 1654,
+    "peers": 24,
+    "blocked": 1,
+    "deny_ratio": 0.011,
+    "bytes_sent": 2184544663,
+    "bytes_rcvd": 3553143,
+    "burst": 6
+   }
+  },
+  {
+   "attack": "cluster",
+   "entity": "10.20.1.87",
+   "start": "10:02:53",
+   "types": [],
+   "nn": 0.9807,
+   "own": 0.8811,
+   "cluster": null,
+   "signals": [],
+   "features": {
+    "flows": 69,
+    "flows_after_window": 902,
+    "peers": 16,
+    "blocked": 0,
+    "deny_ratio": 0,
+    "bytes_sent": 1068914,
+    "bytes_rcvd": 3138152,
+    "burst": 5
+   }
+  },
+  {
+   "attack": "admin",
+   "entity": "10.20.3.163",
+   "start": "14:00:56",
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.7406,
+   "own": 0.4849,
+   "cluster": null,
+   "signals": [
+    "Novel services for this host: 1433/tcp, 22/tcp, 3389/tcp",
+    "Lateral admin-protocol fan-out (MSSQL/RDP/SSH) to 16 internal hosts",
+    "Novel internal peers: 14 (10.0.2.11, 10.0.2.18, 10.0.2.24, 10.0.2.25 (+10 more))"
+   ],
+   "features": {
+    "flows": 73,
+    "flows_after_window": 711,
+    "peers": 32,
+    "blocked": 1,
+    "deny_ratio": 0.014,
+    "bytes_sent": 3529211,
+    "bytes_rcvd": 2760585,
+    "burst": 5
+   }
+  },
+  {
+   "attack": "cluster",
+   "entity": "10.20.1.86",
+   "start": "14:13:25",
+   "types": [],
+   "nn": 0.9986,
+   "own": 0.9986,
+   "cluster": null,
+   "signals": [],
+   "features": {
+    "flows": 5,
+    "flows_after_window": 32,
+    "peers": 2,
+    "blocked": 0,
+    "deny_ratio": 0,
+    "bytes_sent": 13327,
+    "bytes_rcvd": 120447,
+    "burst": 1
+   }
+  }
+ ],
+ "benign_flagged": [
+  {
+   "entity": "10.30.0.232",
+   "start": "00:00:05",
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8471,
+   "flows": 20,
+   "signals": []
+  },
+  {
+   "entity": "10.30.0.34",
+   "start": "00:00:06",
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.875,
+   "flows": 52,
+   "signals": [
+    "novel_service",
+    "novel_internal_peer"
+   ]
+  },
+  {
+   "entity": "10.30.0.125",
+   "start": "00:00:10",
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8758,
+   "flows": 26,
+   "signals": []
+  },
+  {
+   "entity": "10.30.1.14",
+   "start": "00:00:25",
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8617,
+   "flows": 20,
+   "signals": [
+    "novel_internal_peer"
+   ]
+  },
+  {
+   "entity": "10.30.0.73",
+   "start": "00:00:26",
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8439,
+   "flows": 18,
+   "signals": [
+    "novel_service",
+    "novel_internal_peer"
+   ]
+  },
+  {
+   "entity": "10.20.0.166",
+   "start": "07:11:50",
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.969,
+   "flows": 81,
+   "signals": [
+    "novel_service"
+   ]
+  },
+  {
+   "entity": "10.20.0.180",
+   "start": "08:24:25",
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.969,
+   "flows": 105,
+   "signals": [
+    "novel_service"
+   ]
+  },
+  {
+   "entity": "10.20.6.232",
+   "start": "09:08:16",
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9684,
+   "flows": 134,
+   "signals": [
+    "novel_service"
+   ]
+  },
+  {
+   "entity": "10.20.6.250",
+   "start": "12:33:46",
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9593,
+   "flows": 60,
+   "signals": [
+    "novel_service",
+    "novel_internal_peer"
+   ]
+  },
+  {
+   "entity": "10.20.1.48",
+   "start": "13:10:20",
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9725,
+   "flows": 48,
+   "signals": [
+    "novel_service",
+    "novel_internal_peer"
+   ]
+  },
+  {
+   "entity": "10.20.3.205",
+   "start": "13:25:36",
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.979,
+   "flows": 38,
+   "signals": [
+    "novel_service",
+    "novel_internal_peer"
+   ]
+  }
+ ]
+}

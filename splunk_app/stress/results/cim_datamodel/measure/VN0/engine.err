@@ -1,0 +1,11 @@
+baseline_ingest: 0.52s {"heap_mb":79,"array_buffers_mb":0,"rss_mb":147}
+baseline_build: 3.83s {"heap_mb":210,"array_buffers_mb":20,"rss_mb":354}
+tune: 1.96s {"heap_mb":216,"array_buffers_mb":21,"rss_mb":362}
+live_ingest: 0.11s {"heap_mb":226,"array_buffers_mb":21,"rss_mb":397}
+detect: 2.9s {"heap_mb":266,"array_buffers_mb":25,"rss_mb":439}
+graph_anomalies: 0s {"heap_mb":263,"array_buffers_mb":24,"rss_mb":442}
+graph_all_capped: 8.53s {"heap_mb":374,"array_buffers_mb":19,"rss_mb":658}
+map_pca: 0.66s {"heap_mb":378,"array_buffers_mb":22,"rss_mb":658}
+map_umap: 15.15s {"heap_mb":345,"array_buffers_mb":17,"rss_mb":606}
+export_bundle: 0.45s {"heap_mb":361,"array_buffers_mb":71,"rss_mb":646}
+import_bundle: 0.27s {"heap_mb":410,"array_buffers_mb":80,"rss_mb":646}

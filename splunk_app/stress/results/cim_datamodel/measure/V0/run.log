@@ -1,0 +1,13 @@
+2026-12-14T09:41:31Z variant V0 flags [] days [02] free=5914MB
+2026-12-14T09:43:30Z day 02 rc=0 wall=119.1s sessionize_peak_rss=3270MB json=11MB free=5902MB
+2026-12-14T09:43:30Z done V0
+2026-12-14T09:44:05Z variant V0 flags [] days [03 04 05 06 07] free=5901MB
+2026-12-14T09:46:21Z day 03 rc=0 wall=135.9s sessionize_peak_rss=3254MB json=11MB free=5888MB
+2026-12-14T09:48:39Z day 04 rc=0 wall=137.9s sessionize_peak_rss=3337MB json=11MB free=5867MB
+2026-12-14T09:50:55Z day 05 rc=0 wall=136.0s sessionize_peak_rss=3281MB json=11MB free=5845MB
+2026-12-14T09:53:17Z day 06 rc=0 wall=141.9s sessionize_peak_rss=3310MB json=11MB free=5823MB
+2026-12-14T09:55:35Z day 07 rc=0 wall=138.0s sessionize_peak_rss=3330MB json=11MB free=5801MB
+2026-12-14T09:55:35Z done V0
+2026-12-14T10:33:17Z engine_bench V0 (baseline from scratch/dm/measure/V0) rc=0 wall=41.8s
+2026-12-14T10:33:31Z analyze V0 rc=0 wall=14.1s
+2026-12-18T10:10:54Z dump_nn V0 (base V0) rc=0 wall=7.8s

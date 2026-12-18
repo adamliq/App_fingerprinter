@@ -1,0 +1,5 @@
+2026-12-14T10:29:53Z variant V0i flags [--timeout-as-ipconn] days [07] free=5787MB
+2026-12-14T10:32:23Z day 07 rc=0 wall=150.0s sessionize_peak_rss=3294MB json=11MB free=5789MB
+2026-12-14T10:32:23Z done V0i
+2026-12-14T10:36:20Z engine_bench V0i (baseline from scratch/dm/measure/V0) rc=0 wall=41.9s
+2026-12-14T10:36:34Z analyze V0i rc=0 wall=13.8s

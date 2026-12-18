@@ -1,0 +1,24 @@
+VN0: thr=0.8941 sessions=3786 {"benign_outlier_at_thr":9,"benign_flagged_any":12}
+
+== VN5: thr=0.8875 sessions=4208 (new 441, gone 19)
+  own thr: {"benign_outlier_at_thr":9,"benign_flagged_any":15}; at VN0's thr 0.8941: {"benign_outlier_at_thr":9,"benign_flagged_any":15}
+  benign sessions in both: 3753; nn change p1 -0.0146 p50 -0.0003 p99 0.0175; changed>0.001: 1782
+  new sessions (benign 441): flagged 5; with new_host signal 40; flows<=6: 337
+  + 10.30.0.167 00:00:08 OUTLIER nn=0.8853 flows=29 | in VN0: nn=0.8981 flows=21 (score fell)
+  + 10.20.0.127 07:02:34 CLUSTER nn=0.9773 flows=78 | in VN0: nn=0.9745 flows=55 (score fell)
+  + 10.20.1.117 08:25:35 CLUSTER nn=0.9531 flows=97 | in VN0: nn=0.9628 flows=69 (score fell)
+  + 10.20.3.244 08:28:33 CLUSTER nn=0.9733 flows=89 | in VN0: nn=0.9666 flows=58 (score fell)
+  + 10.20.3.173 10:23:09 OUTLIER nn=0.7019 flows=6 | in VN0: session did not exist
+  + 10.20.2.61 10:58:34 OUTLIER nn=0.7659 flows=6 | in VN0: session did not exist
+  + 10.20.1.52 15:45:54 OUTLIER nn=0.5738 flows=6 | in VN0: session did not exist
+  + 10.20.0.225 15:56:46 OUTLIER nn=0.7733 flows=5 | in VN0: session did not exist
+  + 10.20.1.23 17:15:10 OUTLIER nn=0.8423 flows=5 | in VN0: session did not exist
+  - 10.30.0.134 00:00:01 OUTLIER nn=0.8836 -> nn=0.8948 unflagged
+  - 10.30.0.206 00:00:24 OUTLIER nn=0.893 -> nn=0.9049 unflagged
+  - 10.20.4.222 08:57:49 OUTLIER nn=0.852 -> nn=0.9 unflagged
+  - 10.20.5.236 10:46:01 OUTLIER nn=0.864 -> nn=0.9105 unflagged
+  - 10.20.0.144 10:58:26 OUTLIER nn=0.8685 -> nn=0.895 unflagged
+  - 10.20.5.236 11:48:33 OUTLIER nn=0.875 -> nn=0.9028 unflagged
+  attack flagged sessions: 10.20.0.19 OUTLIER nn=0.6526 margin=0.2349; 10.20.1.88 OUTLIER+CLUSTER nn=0.8555 margin=0.0320; 10.20.1.86 OUTLIER+CLUSTER nn=0.85 margin=0.0375; 10.20.1.87 OUTLIER+CLUSTER nn=0.8592 margin=0.0283; 10.20.1.85 OUTLIER+CLUSTER nn=0.8612 margin=0.0263; 10.20.4.202 OUTLIER nn=0.8479 margin=0.0396; 10.20.3.163 OUTLIER nn=0.7566 margin=0.1309
+
+VN0 attack flagged sessions: 10.20.0.19 OUTLIER nn=0.5926 margin=0.3015; 10.20.1.88 OUTLIER+CLUSTER nn=0.7562 margin=0.1379; 10.20.1.86 OUTLIER+CLUSTER nn=0.7346 margin=0.1595; 10.20.1.87 OUTLIER+CLUSTER nn=0.7501 margin=0.1440; 10.20.1.85 OUTLIER+CLUSTER nn=0.7361 margin=0.1580; 10.20.4.202 OUTLIER nn=0.8308 margin=0.0633; 10.20.3.163 OUTLIER nn=0.7403 margin=0.1538

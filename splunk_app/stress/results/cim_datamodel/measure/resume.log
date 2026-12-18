@@ -1,0 +1,13 @@
+2026-12-18T09:42:20Z resume start free=5748MB
+2026-12-18T09:44:40Z ip-conn lanes rc=0/0 free=5743MB
+2026-12-18T09:45:10Z engine_bench V2i (baseline from scratch/dm/measure/V2) rc=0 wall=29.1s
+2026-12-18T09:45:19Z analyze V2i rc=0 wall=9.0s free=5681MB
+2026-12-18T09:45:49Z engine_bench V5i (baseline from scratch/dm/measure/V5) rc=0 wall=30.1s
+2026-12-18T09:45:59Z analyze V5i rc=0 wall=9.6s free=5686MB
+2026-12-18T09:45:59Z ip-conn engines done free=5741MB
+2026-12-18T10:08:47Z noise lanes rc=0/0 free=5697MB
+2026-12-18T10:09:22Z engine_bench VN0 (baseline from scratch/dm/measure/VN0) rc=0 wall=34.6s
+2026-12-18T10:09:32Z analyze VN0 rc=0 wall=10.1s free=5636MB
+2026-12-18T10:10:05Z engine_bench VN5 (baseline from scratch/dm/measure/VN5) rc=0 wall=32.2s
+2026-12-18T10:10:15Z analyze VN5 rc=0 wall=10.2s free=5639MB
+2026-12-18T10:10:15Z resume done free=5695MB

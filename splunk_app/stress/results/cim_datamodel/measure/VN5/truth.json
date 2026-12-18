@@ -1,0 +1,41 @@
+{
+ "day": "2026-11-07",
+ "hosts": 2500,
+ "attacks": [
+  {
+   "name": "lateral",
+   "hosts": [
+    "10.20.0.19"
+   ],
+   "at": "02:41"
+  },
+  {
+   "name": "cluster",
+   "hosts": [
+    "10.20.1.85",
+    "10.20.1.86",
+    "10.20.1.87",
+    "10.20.1.88"
+   ],
+   "at": "03:00"
+  },
+  {
+   "name": "admin",
+   "hosts": [
+    "10.20.3.163"
+   ],
+   "at": "14:00",
+   "note": "this host's normal day is skipped"
+  },
+  {
+   "name": "exfil",
+   "hosts": [
+    "10.20.4.202"
+   ],
+   "at": "09:00",
+   "note": "this host's normal day is skipped"
+  }
+ ],
+ "lines": 7751202,
+ "flows": 5186222
+}

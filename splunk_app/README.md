@@ -301,12 +301,20 @@ and baseline weeks run to millions of events. The SPL therefore does the session
 `rows.js` rebuilds exactly the `SessionAgg` objects that the local log parser produces. On the
 demo data the two paths agree on all 90 live sessions with zero field mismatches.
 
-The add-on caveats above are why the app does not use the CIM `Network_Traffic` data model
-through `tstats`, even though it would be faster. The data model has:
+The add-on caveats above are why the app does not read the CIM `Network_Traffic` data model
+through `tstats`, even though that would be faster. With the Fortinet add-on, the model does
+capture all FortiGate traffic logs. But `All_Traffic` has no `vendor_action`, `logid` or subtype
+field, so:
 
-* no `vendor_action` or `logid`, so `ip-conn` becomes `allowed` and interim logs cannot be
-  removed
-* only 1-second timestamps, which blur beacon timing.
+* statistics and session-start logs arrive as ordinary allowed flows and cannot be removed;
+* `ip-conn` becomes `allowed`;
+* bytes are per-interval deltas.
+
+Measured on synthetic data, all 7 attack hosts were still found this way, but benign flags rose
+from 11 to 16, and the botnet cluster lost a member. When statistics and start logs were a third
+of all lines, the beacon signal disappeared. Whole-second timestamps on their own did no harm.
+The details are in
+[stress/README.md section 7](stress/README.md#7-reading-through-the-cim-network_traffic-data-model).
 
 ## Limitations
 

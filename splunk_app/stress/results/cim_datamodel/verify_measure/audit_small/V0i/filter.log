@@ -1,0 +1,1 @@
+{"filter":["--timeout-as-ipconn"],"lines_in":782199,"lines_out":782199,"stat_lines":22441,"start_lines":14959,"stat_to_flow":0,"start_to_flow":0,"timeout_to_ipconn":33,"action_map":{},"floored":0,"delta_paired":0,"delta_bytes_moved_sent":0,"delta_bytes_moved_rcvd":0,"delta_unpaired_stat":0}

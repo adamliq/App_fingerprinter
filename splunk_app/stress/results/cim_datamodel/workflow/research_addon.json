@@ -1,0 +1,137 @@
+{
+ "summary": "Short answer: yes, but not in a form FortiPrint can use. With the Fortinet FortiGate Add-On for Splunk installed, every FortiGate log with type=traffic lands in CIM Network_Traffic (All_Traffic): forward, local, multicast, sniffer, ztna and sflow. So do the add-on's UTM app-ctrl logs. The add-on also brings in exactly the records FortiPrint drops: statistics logs (logid 20, action=accept) and logtraffic-start logs (action=start). Both map to action=allowed, and nothing in the stock data model tells them apart from session-close logs. The data model has no vendor_action, logid or subtype field. Its action comes from a lookup that maps ip-conn (FortiOS: \"Failed connection attempts\") to allowed and timeout to teardown. bytes_in and bytes_out come from the per-interval rcvddelta/sentdelta fields when present. The add-on also overrides sentbyte/rcvdbyte at search time with those deltas. By default the add-on does not use eventtime: _time comes from Splunk's automatic timestamp recognition, so it is whole seconds. Sub-second _time happens only with the add-on's documented TCP recipe (TIME_PREFIX=eventtime=, %s%9N) or with SC4S, which parses eventtime to at most microseconds.\n\nThe add-on is built by Fortinet. Splunkbase marks it \"Not Supported\", meaning not Splunk-supported. The current version is 1.6.10 (2026-06-09). Neither Fortinet nor Splunk publishes a CIM field-mapping table for it. The mapping exists only in props.conf and the lookups. I read a public third-party copy of version 1.6.9 as text. The only 1.6.10 change, per its release note, is the sourcetype-routing regex. SC4S (3.50.0) only sets the sourcetype (fgt_traffic by default), index netfw, host and time; the add-on does all the CIM mapping at search time.\n\nNotes and raw files are in scratch/dm/research_addon/ (notes.txt; downloads/; text/; measure/). Nothing in the repository was changed (git status is clean). Nothing was installed into the local Splunk. The only measurement was one read-only search.",
+ "claims": [
+  {
+   "claim": "The add-on is Splunkbase app 2846 'Fortinet FortiGate Add-On for Splunk' (folder Splunk_TA_fortinet_fortigate). It is created by 'Fortinet Inc' and Splunkbase lists its support as 'not_supported' ('Not Supported' on the web page), so it is not Splunk-supported. Its docs give splunk_app@fortinet.com as the support contact.",
+   "source": "https://splunkbase.splunk.com/api/v1/app/2846/ and https://splunkbase.splunk.com/api/v2/apps/2846/ (fetched 2026-12-14; raw: research_addon/downloads/splunkbase/app2846_api.json, app2846_full.json); https://splunkbase.splunk.com/app/2846",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Current version is 1.6.10, published 2026-06-09. Release note: 'fix the regex to accommodate the mixed ordering of the log fields.' Listed for CIM 6.x/5.x/4.x and Splunk 9.0-10.8. Version 1.6.9 (2025-02-11) added 'new action lookup for \"start\"'. Version 1.6.4 (2021-06) fixed 'session throughput miscalculation caused by long session'.",
+   "source": "https://splunkbase.splunk.com/api/v1/app/2846/release/ (raw: research_addon/downloads/splunkbase/app2846_releases.json)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "The config I read comes from a public third-party copy of the add-on: github.com/networkslayer/splunk_101, commit e59dbffe (2025-09-15), folder splunk_apps/Splunk_TA_fortinet_fortigate. Its app.conf says version 1.6.9 and its VERSION file says 1.6.7. I could not download the official 1.6.10 package (Splunkbase needs a login), and I cannot check the copy against Splunkbase's hash.",
+   "source": "research_addon/downloads/gh_networkslayer/repo/splunk_apps/Splunk_TA_fortinet_fortigate/default/app.conf",
+   "confidence": "likely",
+   "notes": "1.6.10 changed only the routing regex, per its release note. A third-party test file quotes the 1.6.10 regex as ^(?=.*\\bdevid=\"?F(?:G|W|\\dK)[^\"\\s]*\"?).*?\\btype=\"?(traffic|utm|event|anomaly)\\b (github.com/log-10x/splunk-app tests/test_replay_sourcetype_routing.py). That regex is unverified."
+  },
+  {
+   "claim": "Routing: an index-time transform, force_sourcetype_fortigate on sourcetypes fgt_log and fortigate_log, rewrites the sourcetype to fortigate_<type> for type traffic, utm, event or anomaly. It requires devid=F(G|W|\\dK)... to appear before type= (1.6.9 regex). props [fgt_traffic] has 'rename = fortigate_traffic', so SC4S's default fgt_traffic is renamed at search time.",
+   "source": "default/transforms.conf and default/props.conf in the copy above",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Q1: Two eventtypes carry both tags 'network' and 'communicate' and so land in All_Traffic. ftnt_fortigate_traffic is 'sourcetype=fgt_traffic OR sourcetype=fortigate_traffic', with no subtype, logid or action filter. ftnt_fortigate_appctrl is '(fortigate_utm OR fgt_utm) subtype=app-ctrl'. Other eventtypes (vpn_start/end, dhcp, config_change, wireless) have 'network' but not 'communicate'. The CIM constraint is tag=network AND tag=communicate (the tag is 'communicate', not 'communication').",
+   "source": "default/eventtypes.conf, default/tags.conf (copy above); https://help.splunk.com/en/data-management/common-information-model/8.9/data-models/network-traffic",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Q1: Statistics logs (logid 0000000020) and logtraffic-start logs (action=start, logid 15) are both included in All_Traffic. Statistics logs carry action=accept, so they map to allowed. Since 1.6.9, start maps to allowed. Inside the stock data model they cannot be told apart from close logs: CIM 8.9 All_Traffic has no vendor_action, logid or subtype field, and action, session_id, duration, bytes and tag look the same for all three kinds.",
+   "source": "eventtypes.conf + lookups/ftnt_action_info.csv (copy above); CIM 8.9 Network Traffic page (URL above); statistics-log example action=\"accept\" from https://community.fortinet.com/fortigate-3/technical-tip-notes-on-traffic-log-generation-and-logging-support-for-ongoing-sessions-92488 (2019-09-11)",
+   "confidence": "likely",
+   "notes": "The inclusion is confirmed from the config. 'Not distinguishable' is reasoned from the data model's field list. Extending the data model with vendor_action or logid, or using '| datamodel ... search' without tstats, would make them distinguishable."
+  },
+  {
+   "claim": "Q2: The action mapping in props [fortigate_traffic]: FIELDALIAS 'action as vendor_action', then EVAL ftnt_action = coalesce(utmaction, vendor_action, vendor_status), then LOOKUP ftnt_action_lookup ftnt_action OUTPUT action. Because utmaction comes first in the coalesce, it wins over the FortiOS session action. ftnt_action_info.csv maps: accept, close, dns, ip-conn, server-rst, client-rst, start, allow, allowed, pass, passthrough, log-only, detected -> allowed; deny, block, blocked, dropped, clear_session -> blocked; timeout -> teardown; monitored, analytics -> deferred.",
+   "source": "default/props.conf lines 26-29, lookups/ftnt_action_info.csv (copy above)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "ip-conn maps to allowed in the data model. FortiOS defines ip-conn as 'Failed connection attempts' (logid 11, LOG_ID_TRAFFIC_FAIL_CONN). A Fortinet tip says traffic was allowed but no reply packet came back.",
+   "source": "lookups/ftnt_action_info.csv; FortiOS 7.4.6 Log Message Reference https://docs.fortinet.com/document/fortigate/7.4.6/fortios-log-message-reference/13/13-log-id-traffic-end-forward and .../11/11-log-id-traffic-fail-conn (raw: research_addon/downloads/fortinet_docs, text/); https://community.fortinet.com/fortigate-3/technical-tip-ip-conn-traffic-action-in-logs-99859 (2016-09-09)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "The original FortiOS action is kept in vendor_action, but only as a search-time event field. It is not an All_Traffic field in CIM 8.9, so tstats cannot see it. The alias is applied before the lookup overwrites action, because Splunk's search-time order is aliases, then calculated fields, then lookups.",
+   "source": "props.conf (copy above); CIM 8.9 Network Traffic page; https://help.splunk.com/en/splunk-enterprise/manage-knowledge-objects/knowledge-management-manual/9.4/get-started-with-knowledge-objects/the-sequence-of-search-time-operations",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "If a lookup key has no match, a lookup with OUTPUT sets the output field to null rather than keeping the existing value. So an action value missing from ftnt_action_info.csv ends up with action=null. All FortiOS 7.4.6 session action values are in the table, so only unusual utmaction values would be affected.",
+   "source": "measured: local Splunk 10.6.2.5, search '| makeresults count=2 ... eval action=\"close\" | lookup geo_attr_countries country as key OUTPUT iso2 as action' -> research_addon/measure/lookup_output_nomatch.csv (no-match row has action null)",
+   "confidence": "likely",
+   "notes": "Measured with the lookup search command, not with an automatic LOOKUP- stanza. I assume automatic lookups behave the same."
+  },
+  {
+   "claim": "Q3: Byte fields use the per-interval deltas when present. bytes_in = coalesce(rcvddelta, rcvdbyte), bytes_out = coalesce(sentdelta, sentbyte), bytes = coalesce(rcvddelta+sentdelta, rcvdbyte+sentbyte). The add-on also redefines the raw names: EVAL-sentbyte = coalesce(sentdelta, sentbyte) and EVAL-rcvdbyte = coalesce(rcvddelta, rcvdbyte). This confirms the app README's caveat that the add-on shadows them. FortiOS 7.4.6 lists sentdelta and rcvddelta for logid 13 (close) as well as logid 20 (statistics).",
+   "source": "default/props.conf lines 30-34 (copy above); FortiOS 7.4.6 Log Message Reference logid 13 and 20 pages",
+   "confidence": "confirmed",
+   "notes": "Reasoned consequence: one data model row's bytes is the volume since the last statistics log, not the session total. The session total comes only from summing every row of the session, statistics logs included, which is the 1.6.4 'duplicate throughput' fix."
+  },
+  {
+   "claim": "Q3: Packet counts stay cumulative while byte counts are deltas: packets = rcvdpkt + sentpkt, packets_in = rcvdpkt, packets_out = sentpkt. The add-on does not use FortiOS sentpktdelta or durationdelta.",
+   "source": "default/props.conf lines 42,46,47 (copy above); FortiOS 7.4.6 logid 13 field list (sentpktdelta, durationdelta present)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Q4: Other field mappings in [fortigate_traffic]: src and src_ip = srcip; dest and dest_ip = dstip; src_port = srcport; dest_port = dstport; session_id = sessionid; transport and protocol come from ftnt_protocol_info.csv keyed on proto (6 -> tcp/ip, 17 -> udp/ip, 1 -> icmp/icmp). duration is the raw FortiOS duration (cumulative session seconds), with no alias. Also: rule = poluuid; rule_id = policyid; dvc = devname (coalesce(devname, devid)); src_zone/dest_zone = srcintfrole/dstintfrole; src_interface/dest_interface = srcintf/dstintf; dest_translated_ip/port = tranip/tranport; src_translated_ip = transip; tcp_flag = 'RST' for server-rst and client-rst; protocol_version = ipv4/ipv6; app = coalesce(app, service, transport); user = coalesce(user, unauthuser); vendor_product = 'Fortinet Firewall'.",
+   "source": "default/props.conf lines 11-63, lookups/ftnt_protocol_info.csv (copy above)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Mapping defect: src_translated_port is aliased from srcport, the original port. FortiOS's NAT source port is the field 'transport', which the add-on aliases to vendor_transport and then overwrites with the protocol name from the lookup.",
+   "source": "props.conf lines 25, 57, 61 (copy above); FortiOS 7.4.6 logid 13: 'transport - NAT Source Protocol Port'",
+   "confidence": "likely",
+   "notes": "The config is confirmed. Calling it a bug is my interpretation."
+  },
+  {
+   "claim": "Q4 timestamps: The add-on does not use eventtime by default. Timestamps are extracted under the sourcetype the event arrives with (fgt_log or fortigate_log), and those stanzas set no TIME_PREFIX or TIME_FORMAT, so Splunk's automatic recognition picks up the syslog header or the date=/time= fields, in whole seconds. The fortigate_* stanzas set only TIME_PREFIX = ^. The Splunkbase docs give an eventtime recipe only for TCP syslog: TIME_PREFIX = eventtime=, TIME_FORMAT = %s%9N.",
+   "source": "default/props.conf (copy above); Splunkbase documentation text in https://splunkbase.splunk.com/api/v2/apps/2846/ (raw app2846_full.json)",
+   "confidence": "likely",
+   "notes": "That the timestamp is taken before the sourcetype rewrite, and is second-precision, is reasoned from how Splunk's indexing pipeline works and from date/time being whole seconds. Not measured: I did not install the add-on or index test data."
+  },
+  {
+   "claim": "SC4S (version 3.50.0, repo commit 64eea1b1, 2026-12-02) sets _time from eventtime when present, using regex ^(\\d{10})\\.?(\\d{3,6}) and date-parser '%s.%f', so precision is at most microseconds. Without eventtime it uses date+time+tz, then itime. It routes type=traffic to sourcetype '<prefix>_traffic' (default prefix fgt, giving fgt_traffic) in index netfw, sets host to devname and sends the message only. SC4S does no CIM mapping itself; its doc points to Splunkbase 2846.",
+   "source": "github.com/splunk/splunk-connect-for-syslog package/shared/addons/fortinet/app-syslog-fortigate_fortios.conf and docs/sources/vendor/Fortinet/fortios.md (raw: research_addon/downloads/gh_sc4s/repo); https://splunk.github.io/splunk-connect-for-syslog/main/sources/vendor/Fortinet/fortios/",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "FortiOS 6.2.1 changed eventtime from seconds to nanoseconds. Logs from older firmware keep second precision.",
+   "source": "https://docs.fortinet.com/document/fortigate/6.2.1/new-features/274515/extend-log-timestamp-to-nanoseconds",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Q5: Neither Fortinet nor Splunk publishes a CIM field-mapping table for the add-on. Its Splunkbase documentation and README only list the data models it supports: Authentication, Alerts, Change, Email, Intrusion Detection, Malware, Network Sessions, Network Traffic, Performance, Web. The Troubleshooting and Installation sections on Splunkbase are empty. The props.conf is the only mapping reference.",
+   "source": "Splunkbase v2 API documentation/installation/troubleshooting fields (app2846_full.json); README.txt in the copy above",
+   "confidence": "likely",
+   "notes": "'Not published' means I did not find one. The Splunk community threads on this were blocked (HTTP 403) and I could not read them."
+  },
+  {
+   "claim": "Q5 minimum versions: Splunkbase says 'The compatible FOS version is 5.0 and later'. FortiOS 5.6 needs add-on 1.5 or later. Statistics logs (logid 20, every 2 minutes per ongoing session, carrying sentdelta/rcvddelta) exist from FortiOS 5.6.6 / 6.0.2. Before that FortiOS logged once, when the session ended.",
+   "source": "https://splunkbase.splunk.com/app/2846 and API description; https://splunkbase.splunk.com/app/2800; https://community.fortinet.com/fortigate-3/technical-tip-notes-on-traffic-log-generation-and-logging-support-for-ongoing-sessions-92488 (2019-09-11; the article itself says 5.6.2 in one place)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Known issues I found in the config: statistics and start logs are counted as allowed flows; ip-conn becomes allowed; timeout (the normal end of most UDP sessions) becomes teardown, so it falls in neither allowed nor blocked; bytes are deltas while packets are cumulative; src_translated_port is wrong; UTM app-ctrl detections are added to All_Traffic alongside the session logs; utmaction overrides the session action; logs whose devid does not match F(G|W|\\dK) before type= (fixed in 1.6.10 for field order) stay fgt_log and are untagged.",
+   "source": "props.conf, eventtypes.conf, tags.conf, transforms.conf, ftnt_action_info.csv (copy above)",
+   "confidence": "likely",
+   "notes": "These are my reading of the config, not issues Fortinet has acknowledged."
+  },
+  {
+   "claim": "Q6: Traffic logs other than forward also land in Network_Traffic. The routing keys only on type=traffic and the eventtype has no subtype filter, so local, multicast/broadcast, sniffer, ztna, sflow and utm-correlation logs are all tagged network and communicate. The add-on's own sample file samples/sample.ftnt_fortigate_traffic contains subtype=sniffer logs. SC4S likewise sends every type=traffic log to fgt_traffic. subtype is not a data model field, so these can be separated inside tstats only indirectly, for example by interface.",
+   "source": "eventtypes.conf, transforms.conf, samples/sample.ftnt_fortigate_traffic (copy above); FortiOS 7.4.6 Log Message Reference traffic pages (logid 12 multicast, 14/16 local, 17/21 sniffer, 19 broadcast, 22 utm-correlation, 24 ztna, 25 sflow; all Type: Traffic); SC4S parser file",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "A separate companion add-on exists: 'CCX Extensions for Fortinet Products (Fortigate Firewall)', Splunkbase 7230, by CyberCX, version 1.0.1 (2025-08-24), search-head only, requires add-on 1.6.9 or later. It claims extra CIM compliance for fortigate_traffic and other sourcetypes. I did not read its contents.",
+   "source": "https://splunkbase.splunk.com/api/v1/app/7230/ (raw app7230_api.json, app7230_releases.json)",
+   "confidence": "confirmed"
+  },
+  {
+   "claim": "Consequence for FortiPrint: tstats on Network_Traffic cannot reproduce what FortiPrint needs: drop statistics and start logs, treat ip-conn as blocked, use cumulative close-log bytes, and sub-second eventtime. The app README's statement that the data model has no vendor_action or logid is correct. Its '1-second timestamps' statement holds for the add-on's default ingestion path but not for SC4S or the add-on's TCP recipe.",
+   "source": "reasoned from the claims above",
+   "confidence": "likely",
+   "notes": "Whether accelerated summaries or tstats keep sub-second _time is a CIM/platform question I did not test."
+  }
+ ],
+ "open_questions": [
+  "The official 1.6.10 package could not be downloaded (Splunkbase requires a login), so the config read is the third-party 1.6.9 copy. Only the routing-regex change is documented for 1.6.10.",
+  "Do accelerated Network_Traffic summaries or tstats keep sub-second _time when the event's _time has sub-seconds (SC4S or the eventtime recipe)? Not tested here; it is for the CIM/platform side.",
+  "Do FortiOS close logs (logid 13) always carry sentdelta/rcvddelta, or only for sessions that already had a statistics log? The 7.4.6 reference lists the fields but does not say when they are present.",
+  "Which timestamp does Splunk's automatic recognition actually pick for a typical FortiGate syslog line under fgt_log, and does it honour the tz field? Reasoned only; not measured, because that would need indexing test data or installing the add-on.",
+  "Full set of FortiOS utmaction values. Any value not in ftnt_action_info.csv would give action=null.",
+  "What the CCX Extensions add-on (Splunkbase 7230) changes for fortigate_traffic. Its package is not public."
+ ]
+}

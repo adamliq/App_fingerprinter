@@ -1,0 +1,26 @@
+2026-12-14T09:44:05Z variant V0 flags [] days [03 04 05 06 07] free=5901MB
+2026-12-14T09:46:21Z day 03 rc=0 wall=135.9s sessionize_peak_rss=3254MB json=11MB free=5888MB
+2026-12-14T09:48:39Z day 04 rc=0 wall=137.9s sessionize_peak_rss=3337MB json=11MB free=5867MB
+2026-12-14T09:50:55Z day 05 rc=0 wall=136.0s sessionize_peak_rss=3281MB json=11MB free=5845MB
+2026-12-14T09:53:17Z day 06 rc=0 wall=141.9s sessionize_peak_rss=3310MB json=11MB free=5823MB
+2026-12-14T09:55:35Z day 07 rc=0 wall=138.0s sessionize_peak_rss=3330MB json=11MB free=5801MB
+2026-12-14T09:55:35Z done V0
+2026-12-14T09:55:35Z variant V1 flags [--stats-as-flows] days [02 03 04 05 06 07] free=5801MB
+2026-12-14T09:57:59Z day 02 rc=0 wall=143.8s sessionize_peak_rss=3393MB json=11MB free=5860MB
+2026-12-14T10:00:29Z day 03 rc=0 wall=150.3s sessionize_peak_rss=3343MB json=11MB free=5861MB
+2026-12-14T10:03:14Z day 04 rc=0 wall=164.5s sessionize_peak_rss=3324MB json=11MB free=5855MB
+2026-12-14T10:06:11Z day 05 rc=0 wall=176.8s sessionize_peak_rss=3335MB json=11MB free=5848MB
+2026-12-14T10:09:06Z day 06 rc=0 wall=175.3s sessionize_peak_rss=3369MB json=11MB free=5833MB
+2026-12-14T10:11:55Z day 07 rc=0 wall=168.7s sessionize_peak_rss=3291MB json=11MB free=5826MB
+2026-12-14T10:11:55Z done V1
+2026-12-14T10:11:55Z variant V2 flags [--cim-action] days [02 03 04 05 06 07] free=5826MB
+2026-12-14T10:15:04Z day 02 rc=0 wall=189.4s sessionize_peak_rss=3333MB json=11MB free=5819MB
+2026-12-14T10:18:07Z day 03 rc=0 wall=183.0s sessionize_peak_rss=3311MB json=11MB free=5820MB
+2026-12-14T10:21:17Z day 04 rc=0 wall=189.3s sessionize_peak_rss=3357MB json=11MB free=5814MB
+2026-12-14T10:24:28Z day 05 rc=0 wall=191.3s sessionize_peak_rss=3296MB json=11MB free=5807MB
+2026-12-14T10:27:20Z day 06 rc=0 wall=172.6s sessionize_peak_rss=3333MB json=11MB free=5801MB
+2026-12-14T10:29:53Z day 07 rc=0 wall=152.1s sessionize_peak_rss=3247MB json=11MB free=5787MB
+2026-12-14T10:29:53Z done V2
+2026-12-14T10:29:53Z variant V0i flags [--timeout-as-ipconn] days [07] free=5787MB
+2026-12-14T10:32:23Z day 07 rc=0 wall=150.0s sessionize_peak_rss=3294MB json=11MB free=5789MB
+2026-12-14T10:32:23Z done V0i

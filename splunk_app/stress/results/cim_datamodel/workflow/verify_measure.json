@@ -1,0 +1,156 @@
+{
+ "verdicts": [
+  {
+   "claim": "V0 control: baseline 18,856 sessions, live 3,770 sessions and 51,568 edges, tuned threshold 0.8796, 18 anomalies, 7/7 attack hosts (lateral nn 0.6007; botnet .85-.88 OUTLIER+CLUSTER nn 0.749-0.7765; admin 0.7406; exfil 0.8376, margin 0.042), 11 benign (5 OUTLIER/6 CLUSTER), 3 clusters (botnet 4/4, sim 0.9852-0.9956, plus two benign 3-host clusters), live signals periodic_beacon 5 / high_deny 0 / new_host 3 / rare_ext 126 / novel_peer 411 / novel_service 324, baseline periodic_beacon 375",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured. I re-ran all 6 days with scratch/dm/verify_measure/tools/vlane.sh V0 \"\", which runs the same gen -> dm_filter -> sessionize commands but stores only a sha256 per day. All 6 sha256 equal json_sha256.txt and the stored gz (verify_measure/rerun_sha256.txt). filter.log, sessionize.log and truth.json are byte-identical to measure/V0. I re-ran stress/engine_bench.mjs (same flags, inputs through /dev/fd): baseline, store, tune, live, detection, truth, graph_all and bundle_mb are identical, and so is anomalies.jsonl (18 lines) (verify_measure/eng/V0.engine.json). My own analysis (tools/vanalyze.mjs, eng/V0.vanalyze.json) reads baseline signal kinds straight from the engine's baseline store and gives every number above. The flagged attack sessions are the planted ones (02:41, 03:00, 09:03, 14:00)."
+  },
+  {
+   "claim": "V0 benign count 'matches stress/README.md line 308 exactly (11 = 5 OUTLIER + 6 CLUSTER, tuned)'",
+   "verdict": "CORRECTED",
+   "evidence": "Measured: python compare of stress/results/engine_tuned.json against measure/V0/engine.json. README line 308 does say 11 (5 OUTLIER, 6 CLUSTER), and the generator output is identical (truth lines 5,443,667 / flows 5,186,455 in both). But the README run used Splunk SPL rows ('as loaded from Splunk', stress/README.md line 264): 17,232 baseline sessions, 3,363 live sessions from 1,787 hosts, tuned threshold 0.9082. V0 uses the offline sessionize_logs path: 18,856 / 3,770 from 2,194 hosts / 0.8796.",
+   "correction": "The count 11 (5/6) matches, but the run is not the same. V0 is the offline engine-parser path, and on identical logs it gives 12% more live sessions and a different threshold than the in-Splunk SPL path. So 'as FortiPrint reads them today' holds only approximately. Comparisons between variants stay valid because every variant uses the same path. I did not investigate why the two paths differ."
+  },
+  {
+   "claim": "V0 timings: per-day pipeline 119-142 s, engine_bench 41.8 s, detect 3.74 s",
+   "verdict": "CONFIRMED",
+   "evidence": "measure/V0/run.log and engine.json show these values. My re-run took 138.4-144.5 s per day with two lanes running (verify_measure/V0/run.log), and engine_bench took 32.5 s wall with detect 2.52 s (eng/V0.engine.json). Timings depend on load; the logged values are read correctly."
+  },
+  {
+   "claim": "V5 realistic data-model variant: baseline 19,200, live 3,851 sessions / 51,878 edges, threshold 0.8874, 23 anomalies, 7/7 found, 16 benign (10/6), botnet cluster 3/3 (sim 0.9852-0.9952), 10.20.1.88 OUTLIER only nn 0.8756 (margin 0.0118) without 'Metronomic periodic connections', exfil 0.8379 (margin 0.0495), lateral 0.6016, admin 0.746; baseline periodic_beacon 375->175, new_host +65, rare_ext +59; live new_host 3->13, rare_ext +6, periodic_beacon 5->4; new benign flags = V1's four plus 10.20.3.173",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured. Full re-run with tools/vlane.sh V5 \"--stats-as-flows --cim-action --floor-time --delta-bytes\": all 6 day sha256 identical to recorded and stored, and filter.log and sessionize.log byte-identical. engine_bench re-run gives identical output fields and anomalies.jsonl (23) (eng/V5.engine.json; engine_bench truth shows 10.20.1.88 OUTLIER@03:00). Own analysis eng/V5.vanalyze.json reproduces every number, and its per-session list equals measure/V5/nn.json (3,851 sessions)."
+  },
+  {
+   "claim": "V5 'Bytes per session are back to V0's because the delta rows are summed (e.g. lateral sent = 150,209,992)'",
+   "verdict": "CORRECTED",
+   "evidence": "Measured with a node comparison of summed edge 'sent' per session_id in the V0 and V5 d07.json files. Of 3,768 common live sessions, 416 (11%) have different in-window sent bytes: 336 lower and 80 higher. The total in-window sent is 3,031,317,235 -> 3,030,256,524 (-0.035%). Admin 10.20.3.163 goes 3,531,232 -> 3,530,174 (summary_all.txt V0 vs V5 sections). Lateral, the botnet and exfil are unchanged.",
+   "correction": "Bytes are restored for about 89% of sessions, including most attack sessions, but not for all: a statistics row (written at +120 s) can fall outside the 15-minute window or the session while the close row carries only the remainder."
+  },
+  {
+   "claim": "The line filter does what each variant name says (V5/V5i full transform; V1 stats-as-flows; V2 cim-action; V3 floor-time; V4 delta-bytes; V0i/V2i timeout-as-ipconn)",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured with an independent Python audit (verify_measure/tools/audit.py via run_audit.sh). It reads the generator's raw lines and dm_filter's output 1:1, rebuilds the expected fields from my own code and the add-on CSV ftnt_action_info.csv, and re-implements parser.js's keep/blocked rules. Full live day with V5i flags (audit_d07_V5i/audit.json): 5,443,667 lines, 0 mismatches. Before: 154,173 logid-20 and 103,039 start lines, 5,443,663 sub-second eventtimes. After: 0 logid-20, 0 start, 0 sub-second. Flows the parser keeps go 5,186,455 (= V0 sessionize.log d07) -> 5,443,667 (= V5 sessionize.log d07). Total sent and received bytes are conserved. 154,173 close lines got their bytes reduced. 33 timeout -> ip-conn -> allowed. Blocked 55,883 in both. Sampled rows: a stats line becomes logid 0000000013 action allowed with eventtime floored, and its close line before it carries half the bytes (3181 -> 1591). Reduced-scale audits (782,199 lines, audit_small/*) all show 0 mismatches. V0 is a pass-through. V1 keeps all 22,441 stats and 14,959 start lines. V2 maps actions as the CSV does, leaves start lines as start (dropped) and timeout -> teardown. V3 removes all sub-second times. V4 reduces 22,441 close lines with stats still dropped. V0i gives blocked +33. V2i gives blocked +0."
+  },
+  {
+   "claim": "Baseline and live used the same transform",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured from measure/*/filter.log. Each of V0-V5, VN0 and VN5 has one identical flag set on all 6 days. V0i, V2i and V5i reuse the V0, V2 and V5 baselines. Their only extra flag, --timeout-as-ipconn, is a no-op on baseline days: the V2 and V5 filter counters show 0 timeouts on d02-d06 (33 on d07 only), and gen.mjs writes 'timeout' only inside attacks(). VN0 and VN5 gen.log show 7.75-7.80M lines on all 6 days, so --noise 0.5 was applied everywhere."
+  },
+  {
+   "claim": "engine_bench output fields were read correctly (eb_anoms, eb_thr, engine_bench wall, detect time, truth found)",
+   "verdict": "CONFIRMED",
+   "evidence": "compare.mjs reads engine.detection.anomalies, detection.thresholds.outlier and stages.detect.s, and the wall time from run.log. For V0 and V5 my re-run engine.json matches every non-timing field, including truth. For all 11 variants, analysis.json agrees with engine.json and with my vanalyze. The 'engine_bench 41.8 s' figure is the whole-script wall time (with UMAP, export and so on), not detection; the report labels it correctly."
+  },
+  {
+   "claim": "V1 (statistics/start kept): benign 15 (9/6), threshold 0.888, botnet 3/3, 10.20.1.88 OUTLIER only nn 0.8756 margin 0.0124; baseline beacon 375->178 and the other signal deltas; live flows 154,255->161,918 (+5.0%); 82 new / 2 vanished sessions, all new ones <=6 flows; benign breakdown (two same-nn sessions flagged by the threshold rise, 10.30.0.39 0.8998->0.8868, 10.20.1.55 new); 6 benign outliers at V0's threshold",
+   "verdict": "CONFIRMED",
+   "evidence": "Re-analysis of the stored day files (all hash-verified) with eng/V1.vanalyze.json. Per-session results equal measure/V1/nn.json, and nn_diff_main.txt matches. My count of benign nn < 0.8796 = 6. Not regenerated end to end by me; filter logic audited in audit_small/V1."
+  },
+  {
+   "claim": "V1: 'Other attack nn values are within 0.004 of V0's'",
+   "verdict": "CORRECTED",
+   "evidence": "summary_all.txt and eng/V1.vanalyze.json: admin 10.20.3.163 goes 0.7406 -> 0.746 (+0.0054); .86 0.7695 -> 0.7729 (+0.0034); lateral +0.0009; exfil +0.0003.",
+   "correction": "Within 0.0054; admin moved 0.0054."
+  },
+  {
+   "claim": "Mechanism: one extra statistics or start row on a beacon edge pushes interval CV over 0.10 (fingerprint.js:100-109, config.js:19)",
+   "verdict": "CONFIRMED",
+   "evidence": "Code: fingerprint.js lines 100-103 require flows >= beacon_min_flows (6), iv_mean >= 5 and iv_cv <= beacon_max_cv (0.10); config.js line 19. Measured on 10.20.1.88's 03:00 session, C2 edge 185.220.101.47 443/tcp: V0 has 14 flows, iv_cv 0.013. V1 has 15 flows, iv_cv 0.277, and V5 has 15 flows, iv_cv 0.273. The size of the loss depends on the generator, though. The audit sample shows a statistics log written 120 s after the close of a 700-byte C2 beacon (close 03:11:27, stats 03:13:27). Real FortiOS writes no statistics log for a short session that has already closed (reasoned, per the report's own caveat)."
+  },
+  {
+   "claim": "V2 CIM action: no effect, all 6 session files sha256-identical to V0's",
+   "verdict": "CONFIRMED",
+   "evidence": "json_sha256.txt: V2 d02-d07 hashes equal V0's (for example d07 f41cdd4f...), and the stored gz files re-hash to the same values. The audit shows close/accept -> allowed, deny -> blocked, timeout -> teardown, matching the third-party add-on 1.6.9 lookups/ftnt_action_info.csv."
+  },
+  {
+   "claim": "V0i / V2i / V5i ip-conn: V0i lateral blocked 28->61, nn 0.6007->0.5732, gains high blocked-connection ratio, live blocked 1741->1774, high_deny 0->1; in V2i/V5i it is lost (61->28) and the live session files are byte-identical to V0's (f41cdd4f) / V5's (15b94b29)",
+   "verdict": "CONFIRMED",
+   "evidence": "json_sha256.txt: V2i d07 = V0 d07 and V5i d07 = V5 d07. eng/V0i, V2i and V5i .vanalyze.json reproduce blocked 1774/1741/1742 and high_deny 1/0/0. The audits show 33 timeout -> ip-conn, which the parser counts as blocked, and ip-conn -> allowed under --cim-action. The add-on CSV row 'ip-conn, allowed' was read as text. My full-scale V5i audit's filter counters are identical to measure/V5i/filter.log."
+  },
+  {
+   "claim": "V3 whole-second time: live 3,771 sessions / 51,574 edges, 12 benign (6/6), threshold 0.8831, new flag 10.20.3.173 12:22 nn 0.9957->0.8815, 5 benign outliers at V0's threshold, baseline rare_external_peer +1, attack nn unchanged, 19 of 3,758 common sessions moved >0.001; own buckets unchanged, only intra-edge gaps changed",
+   "verdict": "CONFIRMED",
+   "evidence": "eng/V3.vanalyze.json and nn.json match nn_diff_main.txt. I inspected the session in the V0 and V3 d07 files. Flows (5), truncated and burst are unchanged. Edge 10.0.2.50 has iv_mean 0.837 -> 0 and iv_cv 0 -> null; edge 10.0.2.58 has iv_cv 0.13 -> 1. iv_* fields are used only by the beacon rule (grep shows fingerprint.js:101-102 only), which supports the report's 'baseline-neighbour side' reasoning, but I did not trace the cause either."
+  },
+  {
+   "claim": "V4 delta bytes (ablation): no detection change; lateral sent 150,209,992->150,208,402, exfil 2,184,547,066->2,184,544,663; live day 154,173 statistics intervals and 7.5 GB sent moved off close logs",
+   "verdict": "CONFIRMED",
+   "evidence": "summary_all.txt V4 section; measure/V4/filter.log d07 delta_paired 154173, delta_bytes_moved_sent 7,509,523,847, unpaired 0; eng/V4.vanalyze.json matches V0's detection. audit_small/V4 has 0 mismatches."
+  },
+  {
+   "claim": "VN0 (noise 0.5 control): baseline 18,843, live 3,786 / 51,505 edges, threshold 0.8941, 12 benign (9/3), 2 clusters (botnet 4/4, sim 0.9626-0.9955), live beacon 5, new_host 3, baseline beacon 375; attack nn and margins (lateral 0.5926, botnet 0.7346-0.7562, exfil 0.8308 margin 0.063, admin 0.7403); 188-199 s/day, RSS 4.0-4.7 GB, engine_bench 34.6 s",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured. With MIN_FREE_MB=5632 tools/vlane.sh VN0 \"\" \"--noise 0.5\" \"07 02 03 04 05 06\", I regenerated 5 of 6 days (d07 and d02-d05): sha256 and filter counters are identical to the record. d06 was not regenerated because the disk guard aborted it after external disk growth; its stored gz matches the recorded hash. Analysis is reproduced (eng/VN0.vanalyze.json, equal to nn.json). Timings and RSS were read from measure/VN0/run.log."
+  },
+  {
+   "claim": "VN0: 'Live day: 7,770,132 lines, of which 1,543,317 statistics and 1,027,617 start lines (33%)'",
+   "verdict": "CORRECTED",
+   "evidence": "measure/VN0/filter.log and gen.log: those are day 02 (2026-11-02) counts. The live day 07 has 7,751,202 lines, 1,538,395 statistics and 1,026,585 start lines (my re-run's filter.log is identical).",
+   "correction": "Live day: 7,751,202 lines, 1,538,395 statistics and 1,026,585 start lines (33.09%). The 7,770,132 figures belong to baseline day 02."
+  },
+  {
+   "claim": "VN5 (noise 0.5 + data-model transform): 7/7 found; botnet 4/4 nn 0.85-0.8612 (margins 0.026-0.038 from 0.138-0.160); exfil margin 0.040 from 0.063; lateral 0.235 from 0.30; admin 0.131 from 0.154; benign 15 (9/6); 3 clusters, threshold 0.8875; periodic_beacon baseline 375->1, live 5->0; new_host live 3->40, baseline +490; rare_ext live +30, baseline +456; novel_* +68..+124; live flows +48%; +422 sessions (441 new, 19 gone); 1,782 of 3,753 common moved >0.001; 9 benign outliers at VN0's threshold",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured. I regenerated 4 of 6 days (d07 live and d02-d04) with tools/vlane.sh VN5: sha256 and filter counters are identical. d05 and d06 were aborted by the disk guard; their stored gz match the recorded hashes. eng/VN5.vanalyze.json reproduces all numbers and equals nn.json (4,208 sessions). Live flows 230,208/155,030 = +48.5%. My count of benign nn < 0.8941 = 9."
+  },
+  {
+   "claim": "VN5: '9 new: 5 sessions that do not exist in VN0 (5-6 flows), 3 benign CLUSTER flags and 1 outlier from existing sessions whose scores fell. 6 of VN0's benign flags dropped out.'",
+   "verdict": "CORRECTED",
+   "evidence": "nn_diff_noise.txt: the three new CLUSTER flags have nn 0.9745->0.9773 (rose), 0.9628->0.9531 (fell) and 0.9666->0.9733 (rose). nn_diff.mjs prints 'score fell' whenever the old nn was at or above the new outlier threshold, without checking direction or CLUSTER type. The counts themselves (5 new sessions, 3 CLUSTER, 1 outlier, 6 dropped) are right.",
+   "correction": "3 existing benign sessions newly joined a benign cluster (2 of them had their nn rise), and 1 existing session became an outlier because its score fell (10.30.0.167, 0.8981->0.8853)."
+  },
+  {
+   "claim": "Causes one at a time: whole-second time +1 benign flag; delta bytes no detection change; CIM action no change on generator data; keeping statistics/start rows does almost all the damage",
+   "verdict": "CONFIRMED",
+   "evidence": "eng/vcompare.txt: benign V0 11, V3 12, V4 11, V2 11, V1 15, V5 16. Beacon loss appears only with stats-as-flows (V1/V5/VN5); V3 leaves periodic_beacon at 375/5. These are interaction-free ablations on the generator's noise model, so the share attributed to statistics/start rows depends on that model (see missing)."
+  },
+  {
+   "claim": "At V0's fixed threshold V5's benign outliers rise only from 5 to 6; the rest comes from the threshold rising 0.8796->0.8874 and new small sessions",
+   "verdict": "CONFIRMED",
+   "evidence": "Own count from eng/V5.vanalyze.json: benign sessions with nn < 0.8796 = 6 (V0: 5). 83 new benign V5 sessions all have 6 flows or fewer (nn_diff_main.txt)."
+  },
+  {
+   "claim": "Headline: reading FortiGate traffic through tstats on Network_Traffic would still have found all 7 attack hosts, but with more benign flags (11->16), a smaller botnet cluster (4->3) and lost beacon / blocked-connection evidence",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured on the emulation (V5, V5i, VN5 above). This holds for the generator's data and its noise model, not for real FortiOS log timing (see missing)."
+  },
+  {
+   "claim": "The add-on puts every type=traffic log, including statistics (logid 20) and start logs, into All_Traffic, and nothing in the model tells them apart; ip-conn -> allowed",
+   "verdict": "CONFIRMED",
+   "evidence": "I read the third-party 1.6.9 copy as text (research_addon/downloads/gh_networkslayer/.../Splunk_TA_fortinet_fortigate/default). eventtypes.conf [ftnt_fortigate_traffic] search = sourcetype=fgt_traffic OR sourcetype=fortigate_traffic, with no logid, subtype or action filter. tags.conf tags it network=enabled and communicate=enabled. lookups/ftnt_action_info.csv maps start, accept and ip-conn -> allowed and timeout -> teardown. props.conf has EVAL-bytes_out = coalesce(sentdelta, sentbyte) and FIELDALIAS action as vendor_action. I did not re-check the CIM field list (no vendor_action/logid); that comes from the research's CIM 8.9 page."
+  },
+  {
+   "claim": "'The README's statement holds for the tstats route'",
+   "verdict": "CORRECTED",
+   "evidence": "The README (lines 304-309) says the data model has no vendor_action/logid (so ip-conn becomes allowed and interim logs cannot be removed) and 'only 1-second timestamps, which blur beacon timing'. The first part is supported (add-on CSV and V1/V2i/V5i). The beacon-blur consequence was not observed: V3 (whole seconds only) left periodic_beacon at baseline 375 / live 5 and changed one benign flag. All beacon loss came from the extra statistics/start rows.",
+   "correction": "The facts hold, but in this data the damage comes from statistics/start rows and lost ip-conn, not from 1-second timestamps blurring beacons."
+  },
+  {
+   "claim": "V6 ('| datamodel Network_Traffic All_Traffic strict_fields=false search') gives the same rows as V0 at raw-search speed with no acceleration benefit",
+   "verdict": "UNVERIFIED",
+   "evidence": "Not run (no CIM or add-on installed locally; I was told not to touch Splunk). Reasoned only: spl.js lines 72-73 filter on type, logid, coalesce(vendor_action, action) and read bytes from _raw, so they would work if those fields come back."
+  },
+  {
+   "claim": "Resume integrity: 37 earlier stored day files all matched their sha256; 14 new entries added; nothing in the repo modified; Splunk not touched",
+   "verdict": "CONFIRMED",
+   "evidence": "Measured: all 51 measure/*/d0*.json.gz decompress to exactly their recorded json_sha256.txt hash (0 bad). git status in splunk_app is empty at the end. I saw no Splunk interaction in the tools or logs."
+  },
+  {
+   "claim": "Free disk never below 5,636 MB (5,691 MB at the end); outputs 125 MB; at most two heavy processes at once",
+   "verdict": "CONFIRMED",
+   "evidence": "measure/resume.log has a minimum of 5636MB and 'resume done free=5695MB'; 5,691 is the later df reading. du -sm measure = 125. Host free disk has since kept falling about 1 MB/min from growth outside the scratchpad, to 5,631 MiB at 11:02 UTC (5.90 GB decimal, just under 5.5 GiB). My own outputs total 2.2 MB."
+  }
+ ],
+ "missing": [
+  "V0 is not FortiPrint's in-Splunk read path. On identical generator output (truth lines 5,443,667 / flows 5,186,455), the repo's Splunk-SPL run (stress/results/engine_tuned.json) had 17,232 baseline / 3,363 live sessions (1,787 hosts) and threshold 0.9082. The offline sessionize_logs path used for every variant gives 18,856 / 3,770 (2,194 hosts) / 0.8796. The absolute benign counts may not carry over to the app in Splunk. The cause was not investigated.",
+  "No variant models realistic FortiOS timing. Real statistics logs are written during sessions over 2 minutes, before the close log. With logtraffic-start enabled, every session on that policy gets a start row at its start, followed by a close at start + duration. The generator instead writes a statistics log 120 s after the close even for short beacons (audit sample: 700-byte C2 beacon closed 03:11:27, statistics 03:13:27) and random start rows at the close timestamp. The beacon loss in V1/V5/VN5 is therefore model-dependent. The case of logtraffic-start everywhere was not run.",
+  "The emulation keeps one row per log line at 1-s resolution. No actual tstats SPL was written or run: aggregated rows with count by split fields, All_Traffic.* names, and the data model's transport string instead of FortiPrint's proto number (which changes the service key) are all untested.",
+  "Not emulated (as the report says): UTM app-ctrl rows tagged network+communicate, utmaction overriding action, null CIM action for unknown values.",
+  "V6 (datamodel ... search with strict_fields=false) was not measured.",
+  "Not regenerated end to end by me: V1, V2, V3, V4, V0i, V2i and V5i day files (their filter logic was audited at reduced scale and the full-scale V5i live day was audited; stored files were hash-checked and re-analysed), plus VN0 d06 and VN5 d05/d06. The disk guard (5,632 MiB) aborted those because free disk fell from growth outside my outputs.",
+  "The add-on mapping comes from a third-party 1.6.9 copy. ftnt_action_info.csv has a space after each comma ('ip-conn, allowed', header 'ftnt_action, action'). I did not verify that Splunk trims this so the lookup outputs 'action'.",
+  "Why V3's single benign session dropped (10.20.3.173, nn 0.9957 -> 0.8815) is still untraced.",
+  "Incident on my side: a relative-path mistake briefly wrote 4 untracked files (about 80 MB: gen.err, filter.log, raw.fifo, filt.fifo) into splunk_app. I removed them within about a minute and git status is clean, but the disk dip aborted my first V0/V5 lanes, which I re-ran. My verification files are in scratch/dm/verify_measure/: rerun_sha256.txt; V0/, V5/, VN0/, VN5/ (run.log, sha256.txt, filter.log, sessionize.log); eng/ (V0/V5 engine.json and anomalies.jsonl, *.vanalyze.json, vcompare.txt); audit_d07_V5i/audit.json; audit_small/*/audit.json; tools/ (vlane.sh, audit.py, run_audit.sh, vanalyze.mjs, vcompare.py, small_audits.sh)."
+ ]
+}

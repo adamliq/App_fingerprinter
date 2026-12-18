@@ -1,0 +1,11 @@
+2026-12-14T09:44:05Z variant V5 flags [--stats-as-flows --cim-action --floor-time --delta-bytes] days [02 03 04 05 06 07] free=5901MB
+2026-12-14T09:46:42Z day 02 rc=0 wall=156.2s sessionize_peak_rss=3337MB json=10MB free=5879MB
+2026-12-14T09:49:16Z day 03 rc=0 wall=154.1s sessionize_peak_rss=3281MB json=10MB free=5857MB
+2026-12-14T09:51:48Z day 04 rc=0 wall=152.2s sessionize_peak_rss=3296MB json=10MB free=5835MB
+2026-12-14T09:54:26Z day 05 rc=0 wall=158.0s sessionize_peak_rss=3327MB json=10MB free=5812MB
+2026-12-14T09:57:06Z day 06 rc=0 wall=160.2s sessionize_peak_rss=3359MB json=10MB free=5871MB
+2026-12-14T09:59:51Z day 07 rc=0 wall=164.5s sessionize_peak_rss=3396MB json=10MB free=5865MB
+2026-12-14T09:59:51Z done V5
+2026-12-14T10:38:10Z engine_bench V5 (baseline from scratch/dm/measure/V5) rc=0 wall=37.0s
+2026-12-14T10:38:23Z analyze V5 rc=0 wall=12.9s
+2026-12-18T10:11:18Z dump_nn V5 (base V5) rc=0 wall=7.8s

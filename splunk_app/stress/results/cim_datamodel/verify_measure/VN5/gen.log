@@ -1,0 +1,4 @@
+2026-11-07: 5186222 flows, 7751202 lines (2500 hosts: 1875 workstations, 375 servers, 250 IoT) in 254.4 s; attacks on 10.20.0.19, 10.20.1.85+10.20.1.86+10.20.1.87+10.20.1.88, 10.20.3.163, 10.20.4.202
+2026-11-02: 5199198 flows, 7770132 lines (2500 hosts: 1875 workstations, 375 servers, 250 IoT) in 230.4 s
+2026-11-03: 5209908 flows, 7788659 lines (2500 hosts: 1875 workstations, 375 servers, 250 IoT) in 236.6 s
+2026-11-04: 5182841 flows, 7746328 lines (2500 hosts: 1875 workstations, 375 servers, 250 IoT) in 197.1 s

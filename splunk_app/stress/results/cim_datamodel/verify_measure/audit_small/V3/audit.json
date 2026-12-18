@@ -1,0 +1,389 @@
+{
+ "flags": [
+  "floor"
+ ],
+ "action_table": {
+  "pass": "allowed",
+  "passthrough": "allowed",
+  "log-only": "allowed",
+  "blocked": "blocked",
+  "block": "blocked",
+  "monitored": "deferred",
+  "analytics": "deferred",
+  "detected": "allowed",
+  "dropped": "blocked",
+  "allowed": "allowed",
+  "accept": "allowed",
+  "close": "allowed",
+  "deny": "blocked",
+  "dns": "allowed",
+  "timeout": "teardown",
+  "ip-conn": "allowed",
+  "allow": "allowed",
+  "server-rst": "allowed",
+  "client-rst": "allowed",
+  "clear_session": "blocked",
+  "start": "allowed"
+ },
+ "counts": {
+  "lines": 782199,
+  "raw_stats": 22441,
+  "raw_start": 14959,
+  "raw_timeout": 33,
+  "out_logid20": 22441,
+  "out_start": 14959,
+  "out_ipconn": 0,
+  "mismatches": 0,
+  "raw_kept": 744799,
+  "out_kept": 744799,
+  "out_kept_from_stats": 0,
+  "out_kept_from_start": 0,
+  "raw_blocked": 2439,
+  "out_blocked": 2439,
+  "raw_sent": 489493768313,
+  "out_sent": 489493768313,
+  "raw_rcvd": 6348573125,
+  "out_rcvd": 6348573125,
+  "delta_changed": 0,
+  "subsecond_raw": 782199,
+  "subsecond_out": 0,
+  "out_actions": {
+   "accept": 576382,
+   "close": 188386,
+   "start": 14959,
+   "deny": 2439,
+   "timeout": 33
+  },
+  "raw_actions": {
+   "accept": 576382,
+   "close": 188386,
+   "start": 14959,
+   "deny": 2439,
+   "timeout": 33
+  },
+  "filtered_extra_lines": 0
+ },
+ "mismatch_examples": [],
+ "samples": {
+  "start": [
+   {
+    "raw": {
+     "time": "02:41:34",
+     "eventtime": "1794019294816637000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "44.51.180.11",
+     "dstport": "443",
+     "proto": "6",
+     "action": "start",
+     "sentbyte": "0",
+     "rcvdbyte": "0"
+    },
+    "out": {
+     "time": "02:41:34",
+     "eventtime": "1794019294000000000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "44.51.180.11",
+     "dstport": "443",
+     "proto": "6",
+     "action": "start",
+     "sentbyte": "0",
+     "rcvdbyte": "0"
+    }
+   },
+   {
+    "raw": {
+     "time": "02:41:40",
+     "eventtime": "1794019300915271000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.3.18",
+     "dstport": "445",
+     "proto": "6",
+     "action": "start",
+     "sentbyte": "0",
+     "rcvdbyte": "0"
+    },
+    "out": {
+     "time": "02:41:40",
+     "eventtime": "1794019300000000000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.3.18",
+     "dstport": "445",
+     "proto": "6",
+     "action": "start",
+     "sentbyte": "0",
+     "rcvdbyte": "0"
+    }
+   },
+   {
+    "raw": {
+     "time": "02:42:31",
+     "eventtime": "1794019351284535000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.5.96",
+     "dstport": "445",
+     "proto": "6",
+     "action": "start",
+     "sentbyte": "0",
+     "rcvdbyte": "0"
+    },
+    "out": {
+     "time": "02:42:31",
+     "eventtime": "1794019351000000000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.5.96",
+     "dstport": "445",
+     "proto": "6",
+     "action": "start",
+     "sentbyte": "0",
+     "rcvdbyte": "0"
+    }
+   }
+  ],
+  "stats": [
+   {
+    "raw": {
+     "time": "02:43:36",
+     "eventtime": "1794019416613281000",
+     "logid": "0000000020",
+     "srcip": "10.20.0.19",
+     "dstip": "10.0.0.11",
+     "dstport": "53",
+     "proto": "17",
+     "action": "accept",
+     "sentbyte": "1590",
+     "rcvdbyte": "39776"
+    },
+    "out": {
+     "time": "02:43:36",
+     "eventtime": "1794019416000000000",
+     "logid": "0000000020",
+     "srcip": "10.20.0.19",
+     "dstip": "10.0.0.11",
+     "dstport": "53",
+     "proto": "17",
+     "action": "accept",
+     "sentbyte": "1590",
+     "rcvdbyte": "39776"
+    }
+   },
+   {
+    "raw": {
+     "time": "03:13:27",
+     "eventtime": "1794021207935936000",
+     "logid": "0000000020",
+     "srcip": "10.20.1.88",
+     "dstip": "185.220.101.47",
+     "dstport": "443",
+     "proto": "6",
+     "action": "accept",
+     "sentbyte": "350",
+     "rcvdbyte": "150"
+    },
+    "out": {
+     "time": "03:13:27",
+     "eventtime": "1794021207000000000",
+     "logid": "0000000020",
+     "srcip": "10.20.1.88",
+     "dstip": "185.220.101.47",
+     "dstport": "443",
+     "proto": "6",
+     "action": "accept",
+     "sentbyte": "350",
+     "rcvdbyte": "150"
+    }
+   },
+   {
+    "raw": {
+     "time": "14:06:43",
+     "eventtime": "1794060403392372000",
+     "logid": "0000000020",
+     "srcip": "10.20.3.163",
+     "dstip": "10.0.2.18",
+     "dstport": "1433",
+     "proto": "6",
+     "action": "accept",
+     "sentbyte": "498",
+     "rcvdbyte": "34790"
+    },
+    "out": {
+     "time": "14:06:43",
+     "eventtime": "1794060403000000000",
+     "logid": "0000000020",
+     "srcip": "10.20.3.163",
+     "dstip": "10.0.2.18",
+     "dstport": "1433",
+     "proto": "6",
+     "action": "accept",
+     "sentbyte": "498",
+     "rcvdbyte": "34790"
+    }
+   }
+  ],
+  "deny": [
+   {
+    "raw": {
+     "time": "02:41:38",
+     "eventtime": "1794019298629627000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.0.131",
+     "dstport": "445",
+     "proto": "6",
+     "action": "deny",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    },
+    "out": {
+     "time": "02:41:38",
+     "eventtime": "1794019298000000000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.0.131",
+     "dstport": "445",
+     "proto": "6",
+     "action": "deny",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    }
+   },
+   {
+    "raw": {
+     "time": "02:41:39",
+     "eventtime": "1794019299250138000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.0.93",
+     "dstport": "445",
+     "proto": "6",
+     "action": "deny",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    },
+    "out": {
+     "time": "02:41:39",
+     "eventtime": "1794019299000000000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.0.93",
+     "dstport": "445",
+     "proto": "6",
+     "action": "deny",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    }
+   },
+   {
+    "raw": {
+     "time": "02:41:43",
+     "eventtime": "1794019303358971000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.5.222",
+     "dstport": "445",
+     "proto": "6",
+     "action": "deny",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    },
+    "out": {
+     "time": "02:41:43",
+     "eventtime": "1794019303000000000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.5.222",
+     "dstport": "445",
+     "proto": "6",
+     "action": "deny",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    }
+   }
+  ],
+  "timeout": [
+   {
+    "raw": {
+     "time": "02:41:39",
+     "eventtime": "1794019299576622000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.3.5",
+     "dstport": "445",
+     "proto": "6",
+     "action": "timeout",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    },
+    "out": {
+     "time": "02:41:39",
+     "eventtime": "1794019299000000000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.3.5",
+     "dstport": "445",
+     "proto": "6",
+     "action": "timeout",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    }
+   },
+   {
+    "raw": {
+     "time": "02:41:41",
+     "eventtime": "1794019301304891000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.7.55",
+     "dstport": "445",
+     "proto": "6",
+     "action": "timeout",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    },
+    "out": {
+     "time": "02:41:41",
+     "eventtime": "1794019301000000000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.7.55",
+     "dstport": "445",
+     "proto": "6",
+     "action": "timeout",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    }
+   },
+   {
+    "raw": {
+     "time": "02:41:45",
+     "eventtime": "1794019305389043000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.2.98",
+     "dstport": "445",
+     "proto": "6",
+     "action": "timeout",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    },
+    "out": {
+     "time": "02:41:45",
+     "eventtime": "1794019305000000000",
+     "logid": "0000000013",
+     "srcip": "10.20.0.19",
+     "dstip": "10.20.2.98",
+     "dstport": "445",
+     "proto": "6",
+     "action": "timeout",
+     "sentbyte": "60",
+     "rcvdbyte": "0"
+    }
+   }
+  ]
+ }
+}

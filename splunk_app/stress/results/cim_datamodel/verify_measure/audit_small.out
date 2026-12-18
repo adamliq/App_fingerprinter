@@ -1,0 +1,7 @@
+2026-12-18T10:51:27Z audit scratch/dm/verify_measure/audit_small/V1 day 07 flags [--stats-as-flows] rc=0/0 wall=44s
+2026-12-18T10:52:12Z audit scratch/dm/verify_measure/audit_small/V2 day 07 flags [--cim-action] rc=0/0 wall=45s
+2026-12-18T10:53:08Z audit scratch/dm/verify_measure/audit_small/V3 day 07 flags [--floor-time] rc=0/0 wall=56s
+2026-12-18T10:54:00Z audit scratch/dm/verify_measure/audit_small/V4 day 07 flags [--delta-bytes] rc=0/0 wall=52s
+2026-12-18T10:54:53Z audit scratch/dm/verify_measure/audit_small/V0i day 07 flags [--timeout-as-ipconn] rc=0/0 wall=53s
+2026-12-18T10:55:34Z audit scratch/dm/verify_measure/audit_small/V2i day 07 flags [--timeout-as-ipconn --cim-action] rc=0/0 wall=41s
+2026-12-18T10:56:16Z audit scratch/dm/verify_measure/audit_small/V0 day 07 flags [] rc=0/0 wall=42s

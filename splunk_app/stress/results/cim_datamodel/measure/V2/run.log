@@ -1,0 +1,10 @@
+2026-12-14T10:11:55Z variant V2 flags [--cim-action] days [02 03 04 05 06 07] free=5826MB
+2026-12-14T10:15:04Z day 02 rc=0 wall=189.4s sessionize_peak_rss=3333MB json=11MB free=5819MB
+2026-12-14T10:18:07Z day 03 rc=0 wall=183.0s sessionize_peak_rss=3311MB json=11MB free=5820MB
+2026-12-14T10:21:17Z day 04 rc=0 wall=189.3s sessionize_peak_rss=3357MB json=11MB free=5814MB
+2026-12-14T10:24:28Z day 05 rc=0 wall=191.3s sessionize_peak_rss=3296MB json=11MB free=5807MB
+2026-12-14T10:27:20Z day 06 rc=0 wall=172.6s sessionize_peak_rss=3333MB json=11MB free=5801MB
+2026-12-14T10:29:53Z day 07 rc=0 wall=152.1s sessionize_peak_rss=3247MB json=11MB free=5787MB
+2026-12-14T10:29:53Z done V2
+2026-12-14T10:35:22Z engine_bench V2 (baseline from scratch/dm/measure/V2) rc=0 wall=42.8s
+2026-12-14T10:35:38Z analyze V2 rc=0 wall=15.3s

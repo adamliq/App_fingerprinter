@@ -20,6 +20,7 @@ attacks.
 |---|---|
 | Splunk search | About 20 µs per event on one search-head core; a 5.4M-event day takes about 2 minutes. Memory was about 1.0–1.35 GB up to 16M events in a job (repeat runs vary), and 1.6 GB at 32.7M. |
 | Several hundred million events | A sliced batch load of hours, not an interactive one, and not at that volume per day without precomputed edge rows ([section 6](#6-hundreds-of-millions-of-events)). |
+| Reading through the CIM `Network_Traffic` data model | The model captures FortiGate traffic (with the Fortinet add-on), but it adds statistics and start logs as flows and maps `ip-conn` to allowed. Through it, all 7 attack hosts were still found, but benign flags rose from 11 to 16 and beacons weakened, so the app keeps reading raw events ([section 7](#7-reading-through-the-cim-network_traffic-data-model)). |
 | 5-day baseline through the real UI | 565 s across 10 time-sliced searches (28.9M events scanned for 27.3M in range). Building and saving to IndexedDB took 3.3 s, 24 MB. |
 | Live day through the real UI | 132 s in Splunk, then 3.1 s to detect and save. |
 | Interactive views | All under 1.5 s, except UMAP at 8 s. Reload from IndexedDB takes 1 s. The renderer peaked at 641 MB. |
@@ -678,4 +679,197 @@ FP_DATA=/path/to/day/files node --expose-gc --max-old-space-size=4096 drive.mjs 
 FP_DATA=/path/to/day/files node chrome_run.cjs 5 sink c5.json 2000
 FP_DATA=/path/to/day/files node chrome_run_append.cjs 10 sink a10.json 2000
 node --max-old-space-size=6000 f_dedup.mjs /path/to/day/files > f_dedup.json
+```
+
+## 7. Reading through the CIM Network_Traffic data model
+
+Does the CIM `Network_Traffic` data model capture FortiGate traffic? And could FortiPrint read
+it from there, for example with `tstats` over an accelerated model, instead of from raw events?
+This section answers both. It draws on the CIM 8.9.0 documentation and the Fortinet add-on's
+configuration. The effect on detection was measured offline on the same synthetic data as
+sections 1–3. Raw files are in [`results/cim_datamodel/`](results/cim_datamodel/), and the
+scripts are in [`experiments/cim_datamodel/`](experiments/cim_datamodel/).
+
+### Short answer
+
+* **Yes, the data model captures FortiGate traffic,** as long as the *Fortinet FortiGate Add-On
+  for Splunk* (Splunkbase 2846) is installed. Fortinet builds the add-on; Splunkbase lists it as
+  not supported by Splunk.
+  * The `All_Traffic` dataset selects events only by tags: `tag=network tag=communicate`, in
+    the indexes the `cim_Network_Traffic_indexes` macro allows.
+  * The add-on gives those tags to every `type=traffic` log (forward, local, multicast, sniffer,
+    ZTNA and sFlow) and to its UTM app-control logs.
+* **The data model captures more than FortiPrint wants, and it loses distinctions FortiPrint
+  needs:**
+  * statistics logs and session-start logs come in as ordinary allowed flows;
+  * `ip-conn` (a failed connection attempt) becomes `allowed`;
+  * bytes are per-interval deltas.
+  * `All_Traffic` has no `logid`, `vendor_action` or subtype field, so a `tstats` search
+    cannot take these records out again or recover the original values.
+* **Measured effect on detection:**
+  * All 7 attack hosts were still found in every variant.
+  * Benign sessions flagged rose from 11 to 16.
+  * The botnet cluster went from 4 hosts to 3.
+  * At a higher share of statistics and start logs (a third of all lines), the periodic-beacon
+    signal disappeared. The botnet's margin below the outlier threshold fell from 0.14–0.16 to
+    0.03–0.04.
+* **So the app keeps reading raw events.** The data-model search that keeps every field
+  (`| datamodel Network_Traffic All_Traffic strict_fields=false search`) compiles to an ordinary
+  raw search, so it would return the same rows at the same speed. That conclusion was reasoned
+  from the search string, not measured.
+
+### What lands in All_Traffic
+
+The add-on's mappings below were read from a public third-party copy of version 1.6.9. The
+current version is 1.6.10, whose release note mentions only a field-order regex fix.
+
+| FortiOS record | In `All_Traffic` | CIM `action` | FortiPrint on raw events |
+|---|---|---|---|
+| Session end, `action=close` / `accept` / `deny` | yes | `allowed` / `allowed` / `blocked` | kept; `deny` counts as blocked |
+| Failed connection, `action=ip-conn` | yes | `allowed` | kept, counted as blocked |
+| Session timeout, `action=timeout` | yes | `teardown` | kept |
+| Statistics log (logid 20, every 2 minutes during a long session), `action=accept` | yes | `allowed` | dropped |
+| Session start (`logtraffic-start`), `action=start` | yes | `allowed` | dropped |
+| Sniffer statistics (logid 21) | yes | mapped from its action | **kept: a gap, see below** |
+| Local-in, multicast, sniffer, ZTNA and sFlow traffic | yes | as above | kept |
+
+Other mappings that matter:
+
+* **Action.** A UTM action (`utmaction`) takes precedence over the session action. An action
+  value missing from the add-on's lookup becomes null, which the model shows as `unknown`.
+* **Bytes and packets.** `bytes_in` is `coalesce(rcvddelta, rcvdbyte)`, and `bytes_out` is the
+  same for sent bytes, so a statistics log carries only its own interval. The add-on also
+  overrides `sentbyte` and `rcvdbyte` with the deltas at search time, which is why the app reads
+  bytes from `_raw`. Packet counts stay cumulative.
+* **Time.** The add-on does not use `eventtime`. `_time` comes from automatic timestamp
+  recognition, in whole seconds. SC4S parses `eventtime` to microseconds.
+* **What `tstats` returns** (measured on Splunk 10.6.2.5):
+  * over an index's own tsidx data, `_time` comes back in whole seconds;
+  * over an unaccelerated data model, `span=100ms` was accepted and kept milliseconds;
+  * the precision of accelerated summaries was not measured.
+* **Acceleration.**
+  * CIM ships with acceleration off.
+  * Turning it on needs the `accelerate_datamodel` capability (admin; `sc_admin` on Splunk
+    Cloud).
+  * Enterprise Security uses a 3-month summary range for network traffic, and sizes the
+    storage at about 3.4 × the daily volume per year. Whether ES accelerates this model by
+    default is likely but was not confirmed.
+
+An admin can keep statistics and start logs out of the model in either of two ways: edit the
+`cim_Network_Traffic_indexes` macro, or override the add-on's `ftnt_fortigate_traffic`
+eventtype in `local/`. Both change the model for every user of it, Enterprise Security
+included. And because bytes are deltas, dropping the statistics logs undercounts the bytes of
+long sessions. Custom tags on those records would be visible to `tstats` through
+`All_Traffic.tag` without changing the model; that idea was reasoned, not tested.
+
+### What the test did
+
+A filter, [`dm_filter.mjs`](experiments/cim_datamodel/dm_filter.mjs), sits between the
+generator and the sessioniser. It rewrites each FortiGate log line the way the data model would
+present it:
+
+```
+gen.mjs | dm_filter.mjs [flags] | sessionize_logs.mjs | engine_bench.mjs --tune + analyze.mjs
+```
+
+| Flag | What it emulates |
+|---|---|
+| `--stats-as-flows` | Statistics and start logs stay in as allowed flows. |
+| `--cim-action` | The add-on's action lookup. |
+| `--floor-time` | `_time` in whole seconds. |
+| `--delta-bytes` | Bytes taken from the per-interval deltas. |
+| `--timeout-as-ipconn` | FortiOS writing `ip-conn` for failed connections. The generator itself writes `timeout`. |
+
+Each run used the same data as before:
+
+* 2,500 hosts and about 5.4M lines a day;
+* a 5-day baseline (2–6 November) and a live day (7 November) with 7 attack hosts: a lateral
+  mover, a botnet of 4, an exfiltrator and a rogue admin.
+
+Every variant's days come from the same generator seed, and each variant tunes its own threshold. At the
+default noise, statistics and start logs are 4.7% of lines.
+
+### Results
+
+The live day had about 3,770 sessions.
+
+| Variant | What changes | Benign sessions flagged | Botnet hosts in the cluster | Other effects |
+|---|---|---|---|---|
+| V0 | nothing (control) | 11 (5 outlier, 6 cluster) | 4 of 4 | outlier threshold 0.880 |
+| V0i | FortiOS `ip-conn` on raw events | 11 | 4 of 4 | the lateral host's blocked flows go from 28 to 61, and it gains *high blocked-connection ratio* |
+| V2i | `ip-conn` through the data model (`allowed`) | 11 | 4 of 4 | that signal is lost again: 28 blocked |
+| V1 | statistics and start logs as flows | 15 | 3 of 3 | 10.20.1.88 loses its beacon signal and is flagged as an outlier only; baseline beacon sessions fall from 375 to 178; live *new host* sessions rise from 3 to 13 |
+| V2 | CIM action only | 11 | 4 of 4 | no effect: without `ip-conn` lines, nothing changes |
+| V3 | whole-second time | 12 | 4 of 4 | beacons unchanged |
+| V4 | delta bytes | 11 | 4 of 4 | no change |
+| V5 | V1 + V2 + V3 + V4 | 16 | 3 of 3 | as V1 |
+| V5i | V5 + `ip-conn` | 16 | 3 of 3 | as V5, with no blocked-ratio signal |
+| VN0 | control at noise 0.5 (a third of lines are statistics or start logs) | 12 | 4 of 4 | botnet margin below the threshold 0.14–0.16 |
+| VN5 | V5 at noise 0.5 | 15 | 4 of 4 | beacons wiped out (baseline 375 → 1, live 5 → 0); live *new host* 3 → 40; botnet margin 0.03–0.04 |
+
+What this shows:
+
+* **Statistics and start logs do the damage.**
+  * They add sessions: the baseline grows from 18,856 to 19,200 sessions.
+  * They break the regular spacing that makes a beacon.
+  * They make hosts look new.
+* **`ip-conn` matters only for one signal.** Through the data model, the blocked-connection
+  ratio is lost. The lateral host was still found by its other signals.
+* **Whole-second time did no harm in this data.** The dev README used to say that 1-second
+  timestamps blur beacon timing; this test did not bear that out. The one extra flag in V3
+  (10.20.3.173) was not traced.
+* **Delta bytes do no harm while a session's rows are summed.** In V5, the bytes of about 89% of
+  live sessions match V0. The rest differ because a statistics row can fall outside the
+  15-minute window, leaving the window with only the remainder.
+
+### Caveats
+
+* **Emulated, not run in Splunk.** No `tstats` search was written or run, and neither CIM nor
+  the add-on was installed. A `tstats` search returns aggregated rows by split fields, and
+  `All_Traffic` gives `transport` (`tcp`/`udp`) where FortiPrint uses the protocol number, which
+  changes its service key. Neither effect was tested.
+* **The control is the offline path.** V0 runs the engine's own log parser, not the app's SPL.
+  On the same logs it gives 18,856 baseline and 3,770 live sessions, with threshold 0.880. The
+  in-Splunk run in section 3 gave 17,232 and 3,363 sessions, with threshold 0.908. Compare the
+  variants with each other, not with section 3.
+* **The generator's timing is simplified.** It writes a statistics log 120 s after the close,
+  even for short sessions, and writes start logs at the close timestamp. Real FortiOS writes
+  statistics logs during the session, and start logs at its start. The size of the beacon loss
+  therefore depends on this model. `logtraffic-start` on every policy was not run.
+* **Some records were not emulated:** UTM app-control rows, `utmaction` overriding the action,
+  and unknown actions becoming null.
+* **Accelerated summaries were not measured.** Their `_time` precision would need a temporary
+  accelerated model on a test instance.
+* **A checker re-ran V0, V5, VN0 and VN5 end to end.** It hash-checked and re-analysed the
+  other variants' stored day files instead of regenerating them.
+
+### A gap this found in FortiPrint
+
+FortiPrint drops statistics logs (logid 20) but not *sniffer* statistics logs (logid 21,
+`LOG_ID_TRAFFIC_SNIFFER_STAT`). This matters only for FortiGates in one-arm sniffer mode. It is
+not fixed yet.
+
+### To rerun
+
+Each day takes about 2–3 minutes, and the sessioniser peaks at about 3.3 GB of memory. A day
+file is about 11 MB, or 2 MB once compressed. Run the scripts from a scratch folder outside the
+repository, because they write to `./cim_out`, or to `$M` if it is set.
+
+```sh
+E=/path/to/splunk_app/stress/experiments/cim_datamodel
+$E/run_variant_gen.sh V0 ""                                                       # control, 6 days
+$E/run_variant_gen.sh V5 "--stats-as-flows --cim-action --floor-time --delta-bytes"
+GEN_EXTRA="--noise 0.5" $E/run_variant_gen.sh VN5 "--stats-as-flows --cim-action --floor-time --delta-bytes"
+$E/compress_done.sh             # gzip finished days and record their hashes (engines.sh needs these)
+$E/engines.sh V0 V5             # engine_bench --tune + analyze.mjs, one variant at a time
+node $E/compare.mjs cim_out V0 V5 > summary.txt
+```
+
+`run_variant_gen.sh` stops when free disk drops below 5,600 MB; adjust `MIN_FREE_MB` to suit
+your machine. `engines.sh` deletes the uncompressed day files when it finishes, so run
+`compress_done.sh` first. To see the share of statistics and start logs in your own data, run
+this over one real hour:
+
+```
+`fortiprint_traffic` | eval kind=case(tonumber(logid)==20, "statistics", tonumber(logid)==21, "sniffer statistics", coalesce(vendor_action, action)=="start", "start", true(), "other") | stats count by kind
 ```

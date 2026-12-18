@@ -1,0 +1,5 @@
+2026-12-18T09:42:20Z variant V2i flags [--timeout-as-ipconn --cim-action] days [07] free=5748MB
+2026-12-18T09:44:29Z day 07 rc=0 wall=129.7s sessionize_peak_rss=3315MB json=11MB free=5736MB
+2026-12-18T09:44:29Z done V2i
+2026-12-18T09:45:10Z engine_bench V2i (baseline from scratch/dm/measure/V2) rc=0 wall=29.1s
+2026-12-18T09:45:19Z analyze V2i rc=0 wall=9.0s free=5681MB
