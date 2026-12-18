@@ -28,10 +28,14 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 // Measured on Splunk 10.6: 32-46 MB per million for jobs of 0.5M events or more (48 jobs over
 // three runs), 10-26 MB for smaller jobs (stress/README.md). 45 is near the top of that range.
 const DISK_MB_PER_M_EVENTS = 45;
+// tstats merges each FortiOS session's rows (statistics logs, close log) inside one search job, so a
+// slice's job reads this much more before and after it - never past the UTC day, which ends every
+// merge anyway - and sessions shorter than this that cross a slice edge still come out whole
+const TSTATS_MERGE_MARGIN = 3600;
 
 const DEFAULT_SETTINGS = Object.freeze({
   // where flows come from: "raw" (baseSearch), "datamodel" (the CIM model's events, every field)
-  // or "tstats" (the accelerated CIM model; faster, lower fidelity - see spl.js)
+  // or "tstats" (the accelerated CIM model's summaries; lower fidelity, not faster - see spl.js)
   source: "raw",
   baseSearch: DEFAULT_BASE_SEARCH,
   dataModel: DEFAULT_DATA_MODEL,
@@ -52,9 +56,6 @@ function summarize(aggs, source) {
   return { sessions: aggs.length, hosts: hosts.size, flows, edges, from, to, source };
 }
 
-// What produced a dataset's flows, for comparing a baseline with live data: event-based
-// sources (raw events, or the data model's events) agree; tstats rows differ from them
-// (statistics logs merged, ip-conn not blocked, whole-second time). null = unknown (files).
 // Which reader produced a dataset: "tstats" (the accelerated data model's summaries) or "events"
 // (raw events, the data model's events, FortiGate logs parsed here, a Python state); null when
 // unknown (session exports in JSON or CSV).
@@ -64,7 +65,7 @@ const readerOf = (source) => {
   if (source?.kind === "python-state") return "events";
   return null;
 };
-const READER_NAME = { tstats: "the accelerated data model (tstats)", events: "raw events" };
+const READER_NAME = { tstats: "the accelerated data model (tstats)", events: "events (raw or the datamodel command)" };
 // every reader a baseline was built from: appending and learning can mix them
 const readersOf = (info) => {
   const out = new Set(Array.isArray(info?.readers) ? info.readers.filter((r) => r in READER_NAME) : []);
@@ -201,7 +202,8 @@ export class EngineHost {
     return { at: r.at, source: r.source, sessions: r.sessions, thresholds: r.thresholds, anomalies: r.anomalies.length,
              outliers: r.anomalies.filter((a) => a.types.includes("OUTLIER")).length,
              clusters: new Set(r.anomalies.filter((a) => a.cluster).map((a) => a.cluster.id)).size,
-             hosts: new Set(r.anomalies.map((a) => a.entity)).size, learned: r.learned || 0 };
+             hosts: new Set(r.anomalies.map((a) => a.entity)).size, learned: r.learned || 0,
+             warnings: Array.isArray(r.warnings) ? r.warnings.filter((w) => typeof w === "string") : [] };
   }
 
   async rpc_setConfig({ cfg = {}, settings = {} }) {
@@ -339,33 +341,45 @@ export class EngineHost {
    * searched only to tell real session starts from the edge of the range.
    * Those bounds are on the flows' own time (eventtime): the job's _time range
    * is wider by `skew` seconds and the SPL cuts it back (tRange).
+   * With tstats the job is also wider by TSTATS_MERGE_MARGIN on each side, so
+   * the rows of a session that crosses the slice's edge are merged into one
+   * flow (as a single search would) before the cut; only sessions longer than
+   * the margin can still be split there.
+   * Until a slice has held a tenth of the target, the next one is at most 24
+   * times as long: a thin first slice (a quiet hour, or time the acceleration
+   * has not summarized) says little about the rate further on.
    */
   *sliceRange([E, L], { quotaMB = null, skew = 0 } = {}) {
-    const idle = Number(this.cfg.idle_gap), win = Number(this.cfg.window) || 0;
+    const idle = Number(this.cfg.idle_gap), win = Number(this.cfg.window) || 0, DAY = 86400;
+    const margin = sourceOf(this.settings).source === "tstats" ? TSTATS_MERGE_MARGIN : 0;
+    const over = idle + win + 2 * margin; // seconds each job reads besides its own session starts
     let target = Math.max(1e5, Number(this.settings.sliceEvents) || DEFAULT_SETTINGS.sliceEvents);
     let cap = quotaMB > 0 ? (quotaMB / DISK_MB_PER_M_EVENTS) * 1e6 : Infinity; // events a job holds before it is finalized
     if (quotaMB > 0) target = Math.max(1e5, Math.min(target, Math.floor(0.5 * cap)));
     // seconds of session starts per job at `rate` events/s (with headroom h), in whole quarter hours
     const lenFor = (rate, h) => {
-      const fit = target / (h * rate) - idle - win;
+      const fit = target / (h * rate) - over;
       if (fit >= 3600) return Math.floor(Math.min(fit, 366 * 86400) / 900) * 900;
-      return Math.max(900, Math.floor(Math.min(3600, cap / rate - idle - win) / 900) * 900);
+      return Math.max(900, Math.floor(Math.min(3600, cap / rate - over) / 900) * 900);
     };
-    let a = E, len = Math.min(3600, L - E), peak = 0, k = 0, seen = 0, split = false;
+    let a = E, len = Math.min(3600, L - E), peak = 0, k = 0, seen = 0, split = false, sized = false;
     while (a < L) {
       // no tiny tail slice - except right after a split, which must come out shorter than the slice it replaces
       const b = !split && L - a - len < 600 ? L : Math.min(L, a + len);
       split = false;
-      const from = a - idle - skew, to = Math.min(L, b + win) + skew;
+      const lo = a - idle, hi = Math.min(L, b + win);
+      const from = lo - skew - Math.min(margin, lo - Math.floor(lo / DAY) * DAY);
+      const to = hi + skew + Math.min(margin, Math.ceil(hi / DAY) * DAY - hi);
       let retried = 0; // events the finalized attempt had scanned
       const slice = {
         earliest: String(from), latest: String(to), starts: [a, b], index: ++k, progress: [a - E, L - E],
-        tRange: [a - idle, Math.min(L, b + win)],
+        tRange: [lo, hi],
         label: `slice ${k} (${new Date(a * 1000).toISOString().slice(0, 16).replace("T", " ")} → ${new Date(b * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC)`,
         target, canSplit: b - a > 900,
         done: (res) => {
           const n = Number(res.status?.scanCount || res.status?.eventCount || 0);
           peak = Math.max(peak, n / Math.max(1, to - from));
+          if (n >= target / 10) sized = true;
         },
         retry: (job) => {
           const n = Number(job?.scanCount || job?.eventCount || 0);
@@ -383,9 +397,11 @@ export class EngineHost {
         split = true;
         continue;
       }
-      seen += b - a;
+      const was = b - a;
+      seen += was;
       a = b;
       len = peak > 0 ? lenFor(peak, seen >= 86400 ? 1.25 : 1.5) : 366 * 86400;
+      if (!sized) len = Math.min(len, 24 * was);
     }
   }
 
@@ -530,7 +546,13 @@ export class EngineHost {
     // an appended-to baseline keeps whatever the older part was built with
     const fingerprints = mode === "replace" || this.baselineInfo?.fingerprints === "in-order" || !this.baseline.size ? "in-order" : null;
     const readers = append ? withReader(this.baselineInfo, ds.summary.source) : withReader(null, ds.summary.source);
-    const info = { built_at: Date.now(), mode, source: ds.summary.source, readers, from: ds.summary.from, to: ds.summary.to, sessions: store.size, added: aggs.length, fingerprints };
+    // an appended baseline covers both ranges
+    const span = (k, pick) => {
+      const v = [append ? this.baselineInfo?.[k] : undefined, ds.summary[k]].filter(Number.isFinite);
+      return v.length ? pick(...v) : undefined;
+    };
+    const info = { built_at: Date.now(), mode, source: ds.summary.source, readers, from: span("from", Math.min), to: span("to", Math.max),
+                   sessions: store.size, added: aggs.length, fingerprints };
     await this.commitBaseline(store, { replace: !append, docs, profiles, info });
     this.datasets.baseline = null;
     this.log(`Baseline ${mode === "append" ? "extended" : "built"}: ${aggs.length} sessions added, ${store.size} total`);
@@ -568,11 +590,13 @@ export class EngineHost {
     }
     if (!this.baseline.size) throw new Error("build or import a baseline first");
     const now = readerOf(source), was = otherReaders(this.baselineInfo, now);
+    const warnings = []; // kept with the run, so the Overview can still show them after the toast
     if (was.length) {
-      this.log(`The baseline was built ${readersOf(this.baselineInfo).size > 1 ? "partly " : ""}from ${was.map((r) => READER_NAME[r]).join(" and ")}, `
+      warnings.push(`The baseline was built ${readersOf(this.baselineInfo).size > 1 ? "partly " : ""}from ${was.map((r) => READER_NAME[r]).join(" and ")}, `
         + `but this data came from ${READER_NAME[now]}. They describe the same traffic differently (statistics and start logs, `
-        + "ip-conn and UTM blocks, timing), so expect extra anomalies: use the same data source for both, or rebuild the baseline.", "warn");
+        + "ip-conn and UTM blocks, timing), so expect extra anomalies: use the same data source for both, or rebuild the baseline.");
     }
+    for (const w of warnings) this.log(w, "warn");
     const report = await detect(aggs, {
       cfg: this.cfg, profiles: this.profiles, embedder: this.embedder, store: this.baseline,
       onProgress: (d, n, phase) => this.progress("detect", d, n, phase), signal: this.signal,
@@ -604,7 +628,7 @@ export class EngineHost {
 
     const scores = report.results.map((r) => r.nn_score);
     const run = {
-      at: Date.now(), source, sessions: report.sessions, thresholds: report.thresholds, learned,
+      at: Date.now(), source, sessions: report.sessions, thresholds: report.thresholds, learned, warnings,
       anomalies: report.anomalies.map(({ edges, ...a }) => a), // edges live in the docs
       results: report.results.map(({ vectorIndex, ...r }) => ({ ...r, flows: aggById.get(r.session_id).flows,
         risk: anomalyById.get(r.session_id)?.analysis?.risk_score ?? 0 })),

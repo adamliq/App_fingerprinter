@@ -1,7 +1,7 @@
 import { useContext, useState, useEffect } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card } from "../components.jsx";
-import { dmFilterWarnings } from "../../splunk/spl.js";
+import { dmFilterWarnings, validateSource, DEFAULT_DATA_MODEL } from "../../splunk/spl.js";
 
 // [key, label, help, type, {min, max, step}]
 const GROUPS = [
@@ -37,10 +37,10 @@ const GROUPS = [
 const SOURCES = [
   ["raw", "Raw events (base search)",
     "Reads raw FortiGate traffic logs from the base search below. The reference source: statistics and start logs are skipped, ip-conn counts as blocked, and flows are timed by the FortiGate's own eventtime."],
-  ["datamodel", "CIM data model: events (| datamodel)",
+  ["datamodel", "CIM data model: events (datamodel command)",
     "The same raw events, chosen by the CIM Network_Traffic model (its tags and the cim_Network_Traffic_indexes macro) with every field kept. Results match raw events, at the same speed. Use it when the model already knows where your FortiGate data lives. Needs Splunk CIM and the Fortinet FortiGate add-on."],
-  ["tstats", "CIM data model: accelerated (| tstats)",
-    "Reads the accelerated data model's summaries. Only the model's fields exist, so each FortiOS session's start, statistics and close logs (same session id, same day) are merged into one flow, ip-conn (failed connections) counts as allowed, not blocked, and flows are timed by Splunk's _time, usually whole seconds. Build the baseline and run detection from this same source. Where the range is not summarized the search falls back to raw events and is slower than either other source."],
+  ["tstats", "CIM data model: accelerated summaries (tstats)",
+    "Reads the accelerated data model's summaries. Only the model's fields exist, so each FortiOS session's start, statistics and close logs (same session id, same day) are merged into one flow, ip-conn (failed connections) counts as allowed, not blocked, and flows are timed by Splunk's _time, usually whole seconds. Build the baseline and run detection from this same source. It is not faster than raw events (FortiPrint needs a row per connection, which summaries cannot shorten), and where the range is not summarized it falls back to raw events and is slower still."],
 ];
 
 export function SettingsView() {
@@ -62,17 +62,26 @@ export function SettingsView() {
     if (Object.values(out).some((v) => typeof v === "number" && !Number.isFinite(v))) { toast("Every number must be filled in", "error"); return; }
     const slice = Number(sliceEvents);
     if (!Number.isFinite(slice) || slice < 100000) { toast("Events per search must be at least 100,000", "error"); return; }
-    if (src.source !== "raw" && !/^\s*[A-Za-z0-9_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]*\s*$/.test(src.dataModel)) {
-      toast("Data model must be Model.Dataset, for example Network_Traffic.All_Traffic", "error"); return;
+    // with raw events selected the data model fields are hidden: keep their saved values rather than
+    // let an unfinished edit there block (or silently break) the save
+    const dm = src.source === "raw" ? pickSource(status.settings)
+      : { ...src, dataModel: src.dataModel.trim() || DEFAULT_DATA_MODEL, dmFilter: src.dmFilter.trim() };
+    const errs = src.source === "raw" ? [] : sourceErrors(dm);
+    if (errs.length) { toast(errs.join("; "), "error"); return; }
+    try {
+      await engine.call("setConfig", { cfg: { ...out, internal_nets: internal }, settings: {
+        baseSearch: baseSearch.trim() || "`fortiprint_traffic`", sliceEvents: slice,
+        source: src.source, dataModel: dm.dataModel, dmFilter: dm.dmFilter, dmSummariesOnly: !!dm.dmSummariesOnly,
+      } });
+    } catch (e) {
+      toast(`Settings not saved: ${e.message || e}`, "error");
+      return;
     }
-    if (/[\r\n|]/.test(src.dmFilter)) { toast("The data model filter must be one line without pipes", "error"); return; }
-    await engine.call("setConfig", { cfg: { ...out, internal_nets: internal }, settings: {
-      baseSearch: baseSearch.trim() || "`fortiprint_traffic`", sliceEvents: slice,
-      source: src.source, dataModel: src.dataModel.trim() || "Network_Traffic.All_Traffic", dmFilter: src.dmFilter.trim(), dmSummariesOnly: !!src.dmSummariesOnly,
-    } });
     await refresh();
     toast("Settings saved");
   };
+  const dmErrs = src.source === "raw" ? [] : sourceErrors(src, "dataModel");
+  const filterErrs = src.source === "raw" ? [] : sourceErrors(src, "dmFilter");
 
   return (
     <div class="fp-steps">
@@ -89,14 +98,16 @@ export function SettingsView() {
           </label>
         ) : <div class="fp-grid cols-2" style={{ marginTop: "10px" }}>
           <label class="fp-field" title="The data model and its root dataset, whose name prefixes the fields (All_Traffic.src ...).">Data model (Model.Dataset)
-            <input value={src.dataModel} onInput={(e) => setSrc((x) => ({ ...x, dataModel: e.target.value }))} spellcheck={false} />
+            <input value={src.dataModel} placeholder={DEFAULT_DATA_MODEL} onInput={(e) => setSrc((x) => ({ ...x, dataModel: e.target.value }))} spellcheck={false} />
+            {dmErrs.map((w) => <span key={w} class="fp-small fp-errtext" role="alert">{w}</span>)}
           </label>
-          <label class="fp-field" title="A where-clause filter that keeps only FortiGate traffic. Use fields every summary has (sourcetype, index, host, source) or the model's own (All_Traffic.vendor_product ...).">Filter (default: the fortiprint_dm_filter macro)
-            <input value={src.dmFilter} onInput={(e) => setSrc((x) => ({ ...x, dmFilter: e.target.value }))} spellcheck={false} />
+          <label class="fp-field" title="A where-clause filter that keeps only FortiGate traffic. Use fields every summary has (sourcetype, index, host, source) or the model's own (All_Traffic.vendor_product ...). Left empty, the fortiprint_dm_filter macro is used; index=* reads every event the model holds.">Filter (empty: the fortiprint_dm_filter macro)
+            <input value={src.dmFilter} placeholder="`fortiprint_dm_filter`" onInput={(e) => setSrc((x) => ({ ...x, dmFilter: e.target.value }))} spellcheck={false} />
+            {filterErrs.map((w) => <span key={w} class="fp-small fp-errtext" role="alert">{w}</span>)}
             {dmFilterWarnings(src).map((w) => <span key={w} class="fp-small fp-warntext" role="status">{w}</span>)}
           </label>
           {src.source === "tstats" && (
-            <label class="fp-field" title="summariesonly=true: read only time ranges the acceleration has already summarized. Faster, but recent data not yet summarized (and anything outside the summary range) is silently left out.">
+            <label class="fp-field fp-span-all" title="summariesonly=true: read only what the acceleration has already summarized. Recent data not yet summarized is silently left out, and a range reaching past the summary range comes back partly summarized (summaries are built per index bucket), so keep baseline ranges inside it.">
               <span class="fp-check"><input type="checkbox" checked={!!src.dmSummariesOnly} onChange={(e) => setSrc((x) => ({ ...x, dmSummariesOnly: e.target.checked }))} /> Accelerated summaries only</span>
               <span class="fp-small" style={{ color: "var(--text-tertiary)" }}>Faster, but skips time the acceleration has not summarized yet.</span>
             </label>
@@ -106,7 +117,7 @@ export function SettingsView() {
           <input type="number" min="100000" step="500000" value={sliceEvents} onInput={(e) => setSliceEvents(e.target.value)} />
         </label>
         <label class="fp-field" style={{ marginTop: "10px" }}>Internal networks (CIDR, one per line)
-          <textarea rows="4" value={nets} onInput={(e) => setNets(e.target.value)} spellcheck={false} />
+          <textarea rows="5" value={nets} onInput={(e) => setNets(e.target.value)} spellcheck={false} />
         </label>
       </Card>
       {GROUPS.map(([title, sub, fields]) => (
@@ -142,6 +153,12 @@ export function SettingsView() {
       </Card>
     </div>
   );
+}
+
+// the engine's own checks on the data model fields (it refuses the save otherwise), worded for the page
+function sourceErrors(x, only = null) {
+  const v = { dataModel: x.dataModel.trim() || DEFAULT_DATA_MODEL, dmFilter: x.dmFilter.trim() };
+  return validateSource(only ? { [only]: v[only] } : v).map((e) => e[0].toUpperCase() + e.slice(1));
 }
 
 function pickSource(st) {

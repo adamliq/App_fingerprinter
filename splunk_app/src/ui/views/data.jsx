@@ -54,6 +54,7 @@ const NO_SESSIONS = {
   tstats: "No sessions found. Check that the CIM macro cim_Network_Traffic_indexes includes your FortiGate index, that the data model filter in Settings matches your FortiGate sourcetypes, and, with 'Accelerated summaries only', that the range has been summarized.",
 };
 const SOURCE_NAME = { raw: "raw events", datamodel: "data model events", tstats: "accelerated data model (tstats)" };
+const READERS = { events: "events (raw or data model)", tstats: "accelerated data model (tstats)" };
 
 function DatasetSummary({ ds }) {
   if (!ds) return null;
@@ -102,6 +103,7 @@ export function DataView() {
         <dl class="fp-kv">
           <dt>Current baseline</dt><dd>{b.sessions ? <><b>{fmtNum(b.sessions)}</b> sessions · {fmtNum(b.hosts)} host profiles · built {fmtWhen(b.built_at || b.imported_at)}</> : "none yet"}</dd>
           {b.from && <><dt>Covers</dt><dd>{fmtTime(b.from)} → {fmtTime(b.to)}</dd></>}
+          {b.readers?.length > 0 && <><dt>Read from</dt><dd>{b.readers.map((r) => READERS[r] || r).join(" and ")}{b.readers.length > 1 && <span class="fp-warntext fp-small" style={{ marginLeft: "8px" }}>mixed sources: rebuild from one</span>}</dd></>}
         </dl>
         <div class="fp-grid cols-2" style={{ marginTop: "12px" }}>
           <div>
@@ -167,6 +169,7 @@ export function DataView() {
           }}>Analyse</button>
           <label class="fp-check"><input type="checkbox" checked={learn} onChange={(e) => setLearn(e.target.checked)} /> fold clean sessions into the baseline afterwards</label>
           {!b.sessions && <span class="fp-muted fp-small">Build or import a baseline first.</span>}
+          {status.run?.warnings?.map((w) => <span key={w} class="fp-warntext fp-small" role="status">Last run: {w}</span>)}
           {b.outdated && <span class="fp-warntext fp-small">This baseline was built by an older version and flags too much: rebuild it above.</span>}
           {status.run && <button class="fp-btn sm" type="button" onClick={() => runOp("detect", { rescore: true }).then(() => toast("Last run re-scored with the current thresholds")).catch(() => {})}>Re-score last run</button>}
         </div>

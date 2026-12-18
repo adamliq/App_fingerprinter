@@ -112,7 +112,7 @@ export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph }
       <div class="fp-card-head">
         <h2 class="fp-mono" style={{ fontSize: "13.5px" }}>{sid}</h2>
         <div class="fp-row">
-          {env?.inSplunk && <a class="fp-btn sm" href={env.searchUrl(spl, Math.floor(doc.start) - 60, Math.ceil(doc.end || doc.start) + 60)} target="_blank" rel="noopener">Raw events in Search</a>}
+          {env?.inSplunk && <a class="fp-btn sm" href={env.searchUrl(spl, Math.floor(doc.start) - 60, Math.ceil(doc.end || doc.start) + 60)} target="_blank" rel="noopener">Events in Search</a>}
           {anomaly && <CopyButton label="Copy LLM prompt" toast={toast} text={async () => (await engine.call("prompt", { sessionId: sid })).prompt} />}
           {onShowGraph && collection === "live" && <button class="fp-btn sm" type="button" onClick={() => onShowGraph(doc.entity)}>Show host in graph</button>}
         </div>

@@ -47,6 +47,8 @@ export const DEFAULT_BASE_SEARCH = "`fortiprint_traffic`";
 export const SOURCES = Object.freeze(["raw", "datamodel", "tstats"]);
 export const DEFAULT_DATA_MODEL = "Network_Traffic.All_Traffic";
 export const DEFAULT_DM_FILTER = "`fortiprint_dm_filter`";
+export const MAX_DM_FILTER = 4000;
+const TIME_TERMS = /^(?:earliest|latest|_index_earliest|_index_latest)$/i;
 
 /** "Model.Dataset" -> [model, dataset]; the dataset is the root dataset whose name prefixes the fields. */
 export function dataModelParts(dm = DEFAULT_DATA_MODEL) {
@@ -62,7 +64,8 @@ export function sourceOf(settings = {}) {
     source,
     baseSearch: String(settings.baseSearch ?? "").trim() || DEFAULT_BASE_SEARCH,
     dataModel: String(settings.dataModel ?? "").trim() || DEFAULT_DATA_MODEL,
-    dmFilter: String(settings.dmFilter ?? DEFAULT_DM_FILTER).trim(),
+    // empty = the default macro, as for the other two; `index=*` reads everything the model holds
+    dmFilter: String(settings.dmFilter ?? "").trim() || DEFAULT_DM_FILTER,
     dmSummariesOnly: !!settings.dmSummariesOnly,
   };
 }
@@ -72,8 +75,10 @@ export function validateSource(settings = {}) {
   const errs = [];
   if (settings.source !== undefined && !SOURCES.includes(settings.source)) errs.push(`source must be one of ${SOURCES.join(", ")}`);
   if (settings.dataModel !== undefined) { try { dataModelParts(settings.dataModel); } catch (e) { errs.push(e.message); } }
-  if (settings.dmFilter !== undefined && (typeof settings.dmFilter !== "string" || settings.dmFilter.length > 4000 || /[\r\n|]/.test(settings.dmFilter))) {
+  if (settings.dmFilter !== undefined && (typeof settings.dmFilter !== "string" || /[\r\n|]/.test(settings.dmFilter))) {
     errs.push("the data model filter must be a single-line search expression without pipes");
+  } else if (settings.dmFilter !== undefined && settings.dmFilter.length > MAX_DM_FILTER) {
+    errs.push(`the data model filter must be at most ${MAX_DM_FILTER.toLocaleString("en-US")} characters`);
   }
   if (typeof settings.dmFilter === "string" && /(?:^|[\s(])(?:earliest|latest|_index_earliest|_index_latest)\s*=/i.test(settings.dmFilter.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) {
     errs.push("the data model filter must not set earliest or latest: FortiPrint sets each search's time range itself");
@@ -104,6 +109,7 @@ export function dmFilterWarnings(settings = {}) {
   const bad = new Set();
   for (const m of text.matchAll(/(?<![\w.])([A-Za-z_][\w.:-]*)\s*(?:!=|<=|>=|=|<|>|\s+IN\s*\()/gi)) {
     const name = m[1];
+    if (TIME_TERMS.test(name)) continue; // refused by validateSource, with its own message
     const own = name.startsWith(`${ds}.`) ? name.slice(ds.length + 1) : null;
     if (SUMMARY_FIELDS.has(name.toLowerCase()) || (own && !SUMMARY_FIELDS.has(own.toLowerCase()))) continue;
     bad.add(name);

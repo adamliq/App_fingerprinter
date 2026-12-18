@@ -232,7 +232,9 @@ test("SPL builder: the CIM data-model sources", () => {
   assert.equal(h1, "| datamodel Network_Traffic All_Traffic strict_fields=false search");
   assert.equal(h2, "| search `fortiprint_dm_filter`");
   assert.deepEqual(restDm, raw.split("\n").slice(1));
-  assert.equal(buildEdgesSpl(cfg, { source: "datamodel", dmFilter: "" }).split("\n")[1].startsWith("| eval src="), true);
+  // an empty filter means the default macro, like the other source fields; index=* reads everything the model holds
+  assert.equal(buildEdgesSpl(cfg, { source: "datamodel", dmFilter: "  " }).split("\n")[1], "| search `fortiprint_dm_filter`");
+  assert.equal(buildEdgesSpl(cfg, { source: "datamodel", dmFilter: "index=*" }).split("\n")[1], "| search index=*");
   // tstats: summaries, merged FortiOS sessions, the model's fields
   const ts = buildEdgesSpl(cfg, { source: "tstats", dataModel: "My_Model.Root", dmFilter: "sourcetype=x", dmSummariesOnly: true, tRange: [10, 20] });
   const tl = ts.split("\n");
@@ -276,6 +278,10 @@ test("SPL builder: the CIM data-model sources", () => {
   // time modifiers would override each slice's time range and duplicate flows across slices
   for (const bad of ["earliest=-7d", "index=fw latest=now", "(_index_earliest=-1h)", "sourcetype=x EARLIEST = 0"]) assert.equal(validateSource({ dmFilter: bad }).length, 1, bad);
   for (const ok of ['sourcetype="earliest=1"', "All_Traffic.earliest_seen=1", "index=fw"]) assert.deepEqual(validateSource({ dmFilter: ok }), [], ok);
+  assert.match(validateSource({ dmFilter: "x".repeat(4001) })[0], /at most 4,000 characters/);
+  assert.deepEqual(validateSource({ dmFilter: "x".repeat(4000) }), []);
+  // ...and are not also reported as fields the summaries lack
+  assert.deepEqual(dmFilterWarnings({ source: "tstats", dmFilter: "index=fw earliest=-1d" }), []);
 
   // tstats filters: fields the summaries lack match nothing there, so they are flagged (macros are not expanded)
   const warn = (dmFilter, extra = {}) => dmFilterWarnings({ source: "tstats", dmFilter, ...extra });
@@ -339,8 +345,11 @@ test("data-model sources: settings are validated, tstats skips the skew probe, a
   const live = await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
   assert.equal(live.source.mode, "raw");
   assert.ok(spls[0].includes("sk_lo"), "raw events still measure the clock skew");
-  await host.call("detect", {});
-  assert.ok(warned.some((w) => /built from the accelerated data model \(tstats\), but this data came from raw events/.test(w)), warned.join("; "));
+  const detW = await host.call("detect", {});
+  assert.ok(warned.some((w) => /built from the accelerated data model \(tstats\), but this data came from events \(raw or the datamodel command\)/.test(w)), warned.join("; "));
+  // ...and kept with the run, for the Overview
+  assert.equal(detW.summary.warnings.length, 1);
+  assert.match(detW.summary.warnings[0], /^The baseline was built from the accelerated data model/);
 
   // the data model's events count as events: no warning against a raw-built baseline
   warned.length = 0;
@@ -366,13 +375,18 @@ test("data-model sources: settings are validated, tstats skips the skew probe, a
   await host.call("setConfig", { settings: { source: "tstats" } });
   await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
   warned.length = 0;
+  const before = { ...host.baselineInfo };
+  host.baselineInfo = { ...before, from: 1000, to: 2000 }; // an older range: the appended baseline covers both
   await host.call("buildBaseline", { mode: "append" });
-  assert.ok(warned.some((w) => /^This baseline was built from raw events, but this data came from the accelerated/.test(w)), warned.join("; "));
+  const after = (await host.call("status")).baseline;
+  assert.equal(after.from, 1000);
+  assert.ok(after.to > 2000 && after.to <= before.to, "the later end, from the appended data");
+  assert.ok(warned.some((w) => /^This baseline was built from events \(raw or the datamodel command\), but this data came from the accelerated/.test(w)), warned.join("; "));
   assert.deepEqual((await host.call("status")).baseline.readers, ["events", "tstats"]);
   await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
   warned.length = 0;
   await host.call("detect", {});
-  assert.ok(warned.some((w) => /^The baseline was built partly from raw events, but this data came from the accelerated/.test(w)), warned.join("; "));
+  assert.ok(warned.some((w) => /^The baseline was built partly from events \(raw or the datamodel command\), but this data came from the accelerated/.test(w)), warned.join("; "));
 
   // drill-down follows the source the session was read with, not the current setting
   await host.call("setConfig", { settings: { source: "raw" } });
@@ -500,6 +514,36 @@ test("slices are widened by the eventtime/_time skew and cut back on eventtime; 
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].a, null, "no session-start filter");
   assert.equal(jobs[0].lo, null, "no eventtime cut");
+});
+
+test("tstats slices read an hour more on each side, within the UTC day, and cut back; thin slices grow at most 24x", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "t9" });
+  await host.call("setConfig", { settings: { source: "tstats" } });
+  const D = 86400, day0 = 1_800_000_000 - (1_800_000_000 % D);
+  const check = (E, L, scan) => {
+    const out = [];
+    for (const s of host.sliceRange([E, L])) {
+      const [a, b] = s.starts, lo = a - 1800, hi = Math.min(L, b + 900);
+      assert.deepEqual(s.tRange, [lo, hi], "flows are still cut to the slice's own range");
+      assert.equal(Number(s.earliest), Math.max(lo - 3600, Math.floor(lo / D) * D), "an hour of look-back, not before the day");
+      assert.equal(Number(s.latest), Math.min(hi + 3600, Math.ceil(hi / D) * D), "an hour of look-ahead, not past the day");
+      out.push(b - a);
+      s.done({ status: { scanCount: scan(s) } });
+    }
+    return out;
+  };
+  // from 02:00: the first job reads from 00:30; from 00:30 it starts at midnight (no merge crosses it)
+  check(day0 + 7200, day0 + 3 * D, () => 0);
+  const lens = check(day0 + 1800, day0 + 30 * D, () => 0);
+  // nothing summarized: 1 h, then 1 day, then the rest - not the whole range after the empty first hour
+  assert.deepEqual(lens.slice(0, 2), [3600, 86400]);
+  assert.ok(lens.length >= 3);
+  // raw events: the job range is only idle_gap and window wider
+  await host.call("setConfig", { settings: { source: "raw" } });
+  const s = host.sliceRange([day0 + 7200, day0 + D]).next().value;
+  assert.equal(Number(s.earliest), day0 + 7200 - 1800);
+  assert.equal(Number(s.latest), day0 + 7200 + 3600 + 900);
 });
 
 test("below an hour, slices are sized to the quota itself; a finalized tail slice still splits", async () => {

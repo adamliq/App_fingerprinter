@@ -66,6 +66,7 @@ export function OverviewView() {
 
   return (
     <div>
+      {s.warnings?.map((w) => <p key={w} class="fp-warntext fp-small" role="status" style={{ margin: "0 0 10px" }}>{w}</p>)}
       <div class="fp-tiles">
         <Tile label="Sessions analysed" value={fmtNum(s.sessions)} note={`${fmtWhen(s.at)}${s.source?.rescored ? " · re-scored" : ""}`} />
         <Tile label="Anomalous sessions" value={fmtNum(s.anomalies)} note={`${s.sessions ? ((100 * s.anomalies) / s.sessions).toFixed(1) : 0}% of sessions`} />
