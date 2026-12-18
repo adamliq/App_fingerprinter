@@ -388,6 +388,23 @@ test("data-model sources: settings are validated, tstats skips the skew probe, a
   await host.call("detect", {});
   assert.ok(warned.some((w) => /^The baseline was built partly from events \(raw or the datamodel command\), but this data came from the accelerated/.test(w)), warned.join("; "));
 
+  // a baseline kept from 0.1.x stored no mode or readers: it was read from raw events
+  const keepInfo = host.baselineInfo;
+  host.baselineInfo = { ...keepInfo, source: { kind: "splunk", earliest: "-8d@d", latest: "-1d@d" }, readers: undefined };
+  assert.deepEqual((await host.call("status")).baseline.readers, ["events"], "derived for the Data tab");
+  await host.call("setConfig", { settings: { source: "tstats" } });
+  const oldSid = host.baseline.sessionIds.find((x) => x && host.live.rowOf(x) === undefined);
+  assert.ok(oldSid, "a session only the baseline holds");
+  const od = await host.call("sessionDetail", { sessionId: oldSid });
+  assert.ok(od.spl.startsWith("search "), `a pre-0.2.0 baseline drills into raw events: ${od.spl.slice(0, 60)}`);
+  host.baselineInfo = keepInfo;
+  // appending to an already mixed baseline says "partly"
+  warned.length = 0;
+  await host.call("setConfig", { settings: { source: "raw" } });
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
+  await host.call("buildBaseline", { mode: "append" });
+  assert.ok(warned.some((w) => /^This baseline was built partly from the accelerated data model \(tstats\), but this data came from events/.test(w)), warned.join("; "));
+
   // drill-down follows the source the session was read with, not the current setting
   await host.call("setConfig", { settings: { source: "raw" } });
   const sid = [...host.runAggs.keys()][0];
@@ -581,6 +598,10 @@ test("tstats with summaries only warns when the time before the range is not sum
   assert.deepEqual(probes, [["true", E - 1800, E], ["false", E - 1800, E]], "the idle_gap before the range, from summaries and from everything");
   assert.equal(ds.source.warnings.length, 1);
   assert.match(ds.source.warnings[0], /^only 9% of the events in the 30 minutes before this range are in the accelerated summaries/);
+  // nothing summarized there (acceleration off, or a summary range that starts later): said so
+  counts = { true: 0, false: 73346 };
+  ds = await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  assert.match(ds.source.warnings[0], /^none of the events in the 30 minutes before this range are in the accelerated summaries: is the data model accelerated/);
   // fully summarized (or nothing there at all): no warning
   for (const c of [{ true: 72033, false: 72033 }, { true: 0, false: 0 }]) {
     counts = c; probes.length = 0;

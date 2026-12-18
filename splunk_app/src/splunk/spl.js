@@ -22,11 +22,12 @@
 //                  the same raw events chosen by the CIM model's constraint (its
 //                  tags and indexes), with every field kept, so the result is
 //                  the same as "raw" at the same speed;
-//  * "tstats"    - `| tstats` over the (ideally accelerated) data model. Much
-//                  less work per event, but only the model's fields exist: no
+//  * "tstats"    - `| tstats` over the (ideally accelerated) data model. It reads
+//                  summaries, not raw events, but only the model's fields exist: no
 //                  logid or FortiOS action. Statistics and start logs therefore
 //                  cannot be dropped; instead every row of one FortiOS session
-//                  (same device, session id and 5-tuple, same UTC day) is merged
+//                  (same device, session id, addresses, destination port and transport -
+//                  the source port is not a model key - same UTC day) is merged
 //                  into one flow at its latest time, with the add-on's bytes_in /
 //                  bytes_out (FortiOS's per-interval deltas when it logs them) summed.
 //                  "blocked" is the CIM action: policy denies and UTM blocks,
@@ -180,7 +181,7 @@ function flowLines(cfg, src, { sources = null, tRange = null } = {}) {
   if (src.source === "tstats") {
     const [model, ds] = dataModelParts(src.dataModel);
     const f = (x) => `${ds}.${x}`;
-    // Group by the FortiOS session (device, session id, 5-tuple) AND the second; the eval/stats
+    // Group by the FortiOS session (device, session id, addresses, destination port, transport) AND the second; the eval/stats
     // below then merge each session's rows - statistics and start logs included - into one flow.
     // Rows without a session id ("~") are not merged across seconds, but tstats has grouped
     // those of one second and tuple (the source port is not a model key): mvexpand gives each

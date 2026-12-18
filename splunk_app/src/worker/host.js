@@ -190,7 +190,9 @@ export class EngineHost {
     return {
       persistent: this.db.persistent, backend: this.db.backend.kind, storage: est ? { usage: est.usage, quota: est.quota } : null,
       splunk: !!this.splunk, cfg: this.cfg, settings: this.settings,
-      baseline: { ...(this.baselineInfo || {}), sessions: this.baseline.size, hosts: this.profiles.hosts.size, outdated: this.baselineOutdated() },
+      // readers also derived from the source, for baselines kept from older versions, Python states and old bundles
+      baseline: { ...(this.baselineInfo || {}), readers: [...readersOf(this.baselineInfo)].sort(), sessions: this.baseline.size,
+                  hosts: this.profiles.hosts.size, outdated: this.baselineOutdated() },
       datasets: Object.fromEntries(Object.entries(this.datasets).map(([k, v]) => [k, v ? v.summary : null])),
       run: this.run ? this.runSummary() : null,
       tune: this.tuneResult,
@@ -313,9 +315,15 @@ export class EngineHost {
     try {
       const summarized = await count(true), all = await count(false);
       if (!(all > 0) || summarized >= 0.98 * all) return null;
-      const pct = Math.floor((100 * summarized) / all);
-      return `only ${pct}% of the events in the ${Math.round(idle / 60)} minutes before this range are in the accelerated summaries, `
-        + `so hosts already active then look like new sessions at its start. Untick "Accelerated summaries only", `
+      const mins = Math.round(idle / 60);
+      if (!(summarized > 0)) {
+        return `none of the events in the ${mins} minutes before this range are in the accelerated summaries: is the data model `
+          + "accelerated, and does its summary range reach this far back? Hosts already active then look like new sessions at the "
+          + `range's start, and time that is not summarized is left out. Untick "Accelerated summaries only", or search a range `
+          + "that starts inside the summary range.";
+      }
+      return `only ${Math.floor((100 * summarized) / all)}% of the events in the ${mins} minutes before this range are in the `
+        + `accelerated summaries, so hosts already active then look like new sessions at its start. Untick "Accelerated summaries only", `
         + "or search a range that starts inside the summary range.";
     } catch (e) {
       if (e.name === "AbortError") throw e;
@@ -563,7 +571,7 @@ export class EngineHost {
     const append = mode === "append" && this.baseline.size > 0;
     const now = readerOf(ds.summary.source), was = append ? otherReaders(this.baselineInfo, now) : [];
     if (was.length) {
-      this.log(`This baseline was built from ${was.map((r) => READER_NAME[r]).join(" and ")}, but this data came from ${READER_NAME[now]}. `
+      this.log(`This baseline was built ${readersOf(this.baselineInfo).size > 1 ? "partly " : ""}from ${was.map((r) => READER_NAME[r]).join(" and ")}, but this data came from ${READER_NAME[now]}. `
         + "The two describe the same traffic differently, so mixing them blurs the baseline: rebuild it from one source.", "warn");
     }
     if (append) {
@@ -718,11 +726,13 @@ export class EngineHost {
   /** The source settings a collection's sessions were read with (else the current ones), for drill-down. */
   drillSource(collection) {
     const s = collection === "live" ? (this.run?.source || this.datasets.live?.summary.source) : this.baselineInfo?.source;
-    if (s?.kind !== "splunk" || !SOURCES.includes(s.mode)) return sourceOf(this.settings);
+    // versions before 0.2.0 read raw events only and stored no mode
+    const mode = s?.kind === "splunk" ? s.mode ?? "raw" : null;
+    if (!SOURCES.includes(mode)) return sourceOf(this.settings);
     // never a stored base search: an imported bundle's could carry any SPL into the Search link.
     // The data model and filter are validated below (one line, no pipes).
     const keep = Object.fromEntries(["dataModel", "dmFilter"].filter((k) => typeof s[k] === "string").map((k) => [k, s[k]]));
-    const out = sourceOf({ ...this.settings, source: s.mode, ...keep });
+    const out = sourceOf({ ...this.settings, source: mode, ...keep });
     return validateSource(out).length ? sourceOf(this.settings) : out;
   }
 

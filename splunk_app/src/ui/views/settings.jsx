@@ -70,7 +70,8 @@ export function SettingsView() {
     if (errs.length) { toast(errs.join("; "), "error"); return; }
     try {
       await engine.call("setConfig", { cfg: { ...out, internal_nets: internal }, settings: {
-        baseSearch: baseSearch.trim() || "`fortiprint_traffic`", sliceEvents: slice,
+        // likewise the base search, hidden under the data-model sources
+        baseSearch: src.source === "raw" ? baseSearch.trim() || "`fortiprint_traffic`" : status.settings.baseSearch, sliceEvents: slice,
         source: src.source, dataModel: dm.dataModel, dmFilter: dm.dmFilter, dmSummariesOnly: !!dm.dmSummariesOnly,
       } });
     } catch (e) {
@@ -96,7 +97,7 @@ export function SettingsView() {
           <label class="fp-field" style={{ marginTop: "10px" }}>Base search (default: the fortiprint_traffic macro)
             <textarea rows="2" value={baseSearch} onInput={(e) => setBaseSearch(e.target.value)} spellcheck={false} />
           </label>
-        ) : <div class="fp-grid cols-2" style={{ marginTop: "10px" }}>
+        ) : <><div class="fp-grid cols-2" style={{ marginTop: "10px" }}>
           <label class="fp-field" title="The data model and its root dataset, whose name prefixes the fields (All_Traffic.src ...).">Data model (Model.Dataset)
             <input value={src.dataModel} placeholder={DEFAULT_DATA_MODEL} onInput={(e) => setSrc((x) => ({ ...x, dataModel: e.target.value }))} spellcheck={false} />
             {dmErrs.map((w) => <span key={w} class="fp-small fp-errtext" role="alert">{w}</span>)}
@@ -106,14 +107,16 @@ export function SettingsView() {
             {filterErrs.map((w) => <span key={w} class="fp-small fp-errtext" role="alert">{w}</span>)}
             {dmFilterWarnings(src).map((w) => <span key={w} class="fp-small fp-warntext" role="status">{w}</span>)}
           </label>
+        </div>
+          {/* below the grid, not in it: a third grid item would narrow the two inputs on wide screens */}
           {src.source === "tstats" && (
-            <label class="fp-field fp-span-all" title="summariesonly=true: read only what the acceleration has already summarized. Recent data not yet summarized is silently left out, and a range reaching past the summary range comes back partly summarized (summaries are built per index bucket), so keep baseline ranges inside it.">
+            <label class="fp-field" style={{ marginTop: "10px" }} title="summariesonly=true: read only what the acceleration has already summarized. Recent data not yet summarized is silently left out, and a range reaching past the summary range comes back partly summarized (summaries are built per index bucket), so keep baseline ranges inside it.">
               <span class="fp-check"><input type="checkbox" checked={!!src.dmSummariesOnly} onChange={(e) => setSrc((x) => ({ ...x, dmSummariesOnly: e.target.checked }))} /> Accelerated summaries only</span>
               <span class="fp-small" style={{ color: "var(--text-tertiary)" }}>Faster, but skips time the acceleration has not summarized yet.</span>
             </label>
           )}
-        </div>}
-        <label class="fp-field" style={{ marginTop: "10px" }} title="Long time ranges are searched in consecutive slices, each its own Splunk job aimed at about this many events. The app also keeps each job under your role's search disk quota (a job peaks at up to about 45 MB per million events) and retries a slice smaller if Splunk finalizes it. At tens of millions of events a day, set this to about a quarter of a day's events and give analysts about 90 MB of disk quota per million of it.">Events per Splunk search job (time slicing)
+        </>}
+        <label class="fp-field" style={{ marginTop: "10px" }} title="Long time ranges are searched in consecutive slices, each its own Splunk job aimed at about this many events. The app also keeps each job under your role's search disk quota (a job peaks at up to about 45 MB per million events) and retries a slice smaller if Splunk finalizes it. At tens of millions of events a day, set this to about a quarter of a day's events and give analysts about 90 MB of disk quota per million of it. Reading accelerated summaries (tstats) also uses about 100–170 MB per million events of the search head's temporary disk, which the quota does not count: lower this if that disk is tight.">Events per Splunk search job (time slicing)
           <input type="number" min="100000" step="500000" value={sliceEvents} onInput={(e) => setSliceEvents(e.target.value)} />
         </label>
         <label class="fp-field" style={{ marginTop: "10px" }}>Internal networks (CIDR, one per line)

@@ -317,7 +317,8 @@ Settings → Data source chooses where the flows come from (`spl.js`, `sourceOf`
   the rest of the pipeline is the raw one. On the demo data its output was byte-identical to
   raw events.
 * **CIM data model: accelerated summaries** (`tstats`): `| tstats` over the model, split by
-  device, session id, 5-tuple and second. The summaries hold only the model's fields (no
+  device, session id, source and destination address, destination port, transport and second
+  (the source port is not a model key). The summaries hold only the model's fields (no
   `logid` and no `vendor_action`). The SPL therefore merges every row of one FortiOS session
   (same device, session id and tuple, same UTC day) into one flow at its latest time and sums
   `bytes_out`/`bytes_in`. Rows without a session id are expanded back to one flow per log

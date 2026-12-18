@@ -62,7 +62,10 @@ Install the app on your search heads only. It has no parts for indexers or forwa
 
   It is not faster than raw events for FortiPrint's search: FortiPrint needs one row per
   connection, which the summaries cannot shorten. On a test instance it took about 1.5 times
-  as long as raw events on fully summarized data.
+  as long as raw events on fully summarized data. Its jobs also used about 100–170 MB of the
+  search head's temporary disk per million events, two to four times as much as raw events,
+  and the role's search disk quota does not limit that disk: where the search head's disk is
+  tight, lower *Settings → Events per Splunk search job*.
 
 Both data-model sources need the Splunk Common Information Model (CIM) app and the Fortinet
 FortiGate Add-on for Splunk, which maps FortiGate traffic into Network_Traffic. They read

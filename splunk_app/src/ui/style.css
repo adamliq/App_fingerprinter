@@ -36,7 +36,6 @@
 .fp-pill.warn { border-color: var(--warning); }
 .fp-root .fp-warntext { color: var(--text-primary); border-left: 3px solid var(--warning); padding-left: 8px; }
 .fp-root .fp-errtext { color: var(--text-primary); border-left: 3px solid var(--critical); padding-left: 8px; }
-.fp-root .fp-span-all { grid-column: 1 / -1; }
 /* Splunk's dashboard CSS (classic view) fixes form-control widths and heights: the fields fill their column here */
 .fp-root .fp-field select, .fp-root .fp-field textarea,
 .fp-root .fp-field input:not([type="checkbox"]):not([type="number"]) { width: 100%; max-width: none; height: auto; margin: 0; box-sizing: border-box; }
