@@ -15,6 +15,21 @@
 //    vendor action and the cumulative byte counters from _raw.
 //  * Like parser.py, statistics logs (logid 20, every 2 min for long-lived
 //    sessions) and logtraffic-start logs are dropped: only close logs are flows.
+//
+// Three sources feed the same session/edge pipeline (settings.source):
+//  * "raw"       - the base search (the fortiprint_traffic macro) over raw events;
+//  * "datamodel" - `| datamodel <model> <dataset> strict_fields=false search`:
+//                  the same raw events chosen by the CIM model's constraint (its
+//                  tags and indexes), with every field kept, so the result is
+//                  the same as "raw" at the same speed;
+//  * "tstats"    - `| tstats` over the (ideally accelerated) data model. Much
+//                  less work per event, but only the model's fields exist: no
+//                  logid or FortiOS action. Statistics and start logs therefore
+//                  cannot be dropped; instead every row of one FortiOS session
+//                  (same device, session id and 5-tuple) is merged into one flow
+//                  at its latest time, with its per-interval byte deltas summed.
+//                  ip-conn arrives as CIM "allowed" and is not counted as
+//                  blocked, and time is Splunk's _time, not eventtime.
 
 const q = (s) => `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
@@ -24,6 +39,49 @@ export function cidrExpr(field, nets) {
 }
 
 export const DEFAULT_BASE_SEARCH = "`fortiprint_traffic`";
+export const SOURCES = Object.freeze(["raw", "datamodel", "tstats"]);
+export const DEFAULT_DATA_MODEL = "Network_Traffic.All_Traffic";
+export const DEFAULT_DM_FILTER = "`fortiprint_dm_filter`";
+
+/** "Model.Dataset" -> [model, dataset]; the dataset is the root dataset whose name prefixes the fields. */
+export function dataModelParts(dm = DEFAULT_DATA_MODEL) {
+  const m = /^\s*([A-Za-z0-9_][A-Za-z0-9_-]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(String(dm ?? ""));
+  if (!m) throw new Error(`Data model must be "Model.Dataset" (letters, digits, _ and -), e.g. ${DEFAULT_DATA_MODEL}; got "${dm}"`);
+  return [m[1], m[2]];
+}
+
+/** The search-source part of the app settings, with defaults filled in. */
+export function sourceOf(settings = {}) {
+  const source = SOURCES.includes(settings.source) ? settings.source : "raw";
+  return {
+    source,
+    baseSearch: String(settings.baseSearch ?? "").trim() || DEFAULT_BASE_SEARCH,
+    dataModel: String(settings.dataModel ?? "").trim() || DEFAULT_DATA_MODEL,
+    dmFilter: String(settings.dmFilter ?? DEFAULT_DM_FILTER).trim(),
+    dmSummariesOnly: !!settings.dmSummariesOnly,
+  };
+}
+
+/** Problems with the source settings, as user-facing strings (empty when valid). */
+export function validateSource(settings = {}) {
+  const errs = [];
+  if (settings.source !== undefined && !SOURCES.includes(settings.source)) errs.push(`source must be one of ${SOURCES.join(", ")}`);
+  if (settings.dataModel !== undefined) { try { dataModelParts(settings.dataModel); } catch (e) { errs.push(e.message); } }
+  if (settings.dmFilter !== undefined && (typeof settings.dmFilter !== "string" || settings.dmFilter.length > 4000 || /[\r\n|]/.test(settings.dmFilter))) {
+    errs.push("the data model filter must be a single-line search expression without pipes");
+  }
+  if (settings.dmSummariesOnly !== undefined && typeof settings.dmSummariesOnly !== "boolean") errs.push("dmSummariesOnly must be true or false");
+  return errs;
+}
+
+// the generating head of a raw-event search: the base search, or the data model's events with every field
+function eventsHead(src) {
+  if (src.source === "datamodel") {
+    const [model, ds] = dataModelParts(src.dataModel);
+    return [`| datamodel ${model} ${ds} strict_fields=false search`, ...(src.dmFilter ? [`| search ${src.dmFilter}`] : [])];
+  }
+  return [`search ${src.baseSearch.replace(/^search\s+/i, "")}`];
+}
 
 // a flow's time: FortiOS eventtime (s, ms, us or ns) when present, else _time
 const T_EXPR = "round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, isnum(eventtime) AND eventtime>1e14, eventtime/1e6, "
@@ -35,12 +93,65 @@ const T_EXPR = "round(case(isnum(eventtime) AND eventtime>1e17, eventtime/1e9, i
  * eventtime, so the slices are widened by this much (see buildEdgesSpl tRange).
  * One row: sk_lo, sk_hi (seconds, eventtime - _time), n.
  */
-export function buildSkewSpl({ baseSearch = DEFAULT_BASE_SEARCH } = {}) {
-  const base = baseSearch.trim().replace(/^search\s+/i, "");
-  return `search ${base} | head 50000 | eval sk=${T_EXPR}-_time | stats min(sk) as sk_lo max(sk) as sk_hi count as n`;
+export function buildSkewSpl(opts = {}) {
+  const src = sourceOf(opts);
+  if (src.source === "tstats") return null; // _time is the only clock there: nothing to compare
+  return `${eventsHead(src).join(" ")} | head 50000 | eval sk=${T_EXPR}-_time | stats min(sk) as sk_lo max(sk) as sk_hi count as n`;
 }
 
 const PROTO_NAME = `case(proto==1,"icmp",proto==6,"tcp",proto==17,"udp",proto==47,"gre",proto==50,"esp",proto==58,"icmp6",proto==132,"sctp",true(),tostring(proto))`;
+// the data model's transport name (the Fortinet add-on's protocol lookup) back to FortiOS's protocol
+// number, so services are keyed exactly as on raw events
+const PROTO_NUM = `case(transport=="tcp",6,transport=="udp",17,transport=="icmp",1,in(transport,"ipv6-icmp","icmp6","icmpv6"),58,`
+  + `transport=="gre",47,transport=="esp",50,transport=="ah",51,transport=="sctp",132,transport=="igmp",2,transport=="ospf",89,`
+  + `isnum(tonumber(transport)),tonumber(transport),true(),transport)`;
+
+/**
+ * The lines that turn the source's records into one row per flow with the
+ * fields t src dst dport proto blocked sent rcvd dst_int (nothing else).
+ */
+function flowLines(cfg, src, { sources = null, tRange = null } = {}) {
+  const nets = cfg.internal_nets;
+  const srcFilter = cfg.sources === "internal" ? ` AND (${cidrExpr("src", nets)})` : "";
+  const onlySources = sources && sources.length
+    ? ` AND (${sources.map((s) => `src==${q(s)}`).join(" OR ")})` : "";
+  const tCut = tRange ? [`| where t>=${Number(tRange[0])} AND t<${Number(tRange[1])}`] : [];
+  const keep = [`| fields t src dst dport proto blocked sent rcvd dst_int | fields - _*`];
+  if (src.source === "tstats") {
+    const [model, ds] = dataModelParts(src.dataModel);
+    const f = (x) => `${ds}.${x}`;
+    // Group by the FortiOS session (device, session id, 5-tuple) AND the second, so rows
+    // without a session id ("~") are never merged with each other; the eval/stats below
+    // then merge each session's rows - statistics and start logs included - into one flow.
+    return [
+      `| tstats summariesonly=${src.dmSummariesOnly ? "true" : "false"} allow_old_summaries=true fillnull_value="~" `
+        + `count as fp_n max(_time) as t sum(${f("bytes_out")}) as sent sum(${f("bytes_in")}) as rcvd values(${f("action")}) as fp_acts `
+        + `from datamodel=${model}.${ds}${src.dmFilter ? ` where ${src.dmFilter}` : ""} `
+        + `by ${f("dvc")} ${f("session_id")} ${f("src")} ${f("dest")} ${f("dest_port")} ${f("transport")} _time span=1s`,
+      `| rename ${ds}.* as *`,
+      `| eval fp_k=if(session_id=="~", _time, 0)`,
+      `| stats sum(fp_n) as fp_n max(t) as t sum(sent) as sent sum(rcvd) as rcvd values(fp_acts) as fp_acts by dvc session_id src dest dest_port transport fp_k`,
+      `| eval dst=dest, dport=coalesce(tonumber(dest_port), 0), proto=${PROTO_NUM}, blocked=if(isnotnull(mvfind(fp_acts, "^blocked$")), 1, 0), `
+        + `sent=coalesce(sent, 0), rcvd=coalesce(rcvd, 0)`,
+      `| where isnotnull(t) AND NOT in(src, "unknown", "~") AND NOT in(dst, "unknown", "~")${srcFilter}${onlySources}`,
+      `| eval dst_int=if(${cidrExpr("dst", nets)}, dst, null())`,
+      ...tCut,
+      ...keep,
+    ];
+  }
+  return [
+    ...eventsHead(src),
+    `| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))`,
+    `| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start"${srcFilter}${onlySources}`,
+    // one pass over _raw for both cumulative byte counters (FortiOS writes sentbyte first)
+    `| rex field=_raw "(?:^|[\\s,])sentbyte=\\"?(?<fp_sb>\\d+)(?:.*?[\\s,]rcvdbyte=\\"?(?<fp_rb>\\d+))?"`,
+    `| eval t=${T_EXPR}, `
+      + `dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), blocked=if(in(fp_act,"deny","ip-conn","blocked","drop","reject"),1,0), `
+      + `sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0), dst_int=if(${cidrExpr("dst", nets)}, dst, null())`,
+    ...tCut,
+    ...keep,
+  ];
+}
 
 /**
  * opts.starts = [a, b]: keep only sessions that start in [a, b) (epoch s). Used
@@ -50,16 +161,11 @@ const PROTO_NAME = `case(proto==1,"icmp",proto==6,"tcp",proto==17,"udp",proto==4
  * [lo, hi) - the slice's job searches a wider _time range when the two clocks
  * disagree, and this cuts it back exactly.
  */
-export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources = null, starts = null, tRange = null } = {}) {
-  const nets = cfg.internal_nets;
-  const srcFilter = cfg.sources === "internal" ? ` AND (${cidrExpr("src", nets)})` : "";
-  const onlySources = sources && sources.length
-    ? ` AND (${sources.map((s) => `src==${q(s)}`).join(" OR ")})` : "";
+export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources = null, starts = null, tRange = null, ...rest } = {}) {
+  const src = sourceOf({ ...rest, baseSearch });
   const W = Number(cfg.burst_window), IDLE = Number(cfg.idle_gap), MIN = Number(cfg.min_flows);
   const inWindow = cfg.window ? `if(t-s_start<=${Number(cfg.window)}, 1, 0)` : "1";
   const slice = starts ? ` AND s_start>=${Number(starts[0])} AND s_start<${Number(starts[1])}` : "";
-  const tCut = tRange ? `| where t>=${Number(tRange[0])} AND t<${Number(tRange[1])}` : null;
-  const base = baseSearch.trim().replace(/^search\s+/i, "");
   // Cost: every command below `sort` runs on the search head over every flow,
   // so per-flow work is kept to four evals (several assignments each) and the
   // service name is only built on the aggregated rows. Memory: the buffering
@@ -68,16 +174,7 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources =
   // eventstats only ever runs on edge rows. Session totals ride along as
   // sentinel edges: dst "~o" counts the flows after the window, "~b" carries the burst.
   return [
-    `search ${base}`,
-    `| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))`,
-    `| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start"${srcFilter}${onlySources}`,
-    // one pass over _raw for both cumulative byte counters (FortiOS writes sentbyte first)
-    `| rex field=_raw "(?:^|[\\s,])sentbyte=\\"?(?<fp_sb>\\d+)(?:.*?[\\s,]rcvdbyte=\\"?(?<fp_rb>\\d+))?"`,
-    `| eval t=${T_EXPR}, `
-      + `dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), blocked=if(in(fp_act,"deny","ip-conn","blocked","drop","reject"),1,0), `
-      + `sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0), dst_int=if(${cidrExpr("dst", nets)}, dst, null())`,
-    ...(tCut ? [tCut] : []),
-    `| fields t src dst dport proto blocked sent rcvd dst_int | fields - _*`,
+    ...flowLines(cfg, src, { sources, tRange }),
     `| sort 0 t`,
     // sessions: a new one starts after idle_gap seconds of silence from the source
     `| streamstats current=f last(t) as prev_t by src`,
@@ -113,7 +210,14 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources =
 }
 
 /** SPL to pull the raw events behind one session (for drill-down into Splunk search). */
-export function buildRawEventsSpl(cfg, src, { baseSearch = DEFAULT_BASE_SEARCH } = {}) {
-  const base = baseSearch.trim().replace(/^search\s+/i, "");
-  return `search ${base} (srcip=${q(src)} OR src_ip=${q(src)})\n| table _time srcip dstip dstport proto service action sentbyte rcvdbyte policyid app`;
+export function buildRawEventsSpl(cfg, entity, opts = {}) {
+  const src = sourceOf(opts);
+  if (src.source === "raw") {
+    return `search ${src.baseSearch.replace(/^search\s+/i, "")} (srcip=${q(entity)} OR src_ip=${q(entity)})\n| table _time srcip dstip dstport proto service action sentbyte rcvdbyte policyid app`;
+  }
+  // the model's own view of the host's events: what the tstats source reads
+  const [model, ds] = dataModelParts(src.dataModel);
+  const f = (x) => `${ds}.${x}`;
+  return `| datamodel ${model} ${ds} search\n| search ${f("src")}=${q(entity)}${src.dmFilter ? ` ${src.dmFilter}` : ""}\n`
+    + `| table _time ${["src", "dest", "dest_port", "transport", "action", "bytes_out", "bytes_in", "session_id", "dvc"].map(f).join(" ")} sourcetype`;
 }

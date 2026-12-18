@@ -14,7 +14,10 @@ import {
 import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
 import { SplunkClient } from "../splunk/rest.js";
-import { buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, DEFAULT_BASE_SEARCH } from "../splunk/spl.js";
+import {
+  buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, sourceOf, validateSource,
+  DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER,
+} from "../splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
 import { pca2, umapLayout } from "./project.js";
 import { buildGraph, columnsLayout, forceLayout } from "./graph.js";
@@ -27,7 +30,13 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const DISK_MB_PER_M_EVENTS = 45;
 
 const DEFAULT_SETTINGS = Object.freeze({
+  // where flows come from: "raw" (baseSearch), "datamodel" (the CIM model's events, every field)
+  // or "tstats" (the accelerated CIM model; faster, lower fidelity - see spl.js)
+  source: "raw",
   baseSearch: DEFAULT_BASE_SEARCH,
+  dataModel: DEFAULT_DATA_MODEL,
+  dmFilter: DEFAULT_DM_FILTER,
+  dmSummariesOnly: false,
   baselineEarliest: "-8d@d", baselineLatest: "-1d@d",
   detectEarliest: "-24h@h", detectLatest: "now",
   learn: false,
@@ -42,6 +51,12 @@ function summarize(aggs, source) {
   for (const a of aggs) { from = Math.min(from, a.start); to = Math.max(to, a.end); flows += a.flows; edges += a.edges.length; hosts.add(a.entity); }
   return { sessions: aggs.length, hosts: hosts.size, flows, edges, from, to, source };
 }
+
+// What produced a dataset's flows, for comparing a baseline with live data: event-based
+// sources (raw events, or the data model's events) agree; tstats rows differ from them
+// (statistics logs merged, ip-conn not blocked, whole-second time). null = unknown (files).
+const readerOf = (source) => (source?.kind !== "splunk" ? null : source.mode === "tstats" ? "tstats" : "events");
+const READER_NAME = { tstats: "the accelerated data model (tstats)", events: "raw events" };
 
 const minOf = (xs) => { let m = Infinity; for (const x of xs) if (x < m) m = x; return m; };
 const maxOf = (xs) => { let m = -Infinity; for (const x of xs) if (x > m) m = x; return m; };
@@ -169,7 +184,7 @@ export class EngineHost {
 
   async rpc_setConfig({ cfg = {}, settings = {} }) {
     const next = makeConfig({ ...this.cfg, ...cfg });
-    const errs = validateConfig(next);
+    const errs = [...validateConfig(next), ...validateSource(settings)];
     if (errs.length) throw new Error(`Invalid settings: ${errs.join("; ")}`);
     this.cfg = next;
     this.settings = { ...this.settings, ...settings };
@@ -185,8 +200,9 @@ export class EngineHost {
   }
 
   async rpc_getSpl({ entity = null } = {}) {
-    return { edges: buildEdgesSpl(this.cfg, { baseSearch: this.settings.baseSearch }),
-             raw: entity ? buildRawEventsSpl(this.cfg, entity, { baseSearch: this.settings.baseSearch }) : null };
+    const src = sourceOf(this.settings);
+    return { edges: buildEdgesSpl(this.cfg, src), source: src.source,
+             raw: entity ? buildRawEventsSpl(this.cfg, entity, src) : null };
   }
 
   // ------------------------------------------------------------------ data in
@@ -232,7 +248,9 @@ export class EngineHost {
     }
     const aggs = asm.aggs();
     const scanned = jobs.reduce((a, j) => a + Number(j.status?.scanCount || 0), 0);
-    const source = { kind: "splunk", earliest, latest, sid: jobs.map((j) => j.sid).join(", "), searches: jobs.length,
+    const src = sourceOf(this.settings);
+    const source = { kind: "splunk", mode: src.source, ...(src.source !== "raw" ? { dataModel: src.dataModel } : {}),
+                     earliest, latest, sid: jobs.map((j) => j.sid).join(", "), searches: jobs.length,
                      rows: asm.rows, events: scanned, warnings };
     this.datasets[purpose] = { aggs, summary: summarize(aggs, source) };
     this.log(`Loaded ${aggs.length} sessions (${asm.rows} edge rows from ${scanned} events, ${jobs.length} search${jobs.length > 1 ? "es" : ""}) from Splunk`);
@@ -249,8 +267,10 @@ export class EngineHost {
    */
   async timeSkew([E, L]) {
     let lo = 0, hi = 0, n = 0;
+    const spl = buildSkewSpl(sourceOf(this.settings));
+    if (!spl) return 0; // tstats: flows are timed by _time itself, so the two clocks cannot disagree
     try {
-      await this.splunk.run(buildSkewSpl({ baseSearch: this.settings.baseSearch }), {
+      await this.splunk.run(spl, {
         earliest: String(E), latest: String(L), signal: this.signal,
         onPage: (page) => {
           const col = (f) => Number(page.columns[page.fields.indexOf(f)]?.[0]);
@@ -347,7 +367,7 @@ export class EngineHost {
 
   /** One edge search job; rows go straight into the assembler page by page. */
   async runEdgeSearch(asm, { earliest, latest, starts = null, tRange = null, label, progress = null }, { stopIfFinalized = false } = {}) {
-    const spl = buildEdgesSpl(this.cfg, { baseSearch: this.settings.baseSearch, starts, tRange });
+    const spl = buildEdgesSpl(this.cfg, { ...sourceOf(this.settings), starts, tRange });
     const [off, total] = progress || [0, 0];
     const span = starts ? starts[1] - starts[0] : 0;
     return this.splunk.run(spl, {
@@ -455,6 +475,11 @@ export class EngineHost {
     let aggs = ds.aggs;
     let store, profiles;
     const append = mode === "append" && this.baseline.size > 0;
+    const was = readerOf(this.baselineInfo?.source), now = readerOf(ds.summary.source);
+    if (append && was && now && was !== now) {
+      this.log(`This baseline was built from ${READER_NAME[was]}, but this data came from ${READER_NAME[now]}. `
+        + "The two describe the same traffic differently, so mixing them blurs the baseline: rebuild it from one source.", "warn");
+    }
     if (append) {
       // work on copies: a cancel or failed save must leave the current baseline untouched
       store = this.baseline.clone();
@@ -517,6 +542,12 @@ export class EngineHost {
       aggs = ds.aggs; source = ds.summary.source;
     }
     if (!this.baseline.size) throw new Error("build or import a baseline first");
+    const was = readerOf(this.baselineInfo?.source), now = readerOf(source);
+    if (was && now && was !== now) {
+      this.log(`The baseline was built from ${READER_NAME[was]}, but this data came from ${READER_NAME[now]}. `
+        + "They describe the same traffic differently (statistics logs, ip-conn, timing), so expect extra anomalies: "
+        + "use the same data source for both, or rebuild the baseline.", "warn");
+    }
     const report = await detect(aggs, {
       cfg: this.cfg, profiles: this.profiles, embedder: this.embedder, store: this.baseline,
       onProgress: (d, n, phase) => this.progress("detect", d, n, phase), signal: this.signal,
@@ -586,7 +617,7 @@ export class EngineHost {
     const anomaly = this.run?.anomalies.find((a) => a.session_id === sessionId) || null;
     const neighbours = await this.rpc_neighbours({ sessionId, k: 5 });
     return { collection: name, doc, anomaly, neighbours,
-             spl: buildRawEventsSpl(this.cfg, doc?.entity || sessionId.split("@")[0], { baseSearch: this.settings.baseSearch }) };
+             spl: buildRawEventsSpl(this.cfg, doc?.entity || sessionId.split("@")[0], sourceOf(this.settings)) };
   }
 
   /** Nearest baseline sessions: any host, same host, other hosts. */

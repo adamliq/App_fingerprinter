@@ -8,6 +8,8 @@
 // One job (default): prints one JSON line with the events scanned, job run
 // time, result rows, sessions, peak search-process memory (from
 // _introspection), warnings and transfer time.
+// --source raw|datamodel|tstats [--dm-filter F] [--data-model M.D] [--summaries-only]:
+// read through the CIM data model instead of the base search (spl.js).
 // --sliced [--slice-events N]: loads the range the way the app does, through
 // EngineHost.loadSplunk (time slices sized to the user's disk quota, retried
 // smaller when Splunk finalizes one), and prints the per-job figures.
@@ -27,7 +29,11 @@ const { values: o } = parseArgs({ options: {
   mgmt: { type: "string", default: "https://localhost:8089" }, user: { type: "string", default: "admin" },
   app: { type: "string", default: "fortiprint" }, rows: { type: "string" }, "page-size": { type: "string", default: "50000" },
   sliced: { type: "boolean", default: false }, "slice-events": { type: "string" },
+  source: { type: "string", default: "raw" }, "dm-filter": { type: "string" }, "data-model": { type: "string" },
+  "summaries-only": { type: "boolean", default: false },
 } });
+const srcOpts = { source: o.source, ...(o["dm-filter"] !== undefined ? { dmFilter: o["dm-filter"] } : {}),
+                  ...(o["data-model"] ? { dataModel: o["data-model"] } : {}), dmSummariesOnly: o["summaries-only"] };
 const password = process.env.SPLUNK_PASSWORD ?? readFileSync(process.env.SPLUNK_PASSWORD_FILE, "utf8").trim();
 const agent = new https.Agent({ rejectUnauthorized: false, keepAlive: true });
 const auth = "Basic " + Buffer.from(`${o.user}:${password}`).toString("base64");
@@ -52,7 +58,7 @@ function fetchImpl(url, { method = "GET", headers = {}, body } = {}) {
 const epoch = (s) => (/^\d+(\.\d+)?$/.test(s) ? Number(s) : Date.parse(s.length === 10 ? `${s}T00:00:00Z` : s) / 1000);
 const client = new SplunkClient({ splunkdPath: o.mgmt, user: o.user, app: o.app, fetchImpl, pageSize: Number(o["page-size"]) });
 const cfg = makeConfig({});
-const spl = buildEdgesSpl(cfg, { baseSearch: o.base });
+const spl = buildEdgesSpl(cfg, { baseSearch: o.base, ...srcOpts });
 
 async function oneshot(search) {
   const rows = [];
@@ -75,7 +81,7 @@ if (o.sliced) {
     if (e.type === "progress" && e.phase !== lastPhase && !/reading/.test(e.phase)) { lastPhase = e.phase; console.error(new Date().toISOString().slice(11, 19), e.done + "%", e.phase); }
   });
   await host.call("init", { dbName: "splbench" });
-  await host.call("setConfig", { settings: { baseSearch: o.base, ...(o["slice-events"] ? { sliceEvents: Number(o["slice-events"]) } : {}) } });
+  await host.call("setConfig", { settings: { baseSearch: o.base, ...srcOpts, ...(o["slice-events"] ? { sliceEvents: Number(o["slice-events"]) } : {}) } });
   host.splunk = client;
   const jobs = [];
   const run = client.run.bind(client);
@@ -104,7 +110,7 @@ if (o.sliced) {
   if (o.rows) writeFileSync(o.rows, JSON.stringify(host.datasets.baseline.aggs));
   console.error("slices done; reading peak memory");
   for (const j of jobs) j.peak = await peakOf(j.sid);
-  console.log(JSON.stringify({ mode: "sliced", base: o.base, earliest: o.earliest, latest: o.latest, wall_s: Number(wall.toFixed(1)),
+  console.log(JSON.stringify({ mode: "sliced", source: o.source, base: o.base, earliest: o.earliest, latest: o.latest, wall_s: Number(wall.toFixed(1)),
     jobs: jobs.length, events: jobs.reduce((a, j) => a + j.events, 0), sessions: ds.sessions, hosts: ds.hosts, rows: ds.source.rows,
     max_job_mem_mb: Math.max(...jobs.map((j) => j.peak?.mem_mb || 0)), max_job_disk_mb: Math.max(...jobs.map((j) => j.peak_disk_mb || 0)),
     retried: attempts.filter((j) => j.retried).length, warnings: ds.source.warnings, per_job: jobs, retries: attempts.filter((j) => j.retried) }));
@@ -130,7 +136,7 @@ const aggs = asm.aggs();
 // peak memory of the search process, sampled by the introspection add-on every ~10 s
 const memPeak = await peakOf(res.sid);
 const out = {
-  base: o.base, earliest: o.earliest, latest: o.latest, sid: res.sid,
+  source: o.source, base: o.base, earliest: o.earliest, latest: o.latest, sid: res.sid,
   events_scanned: Number(job.scanCount ?? job.eventCount ?? NaN), run_s: Number(job.runDuration), wall_s: Number(wall.toFixed(1)),
   result_rows: rowsIn, pages, fetch_and_assemble_s: Number((fetchMs / 1000).toFixed(1)), sessions: aggs.length,
   hosts: new Set(aggs.map((a) => a.entity)).size, warnings: res.warnings, peak: memPeak,

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { EngineHost, parseCsvRows } from "../src/worker/host.js";
-import { buildEdgesSpl } from "../src/splunk/spl.js";
+import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, validateSource, dataModelParts } from "../src/splunk/spl.js";
 import { SplunkClient } from "../src/splunk/rest.js";
 import { makeConfig } from "../src/engine/config.js";
 import { VectorDB } from "../src/vdb/db.js";
@@ -219,6 +219,106 @@ test("SPL builder follows the engine config", () => {
   // time slices keep only the sessions that start inside the slice
   const sl = buildEdgesSpl(makeConfig({}), { starts: [1000, 4600] });
   assert.ok(sl.includes("AND s_start>=1000 AND s_start<4600"));
+});
+
+test("SPL builder: the CIM data-model sources", () => {
+  const cfg = makeConfig({ internal_nets: ["10.0.0.0/8"] });
+  const raw = buildEdgesSpl(cfg);
+  // the data model's events: same pipeline as raw events after the generating head
+  const dm = buildEdgesSpl(cfg, { source: "datamodel" });
+  const [h1, h2, ...restDm] = dm.split("\n");
+  assert.equal(h1, "| datamodel Network_Traffic All_Traffic strict_fields=false search");
+  assert.equal(h2, "| search `fortiprint_dm_filter`");
+  assert.deepEqual(restDm, raw.split("\n").slice(1));
+  assert.equal(buildEdgesSpl(cfg, { source: "datamodel", dmFilter: "" }).split("\n")[1].startsWith("| eval src="), true);
+  // tstats: summaries, merged FortiOS sessions, the model's fields
+  const ts = buildEdgesSpl(cfg, { source: "tstats", dataModel: "My_Model.Root", dmFilter: "sourcetype=x", dmSummariesOnly: true, tRange: [10, 20] });
+  const tl = ts.split("\n");
+  assert.ok(tl[0].startsWith("| tstats summariesonly=true allow_old_summaries=true fillnull_value=\"~\" "));
+  assert.ok(tl[0].includes("from datamodel=My_Model.Root where sourcetype=x by Root.dvc Root.session_id Root.src Root.dest Root.dest_port Root.transport _time span=1s"));
+  assert.ok(tl[0].includes("sum(Root.bytes_out) as sent sum(Root.bytes_in) as rcvd values(Root.action) as fp_acts"));
+  assert.equal(tl[1], "| rename Root.* as *");
+  assert.ok(ts.includes('fp_k=if(session_id=="~", _time, 0)') && ts.includes("by dvc session_id src dest dest_port transport fp_k"));
+  assert.ok(ts.includes('transport=="tcp",6') && ts.includes('in(transport,"ipv6-icmp","icmp6","icmpv6"),58'));
+  assert.ok(ts.includes('blocked=if(isnotnull(mvfind(fp_acts, "^blocked$")), 1, 0)'));
+  assert.ok(ts.includes('cidrmatch("10.0.0.0/8",src)') && ts.includes("| where t>=10 AND t<20"));
+  assert.ok(!/vendor_action|logid|_raw|eventtime/.test(ts.split("| sort 0 t")[0]), "tstats sees only model fields");
+  assert.ok(buildEdgesSpl(cfg, { source: "tstats" }).startsWith("| tstats summariesonly=false "));
+  // everything from the sort on is shared by all three sources
+  const tail = (x) => x.slice(x.indexOf("| sort 0 t"));
+  assert.equal(tail(ts), tail(raw.replace(/s_start>=\d+ AND s_start<\d+/, "")));
+  assert.equal(tail(dm), tail(raw));
+  // the skew probe needs eventtime: data-model events have it, tstats rows do not
+  assert.ok(buildSkewSpl({ source: "datamodel" }).startsWith("| datamodel Network_Traffic All_Traffic strict_fields=false search | search `fortiprint_dm_filter` | head 50000"));
+  assert.equal(buildSkewSpl({ source: "tstats" }), null);
+  assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", { source: "tstats" }).includes('| search All_Traffic.src="10.0.0.5" `fortiprint_dm_filter`'));
+  assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", {}).startsWith("search `fortiprint_traffic` (srcip=\"10.0.0.5\""));
+  // validation
+  assert.deepEqual(dataModelParts(" Network_Traffic.All_Traffic "), ["Network_Traffic", "All_Traffic"]);
+  for (const bad of ["Network_Traffic", "a.b.c", "x y.z", "a.b | delete", ""]) assert.throws(() => dataModelParts(bad), /Model\.Dataset/, bad);
+  assert.deepEqual(validateSource({ source: "tstats", dataModel: "A.B", dmFilter: "sourcetype=x", dmSummariesOnly: false }), []);
+  assert.equal(validateSource({ source: "summary" }).length, 1);
+  assert.equal(validateSource({ dmFilter: "x | delete" }).length, 1);
+  assert.equal(validateSource({ dmFilter: "a\nb" }).length, 1);
+  assert.equal(validateSource({ dmSummariesOnly: "yes" }).length, 1);
+});
+
+test("data-model sources: settings are validated, tstats skips the skew probe, and mixing readers warns", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "t_dm" });
+  const warned = [];
+  host.emit = (e) => { if (e.type === "log" && e.level === "warn") warned.push(e.message); };
+  await assert.rejects(host.call("setConfig", { settings: { source: "bogus" } }), /source must be one of/);
+  await assert.rejects(host.call("setConfig", { settings: { dataModel: "NoDataset" } }), /Model\.Dataset/);
+  const st = await host.call("setConfig", { settings: { source: "tstats" } });
+  assert.equal(st.settings.source, "tstats");
+  assert.equal(st.settings.dataModel, "Network_Traffic.All_Traffic");
+  assert.ok((await host.call("getSpl")).edges.startsWith("| tstats "));
+
+  const E = 1_800_000_000, L = E + 86400, spls = [];
+  const row = (s0) => ({ fields: ["src", "s_start", "s_end", "s_flows", "truncated", "burst", "dst", "service", "flows", "blocked", "sent", "rcvd", "first", "last", "iv_mean", "iv_cv"],
+    columns: [["10.1.1.1"], [s0], [s0 + 4], [5], [0], [1], ["10.0.0.1"], ["53/udp"], [5], [0], [100], [200], [s0], [s0 + 4], [1], [0]] });
+  host.splunk = {
+    parseTimes: async () => [E, L],
+    run: async (spl, { onPage }) => {
+      spls.push(spl);
+      const m = spl.match(/s_start>=(\d+) AND s_start<(\d+)/);
+      if (m) onPage(row(Number(m[1]) + 5));
+      return { sid: `S${spls.length}`, results: 1, warnings: [], status: { scanCount: 1_000_000 } };
+    },
+  };
+  const ds = await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
+  assert.ok(spls.length > 0 && spls.every((x) => x.startsWith("| tstats ")), "no skew probe, every job reads tstats");
+  assert.equal(ds.source.mode, "tstats");
+  assert.equal(ds.source.dataModel, "Network_Traffic.All_Traffic");
+  await host.call("buildBaseline", { mode: "replace" });
+  assert.equal((await host.call("status")).baseline.source.mode, "tstats");
+
+  // live data from raw events against a tstats baseline: warned, still analysed
+  await host.call("setConfig", { settings: { source: "raw" } });
+  spls.length = 0;
+  host.splunk.run = async (spl, { onPage }) => {
+    spls.push(spl);
+    if (/sk_lo/.test(spl)) { onPage({ fields: ["sk_lo", "sk_hi", "n"], columns: [[0], [0], [10]] }); return { sid: "P", results: 1, warnings: [], status: {} }; }
+    const m = spl.match(/s_start>=(\d+) AND s_start<(\d+)/);
+    if (m) onPage(row(Number(m[1]) + 7));
+    return { sid: "R", results: 1, warnings: [], status: { scanCount: 1_000_000 } };
+  };
+  const live = await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  assert.equal(live.source.mode, "raw");
+  assert.ok(spls[0].includes("sk_lo"), "raw events still measure the clock skew");
+  await host.call("detect", {});
+  assert.ok(warned.some((w) => /built from the accelerated data model \(tstats\), but this data came from raw events/.test(w)), warned.join("; "));
+
+  // the data model's events count as events: no warning against a raw-built baseline
+  warned.length = 0;
+  await host.call("setConfig", { settings: { source: "datamodel" } });
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("setConfig", { settings: { source: "raw" } });
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  await host.call("detect", {});
+  assert.ok(!warned.some((w) => /describe the same traffic differently/.test(w)), warned.join("; "));
 });
 
 test("Splunk loading is cut into time slices sized from the observed event rate", async () => {

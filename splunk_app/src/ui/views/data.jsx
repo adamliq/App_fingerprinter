@@ -48,6 +48,13 @@ const askPersist = () => { try { navigator.storage?.persist?.(); } catch { /* no
 
 const readFiles = (files) => Promise.all(files.map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })));
 
+const NO_SESSIONS = {
+  raw: "No sessions found. Check that the fortiprint_traffic macro (or the base search in Settings) names your FortiGate index.",
+  datamodel: "No sessions found. Check that the CIM macro cim_Network_Traffic_indexes includes your FortiGate index, and that the data model filter in Settings (the fortiprint_dm_filter macro) matches your FortiGate sourcetypes.",
+  tstats: "No sessions found. Check that the CIM macro cim_Network_Traffic_indexes includes your FortiGate index, that the data model filter in Settings matches your FortiGate sourcetypes, and, with 'Accelerated summaries only', that the range has been summarized.",
+};
+const SOURCE_NAME = { raw: "raw events", datamodel: "data model events", tstats: "accelerated data model (tstats)" };
+
 function DatasetSummary({ ds }) {
   if (!ds) return null;
   const src = ds.source || {};
@@ -55,7 +62,7 @@ function DatasetSummary({ ds }) {
     <dl class="fp-kv" style={{ margin: "10px 0" }}>
       <dt>Loaded</dt><dd><b>{fmtNum(ds.sessions)}</b> sessions from <b>{fmtNum(ds.hosts)}</b> hosts{ds.edges ? ` · ${fmtNum(ds.edges)} edges` : ""}</dd>
       {ds.from && <><dt>Span</dt><dd>{fmtTime(ds.from)} → {fmtTime(ds.to)}</dd></>}
-      <dt>Source</dt><dd>{src.kind === "splunk" ? `Splunk ${src.earliest} → ${src.latest} (${src.searches > 1 ? `${src.searches} time-sliced searches` : `job ${src.sid}`}, ${src.events ? `${fmtNum(src.events)} events → ` : ""}${fmtNum(src.rows)} rows)` : (src.files || []).join(", ")}</dd>
+      <dt>Source</dt><dd>{src.kind === "splunk" ? `Splunk ${SOURCE_NAME[src.mode || "raw"] || "raw events"}${src.dataModel ? ` of ${src.dataModel}` : ""}, ${src.earliest} → ${src.latest} (${src.searches > 1 ? `${src.searches} time-sliced searches` : `job ${src.sid}`}, ${src.events ? `${fmtNum(src.events)} events → ` : ""}${fmtNum(src.rows)} rows)` : (src.files || []).join(", ")}</dd>
       {src.warnings?.length > 0 && <><dt>Warnings</dt><dd class="fp-warntext">{src.warnings.map((w) => <div key={w}>⚠ {w}</div>)}</dd></>}
     </dl>
   );
@@ -68,7 +75,7 @@ export function DataView() {
   const [learn, setLearn] = useState(!!s.learn);
   const [spl, setSpl] = useState(null);
   const [tuned, setTuned] = useState(status.tune);
-  useEffect(() => { engine.call("getSpl").then((r) => setSpl(r.edges)); }, [status.cfg, status.settings.baseSearch]);
+  useEffect(() => { engine.call("getSpl").then((r) => setSpl(r.edges), () => setSpl(null)); }, [status.cfg, status.settings]);
 
   const saveRanges = (patch) => engine.call("setConfig", { settings: patch });
   const loadSplunk = async (purpose) => {
@@ -77,7 +84,7 @@ export function DataView() {
     const csrf = csrfFromCookie(document.cookie, env.port); // fresh: it changes when the user logs in again
     const r = await runOp("loadSplunk", { purpose, earliest, latest, csrf }).catch(() => null);
     // the shipped macro names no index, so on most roles it searches only the default indexes
-    if (r && !r.sessions) toast("No sessions found. Check that the fortiprint_traffic macro (or the base search in Settings) names your FortiGate index.", "warn");
+    if (r && !r.sessions) toast(NO_SESSIONS[s.source] || NO_SESSIONS.raw, "warn");
     else if (r && !r.source?.warnings?.length) toast(`Loaded ${fmtNum(r.sessions)} sessions from Splunk`); // warnings are toasted by the engine log
   };
   const loadFiles = async (purpose, files) => {
@@ -165,7 +172,7 @@ export function DataView() {
         </div>
       </Card>
 
-      <Card title="The SPL behind it" sub="Runs as your Splunk user through Splunk Web; it returns one row per (session, peer, service). Edit the base search in Settings or the fortiprint_traffic macro.">
+      <Card title="The SPL behind it" sub={`Runs as your Splunk user through Splunk Web; it returns one row per (session, peer, service). Reading from ${SOURCE_NAME[s.source] || SOURCE_NAME.raw}: change that in Settings → Data source.`}>
         <pre class="fp-pre">{spl || "…"}</pre>
         <div class="fp-row" style={{ marginTop: "8px" }}>
           <CopyButton text={spl || ""} toast={toast} label="Copy SPL" />

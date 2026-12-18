@@ -32,14 +32,25 @@ const GROUPS = [
   ]],
 ];
 
+// [value, label, help] for settings.source
+const SOURCES = [
+  ["raw", "Raw events (base search)",
+    "Reads raw FortiGate traffic logs from the base search below. The reference source: statistics and start logs are skipped, ip-conn counts as blocked, and flows are timed by the FortiGate's own eventtime."],
+  ["datamodel", "CIM data model: events (| datamodel)",
+    "The same raw events, chosen by the CIM Network_Traffic model (its tags and the cim_Network_Traffic_indexes macro) with every field kept. Results match raw events, at the same speed. Use it when the model already knows where your FortiGate data lives. Needs Splunk CIM and the Fortinet FortiGate add-on."],
+  ["tstats", "CIM data model: accelerated (| tstats)",
+    "Reads the accelerated data model's summaries: much less work per event, but only the model's fields exist. Each FortiOS session's statistics and start rows are merged into one flow. However, ip-conn (failed connections) counts as allowed, not blocked, and flows are timed by Splunk's _time, usually whole seconds. Build the baseline and run detection from this same source. Without acceleration the search falls back to raw events and is slower than either other source."],
+];
+
 export function SettingsView() {
   const { engine, env, status, refresh, toast } = useContext(Ctx);
   const [cfg, setCfg] = useState(status.cfg);
   const [nets, setNets] = useState(status.cfg.internal_nets.join("\n"));
   const [baseSearch, setBaseSearch] = useState(status.settings.baseSearch);
   const [sliceEvents, setSliceEvents] = useState(status.settings.sliceEvents);
-  useEffect(() => { setCfg(status.cfg); setNets(status.cfg.internal_nets.join("\n")); setBaseSearch(status.settings.baseSearch); setSliceEvents(status.settings.sliceEvents); },
-            [status.cfg, status.settings.baseSearch, status.settings.sliceEvents]);
+  const [src, setSrc] = useState(() => pickSource(status.settings));
+  useEffect(() => { setCfg(status.cfg); setNets(status.cfg.internal_nets.join("\n")); setBaseSearch(status.settings.baseSearch); setSliceEvents(status.settings.sliceEvents); setSrc(pickSource(status.settings)); },
+            [status.cfg, status.settings]);
 
   const save = async () => {
     const internal = nets.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
@@ -50,17 +61,45 @@ export function SettingsView() {
     if (Object.values(out).some((v) => typeof v === "number" && !Number.isFinite(v))) { toast("Every number must be filled in", "error"); return; }
     const slice = Number(sliceEvents);
     if (!Number.isFinite(slice) || slice < 100000) { toast("Events per search must be at least 100,000", "error"); return; }
-    await engine.call("setConfig", { cfg: { ...out, internal_nets: internal }, settings: { baseSearch: baseSearch.trim() || "`fortiprint_traffic`", sliceEvents: slice } });
+    if (src.source !== "raw" && !/^\s*[A-Za-z0-9_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]*\s*$/.test(src.dataModel)) {
+      toast("Data model must be Model.Dataset, for example Network_Traffic.All_Traffic", "error"); return;
+    }
+    if (/[\r\n|]/.test(src.dmFilter)) { toast("The data model filter must be one line without pipes", "error"); return; }
+    await engine.call("setConfig", { cfg: { ...out, internal_nets: internal }, settings: {
+      baseSearch: baseSearch.trim() || "`fortiprint_traffic`", sliceEvents: slice,
+      source: src.source, dataModel: src.dataModel.trim() || "Network_Traffic.All_Traffic", dmFilter: src.dmFilter.trim(), dmSummariesOnly: !!src.dmSummariesOnly,
+    } });
     await refresh();
     toast("Settings saved");
   };
 
   return (
     <div class="fp-steps">
-      <Card title="Data source" sub="The base search that returns FortiGate traffic logs. The default is the fortiprint_traffic macro, which you can redefine in Settings → Advanced search → Search macros for every user of the app.">
-        <label class="fp-field">Base search
-          <textarea rows="2" value={baseSearch} onInput={(e) => setBaseSearch(e.target.value)} spellcheck={false} />
+      <Card title="Data source" sub="Where FortiPrint reads FortiGate traffic from. The defaults can be redefined for every user of the app in Settings → Advanced search → Search macros.">
+        <label class="fp-field">Read traffic from
+          <select value={src.source} onChange={(e) => setSrc((x) => ({ ...x, source: e.target.value }))}>
+            {SOURCES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+          <span class="fp-small" style={{ color: "var(--text-tertiary)" }}>{SOURCES.find(([v]) => v === src.source)?.[2]}</span>
         </label>
+        {src.source === "raw" ? (
+          <label class="fp-field" style={{ marginTop: "10px" }}>Base search (default: the fortiprint_traffic macro)
+            <textarea rows="2" value={baseSearch} onInput={(e) => setBaseSearch(e.target.value)} spellcheck={false} />
+          </label>
+        ) : <div class="fp-grid cols-2" style={{ marginTop: "10px" }}>
+          <label class="fp-field" title="The data model and its root dataset, whose name prefixes the fields (All_Traffic.src ...).">Data model (Model.Dataset)
+            <input value={src.dataModel} onInput={(e) => setSrc((x) => ({ ...x, dataModel: e.target.value }))} spellcheck={false} />
+          </label>
+          <label class="fp-field" title="A where-clause filter that keeps only FortiGate traffic. Use fields every summary has (sourcetype, index, host, source) or the model's own (All_Traffic.vendor_product ...).">Filter (default: the fortiprint_dm_filter macro)
+            <input value={src.dmFilter} onInput={(e) => setSrc((x) => ({ ...x, dmFilter: e.target.value }))} spellcheck={false} />
+          </label>
+          {src.source === "tstats" && (
+            <label class="fp-field" title="summariesonly=true: read only time ranges the acceleration has already summarized. Faster, but recent data not yet summarized (and anything outside the summary range) is silently left out.">
+              <span class="fp-check"><input type="checkbox" checked={!!src.dmSummariesOnly} onChange={(e) => setSrc((x) => ({ ...x, dmSummariesOnly: e.target.checked }))} /> Accelerated summaries only</span>
+              <span class="fp-small" style={{ color: "var(--text-tertiary)" }}>Faster, but skips time the acceleration has not summarized yet.</span>
+            </label>
+          )}
+        </div>}
         <label class="fp-field" style={{ marginTop: "10px" }} title="Long time ranges are searched in consecutive slices, each its own Splunk job aimed at about this many events. The app also keeps each job under your role's search disk quota (a job peaks at up to about 45 MB per million events) and retries a slice smaller if Splunk finalizes it. At tens of millions of events a day, set this to about a quarter of a day's events and give analysts about 90 MB of disk quota per million of it.">Events per Splunk search job (time slicing)
           <input type="number" min="100000" step="500000" value={sliceEvents} onInput={(e) => setSliceEvents(e.target.value)} />
         </label>
@@ -101,4 +140,9 @@ export function SettingsView() {
       </Card>
     </div>
   );
+}
+
+function pickSource(st) {
+  return { source: st.source || "raw", dataModel: st.dataModel || "Network_Traffic.All_Traffic",
+           dmFilter: st.dmFilter ?? "`fortiprint_dm_filter`", dmSummariesOnly: !!st.dmSummariesOnly };
 }
