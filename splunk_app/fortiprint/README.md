@@ -38,11 +38,11 @@ Install the app on your search heads only. It has no parts for indexers or forwa
 *Settings → Read traffic from* picks where the searches read traffic:
 
 * **Raw events** (the default): the base search, normally the `fortiprint_traffic` macro.
-* **CIM data model: events** (`| datamodel`): the raw events that the CIM Network_Traffic
+* **CIM data model: events** (the `datamodel` command): the raw events that the CIM Network_Traffic
   data model selects through its tags and its `cim_Network_Traffic_indexes` macro, with all
   their fields kept. It finds the same sessions as raw events, at about the same speed. Use it
   when the data model already knows where your FortiGate data is.
-* **CIM data model: accelerated** (`| tstats`): the data model's acceleration summaries.
+* **CIM data model: accelerated summaries** (`tstats`): the data model's acceleration summaries.
   It sees only the data model's fields, so it cannot tell a FortiOS session's start and
   statistics logs from its close log. FortiPrint therefore merges all logs with the same
   session id, device and addresses on the same UTC day into one flow, and adds up the
@@ -55,9 +55,9 @@ Install the app on your search heads only. It has no parts for indexers or forwa
   * Byte totals are right when FortiOS logs per-interval byte counts (`sentdelta`,
     `rcvddelta`) on its statistics and close logs; where it logs only running totals, the
     bytes of long sessions are over-counted.
-  * Long ranges are searched in slices, and each slice merges only the logs inside its own
-    time range. A long session that spans a slice boundary can therefore become two flows,
-    each with the bytes logged inside its slice.
+  * Long ranges are searched in slices. Each slice's search reads an hour more on each side,
+    so a session that crosses a slice boundary is still merged whole; one that lasts longer
+    than an hour can become two flows there, each with the bytes logged on its side.
 
   It is not faster than raw events for FortiPrint's search: FortiPrint needs one row per
   connection, which the summaries cannot shorten. On a test instance it took about 1.5 times
@@ -68,9 +68,10 @@ FortiGate Add-on for Splunk, which maps FortiGate traffic into Network_Traffic. 
 `Network_Traffic.All_Traffic` by default; another `Model.Dataset` can be set on the
 **Settings** tab.
 
-The **Filter** setting keeps only FortiGate events. It defaults to the `fortiprint_dm_filter`
+The **Filter** setting keeps only FortiGate events. Left empty, it is the `fortiprint_dm_filter`
 macro, `(sourcetype="fortigate_traffic" OR sourcetype="fgt_traffic")`; edit the macro, or the
-setting, if your sourcetypes differ or to add an index. For the accelerated source, use fields
+setting, if your sourcetypes differ or to add an index (`index=*` reads every event the data
+model holds). It must not set `earliest` or `latest`: FortiPrint sets each search's time range. For the accelerated source, use fields
 that the summaries hold: `index`, `sourcetype`, `source`, `host` or the data model's own
 fields such as `All_Traffic.vendor_product`.
 
@@ -78,13 +79,16 @@ For the accelerated source:
 
 * Accelerate Network_Traffic over at least the time ranges you search. A baseline usually
   needs 1–4 weeks, so the acceleration's summary range must reach that far back.
-* With **Accelerated summaries only** ticked, the search reads summaries alone. This is
-  faster, but events that are not yet summarized, including the newest minutes and anything
-  outside the summary range, are silently left out. Unticked, Splunk reads raw events for
+* With **Accelerated summaries only** ticked, the search reads summaries alone. Events that
+  are not yet summarized, including the newest minutes, are silently left out. Summaries are
+  built per index bucket, so a range that reaches past the summary range comes back partly
+  summarized and looks like quiet days rather than missing ones: keep the baseline range
+  inside the summary range. Unticked, Splunk reads raw events for
   ranges without summaries, which is slower than either other source.
 * Build the baseline and run detection from the same kind of source. FortiPrint warns when
-  one came from summaries and the other from events (raw or `| datamodel`), because sessions
-  from summaries do not match sessions from events exactly.
+  one came from summaries and the other from events (raw or the `datamodel` command), because
+  sessions from summaries do not match sessions from events exactly. The warning stays on the
+  Overview with that run, and the Data tab shows which sources built the baseline.
 
 ## Requirements
 
@@ -191,12 +195,14 @@ are built from `splunk_app/src` there with `npm run package`.
 ## Release notes
 
 * **0.2.0:** FortiPrint can read the CIM Network_Traffic data model instead of raw events,
-  either as events (`| datamodel`) or from acceleration summaries (`| tstats`); choose under
+  either as events (the `datamodel` command) or from acceleration summaries (`tstats`); choose under
   *Settings → Read traffic from* (see *Reading the CIM data model*). A new macro,
   `fortiprint_dm_filter`, keeps the data model's events to FortiGate sourcetypes. The app
   warns when the baseline and the live data were read one from summaries and the other from
   events, and when a filter for the accelerated source names fields the summaries do not hold.
-  Raw events remain the default, and existing settings and baselines are kept.
+  Raw events remain the default, and existing settings and baselines are kept. Also: a
+  rejected settings save now says why; an appended baseline's *Covers* spans both ranges; the
+  session drill-down button is *Events in Search*.
 * **0.1.1:** packaging fixes from a heuristic AppInspect-style review. `app.conf` no longer
   marks setup as done or sets reload triggers for Splunk's own files, and its `build` now
   changes with each version. The classic view loads its scripts from versioned URLs, so

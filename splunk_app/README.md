@@ -94,6 +94,10 @@ Point the base search at your data in **Settings → Advanced search → Search 
 definition = index=firewall sourcetype IN ("fortigate_traffic", "fgt_traffic")
 ```
 
+To read through the CIM `Network_Traffic` data model instead, choose it in the app's Settings →
+Data source; the `fortiprint_dm_filter` macro then selects the FortiGate events (see
+[Reading the CIM data model](#reading-the-cim-data-model-settingssource)).
+
 The search reads these fields, using the FortiGate names with CIM names as fallback:
 
 * `srcip|src_ip`
@@ -176,7 +180,7 @@ npm run check                # heuristic AppInspect-style checks of the newest d
 | `src/splunk/` | `spl.js` generates the SPL from the engine config. `rest.js` is the REST v2 job client. `rows.js` turns json_cols rows into SessionAggs. |
 | `src/worker/` | `host.js` (EngineHost: every operation the UI calls), `graph.js` (graph data plus ForceAtlas2), `project.js` (PCA, and UMAP seeded with exact kNN from the vector DB), `formats.js` (.fpvdb bundles, .npy), `entry.js` (worker shell). |
 | `src/ui/` | Preact UI: `main.jsx` entry, `app.jsx` shell, `charts.jsx` (ECharts builders), `views/*`. |
-| `fortiprint/` | The Splunk app: config, views and nav, the `fortiprint_traffic` macro, and the built bundles. |
+| `fortiprint/` | The Splunk app: config, views and nav, the `fortiprint_traffic` and `fortiprint_dm_filter` macros, and the built bundles. |
 | `package.mjs` | Packages `fortiprint/` as `dist/fortiprint-<version>.spl`. It checks that `[install] build` follows the version (major × 10000 + minor × 100 + patch), so every release changes Splunk Web's static-file cache key. |
 | `tools/check_package.mjs` | `npm run check`: heuristic, AppInspect-style checks of the packaged `.spl` (layout, permissions, `app.conf` and `default.meta` rules, XML, icons, risky JavaScript patterns). It does not replace AppInspect. |
 | `licenses/` | `<name>.LICENSE.txt`: upstream licence texts for bundled packages whose npm package ships none (sigma). `<name>.NOTICE.txt`: attributions only the upstream sources carry (umap-js's Apache-2.0 and BSD-3-Clause headers). `build.mjs` adds them, every package NOTICE file and every licence comment esbuild finds in the bundled code to `THIRD-PARTY-NOTICES.txt`. |
@@ -301,20 +305,47 @@ and baseline weeks run to millions of events. The SPL therefore does the session
 `rows.js` rebuilds exactly the `SessionAgg` objects that the local log parser produces. On the
 demo data the two paths agree on all 90 live sessions with zero field mismatches.
 
-The add-on caveats above are why the app does not read the CIM `Network_Traffic` data model
-through `tstats`, even though that would be faster. With the Fortinet add-on, the model does
-capture all FortiGate traffic logs. But `All_Traffic` has no `vendor_action`, `logid` or subtype
-field, so:
+### Reading the CIM data model (settings.source)
 
-* statistics and session-start logs arrive as ordinary allowed flows and cannot be removed;
-* `ip-conn` becomes `allowed`;
-* bytes are per-interval deltas.
+Settings → Data source chooses where the flows come from (`spl.js`, `sourceOf`):
 
-Measured on synthetic data, all 7 attack hosts were still found this way, but benign flags rose
-from 11 to 16, and the botnet cluster lost a member. When statistics and start logs were a third
-of all lines, the beacon signal disappeared. Whole-second timestamps on their own did no harm.
-The details are in
-[stress/README.md section 7](stress/README.md#7-reading-through-the-cim-network_traffic-data-model).
+* **Raw events** (`raw`, the default): the base search, the `fortiprint_traffic` macro. This is
+  the reference reader.
+* **CIM data model: events** (`datamodel`):
+  `| datamodel Network_Traffic All_Traffic strict_fields=false search | search <filter>`. These
+  are the same raw events, chosen by the model's tags and indexes, with every field kept, and
+  the rest of the pipeline is the raw one. On the demo data its output was byte-identical to
+  raw events.
+* **CIM data model: accelerated summaries** (`tstats`): `| tstats` over the model, split by
+  device, session id, 5-tuple and second. The summaries hold only the model's fields (no
+  `logid` and no `vendor_action`). The SPL therefore merges every row of one FortiOS session
+  (same device, session id and tuple, same UTC day) into one flow at its latest time and sums
+  `bytes_out`/`bytes_in`. Rows without a session id are expanded back to one flow per log
+  line. What still differs from raw events:
+  * `blocked` is the CIM action, which covers policy denies and UTM blocks but not `ip-conn`;
+  * flows are timed by `_time` (whole seconds), not `eventtime`, so the skew probe is skipped;
+  * byte totals are right only where FortiOS logs per-interval deltas (`sentdelta`); cumulative
+    counters are over-counted;
+  * each slice's job reads an hour more on each side (`TSTATS_MERGE_MARGIN`, never past the UTC
+    day) and cuts back to the slice, so a session that crosses a slice edge is merged whole.
+    Only a session longer than that can still be split.
+
+The filter (the `fortiprint_dm_filter` macro) selects the FortiGate events. It must be one line,
+must not set `earliest` or `latest`, and for `tstats` should use only fields the summaries hold:
+`index`, `sourcetype`, `source`, `host`, or the model's own fields with their prefix. Other
+fields match nothing on summarized data but still match where `tstats` falls back to raw events.
+`dmFilterWarnings` flags them. A baseline records which readers built it
+(`baseline_info.readers`). Appending, detecting and learning warn when the data came from the
+other reader, and the warning is kept with the run.
+
+These sources were tested on Splunk 10.6 with a test-only stand-in for CIM's `Network_Traffic`
+model and the add-on's field mappings, accelerated over the demo index and one stress day. On the
+demo data, `tstats` flagged the same 6 planted hosts with the same scores as raw events. It is
+**not faster**: the demo baseline took 16–20 s against 10.5–12.7 s for raw events. FortiPrint
+needs one row per connection, which the summaries cannot shorten, and those rows still go through
+the same search-head sort and `streamstats`. Section 7 of
+[stress/README.md](stress/README.md#7-reading-through-the-cim-network_traffic-data-model) has the
+stress-day numbers and the earlier offline study of what the model changes.
 
 ## Limitations
 

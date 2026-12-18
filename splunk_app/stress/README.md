@@ -685,7 +685,10 @@ node --max-old-space-size=6000 f_dedup.mjs /path/to/day/files > f_dedup.json
 
 Does the CIM `Network_Traffic` data model capture FortiGate traffic? And could FortiPrint read
 it from there, for example with `tstats` over an accelerated model, instead of from raw events?
-This section answers both. It draws on the CIM 8.9.0 documentation and the Fortinet add-on's
+This section answers both. Its first part is the offline study made before version 0.2.0.
+Version 0.2.0 then added the data model as an option, and
+[the app's data model option, measured in Splunk](#the-apps-data-model-option-measured-in-splunk)
+at the end of this section tests it in a real Splunk instance. It draws on the CIM 8.9.0 documentation and the Fortinet add-on's
 configuration. The effect on detection was measured offline on the same synthetic data as
 sections 1–3. Raw files are in [`results/cim_datamodel/`](results/cim_datamodel/), and the
 scripts are in [`experiments/cim_datamodel/`](experiments/cim_datamodel/).
@@ -713,10 +716,10 @@ scripts are in [`experiments/cim_datamodel/`](experiments/cim_datamodel/).
   * At a higher share of statistics and start logs (a third of all lines), the periodic-beacon
     signal disappeared. The botnet's margin below the outlier threshold fell from 0.14–0.16 to
     0.03–0.04.
-* **So the app keeps reading raw events.** The data-model search that keeps every field
+* **So raw events stayed the default.** The data-model search that keeps every field
   (`| datamodel Network_Traffic All_Traffic strict_fields=false search`) compiles to an ordinary
-  raw search, so it would return the same rows at the same speed. That conclusion was reasoned
-  from the search string, not measured.
+  raw search, so it would return the same rows at the same speed. This study only reasoned
+  that from the search string. The later in-Splunk test confirmed it.
 
 ### What lands in All_Traffic
 
@@ -824,8 +827,8 @@ What this shows:
 
 ### Caveats
 
-* **Emulated, not run in Splunk.** No `tstats` search was written or run, and neither CIM nor
-  the add-on was installed. A `tstats` search returns aggregated rows by split fields, and
+* **Emulated, not run in Splunk.** In this study no `tstats` search was written or run, and
+  neither CIM nor the add-on was installed. The in-Splunk test below did both. A `tstats` search returns aggregated rows by split fields, and
   `All_Traffic` gives `transport` (`tcp`/`udp`) where FortiPrint uses the protocol number, which
   changes its service key. Neither effect was tested.
 * **The control is the offline path.** V0 runs the engine's own log parser, not the app's SPL.
@@ -838,10 +841,53 @@ What this shows:
   therefore depends on this model. `logtraffic-start` on every policy was not run.
 * **Some records were not emulated:** UTM app-control rows, `utmaction` overriding the action,
   and unknown actions becoming null.
-* **Accelerated summaries were not measured.** Their `_time` precision would need a temporary
-  accelerated model on a test instance.
+* **Accelerated summaries were not measured in this study.** They were measured later, in the
+  in-Splunk test below: `_time` there is whole seconds.
 * **A checker re-ran V0, V5, VN0 and VN5 end to end.** It hash-checked and re-analysed the
   other variants' stored day files instead of regenerating them.
+
+### The app's data model option, measured in Splunk
+
+Version 0.2.0 reads the data model in two ways besides raw events (*Settings → Data source*):
+as events through the `datamodel` command, and from accelerated summaries through `tstats`
+([dev README](../README.md#reading-the-cim-data-model-settingssource)). Both were tested on
+the local Splunk 10.6 instance. Neither CIM nor the add-on was installed, so a test-only app
+stood in for them: a `Network_Traffic` model with the `All_Traffic` dataset, and the add-on's
+field mappings for FortiGate traffic (`action` through its lookup, `bytes_in`/`bytes_out` from
+the deltas, `transport` from the protocol number). The model was accelerated over the demo
+index and over the stress index's live day. Nothing from that test app ships with FortiPrint.
+
+**Demo data** (52 hosts; an 11-day baseline of 471,211 events and a live day of 47,521 events,
+with 6 planted hosts), loaded with `spl_bench.mjs --sliced` and checked with `engine_bench`:
+
+| Source | Baseline: edge rows | Baseline: job time | Live: sessions | Flagged |
+|---|---|---|---|---|
+| Raw events | 22,810 | 11.0 s | 90 | the 6 planted hosts, nothing else |
+| Data model events | 22,810 | 14.2 s | 90 | the same 6, same scores |
+| `tstats` | 22,818 | 17.0 s | 90 | the same 6, same scores |
+| `tstats`, summaries only | 22,818 | 16.9 s | 90 | the same 6, same scores |
+
+* **Data model events are raw events.** Sessions and edges were byte-identical to raw events
+  for both ranges, as admin and as a `user`-role account.
+* **`tstats` found the same anomalies with the same scores** (to 4 decimals), with default and
+  tuned thresholds, and also with a raw baseline and `tstats` live data, or the reverse. Every
+  difference from raw events came from whole-second `_time`:
+  * first, last and interval times lose their fractions;
+  * a flow at 900.1 s lands at exactly 900 s and counts inside the window (32 baseline sessions
+    gained 1–5 flows);
+  * ties in the burst count raised the burst from 2 to 3 in 20 sessions.
+* **No false merges.** The demo reuses 706 session-id-and-tuple pairs about 10 days apart; one
+  11-day job merged none of them, because a merge never crosses a UTC day.
+* **`tstats` was slower, not faster.** The job profile of the baseline search shows why:
+  `tstats` itself took 6.0 s and emitted one row per event (471,211), because each connection
+  is its own row, and merging FortiOS sessions took another 3.9 s. Raw events took 12.5 s in
+  all. FortiPrint needs a row per connection, so the summaries cannot shorten its search.
+* **A filter on a field the summaries do not hold** (`type="traffic"`) returned 0 sessions
+  with summaries only, and the app warned about it, as designed.
+* **Through the app's UI**, as a `user`-role account in headless Chromium, the same 6 hosts
+  were flagged from a `tstats` baseline, the source-mismatch warning appeared when the live
+  day came from raw events, and the drill-down returned the host's events. The UI test found
+  bugs in the settings save path, which are fixed.
 
 ### A gap this found in FortiPrint
 
