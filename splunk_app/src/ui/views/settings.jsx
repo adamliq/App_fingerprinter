@@ -40,7 +40,7 @@ const SOURCES = [
   ["datamodel", "CIM data model: events (| datamodel)",
     "The same raw events, chosen by the CIM Network_Traffic model (its tags and the cim_Network_Traffic_indexes macro) with every field kept. Results match raw events, at the same speed. Use it when the model already knows where your FortiGate data lives. Needs Splunk CIM and the Fortinet FortiGate add-on."],
   ["tstats", "CIM data model: accelerated (| tstats)",
-    "Reads the accelerated data model's summaries: much less work per event, but only the model's fields exist. Each FortiOS session's statistics and start rows are merged into one flow. However, ip-conn (failed connections) counts as allowed, not blocked, and flows are timed by Splunk's _time, usually whole seconds. Build the baseline and run detection from this same source. Without acceleration the search falls back to raw events and is slower than either other source."],
+    "Reads the accelerated data model's summaries. Only the model's fields exist, so each FortiOS session's start, statistics and close logs (same session id, same day) are merged into one flow, ip-conn (failed connections) counts as allowed, not blocked, and flows are timed by Splunk's _time, usually whole seconds. Build the baseline and run detection from this same source. Where the range is not summarized the search falls back to raw events and is slower than either other source."],
 ];
 
 export function SettingsView() {

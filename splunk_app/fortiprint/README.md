@@ -43,11 +43,13 @@ Install the app on your search heads only. It has no parts for indexers or forwa
   their fields kept. It finds the same sessions as raw events, at about the same speed. Use it
   when the data model already knows where your FortiGate data is.
 * **CIM data model: accelerated** (`| tstats`): the data model's acceleration summaries.
-  On summarized time ranges the search does much less work per event. It sees only the data
-  model's fields, so FortiPrint merges each FortiOS session's start and statistics logs into
-  one flow, times flows by Splunk's `_time` (usually whole seconds) and counts ip-conn
-  (connections that failed) as allowed rather than blocked. Fingerprints are therefore
-  close to, but not the same as, those from raw events.
+  It sees only the data model's fields, so it cannot tell a FortiOS session's start and
+  statistics logs from its close log. FortiPrint therefore merges all logs with the same
+  session id, device and addresses on the same UTC day into one flow, and adds up the
+  add-on's `bytes_in` and `bytes_out` (FortiOS's per-interval byte counts, where it logs
+  them). It also times flows by Splunk's `_time` (usually whole seconds), and counts ip-conn
+  (connections that failed) as allowed rather than blocked. Fingerprints are therefore close
+  to, but not the same as, those from raw events.
 
 Both data-model sources need the Splunk Common Information Model (CIM) app and the Fortinet
 FortiGate Add-on for Splunk, which maps FortiGate traffic into Network_Traffic. They read
