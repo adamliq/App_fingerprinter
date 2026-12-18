@@ -16,7 +16,7 @@ import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
 import { SplunkClient } from "../splunk/rest.js";
 import {
   buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, sourceOf, validateSource,
-  DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER,
+  DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER, dmFilterWarnings,
 } from "../splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
 import { pca2, umapLayout } from "./project.js";
@@ -211,6 +211,7 @@ export class EngineHost {
     if (csrf) this.splunk.csrf = csrf; // the page re-reads the cookie each time (it changes on re-login)
     const asm = new EdgeRowAssembler(this.cfg);
     const jobs = [], warnings = [];
+    for (const w of dmFilterWarnings(this.settings)) this.log(w, "warn");
     let range = null;
     if (earliest && latest !== undefined && latest !== "") {
       try { range = await this.splunk.parseTimes([earliest, latest || "now"], { signal: this.signal }); } catch (e) {

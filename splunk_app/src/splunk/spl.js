@@ -26,8 +26,9 @@
 //                  less work per event, but only the model's fields exist: no
 //                  logid or FortiOS action. Statistics and start logs therefore
 //                  cannot be dropped; instead every row of one FortiOS session
-//                  (same device, session id and 5-tuple) is merged into one flow
-//                  at its latest time, with its per-interval byte deltas summed.
+//                  (same device, session id and 5-tuple, same UTC day) is merged
+//                  into one flow at its latest time, with the add-on's bytes_in /
+//                  bytes_out (FortiOS's per-interval deltas when it logs them) summed.
 //                  ip-conn arrives as CIM "allowed" and is not counted as
 //                  blocked, and time is Splunk's _time, not eventtime.
 
@@ -72,6 +73,36 @@ export function validateSource(settings = {}) {
   }
   if (settings.dmSummariesOnly !== undefined && typeof settings.dmSummariesOnly !== "boolean") errs.push("dmSummariesOnly must be true or false");
   return errs;
+}
+
+// Fields every tstats summary row holds besides the model's own (prefixed) fields; nodename picks a child dataset.
+const SUMMARY_FIELDS = new Set(["index", "sourcetype", "source", "host", "splunk_server", "nodename", "_time", "_indextime"]);
+
+/**
+ * Warnings (user-facing strings) about the tstats filter: field names that the
+ * accelerated summaries do not hold. tstats accepts them without an error, but
+ * on summarized data they match nothing, while on ranges it reads from raw
+ * events they still match - so results silently change as acceleration catches
+ * up. Model fields must carry the dataset prefix (All_Traffic.action), and the
+ * summary's own fields must not (index, sourcetype, source, host). Macros are
+ * not expanded here.
+ */
+export function dmFilterWarnings(settings = {}) {
+  const src = sourceOf(settings);
+  if (src.source !== "tstats" || !src.dmFilter) return [];
+  let ds;
+  try { [, ds] = dataModelParts(src.dataModel); } catch { return []; }
+  const text = src.dmFilter.replace(/`[^`]*`/g, " ").replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/'(?:[^'\\]|\\.)*'/g, "''");
+  const bad = new Set();
+  for (const m of text.matchAll(/(?<![\w.])([A-Za-z_][\w.:-]*)\s*(?:!=|<=|>=|=|<|>|\s+IN\s*\()/gi)) {
+    const name = m[1];
+    const own = name.startsWith(`${ds}.`) ? name.slice(ds.length + 1) : null;
+    if (SUMMARY_FIELDS.has(name.toLowerCase()) || (own && !SUMMARY_FIELDS.has(own.toLowerCase()))) continue;
+    bad.add(name);
+  }
+  if (!bad.size) return [];
+  return [`The data model filter uses ${[...bad].join(", ")}, which accelerated summaries do not hold: tstats then matches nothing `
+    + `on summarized data. Use index, sourcetype, source or host, or the model's own fields with their prefix (${ds}.<field>).`];
 }
 
 // the generating head of a raw-event search: the base search, or the data model's events with every field
@@ -123,13 +154,15 @@ function flowLines(cfg, src, { sources = null, tRange = null } = {}) {
     // Group by the FortiOS session (device, session id, 5-tuple) AND the second, so rows
     // without a session id ("~") are never merged with each other; the eval/stats below
     // then merge each session's rows - statistics and start logs included - into one flow.
+    // Only rows of the same UTC day merge: FortiOS session ids wrap and get reused, and a
+    // search slice can span days (a long session crossing midnight becomes two flows).
     return [
       `| tstats summariesonly=${src.dmSummariesOnly ? "true" : "false"} allow_old_summaries=true fillnull_value="~" `
         + `count as fp_n max(_time) as t sum(${f("bytes_out")}) as sent sum(${f("bytes_in")}) as rcvd values(${f("action")}) as fp_acts `
         + `from datamodel=${model}.${ds}${src.dmFilter ? ` where ${src.dmFilter}` : ""} `
         + `by ${f("dvc")} ${f("session_id")} ${f("src")} ${f("dest")} ${f("dest_port")} ${f("transport")} _time span=1s`,
       `| rename ${ds}.* as *`,
-      `| eval fp_k=if(session_id=="~", _time, 0)`,
+      `| eval fp_k=if(session_id=="~", _time, floor(_time/86400))`,
       `| stats sum(fp_n) as fp_n max(t) as t sum(sent) as sent sum(rcvd) as rcvd values(fp_acts) as fp_acts by dvc session_id src dest dest_port transport fp_k`,
       `| eval dst=dest, dport=coalesce(tonumber(dest_port), 0), proto=${PROTO_NUM}, blocked=if(isnotnull(mvfind(fp_acts, "^blocked$")), 1, 0), `
         + `sent=coalesce(sent, 0), rcvd=coalesce(rcvd, 0)`,

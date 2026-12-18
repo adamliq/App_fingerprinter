@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { EngineHost, parseCsvRows } from "../src/worker/host.js";
-import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, validateSource, dataModelParts } from "../src/splunk/spl.js";
+import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, validateSource, dataModelParts, dmFilterWarnings } from "../src/splunk/spl.js";
 import { SplunkClient } from "../src/splunk/rest.js";
 import { makeConfig } from "../src/engine/config.js";
 import { VectorDB } from "../src/vdb/db.js";
@@ -238,7 +238,7 @@ test("SPL builder: the CIM data-model sources", () => {
   assert.ok(tl[0].includes("from datamodel=My_Model.Root where sourcetype=x by Root.dvc Root.session_id Root.src Root.dest Root.dest_port Root.transport _time span=1s"));
   assert.ok(tl[0].includes("sum(Root.bytes_out) as sent sum(Root.bytes_in) as rcvd values(Root.action) as fp_acts"));
   assert.equal(tl[1], "| rename Root.* as *");
-  assert.ok(ts.includes('fp_k=if(session_id=="~", _time, 0)') && ts.includes("by dvc session_id src dest dest_port transport fp_k"));
+  assert.ok(ts.includes('fp_k=if(session_id=="~", _time, floor(_time/86400))') && ts.includes("by dvc session_id src dest dest_port transport fp_k"));
   assert.ok(ts.includes('transport=="tcp",6') && ts.includes('in(transport,"ipv6-icmp","icmp6","icmpv6"),58'));
   assert.ok(ts.includes('blocked=if(isnotnull(mvfind(fp_acts, "^blocked$")), 1, 0)'));
   assert.ok(ts.includes('cidrmatch("10.0.0.0/8",src)') && ts.includes("| where t>=10 AND t<20"));
@@ -261,6 +261,21 @@ test("SPL builder: the CIM data-model sources", () => {
   assert.equal(validateSource({ dmFilter: "x | delete" }).length, 1);
   assert.equal(validateSource({ dmFilter: "a\nb" }).length, 1);
   assert.equal(validateSource({ dmSummariesOnly: "yes" }).length, 1);
+
+  // tstats filters: fields the summaries lack match nothing there, so they are flagged (macros are not expanded)
+  const warn = (dmFilter, extra = {}) => dmFilterWarnings({ source: "tstats", dmFilter, ...extra });
+  for (const ok of ["`fortiprint_dm_filter`", '(sourcetype="fortigate_traffic" OR sourcetype="fgt_traffic")',
+    'sourcetype IN ("a","b") index=fw', 'NOT host="a=b"', "All_Traffic.action=blocked", "All_Traffic.dest_port>1024", ""]) {
+    assert.deepEqual(warn(ok), [], ok);
+  }
+  for (const [bad, field] of [['type="traffic"', "type"], ["action=blocked", "action"], ["All_Traffic.sourcetype=x", "All_Traffic.sourcetype"],
+    ['sourcetype="a" logid IN ("13")', "logid"]]) {
+    const w = warn(bad);
+    assert.equal(w.length, 1, bad);
+    assert.ok(w[0].includes(field), w[0]);
+  }
+  assert.deepEqual(warn("Web.action=x", { dataModel: "Web.Web" }), []);
+  assert.deepEqual(dmFilterWarnings({ source: "datamodel", dmFilter: 'type="traffic"' }), []); // events keep every field
 });
 
 test("data-model sources: settings are validated, tstats skips the skew probe, and mixing readers warns", async () => {
@@ -319,6 +334,12 @@ test("data-model sources: settings are validated, tstats skips the skew probe, a
   await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
   await host.call("detect", {});
   assert.ok(!warned.some((w) => /describe the same traffic differently/.test(w)), warned.join("; "));
+
+  // a tstats filter on a field the summaries do not hold is flagged when loading
+  warned.length = 0;
+  await host.call("setConfig", { settings: { source: "tstats", dmFilter: 'type="traffic"' } });
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  assert.ok(warned.some((w) => /filter uses type, which accelerated summaries do not hold/.test(w)), warned.join("; "));
 });
 
 test("Splunk loading is cut into time slices sized from the observed event rate", async () => {

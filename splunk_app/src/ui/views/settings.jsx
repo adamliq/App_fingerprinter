@@ -1,6 +1,7 @@
 import { useContext, useState, useEffect } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card } from "../components.jsx";
+import { dmFilterWarnings } from "../../splunk/spl.js";
 
 // [key, label, help, type, {min, max, step}]
 const GROUPS = [
@@ -92,6 +93,7 @@ export function SettingsView() {
           </label>
           <label class="fp-field" title="A where-clause filter that keeps only FortiGate traffic. Use fields every summary has (sourcetype, index, host, source) or the model's own (All_Traffic.vendor_product ...).">Filter (default: the fortiprint_dm_filter macro)
             <input value={src.dmFilter} onInput={(e) => setSrc((x) => ({ ...x, dmFilter: e.target.value }))} spellcheck={false} />
+            {dmFilterWarnings(src).map((w) => <span key={w} class="fp-small fp-warntext" role="status">{w}</span>)}
           </label>
           {src.source === "tstats" && (
             <label class="fp-field" title="summariesonly=true: read only time ranges the acceleration has already summarized. Faster, but recent data not yet summarized (and anything outside the summary range) is silently left out.">
