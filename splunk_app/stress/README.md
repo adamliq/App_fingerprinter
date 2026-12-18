@@ -20,7 +20,7 @@ attacks.
 |---|---|
 | Splunk search | About 20 µs per event on one search-head core; a 5.4M-event day takes about 2 minutes. Memory was about 1.0–1.35 GB up to 16M events in a job (repeat runs vary), and 1.6 GB at 32.7M. |
 | Several hundred million events | A sliced batch load of hours, not an interactive one, and not at that volume per day without precomputed edge rows ([section 6](#6-hundreds-of-millions-of-events)). |
-| Reading through the CIM `Network_Traffic` data model | The model captures FortiGate traffic (with the Fortinet add-on), but it adds statistics and start logs as flows and maps `ip-conn` to allowed. Through it, all 7 attack hosts were still found, but benign flags rose from 11 to 16 and beacons weakened, so the app keeps reading raw events ([section 7](#7-reading-through-the-cim-network_traffic-data-model)). |
+| Reading through the CIM `Network_Traffic` data model | The model captures FortiGate traffic (with the Fortinet add-on), but it adds statistics and start logs as flows and maps `ip-conn` to allowed. Version 0.2.0 can read it, as events or from accelerated summaries (`tstats`), and keeps raw events as the default. On the live day, `tstats` found all 7 attack hosts with 12–13 benign flags (raw events: 11) but took 247 s against 194 s; it is not faster, because FortiPrint needs a row per connection ([section 7](#7-reading-through-the-cim-network_traffic-data-model)). |
 | 5-day baseline through the real UI | 565 s across 10 time-sliced searches (28.9M events scanned for 27.3M in range). Building and saving to IndexedDB took 3.3 s, 24 MB. |
 | Live day through the real UI | 132 s in Splunk, then 3.1 s to detect and save. |
 | Interactive views | All under 1.5 s, except UMAP at 8 s. Reload from IndexedDB takes 1 s. The renderer peaked at 641 MB. |
@@ -888,6 +888,52 @@ with 6 planted hosts), loaded with `spl_bench.mjs --sliced` and checked with `en
   were flagged from a `tstats` baseline, the source-mismatch warning appeared when the live
   day came from raw events, and the drill-down returned the host's events. The UI test found
   bugs in the settings save path, which are fixed.
+
+**Stress data** (the live day of sections 1–3: 2,500 hosts, 5.4 million events, 7 attack
+hosts), loaded with `spl_bench.mjs --sliced` and checked with `engine_bench --tune` against
+the planted attacks. The summaries covered only the live day, from midnight.
+
+| Live day read from | Wall time | Jobs | Events read | Sessions | Hosts |
+|---|---|---|---|---|---|
+| Raw events | 194 s | 3 | 5,769,232 | 3,363 | 1,787 |
+| `tstats` | 247 s | 3 | 6,554,363 | 3,431 | 1,787 |
+| `tstats`, summaries only (2M events per job) | 374 s | 8 | 8,181,762 | 3,781 | 2,137 |
+
+| Baseline (5 days) | Live day | Anomalies | Benign flagged |
+|---|---|---|---|
+| Raw events | Raw events | 18 | 11 |
+| Raw events | `tstats` | 20 | 13 |
+| `tstats` | `tstats` | 19 | 12 |
+| Raw events | `tstats`, summaries only | 370 | 363 |
+| `tstats` | `tstats`, summaries only | 61 | 54 |
+
+All 7 attack hosts were found in every pairing.
+
+* **`tstats` was about 1.3 times as slow as raw events** and its largest job used 1.8 GB of
+  search memory against 1.0 GB. It read more events because the summaries cannot drop the
+  statistics logs (logid 20) that raw events skip, and each slice reads up to an hour more
+  on each side to merge sessions that cross it.
+* **Summaries only, with a summary that starts at midnight, flagged 350 extra hosts.** The
+  app warned ("only 9% of the events in the 30 minutes before this range are in the
+  accelerated summaries"). Hosts already active before midnight had no history in the
+  summaries, so each one started a new session at 00:00:00–00:00:29, and those sessions looked
+  new. The other 3,431 sessions matched `summariesonly=false`. A range that starts inside
+  the summary range avoids this, which is what the warning says.
+* **The `tstats` baseline** (5 days, 17,516 sessions) took 2,799 s in 74 jobs of 2 million
+  events, on code before the slice margin was sized to the slice; the raw baseline took 929 s
+  in 10 jobs. Most of those days were not summarized, so `tstats` read them as events
+  through the data model, the slowest path. A slicing simulation of the
+  current code puts `tstats` at about 2.1 times the events of the range, against 1.7 times for
+  raw events, at 10 million events a day and a 100 MB quota.
+* **Temporary disk.** `tstats` jobs used about 100 MB of the search head's temporary disk per
+  million events, and about 155–170 MB with summaries only, which the search disk quota does
+  not count. A summaries-only run at the default 4 million events per job briefly took
+  about 850 MB, which tripped the test's disk guard; the summaries-only row above was rerun at
+  2 million events per job.
+* **This data does not test the session merge.** The generator gives each log line its own
+  session id, so a flow's statistics and start logs never share an id with its close log and
+  `tstats` keeps them as separate flows. These results do not show how well the merge joins
+  a real FortiOS session's logs.
 
 ### A gap this found in FortiPrint
 
