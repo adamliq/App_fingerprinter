@@ -36,12 +36,90 @@
 //                  per-interval deltas; cumulative counters are over-counted.
 //                  A search job merges only the rows inside its own time range,
 //                  so a long session crossing a slice boundary is split there.
+//
+// A load can be limited to source IPs and CIDR ranges (parseHosts). Every per-session
+// value is computed per source IP, so those hosts' sessions come out exactly as in a
+// full search. The search is narrowed as early as each source allows (hostPushdown) and
+// then cut exactly with cidrmatch, so a narrowing Splunk does not honour costs speed,
+// never correctness.
 
 const q = (s) => `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
 export function cidrExpr(field, nets) {
   if (!nets || !nets.length) return "false()";
   return nets.map((n) => `cidrmatch(${q(n)},${field})`).join(" OR ");
+}
+
+// ---------------------------------------------------------------- source IP filter
+const V4_OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
+const V4 = new RegExp(`^${V4_OCTET}(?:\\.${V4_OCTET}){3}$`);
+export const isIPv4 = (s) => V4.test(s);
+export function isIPv6(s) {
+  if (typeof s !== "string" || s.length > 45 || !/^[0-9a-f:.]+$/i.test(s) || !s.includes(":")) return false;
+  let body = s;
+  const m = /^(.*:)([0-9]+(?:\.[0-9]+)+)$/.exec(s); // an embedded IPv4 address takes the last two groups
+  if (m) { if (!isIPv4(m[2])) return false; body = `${m[1]}0:0`; }
+  const halves = body.split("::");
+  if (halves.length > 2) return false;
+  const groups = halves.flatMap((h) => (h === "" ? [] : h.split(":")));
+  if (!groups.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) return false;
+  return halves.length === 2 ? groups.length <= 7 : groups.length === 8;
+}
+export const MAX_HOSTS = 100;
+
+/**
+ * A list of source IPs and CIDR ranges (IPv4 or IPv6), from text (separated by
+ * spaces, commas, semicolons or new lines) or an array. Returns the entries,
+ * lower-cased and without duplicates (a /32 or /128 range becomes the bare
+ * address), and user-facing errors; anything else is refused, so an entry is
+ * always safe to put into SPL.
+ */
+export function parseHosts(input) {
+  const tokens = (Array.isArray(input) ? input.map((x) => String(x ?? "")) : [String(input ?? "")])
+    .flatMap((t) => t.split(/[\s,;]+/)).filter(Boolean);
+  const hosts = [], errors = [], seen = new Set();
+  for (const tok of tokens) {
+    const t = tok.toLowerCase();
+    const m = /^([^/]+)(?:\/(\d{1,3}))?$/.exec(t);
+    const ip = m?.[1], bits = m?.[2] !== undefined ? Number(m[2]) : null;
+    const v4 = !!ip && isIPv4(ip), v6 = !v4 && !!ip && isIPv6(ip);
+    if (!v4 && !v6) { errors.push(`"${tok.slice(0, 60)}" is not an IP address or CIDR range`); continue; }
+    if (bits !== null && bits > (v4 ? 32 : 128)) { errors.push(`"${tok.slice(0, 60)}": the prefix length must be at most ${v4 ? 32 : 128}`); continue; }
+    const e = bits === null || bits === (v4 ? 32 : 128) ? ip : `${ip}/${bits}`;
+    if (!seen.has(e)) { seen.add(e); hosts.push(e); }
+  }
+  if (hosts.length > MAX_HOSTS) errors.push(`at most ${MAX_HOSTS} source IPs or ranges: use CIDR ranges to cover more`);
+  return { hosts, errors };
+}
+
+const hostRange = (h) => (h.includes("/") ? h : `${h}/${h.includes(":") ? 128 : 32}`);
+/** The exact test, for `where`: true when `field` is one of the hosts. */
+export const hostsExpr = (field, hosts) => cidrExpr(field, hosts.map(hostRange));
+
+/**
+ * How a source can narrow its search to the hosts before any processing, as
+ * values for `<field>=<value>` terms ORed together; null when it cannot. The
+ * search command matches CIDR ranges (checked on Splunk 10.6, IPv4 and IPv6);
+ * the datamodel command translates its src field back into the base search for
+ * IPv4 only here. tstats on accelerated summaries does not match CIDR ranges
+ * reliably across Splunk versions, so ranges become the wildcard prefix of their
+ * whole octets (10.1.0.0/20 -> 10.1.*), a superset that the exact test cuts back;
+ * an IPv6 entry or a range wider than /8 leaves it unnarrowed.
+ */
+export function hostPushdown(source, hosts) {
+  if (!hosts?.length) return null;
+  if (source === "raw") return hosts.map((h) => (h.includes(":") && !h.includes("/") ? `${h}/128` : h));
+  if (hosts.some((h) => h.includes(":"))) return null;
+  if (source === "datamodel") return hosts;
+  const out = [];
+  for (const h of hosts) {
+    if (!h.includes("/")) { out.push(h); continue; }
+    const [ip, bits] = h.split("/");
+    const keep = Math.floor(Number(bits) / 8);
+    if (keep < 1) return null;
+    out.push(keep >= 4 ? ip : `${ip.split(".").slice(0, keep).join(".")}.*`);
+  }
+  return [...new Set(out)];
 }
 
 export const DEFAULT_BASE_SEARCH = "`fortiprint_traffic`";
@@ -85,6 +163,11 @@ export function validateSource(settings = {}) {
     errs.push("the data model filter must not set earliest or latest: FortiPrint sets each search's time range itself");
   }
   if (settings.dmSummariesOnly !== undefined && typeof settings.dmSummariesOnly !== "boolean") errs.push("dmSummariesOnly must be true or false");
+  for (const k of ["baselineSourceIps", "detectSourceIps"]) {
+    if (settings[k] === undefined) continue;
+    if (!Array.isArray(settings[k])) { errs.push(`${k} must be a list of source IPs or CIDR ranges`); continue; }
+    errs.push(...parseHosts(settings[k]).errors.map((e) => `${k}: ${e}`));
+  }
   return errs;
 }
 
@@ -171,16 +254,19 @@ const PROTO_NUM = `case(transport=="tcp",6,transport=="udp",17,transport=="icmp"
  * The lines that turn the source's records into one row per flow with the
  * fields t src dst dport proto blocked sent rcvd dst_int (nothing else).
  */
-function flowLines(cfg, src, { sources = null, tRange = null } = {}) {
+function flowLines(cfg, src, { hosts = null, tRange = null } = {}) {
   const nets = cfg.internal_nets;
-  const srcFilter = cfg.sources === "internal" ? ` AND (${cidrExpr("src", nets)})` : "";
-  const onlySources = sources && sources.length
-    ? ` AND (${sources.map((s) => `src==${q(s)}`).join(" OR ")})` : "";
+  hosts = hosts?.length ? hosts : null;
+  // a host list names the sources itself, so it replaces "internal only"
+  const srcFilter = hosts ? ` AND (${hostsExpr("src", hosts)})` : cfg.sources === "internal" ? ` AND (${cidrExpr("src", nets)})` : "";
+  const push = hostPushdown(src.source, hosts);
+  const terms = (fields) => (push ? `(${push.flatMap((v) => fields.map((f) => `${f}=${v}`)).join(" OR ")})` : "");
   const tCut = tRange ? [`| where t>=${Number(tRange[0])} AND t<${Number(tRange[1])}`] : [];
   const keep = [`| fields t src dst dport proto blocked sent rcvd dst_int | fields - _*`];
   if (src.source === "tstats") {
     const [model, ds] = dataModelParts(src.dataModel);
     const f = (x) => `${ds}.${x}`;
+    const where = [src.dmFilter && (push ? `(${src.dmFilter})` : src.dmFilter), terms([f("src")])].filter(Boolean).join(" AND ");
     // Group by the FortiOS session (device, session id, addresses, destination port, transport) AND the second; the eval/stats
     // below then merge each session's rows - statistics and start logs included - into one flow.
     // Rows without a session id ("~") are not merged across seconds, but tstats has grouped
@@ -191,7 +277,7 @@ function flowLines(cfg, src, { sources = null, tRange = null } = {}) {
     return [
       `| tstats summariesonly=${src.dmSummariesOnly ? "true" : "false"} allow_old_summaries=true fillnull_value="~" `
         + `count as fp_n max(_time) as t sum(${f("bytes_out")}) as sent sum(${f("bytes_in")}) as rcvd values(${f("action")}) as fp_acts `
-        + `from datamodel=${model}.${ds}${src.dmFilter ? ` where ${src.dmFilter}` : ""} `
+        + `from datamodel=${model}.${ds}${where ? ` where ${where}` : ""} `
         + `by ${f("dvc")} ${f("session_id")} ${f("src")} ${f("dest")} ${f("dest_port")} ${f("transport")} _time span=1s`,
       `| rename ${ds}.* as *`,
       `| eval fp_k=if(session_id=="~", _time, floor(_time/86400))`,
@@ -201,16 +287,20 @@ function flowLines(cfg, src, { sources = null, tRange = null } = {}) {
       `| mvexpand fp_r`,
       `| eval dst=dest, dport=coalesce(tonumber(dest_port), 0), proto=${PROTO_NUM}, blocked=if(isnotnull(mvfind(fp_acts, "^blocked$")), 1, 0), `
         + `sent=coalesce(sent, 0)/fp_x, rcvd=coalesce(rcvd, 0)/fp_x`,
-      `| where isnotnull(t) AND NOT in(src, "unknown", "~") AND NOT in(dst, "unknown", "~")${srcFilter}${onlySources}`,
+      `| where isnotnull(t) AND NOT in(src, "unknown", "~") AND NOT in(dst, "unknown", "~")${srcFilter}`,
       `| eval dst_int=if(${cidrExpr("dst", nets)}, dst, null())`,
       ...tCut,
       ...keep,
     ];
   }
+  // narrows the events read; Splunk merges this into the search before it (raw), or
+  // translates the model's src back into it (datamodel)
+  const narrow = push ? [`| search ${terms(src.source === "datamodel" ? [`${dataModelParts(src.dataModel)[1]}.src`] : ["srcip", "src_ip"])}`] : [];
   return [
     ...eventsHead(src),
+    ...narrow,
     `| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))`,
-    `| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start"${srcFilter}${onlySources}`,
+    `| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start"${srcFilter}`,
     // one pass over _raw for both cumulative byte counters (FortiOS writes sentbyte first)
     `| rex field=_raw "(?:^|[\\s,])sentbyte=\\"?(?<fp_sb>\\d+)(?:.*?[\\s,]rcvdbyte=\\"?(?<fp_rb>\\d+))?"`,
     `| eval t=${T_EXPR}, `
@@ -228,8 +318,10 @@ function flowLines(cfg, src, { sources = null, tRange = null } = {}) {
  * opts.tRange = [lo, hi]: keep only flows whose own time (eventtime) is in
  * [lo, hi) - the slice's job searches a wider _time range when the two clocks
  * disagree, and this cuts it back exactly.
+ * opts.hosts: only these source IPs and CIDR ranges (parseHosts entries); they
+ * replace cfg.sources.
  */
-export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources = null, starts = null, tRange = null, ...rest } = {}) {
+export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, hosts = null, starts = null, tRange = null, ...rest } = {}) {
   const src = sourceOf({ ...rest, baseSearch });
   const W = Number(cfg.burst_window), IDLE = Number(cfg.idle_gap), MIN = Number(cfg.min_flows);
   const inWindow = cfg.window ? `if(t-s_start<=${Number(cfg.window)}, 1, 0)` : "1";
@@ -242,7 +334,7 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, sources =
   // eventstats only ever runs on edge rows. Session totals ride along as
   // sentinel edges: dst "~o" counts the flows after the window, "~b" carries the burst.
   return [
-    ...flowLines(cfg, src, { sources, tRange }),
+    ...flowLines(cfg, src, { hosts, tRange }),
     `| sort 0 t`,
     // sessions: a new one starts after idle_gap seconds of silence from the source
     `| streamstats current=f last(t) as prev_t by src`,

@@ -9,7 +9,7 @@ const GROUPS = [
     ["idle_gap", "Idle gap (s)", "Silence that ends one activity session and lets the next one start.", "number", { min: 60, step: 60 }],
     ["window", "Window (s)", "How much of each session is fingerprinted, from its first flow. 0 = whole session.", "number", { min: 0, step: 60 }],
     ["min_flows", "Minimum flows", "Shorter sessions are skipped.", "number", { min: 1 }],
-    ["sources", "Sources", "Which source IPs get sessions.", "select", { options: [["internal", "internal only"], ["all", "all"]] }],
+    ["sources", "Sources", "Which source IPs get sessions. A source IP list on the Data & baseline tab replaces this for that search.", "select", { options: [["internal", "internal only"], ["all", "all"]] }],
   ]],
   ["Key signals", "The signals named in the fingerprint text, which also drive the heuristic verdict.", [
     ["min_history", "Minimum history", "Sessions a host needs before novelty signals fire.", "number", { min: 0 }],

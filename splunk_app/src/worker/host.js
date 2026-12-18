@@ -16,7 +16,7 @@ import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
 import { SplunkClient } from "../splunk/rest.js";
 import {
   buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, buildSummaryCountSpl, sourceOf, validateSource,
-  DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER, SOURCES, dmFilterWarnings,
+  DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER, SOURCES, dmFilterWarnings, parseHosts, hostPushdown,
 } from "../splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
 import { pca2, umapLayout } from "./project.js";
@@ -45,6 +45,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   dmSummariesOnly: false,
   baselineEarliest: "-8d@d", baselineLatest: "-1d@d",
   detectEarliest: "-24h@h", detectLatest: "now",
+  // the last source IP / CIDR lists searched for (Data tab); empty = every source
+  baselineSourceIps: [], detectSourceIps: [],
   learn: false,
   // time-sliced Splunk loading: aim for at most this many events per search job
   sliceEvents: 4000000,
@@ -82,6 +84,11 @@ const withReader = (info, source) => {
 };
 // "The baseline was built from X" when it holds sessions from a reader other than the live data's
 const otherReaders = (info, now) => (now ? [...readersOf(info)].filter((r) => r !== now) : []);
+
+// A baseline's source IP filter after adding data loaded with filter `b`: the union when both
+// parts were filtered, none (every host) as soon as either part was not.
+const hostsUnion = (a, b) => (a?.length && b?.length ? parseHosts([...a, ...b]).hosts : undefined);
+const hostList = (hosts, n = 5) => (hosts.length > n ? `${hosts.slice(0, n).join(", ")} and ${hosts.length - n} more` : hosts.join(", "));
 
 const minOf = (xs) => { let m = Infinity; for (const x of xs) if (x < m) m = x; return m; };
 const maxOf = (xs) => { let m = -Infinity; for (const x of xs) if (x > m) m = x; return m; };
@@ -207,7 +214,8 @@ export class EngineHost {
              outliers: r.anomalies.filter((a) => a.types.includes("OUTLIER")).length,
              clusters: new Set(r.anomalies.filter((a) => a.cluster).map((a) => a.cluster.id)).size,
              hosts: new Set(r.anomalies.map((a) => a.entity)).size, learned: r.learned || 0,
-             warnings: Array.isArray(r.warnings) ? r.warnings.filter((w) => typeof w === "string") : [] };
+             warnings: Array.isArray(r.warnings) ? r.warnings.filter((w) => typeof w === "string") : [],
+             sourceIps: Array.isArray(r.source?.sourceIps) ? r.source.sourceIps.filter((h) => typeof h === "string") : [] };
   }
 
   async rpc_setConfig({ cfg = {}, settings = {} }) {
@@ -227,19 +235,31 @@ export class EngineHost {
     return this.rpc_status();
   }
 
-  async rpc_getSpl({ entity = null } = {}) {
+  async rpc_getSpl({ entity = null, sourceIps = [] } = {}) {
     const src = sourceOf(this.settings);
-    return { edges: buildEdgesSpl(this.cfg, src), source: src.source,
+    const only = parseHosts(sourceIps);
+    return { edges: buildEdgesSpl(this.cfg, { ...src, hosts: only.errors.length ? null : only.hosts }), source: src.source,
              raw: entity ? buildRawEventsSpl(this.cfg, entity, src) : null };
   }
 
   // ------------------------------------------------------------------ data in
-  async rpc_loadSplunk({ purpose = "live", earliest, latest, csrf = null }) {
+  async rpc_loadSplunk({ purpose = "live", earliest, latest, csrf = null, sourceIps = [] }) {
     if (!this.splunk) throw new Error("not running inside Splunk Web - use file upload instead");
+    // only these source IPs / ranges: each host's sessions come out as in a full search (spl.js)
+    const only = parseHosts(sourceIps);
+    if (only.errors.length) throw new Error(`Source IPs: ${only.errors.join("; ")}`);
+    const filter = only.hosts.length ? only.hosts : null;
     if (csrf) this.splunk.csrf = csrf; // the page re-reads the cookie each time (it changes on re-login)
     const asm = new EdgeRowAssembler(this.cfg);
     const jobs = [], warnings = [];
     for (const w of dmFilterWarnings(this.settings)) this.log(w, "warn");
+    if (filter) {
+      this.log(`Searching only source IP${filter.length > 1 ? "s" : ""} ${hostList(filter)}`);
+      if (!hostPushdown(sourceOf(this.settings).source, filter)) {
+        this.log("The data model cannot narrow its search to IPv6 addresses or ranges wider than /8, so Splunk reads every "
+          + "event in the range and FortiPrint keeps the listed hosts afterwards: as slow as a full search.", "info");
+      }
+    }
     let range = null;
     if (earliest && latest !== undefined && latest !== "") {
       try { range = await this.splunk.parseTimes([earliest, latest || "now"], { signal: this.signal }); } catch (e) {
@@ -254,7 +274,7 @@ export class EngineHost {
     }
     if (!range || !(range[1] > range[0])) {
       this.log(`Dispatching ${purpose} search (${earliest || "all time"} to ${latest || "now"})`);
-      const res = await this.runEdgeSearch(asm, { earliest, latest, label: "search" });
+      const res = await this.runEdgeSearch(asm, { earliest, latest, label: "search" }, { hosts: filter });
       jobs.push(res); warnings.push(...res.warnings);
     } else {
       const quotaMB = await this.splunk.diskQuotaMB?.({ signal: this.signal }) ?? null;
@@ -265,7 +285,7 @@ export class EngineHost {
         let res;
         try {
           // a slice that can still be split is retried smaller rather than read finalized (partial)
-          res = await this.runEdgeSearch(asm, slice, { stopIfFinalized: slice.canSplit });
+          res = await this.runEdgeSearch(asm, slice, { stopIfFinalized: slice.canSplit, hosts: filter });
         } catch (e) {
           if (!e?.finalized || !slice.canSplit) throw e;
           slice.retry(e.job);
@@ -283,7 +303,7 @@ export class EngineHost {
     const source = { kind: "splunk", mode: src.source,
                      ...(src.source === "raw" ? { baseSearch: src.baseSearch } : { dataModel: src.dataModel, dmFilter: src.dmFilter }),
                      earliest, latest, sid: jobs.map((j) => j.sid).join(", "), searches: jobs.length,
-                     rows: asm.rows, events: scanned, warnings };
+                     rows: asm.rows, events: scanned, warnings, ...(filter ? { sourceIps: filter } : {}) };
     this.datasets[purpose] = { aggs, summary: summarize(aggs, source) };
     this.log(`Loaded ${aggs.length} sessions (${asm.rows} edge rows from ${scanned} events, ${jobs.length} search${jobs.length > 1 ? "es" : ""}) from Splunk`);
     for (const w of warnings) this.log(`Splunk results may be incomplete: ${w}`, "warn");
@@ -460,8 +480,8 @@ export class EngineHost {
   }
 
   /** One edge search job; rows go straight into the assembler page by page. */
-  async runEdgeSearch(asm, { earliest, latest, starts = null, tRange = null, label, progress = null }, { stopIfFinalized = false } = {}) {
-    const spl = buildEdgesSpl(this.cfg, { ...sourceOf(this.settings), starts, tRange });
+  async runEdgeSearch(asm, { earliest, latest, starts = null, tRange = null, label, progress = null }, { stopIfFinalized = false, hosts = null } = {}) {
+    const spl = buildEdgesSpl(this.cfg, { ...sourceOf(this.settings), starts, tRange, hosts });
     const [off, total] = progress || [0, 0];
     const span = starts ? starts[1] - starts[0] : 0;
     return this.splunk.run(spl, {
@@ -605,8 +625,10 @@ export class EngineHost {
       const v = [append ? this.baselineInfo?.[k] : undefined, ds.summary[k]].filter(Number.isFinite);
       return v.length ? pick(...v) : undefined;
     };
+    // the source IPs it holds, when every part of it was loaded with a source IP filter
+    const sourceIps = append ? hostsUnion(this.baselineInfo?.sourceIps, ds.summary.source?.sourceIps) : ds.summary.source?.sourceIps;
     const info = { built_at: Date.now(), mode, source: ds.summary.source, readers, from: span("from", Math.min), to: span("to", Math.max),
-                   sessions: store.size, added: aggs.length, fingerprints };
+                   sessions: store.size, added: aggs.length, fingerprints, ...(sourceIps?.length ? { sourceIps } : {}) };
     await this.commitBaseline(store, { replace: !append, docs, profiles, info });
     this.datasets.baseline = null;
     this.log(`Baseline ${mode === "append" ? "extended" : "built"}: ${aggs.length} sessions added, ${store.size} total`);
@@ -650,6 +672,12 @@ export class EngineHost {
         + `but this data came from ${READER_NAME[now]}. They describe the same traffic differently (statistics and start logs, `
         + "ip-conn and UTM blocks, timing), so expect extra anomalies: use the same data source for both, or rebuild the baseline.");
     }
+    const bh = this.baselineInfo?.sourceIps;
+    if (Array.isArray(bh) && bh.length) {
+      warnings.push(`The baseline holds sessions from only ${hostList(bh)}. FortiPrint counts how many baseline hosts reached each `
+        + "peer, so with few hosts most peers look rare, and hosts outside the list have no history: expect extra anomalies. "
+        + "For normal use, build the baseline without a source IP filter.");
+    }
     for (const w of warnings) this.log(w, "warn");
     const report = await detect(aggs, {
       cfg: this.cfg, profiles: this.profiles, embedder: this.embedder, store: this.baseline,
@@ -669,7 +697,9 @@ export class EngineHost {
         const store = this.baseline.clone(), profiles = ProfileStore.fromJSON(this.profiles.toJSON());
         const fps = fingerprintInOrder(clean, profiles, this.cfg);
         store.add(fps.map((fp) => this.embedder.embedSparse(fp)), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
-        const info = { ...(this.baselineInfo || {}), readers: withReader(this.baselineInfo, source), sessions: store.size, learned_at: Date.now() };
+        const { sourceIps: had, ...rest } = this.baselineInfo || {};
+        const sourceIps = hostsUnion(had, source?.sourceIps);
+        const info = { ...rest, readers: withReader(this.baselineInfo, source), sessions: store.size, learned_at: Date.now(), ...(sourceIps ? { sourceIps } : {}) };
         try {
           await this.commitBaseline(store, { replace: false, docs: fps.map((fp) => docOf(fp)), profiles, info });
           learned = clean.length;

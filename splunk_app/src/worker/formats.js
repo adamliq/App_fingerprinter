@@ -4,6 +4,7 @@
 //                                (config + host profiles + vector collection + docs)
 //                                so analysts can share a baseline without a server.
 import { SparseVectorStore, TYPED } from "../vdb/sparse.js";
+import { parseHosts } from "../splunk/spl.js";
 
 export function parseNpy(buf) {
   const u8 = new Uint8Array(buf);
@@ -141,6 +142,10 @@ export function cleanBaselineInfo(info) {
   if (info.mode === "replace" || info.mode === "append") out.mode = info.mode;
   if (info.fingerprints === "in-order") out.fingerprints = "in-order";
   if (Array.isArray(info.readers)) out.readers = [...new Set(info.readers.filter((r) => r === "tstats" || r === "events"))].sort();
+  if (Array.isArray(info.sourceIps)) {
+    const { hosts } = parseHosts(info.sourceIps.filter((h) => typeof h === "string").slice(0, 10000));
+    if (hosts.length) out.sourceIps = hosts;
+  }
   if (plainObj(info.source)) {
     const src = [];
     for (const [k, v] of Object.entries(info.source)) {

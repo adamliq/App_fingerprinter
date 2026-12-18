@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { EngineHost, parseCsvRows } from "../src/worker/host.js";
-import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, validateSource, dataModelParts, dmFilterWarnings } from "../src/splunk/spl.js";
+import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, validateSource, dataModelParts, dmFilterWarnings, parseHosts, hostPushdown } from "../src/splunk/spl.js";
 import { SplunkClient } from "../src/splunk/rest.js";
 import { makeConfig } from "../src/engine/config.js";
 import { VectorDB } from "../src/vdb/db.js";
-import { encodeBundle, decodeBundle } from "../src/worker/formats.js";
+import { encodeBundle, decodeBundle, cleanBaselineInfo } from "../src/worker/formats.js";
 import { MemoryBackend } from "../src/vdb/storage.js";
 import { demoDir } from "./_demo.mjs";
 
@@ -738,4 +738,146 @@ test("time formatters show a dash for values that are not usable times", async (
     assert.equal(fmtWhen(bad), "–", String(bad));
   }
   assert.notEqual(fmtWhen(1700000000000), "–");
+});
+
+test("source IP filter: parsing, and how each source narrows its search", () => {
+  const p = parseHosts(" 10.1.2.3, 10.1.0.0/20;FC00::1/128\n10.1.2.3/32 2001:DB8::/32 ::ffff:192.0.2.1 ");
+  assert.deepEqual(p.errors, []);
+  assert.deepEqual(p.hosts, ["10.1.2.3", "10.1.0.0/20", "fc00::1", "2001:db8::/32", "::ffff:192.0.2.1"]);
+  assert.deepEqual(parseHosts(["10.0.0.1", "10.0.0.1"]).hosts, ["10.0.0.1"]);
+  for (const bad of ["010.1.2.3", "10.1.2", "10.1.2.256", "1.2.3.4/33", "::1/129", "fc00:::1", "1::2::3", "fe80::1%eth0",
+    "10.1.2.3/", "/24", "10.1.2.3 OR x", 'x" | delete', "`macro`", "10.1.2.*"]) {
+    assert.ok(parseHosts(bad).errors.length > 0, `refused: ${bad}`);
+  }
+  assert.match(parseHosts(Array.from({ length: 101 }, (_, i) => `10.0.${i >> 8}.${i & 255}`)).errors[0], /at most 100/);
+  assert.deepEqual(parseHosts("").hosts, []);
+
+  assert.deepEqual(hostPushdown("raw", ["10.1.2.3", "fc00::1", "fc00::/7"]), ["10.1.2.3", "fc00::1/128", "fc00::/7"]);
+  assert.deepEqual(hostPushdown("datamodel", ["10.1.2.3", "10.1.0.0/20"]), ["10.1.2.3", "10.1.0.0/20"]);
+  assert.equal(hostPushdown("datamodel", ["10.1.2.3", "fc00::1"]), null);
+  // tstats: whole-octet wildcard prefixes, never CIDR; IPv6 or wider than /8 is not narrowed
+  assert.deepEqual(hostPushdown("tstats", ["10.1.2.3", "10.1.0.0/20", "10.1.5.0/24", "172.16.0.0/12", "10.2.3.4/32"]),
+    ["10.1.2.3", "10.1.*", "10.1.5.*", "172.*", "10.2.3.4/32".split("/")[0]]);
+  assert.equal(hostPushdown("tstats", ["10.0.0.0/7"]), null);
+  assert.equal(hostPushdown("tstats", ["fc00::1"]), null);
+  assert.equal(hostPushdown("raw", []), null);
+
+  const cfg = makeConfig({ internal_nets: ["10.0.0.0/8"], sources: "internal" });
+  const raw = buildEdgesSpl(cfg, { hosts: ["10.1.2.3", "203.0.113.0/24"] }).split("\n");
+  assert.equal(raw[0], "search `fortiprint_traffic`");
+  assert.equal(raw[1], "| search (srcip=10.1.2.3 OR src_ip=10.1.2.3 OR srcip=203.0.113.0/24 OR src_ip=203.0.113.0/24)");
+  const w = raw.find((l) => l.startsWith("| where isnotnull(src)"));
+  assert.ok(w.endsWith(' AND (cidrmatch("10.1.2.3/32",src) OR cidrmatch("203.0.113.0/24",src))'), w);
+  assert.ok(!w.includes('cidrmatch("10.0.0.0/8",src)'), "the list replaces internal only");
+  assert.ok(buildEdgesSpl(cfg).split("\n")[1].startsWith("| eval src="), "no narrowing line without hosts");
+
+  const dm = buildEdgesSpl(cfg, { source: "datamodel", hosts: ["10.1.2.3"] }).split("\n");
+  assert.deepEqual(dm.slice(0, 3), ["| datamodel Network_Traffic All_Traffic strict_fields=false search", "| search `fortiprint_dm_filter`", "| search (All_Traffic.src=10.1.2.3)"]);
+  const dm6 = buildEdgesSpl(cfg, { source: "datamodel", hosts: ["fc00::1"] }).split("\n");
+  assert.ok(dm6[2].startsWith("| eval src="), "IPv6: no narrowing line for the datamodel command");
+  assert.ok(dm6.some((l) => l.includes('cidrmatch("fc00::1/128",src)')), "...but the exact test still applies");
+
+  const ts = buildEdgesSpl(cfg, { source: "tstats", hosts: ["10.1.2.3", "10.1.0.0/20"] });
+  assert.ok(ts.includes(" where (`fortiprint_dm_filter`) AND (All_Traffic.src=10.1.2.3 OR All_Traffic.src=10.1.*) by "), ts.split("\n")[0]);
+  assert.ok(ts.includes('AND (cidrmatch("10.1.2.3/32",src) OR cidrmatch("10.1.0.0/20",src))'));
+  const ts0 = buildEdgesSpl(cfg, { source: "tstats", dmFilter: "index=fw OR index=fw2", hosts: ["fc00::/7"] });
+  assert.ok(ts0.includes(" where index=fw OR index=fw2 by "), "not narrowed: the filter is left as it is");
+  assert.ok(ts0.includes('cidrmatch("fc00::/7",src)'));
+  assert.ok(buildEdgesSpl(cfg, { source: "tstats", dmFilter: "index=fw OR index=fw2", hosts: ["10.9.9.9"] })
+    .includes(" where (index=fw OR index=fw2) AND (All_Traffic.src=10.9.9.9) by "), "an OR filter is bracketed before AND");
+
+  assert.deepEqual(validateSource({ detectSourceIps: ["10.1.2.3", "10.0.0.0/8"] }), []);
+  assert.match(validateSource({ detectSourceIps: ["nope"] })[0], /^detectSourceIps: "nope" is not an IP/);
+  assert.match(validateSource({ baselineSourceIps: "10.1.2.3" })[0], /must be a list/);
+  assert.deepEqual(cleanBaselineInfo({ sourceIps: ["10.1.2.3", "bad", 5, "10.0.0.0/8"] }).sourceIps, ["10.1.2.3", "10.0.0.0/8"]);
+  assert.equal(cleanBaselineInfo({ sourceIps: ["bad"] }).sourceIps, undefined);
+});
+
+test("source IP filter: loads record it, baselines keep it, and a filtered baseline warns", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "t_hosts" });
+  const warned = [], infos = [];
+  host.emit = (e) => { if (e.type === "log") (e.level === "warn" ? warned : infos).push(e.message); };
+  const E = 1_800_000_000, L = E + 86400, spls = [];
+  const SRC = ["10.1.1.1", "10.1.1.2", "10.1.1.3"];
+  const page = (s0, srcs) => ({ fields: ["src", "s_start", "s_end", "s_flows", "truncated", "burst", "dst", "service", "flows", "blocked", "sent", "rcvd", "first", "last", "iv_mean", "iv_cv"],
+    columns: [srcs, srcs.map(() => s0), srcs.map(() => s0 + 4), srcs.map(() => 5), srcs.map(() => 0), srcs.map(() => 1), srcs.map(() => "10.0.0.1"),
+      srcs.map(() => "53/udp"), srcs.map(() => 5), srcs.map(() => 0), srcs.map(() => 100), srcs.map(() => 200), srcs.map(() => s0), srcs.map(() => s0 + 4), srcs.map(() => 1), srcs.map(() => 0)] });
+  host.splunk = {
+    parseTimes: async () => [E, L],
+    run: async (spl, { onPage }) => {
+      spls.push(spl);
+      if (/sk_lo/.test(spl)) { onPage({ fields: ["sk_lo", "sk_hi", "n"], columns: [[0], [0], [10]] }); return { sid: "P", results: 1, warnings: [], status: {} }; }
+      const m = spl.match(/s_start>=(\d+) AND s_start<(\d+)/);
+      // stand-in for Splunk: only the sources the search lets through
+      const srcs = SRC.filter((x) => !/cidrmatch\("10\.1\.1\.\d\/32",src\)/.test(spl) || spl.includes(`cidrmatch("${x}/32",src)`));
+      if (m) onPage(page(Number(m[1]) + 5, srcs));
+      return { sid: `S${spls.length}`, results: srcs.length, warnings: [], status: { scanCount: 1_000_000 } };
+    },
+  };
+  await assert.rejects(host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now", sourceIps: ["10.1.1.1", "nope"] }), /Source IPs: "nope" is not an IP/);
+  await assert.rejects(host.call("setConfig", { settings: { detectSourceIps: ["nope"] } }), /detectSourceIps/);
+
+  // a filtered baseline: recorded on the data, the baseline and the status, and warned about at detection
+  let ds = await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now", sourceIps: "10.1.1.1, 10.1.1.2" });
+  assert.deepEqual(ds.source.sourceIps, ["10.1.1.1", "10.1.1.2"]);
+  assert.equal(ds.hosts, 2);
+  const edges = spls.filter((x) => x.includes("s_start>="));
+  assert.ok(edges.length > 0 && edges.every((x) => x.includes("| search (srcip=10.1.1.1 OR src_ip=10.1.1.1 OR srcip=10.1.1.2 OR src_ip=10.1.1.2)")));
+  assert.ok(spls.filter((x) => x.includes("sk_lo")).every((x) => !x.includes("srcip=10.1.1.1")), "the clock probe reads every source");
+  assert.ok(infos.some((m) => m === "Searching only source IPs 10.1.1.1, 10.1.1.2"), infos.join("; "));
+  let st = await host.call("buildBaseline", { mode: "replace" });
+  assert.deepEqual(st.baseline.sourceIps, ["10.1.1.1", "10.1.1.2"]);
+  assert.equal(st.baseline.hosts, 2, "still the host-profile count");
+
+  spls.length = 0;
+  ds = await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now", sourceIps: ["10.1.1.3"] });
+  assert.equal(ds.hosts, 1);
+  warned.length = 0;
+  let r = await host.call("detect", {});
+  assert.deepEqual(r.summary.sourceIps, ["10.1.1.3"]);
+  assert.equal(typeof r.summary.hosts, "number", "still the anomalous-host count");
+  assert.equal(r.summary.warnings.length, 1);
+  assert.match(r.summary.warnings[0], /^The baseline holds sessions from only 10\.1\.1\.1, 10\.1\.1\.2\. /);
+  assert.ok(warned.some((w) => w.startsWith("The baseline holds sessions from only")));
+  assert.deepEqual((await host.call("status")).run.sourceIps, ["10.1.1.3"]);
+  r = await host.call("detect", { rescore: true });
+  assert.deepEqual(r.summary.sourceIps, ["10.1.1.3"], "a re-scored run keeps the filter");
+
+  // append: filtered + filtered = union; + unfiltered = every host again
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now", sourceIps: ["10.1.1.3", "10.1.1.1"] });
+  st = await host.call("buildBaseline", { mode: "append" });
+  assert.deepEqual(st.baseline.sourceIps, ["10.1.1.1", "10.1.1.2", "10.1.1.3"]);
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
+  st = await host.call("buildBaseline", { mode: "append" });
+  assert.equal(st.baseline.sourceIps, undefined);
+  warned.length = 0;
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now", sourceIps: ["10.1.1.3"] });
+  r = await host.call("detect", {});
+  assert.equal(r.summary.warnings.length, 0, r.summary.warnings.join("; "));
+
+  // learning from a filtered run into a filtered baseline keeps the union; an unfiltered one drops it
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now", sourceIps: ["10.1.1.1"] });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now", sourceIps: ["10.1.1.2"] });
+  // later starts, so the live sessions are new to the baseline
+  host.datasets.live.aggs.forEach((a) => { a.session_id = `${a.session_id}-x`; });
+  r = await host.call("detect", { learn: true });
+  assert.ok(r.summary.learned > 0, "clean sessions were learned");
+  assert.deepEqual((await host.call("status")).baseline.sourceIps, ["10.1.1.1", "10.1.1.2"]);
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  host.datasets.live.aggs.forEach((a) => { a.session_id = `${a.session_id}-y`; });
+  r = await host.call("detect", { learn: true });
+  assert.ok(r.summary.learned > 0, "clean sessions were learned");
+  assert.equal((await host.call("status")).baseline.sourceIps, undefined);
+
+  // the SPL card shows the Detect panel's source IPs; a bad list falls back to none
+  assert.ok((await host.call("getSpl", { sourceIps: ["10.1.1.3"] })).edges.includes("| search (srcip=10.1.1.3 OR src_ip=10.1.1.3)"));
+  assert.ok(!(await host.call("getSpl", { sourceIps: ["bad"] })).edges.includes("| search (srcip"));
+
+  // a source that cannot narrow says so
+  await host.call("setConfig", { settings: { source: "tstats" } });
+  infos.length = 0;
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now", sourceIps: ["fc00::1"] });
+  assert.ok(infos.some((m) => /cannot narrow its search to IPv6/.test(m)), infos.join("; "));
 });

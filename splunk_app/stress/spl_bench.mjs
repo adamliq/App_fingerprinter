@@ -13,13 +13,14 @@
 // --sliced [--slice-events N]: loads the range the way the app does, through
 // EngineHost.loadSplunk (time slices sized to the user's disk quota, retried
 // smaller when Splunk finalizes one), and prints the per-job figures.
+// --source-ips '10.1.2.3, 10.1.5.0/24': only these source IPs (the Data tab's field).
 // The management port's self-signed certificate is accepted for this one
 // local connection only (like `curl -k`); point --mgmt only at a test instance.
 import https from "node:https";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { SplunkClient } from "../src/splunk/rest.js";
-import { buildEdgesSpl, validateSource } from "../src/splunk/spl.js";
+import { buildEdgesSpl, validateSource, parseHosts } from "../src/splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../src/splunk/rows.js";
 import { makeConfig } from "../src/engine/config.js";
 import { EngineHost } from "../src/worker/host.js";
@@ -30,8 +31,11 @@ const { values: o } = parseArgs({ options: {
   app: { type: "string", default: "fortiprint" }, rows: { type: "string" }, "page-size": { type: "string", default: "50000" },
   sliced: { type: "boolean", default: false }, "slice-events": { type: "string" },
   source: { type: "string", default: "raw" }, "dm-filter": { type: "string" }, "data-model": { type: "string" },
-  "summaries-only": { type: "boolean", default: false },
+  "summaries-only": { type: "boolean", default: false }, "source-ips": { type: "string" },
 } });
+const ips = parseHosts(o["source-ips"] ?? "");
+if (ips.errors.length) { console.error(`spl_bench: --source-ips: ${ips.errors.join("; ")}`); process.exit(2); }
+const sourceIps = ips.hosts;
 const srcOpts = { source: o.source, ...(o["dm-filter"] !== undefined ? { dmFilter: o["dm-filter"] } : {}),
                   ...(o["data-model"] ? { dataModel: o["data-model"] } : {}), dmSummariesOnly: o["summaries-only"] };
 { // a typo would otherwise silently run (and be labelled as) another source
@@ -62,7 +66,7 @@ function fetchImpl(url, { method = "GET", headers = {}, body } = {}) {
 const epoch = (s) => (/^\d+(\.\d+)?$/.test(s) ? Number(s) : Date.parse(s.length === 10 ? `${s}T00:00:00Z` : s) / 1000);
 const client = new SplunkClient({ splunkdPath: o.mgmt, user: o.user, app: o.app, fetchImpl, pageSize: Number(o["page-size"]) });
 const cfg = makeConfig({});
-const spl = buildEdgesSpl(cfg, { baseSearch: o.base, ...srcOpts });
+const spl = buildEdgesSpl(cfg, { baseSearch: o.base, ...srcOpts, hosts: sourceIps });
 
 async function oneshot(search) {
   const rows = [];
@@ -109,13 +113,13 @@ if (o.sliced) {
     }
   };
   const t = performance.now();
-  const ds = await host.call("loadSplunk", { purpose: "baseline", earliest: String(epoch(o.earliest)), latest: String(epoch(o.latest)) });
+  const ds = await host.call("loadSplunk", { purpose: "baseline", earliest: String(epoch(o.earliest)), latest: String(epoch(o.latest)), sourceIps });
   const wall = (performance.now() - t) / 1000;
   client.run = run; // the look-ups below are not slices
   if (o.rows) writeFileSync(o.rows, JSON.stringify(host.datasets.baseline.aggs));
   console.error("slices done; reading peak memory");
   for (const j of jobs) j.peak = await peakOf(j.sid);
-  console.log(JSON.stringify({ mode: "sliced", source: o.source, base: o.base, earliest: o.earliest, latest: o.latest, wall_s: Number(wall.toFixed(1)),
+  console.log(JSON.stringify({ mode: "sliced", source: o.source, base: o.base, source_ips: sourceIps, earliest: o.earliest, latest: o.latest, wall_s: Number(wall.toFixed(1)),
     jobs: jobs.length, events: jobs.reduce((a, j) => a + j.events, 0), sessions: ds.sessions, hosts: ds.hosts, rows: ds.source.rows,
     max_job_mem_mb: Math.max(...jobs.map((j) => j.peak?.mem_mb || 0)), max_job_disk_mb: Math.max(...jobs.map((j) => j.peak_disk_mb || 0)),
     retried: attempts.filter((j) => j.retried).length, warnings: ds.source.warnings, per_job: jobs, retries: attempts.filter((j) => j.retried),
@@ -142,7 +146,7 @@ const aggs = asm.aggs();
 // peak memory of the search process, sampled by the introspection add-on every ~10 s
 const memPeak = await peakOf(res.sid);
 const out = {
-  source: o.source, base: o.base, earliest: o.earliest, latest: o.latest, sid: res.sid,
+  source: o.source, base: o.base, source_ips: sourceIps, earliest: o.earliest, latest: o.latest, sid: res.sid,
   events_scanned: Number(job.scanCount ?? job.eventCount ?? NaN), run_s: Number(job.runDuration), wall_s: Number(wall.toFixed(1)),
   result_rows: rowsIn, pages, fetch_and_assemble_s: Number((fetchMs / 1000).toFixed(1)), sessions: aggs.length,
   hosts: new Set(aggs.map((a) => a.entity)).size, warnings: res.warnings, peak: memPeak,
