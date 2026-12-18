@@ -1,7 +1,7 @@
 {
   "name": "fortiprint-splunk-app",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "description": "Browser-side engine and UI for the fortiprint Splunk app",
   "scripts": {

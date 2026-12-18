@@ -178,6 +178,13 @@ are built from `splunk_app/src` there with `npm run package`.
 
 ## Release notes
 
+* **0.2.0:** FortiPrint can read the CIM Network_Traffic data model instead of raw events,
+  either as events (`| datamodel`) or from acceleration summaries (`| tstats`); choose under
+  *Settings → Read traffic from* (see *Reading the CIM data model*). A new macro,
+  `fortiprint_dm_filter`, keeps the data model's events to FortiGate sourcetypes. The app
+  warns when the baseline and the live data were read one from summaries and the other from
+  events, and when a filter for the accelerated source names fields the summaries do not hold.
+  Raw events remain the default, and existing settings and baselines are kept.
 * **0.1.1:** packaging fixes from a heuristic AppInspect-style review. `app.conf` no longer
   marks setup as done or sets reload triggers for Splunk's own files, and its `build` now
   changes with each version. The classic view loads its scripts from versioned URLs, so
