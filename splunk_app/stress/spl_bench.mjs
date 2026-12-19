@@ -20,7 +20,7 @@ import https from "node:https";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { SplunkClient } from "../src/splunk/rest.js";
-import { buildEdgesSpl, validateSource, parseHosts } from "../src/splunk/spl.js";
+import { buildEdgesSpl, validateSource, parseHosts, rawHead } from "../src/splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../src/splunk/rows.js";
 import { makeConfig } from "../src/engine/config.js";
 import { EngineHost } from "../src/worker/host.js";
@@ -66,7 +66,9 @@ function fetchImpl(url, { method = "GET", headers = {}, body } = {}) {
 const epoch = (s) => (/^\d+(\.\d+)?$/.test(s) ? Number(s) : Date.parse(s.length === 10 ? `${s}T00:00:00Z` : s) / 1000);
 const client = new SplunkClient({ splunkdPath: o.mgmt, user: o.user, app: o.app, fetchImpl, pageSize: Number(o["page-size"]) });
 const cfg = makeConfig({});
-const spl = buildEdgesSpl(cfg, { baseSearch: o.base, ...srcOpts, hosts: sourceIps });
+// as the app does: the raw source narrows to source IPs only when the base search is one search command
+const oneSearch = o.source === "raw" && sourceIps.length && !o.sliced ? await client.isOneSearch(rawHead(o.base)).catch(() => null) : null;
+const spl = buildEdgesSpl(cfg, { baseSearch: o.base, ...srcOpts, hosts: sourceIps, oneSearch });
 
 async function oneshot(search) {
   const rows = [];

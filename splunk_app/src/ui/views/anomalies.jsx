@@ -77,7 +77,8 @@ export function AnomaliesView() {
           {(run.thresholds.outlier !== status.cfg.outlier_threshold || run.thresholds.cluster !== status.cfg.cluster_threshold) && " - the configured thresholds have changed since; re-score the run on Data & baseline."}
         </p>
       </Card>
-      <Card style={{ position: "sticky", top: "100px", maxHeight: "calc(100vh - 116px)", overflow: "auto" }}>
+      {/* stuck below the 42 px tab bar; 112 = 52 + .fp-main's 60 px bottom padding, which the grid cannot pass */}
+      <Card style={{ position: "sticky", top: "52px", maxHeight: "calc(100vh - 112px)", overflow: "auto" }}>
         {loading && !detail ? <div class="fp-muted">Loading…</div> : (
           <SessionPanel detail={detail} env={env} toast={toast} engine={engine} onShowGraph={showGraph}
                         onOpen={(sid) => setFocus((f) => ({ ...f, session: sid }))} />

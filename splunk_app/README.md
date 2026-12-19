@@ -36,8 +36,8 @@ Splunk search head                       Browser tab (Splunk Web page)
 2. **Detect.** It searches recent traffic and fingerprints it the same way. For each session it
    asks the vector database for its nearest baseline neighbours.
    * **OUTLIER** means the session is unlike anything in the baseline.
-   * **CLUSTER** means near-identical sessions came from three or more hosts, which points to
-     automation, a worm or a replayed playbook.
+   * **CLUSTER** means near-identical sessions came from three or more hosts (by default),
+     which points to automation, a worm or a replayed playbook.
 
    Each anomaly gets a heuristic verdict, a risk score, ATT&CK hints and recommended actions. A
    *Copy LLM prompt* button lets the analyst ask an LLM of their choice for a second opinion.
@@ -128,6 +128,8 @@ Open **Apps → FortiPrint**.
    **Search Splunk**, then **Build baseline**. Optionally press **Auto-tune** to set thresholds
    from the baseline's own similarity distribution.
 2. **Detect.** In the same tab, pick a recent range, press **Search Splunk**, then **Analyse**.
+   To look at a few hosts only, list their source IPs or CIDR ranges under the range first; for
+   the baseline, leave that field empty (see *Searching only some source IPs* below).
 3. **Investigate.** Work through **Overview → Anomalies → Network graph / Embedding map**.
 
 Files work as well as Splunk searches:
@@ -179,7 +181,7 @@ npm run check                # heuristic AppInspect-style checks of the newest d
 | `src/vdb/` | The vector database. `sparse.js` holds the CSR store, inverted index, exact cosine search with filters, upsert, soft delete, compact and leave-one-out stats. `storage.js` is the IndexedDB/memory backend. `db.js` handles collections and generation-based chunked saves. |
 | `src/splunk/` | `spl.js` generates the SPL from the engine config. `rest.js` is the REST v2 job client. `rows.js` turns json_cols rows into SessionAggs. |
 | `src/worker/` | `host.js` (EngineHost: every operation the UI calls), `graph.js` (graph data plus ForceAtlas2), `project.js` (PCA, and UMAP seeded with exact kNN from the vector DB), `formats.js` (.fpvdb bundles, .npy), `entry.js` (worker shell). |
-| `src/ui/` | Preact UI: `main.jsx` entry, `app.jsx` shell, `charts.jsx` (ECharts builders), `views/*`. |
+| `src/ui/` | Preact UI: `main.jsx` entry, `app.jsx` shell, `charts.jsx` (ECharts builders), `presshold.js` (holds an answer back while a press is under way; tested in `test/presshold.test.mjs`), `views/*`. |
 | `fortiprint/` | The Splunk app: config, views and nav, the `fortiprint_traffic` and `fortiprint_dm_filter` macros, and the built bundles. |
 | `package.mjs` | Packages `fortiprint/` as `dist/fortiprint-<version>.spl`. It checks that `[install] build` follows the version (major × 10000 + minor × 100 + patch), so every release changes Splunk Web's static-file cache key. |
 | `tools/check_package.mjs` | `npm run check`: heuristic, AppInspect-style checks of the packaged `.spl` (layout, permissions, `app.conf` and `default.meta` rules, XML, icons, risky JavaScript patterns). It does not replace AppInspect. |
@@ -354,6 +356,80 @@ needs one row per connection, which the summaries cannot shorten, and those rows
 the same search-head sort and `streamstats`. Section 7 of
 [stress/README.md](stress/README.md#7-reading-through-the-cim-network_traffic-data-model) has the
 stress-day numbers and the earlier offline study of what the model changes.
+
+### Searching only some source IPs (sourceIps)
+
+Each *Search Splunk* panel takes an optional list of source IPs and CIDR ranges (`parseHosts`:
+IPv4 or IPv6, at most 100, normalised and validated, so an entry is always safe in SPL). The
+list replaces `cfg.sources` for that load and is cut exactly with `cidrmatch` on `src`. Every
+per-session value in the SPL is computed `by src`, and `detect()` compares each session with the
+baseline only (nearest neighbours, own history, profiles), so the listed hosts' sessions and
+scores do not depend on which other hosts were loaded. The exceptions are CLUSTER, the one step
+that compares live sessions with each other, and slice boundaries: a filtered load reads fewer
+events, so `sliceRange` cuts it into fewer slices. `truncated` (flows after the window, shown in
+the session's details but not part of the fingerprint vector) is counted only up to a slice's
+end, and `tstats` merges a FortiOS session only within a job's range plus its margin.
+
+Splunk must be told about the list early to read less (`hostPushdown`):
+
+* The edge SPL's burst `appendpipe` turns Splunk's search optimizer off for the whole search,
+  so a later `| search srcip=…` is never merged into the index scan: on the stress day a
+  one-host job still read all 5,443,667 events. The raw source therefore puts
+  `(srcip=V OR src_ip=V …)` first in the first search command, before the base search's own
+  terms (a top-level `OR` there stays intact: implicit AND binds loosest).
+* Terms there are tested on the fields as the events are read, before any pipe of the base
+  search runs. A base search such as `index=fw | rename src AS srcip` would then lose every
+  listed host's events (a reviewer's check kept 0 of 3,336). So the raw source narrows only
+  when the base search is one `search` command once its macros are expanded: each filtered
+  load asks Splunk's parser (`search/parser` with `parse_only`, which starts no job;
+  `SplunkClient.isOneSearch`, `EngineHost.baseOneSearch`). With pipes, or when the parser
+  cannot be asked, the load is not narrowed and says why.
+* The search command matches CIDR ranges itself; its index scan looks for the tokens of the
+  address parts a range fixes (octets, or hex groups), so it reads a superset: on the stress day
+  `10.20.0.0/20` and `/16` read the same 2.4 million events. The scan looks up an IPv6
+  address's last 32 bits as hex groups, so `srcip=::ffff:192.0.2.7/128` found none of 3 events
+  logged in dotted form (1 of 3 inside an OR list), and a NAT64 or ISATAP address logged with a
+  dotted IPv4 tail would be missed the same way. IPv6 entries are therefore pushed as ranges of
+  at most /96, which matched the compressed, expanded and dotted spellings, and only when they
+  hold no dotted part, start with a non-zero group and are /16 or longer. IPv4 ranges wider
+  than /8 are not pushed. One entry that cannot be pushed leaves the whole list unnarrowed, as
+  leaving it out would drop its events, unless a pushed value's range covers it
+  (`64:ff9b::192.0.2.7` inside `64:ff9b::/96`). A value whose range another value covers is left out
+  (`fc00::1` and `fc00::2` give one `fc00::1/96` term; `10.1.2.3` is dropped next to
+  `10.1.2.0/24`): it would only repeat a term, and the exact `cidrmatch` decides afterwards.
+* The drill-down search (`buildRawEventsSpl`) has no `appendpipe`, so it filters after the
+  whole base search, which is safe with pipes and still merged into a one-command base search
+  by the optimizer.
+* The `datamodel` source cannot be narrowed: its filter on `All_Traffic.src` would need the
+  same optimizer to reach the model's base search.
+* `tstats` narrows in its own `where`. CIDR matching on accelerated summaries is reported to be
+  unreliable across Splunk versions, so ranges become whole-octet wildcard prefixes
+  (`10.1.0.0/20` → `All_Traffic.src=10.1.*`); IPv6 entries and ranges wider than /8 are not
+  narrowed.
+
+`hostPushdownNote` explains a search that cannot be narrowed, naming the entries at fault (and
+giving the hex spellings of IPv6 entries written with a dotted IPv4 part, when those would let
+the whole list be narrowed); the
+page shows it under the field (with the engine's answer for the base search, kept for a minute
+and asked again when the page's window or tab regains focus; an answer arriving while the
+primary button or a finger is down anywhere on the page, or between a finger lifting and its
+click (at most 700 ms), waits until the click has landed, since it can move the buttons;
+`src/ui/presshold.js`), and the
+load logs it as a
+warning. The list is kept on the dataset (`source.sourceIps`), the baseline
+(`baseline_info.sourceIps`: the union when every appended part was filtered, dropped as soon as
+one was not) and the run. Detection warns when the baseline was filtered, because peer rarity
+counts baseline hosts.
+
+Measured on Splunk 10.6 against full loads (`stress/spl_bench.mjs --sliced --source-ips`): on
+the demo day, two entries (one host and a /30) gave the same 13 sessions and 272 edge rows from
+all three sources, and the engine gave the same anomalies as the full run, CLUSTER included. On
+the stress day (5.4 million events; the sliced full load read 5.8 million in 127 s), raw
+events: one host in 4.2 s (148,519 events read, 2 sessions), a /24 in 16.2 s (1.7 million
+events, 444 sessions); `tstats`: 5.9 s and 16.9 s; the `datamodel` command: 62 s for one host.
+Edges, flow counts and bursts were identical to the full load from the same source. `truncated`
+differed on 36 of the raw /24's sessions and 135 of the `tstats` /24's, all higher (more
+complete) in the filtered load: up to 2.6 times.
 
 ## Limitations
 

@@ -1,9 +1,10 @@
-import { useContext, useState, useEffect, useRef } from "preact/hooks";
+import { useContext, useState, useEffect, useRef, useMemo } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, CopyButton } from "../components.jsx";
 import { fmtNum, fmtTime, fmtWhen, fmtBytes, download } from "../format.js";
 import { csrfFromCookie } from "../../splunk/rest.js";
-import { parseHosts } from "../../splunk/spl.js";
+import { parseHosts, hostPushdownNote } from "../../splunk/spl.js";
+import { pressHold, attachPressHold } from "../presshold.js";
 
 const PRESETS = {
   baseline: [["-8d@d|-1d@d", "Previous 7 days"], ["-15d@d|-1d@d", "Previous 14 days"], ["-31d@d|-1d@d", "Previous 30 days"]],
@@ -44,22 +45,49 @@ function DropZone({ label, onFiles, multiple = true, accept }) {
   );
 }
 
-const HOST_HINT = {
-  baseline: "Empty: every source (recommended). A baseline of only some hosts makes most peers look rare and leaves the other hosts without history.",
-  live: "Empty: every source. Listed hosts get the same sessions and scores as in a full search, and Splunk reads only their events; "
-    + "only CLUSTER, which needs 3 or more hosts alike, sees fewer hosts. Replaces Settings → Sources for this search.",
+// what Splunk reads when the search is narrowed to the list (spl.js hostPushdown)
+const NARROWED = {
+  raw: "Splunk reads only the events that contain these addresses anywhere (for a range, the parts of the address it fixes; for an "
+    + "IPv6 entry, at most its first 96 bits), so the search is usually much faster.",
+  tstats: "Splunk reads only these addresses' summary rows (a range widened to its whole octets), so the search is usually much faster.",
 };
 
-function HostFilter({ purpose, value, onInput }) {
+// The hint under a source IP field: what an empty list means, what a list changes, and how fast it is with this
+// source. oneSearch: whether the base search is one search command (undefined until the engine has checked).
+function hostHint(purpose, value, { source, clusterMin, oneSearch }) {
+  const { hosts, errors } = parseHosts(value);
+  const head = hosts.length || errors.length ? "Replaces Settings → Sources for this search."
+    : "Empty: the sources picked in Settings → Sources (internal only by default). A list replaces that setting for this search.";
+  const what = purpose === "baseline"
+    ? " Leave it empty for a baseline: FortiPrint judges an external peer by how many baseline hosts reached it, so a baseline of a few "
+      + "hosts makes most external peers look rare, and other hosts have no history."
+    : ` Listed hosts get the same sessions and scores as in a full search, except that CLUSTER (alike sessions from ${clusterMin} or more `
+      + "hosts) sees only the listed hosts. A filtered search is cut into fewer time slices, so a session running past a slice's end can "
+      + "count its flows after the window (shown in its details, not scored) differently"
+      + (source === "tstats" ? ", and a long connection crossing a slice boundary can count as one flow or two, which can change scores slightly." : ".");
+  if (!hosts.length || errors.length || (source === "raw" && oneSearch === undefined)) return head + what;
+  return `${head}${what} ${hostPushdownNote(source, hosts, { oneSearch }) || NARROWED[source] || ""}`;
+}
+
+// Errors show once the field is left invalid or its search is clicked, in a polite live region outside the label
+// whose line is kept when empty (.fp-errline): one line, cut if too long, so the count goes first.
+function HostFilter({ purpose, value, onInput, checked, onCheck, hint }) {
+  const id = `fp-hosts-${purpose}`;
   const { errors } = parseHosts(value);
+  const bad = checked && errors.length > 0;
+  // every render (each keystroke) would otherwise rework a list of up to 100 entries for both fields
+  const hintText = useMemo(() => hostHint(purpose, value, hint), [purpose, value, hint.source, hint.clusterMin, hint.oneSearch]);
+  const error = !bad ? "" : errors.length === 1 ? errors[0]
+    : `${errors.length} problems: ${errors.slice(0, 3).join("; ")}${errors.length > 3 ? `; and ${errors.length - 3} more` : ""}`;
   return (
-    <label class="fp-field" style={{ marginTop: "8px" }}>Only these source IPs (optional)
-      <input value={value} placeholder="e.g. 10.1.2.3, 10.1.5.0/24" spellcheck={false} autocomplete="off"
-             aria-invalid={errors.length ? "true" : "false"} onInput={(e) => onInput(e.target.value)} />
-      {errors.length > 0
-        ? <span class="fp-errtext fp-small" role="alert">{errors[0]}{errors.length > 1 ? ` (and ${errors.length - 1} more)` : ""}</span>
-        : <span class="fp-muted fp-small">{HOST_HINT[purpose]}</span>}
-    </label>
+    <div class="fp-field" style={{ marginTop: "8px" }}>
+      <label for={id}>Only these source IPs (optional)</label>
+      <input id={id} value={value} placeholder="e.g. 10.1.2.3, 10.1.5.0/24" spellcheck={false} autocomplete="off"
+             aria-invalid={bad ? "true" : "false"} aria-describedby={`${id}-err ${id}-hint`}
+             onInput={(e) => onInput(e.target.value)} onBlur={() => { if (errors.length) onCheck(); }} />
+      <span id={`${id}-err`} class="fp-errline" aria-live="polite">{bad && <span class="fp-errtext" title={error}>{error}</span>}</span>
+      <span id={`${id}-hint`} class="fp-muted fp-small">{hintText}</span>
+    </div>
   );
 }
 
@@ -98,27 +126,61 @@ export function DataView() {
   const [range, setRange] = useState({ be: s.baselineEarliest, bl: s.baselineLatest, de: s.detectEarliest, dl: s.detectLatest });
   const [hostText, setHostText] = useState({ baseline: (s.baselineSourceIps || []).join(", "), live: (s.detectSourceIps || []).join(", ") });
   const hostsOf = (purpose) => parseHosts(hostText[purpose]);
+  // a field's errors show once it has been left or its search clicked, until its list is valid again
+  const [hostChecked, setHostChecked] = useState({ baseline: false, live: false });
+  const checkHosts = (purpose) => setHostChecked((c) => (c[purpose] ? c : { ...c, [purpose]: true }));
+  const setHosts = (purpose, v) => {
+    setHostText((h) => ({ ...h, [purpose]: v }));
+    if (!parseHosts(v).errors.length) setHostChecked((c) => (c[purpose] ? { ...c, [purpose]: false } : c));
+  };
+  const [oneSearch, setOneSearch] = useState(undefined); // the base search is one search command (engine's check)
+  const lastLive = useRef(parseHosts(hostText.live).hosts); // the last valid Detect list, which the SPL card shows
   const [learn, setLearn] = useState(!!s.learn);
   const [spl, setSpl] = useState(null);
   const [tuned, setTuned] = useState(status.tune);
-  // the SPL card shows what "Search Splunk" under Detect runs: its range and its source IPs
+  // back to this window or tab: the base search may have changed meanwhile, so the SPL card asks again (the engine
+  // keeps the parser's answer for a minute)
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const again = () => { if (document.visibilityState !== "hidden") setShown((n) => n + 1); };
+    window.addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => { window.removeEventListener("focus", again); document.removeEventListener("visibilitychange", again); };
+  }, []);
+  // A new answer can change the hints' length and so move the Search buttons below them: one that arrives during a
+  // press waits until the press has ended (presshold.js)
+  const hold = useMemo(() => pressHold(), []);
+  useEffect(() => attachPressHold(hold), [hold]);
+  // the SPL card shows what "Search Splunk" under Detect runs with its last valid source IP list (the range is the job's own)
   useEffect(() => {
     const { hosts, errors } = hostsOf("live");
-    engine.call("getSpl", { sourceIps: errors.length ? [] : hosts }).then((r) => setSpl(r.edges), () => setSpl(null));
-  }, [status.cfg, status.settings, hostText.live]);
+    if (!errors.length) lastLive.current = hosts;
+    const csrf = env.inSplunk ? csrfFromCookie(document.cookie, env.port) : null; // getSpl asks Splunk's parser (a POST)
+    let current = true; // replies can come back out of order: only the latest call's counts
+    const show = (apply) => { if (current) hold.show(apply); };
+    engine.call("getSpl", { sourceIps: lastLive.current, csrf })
+      .then((r) => show(() => { if (current) { setSpl(r.edges); setOneSearch(r.oneSearch); } }),
+        () => show(() => { if (current) setSpl(null); }));
+    return () => { current = false; };
+  }, [status.cfg, status.settings, hostText.live, shown]);
+  const hint = { source: s.source, clusterMin: status.cfg.cluster_min_hosts, oneSearch };
 
   const saveRanges = (patch) => engine.call("setConfig", { settings: patch });
   const loadSplunk = async (purpose) => {
     const [earliest, latest] = purpose === "baseline" ? [range.be, range.bl] : [range.de, range.dl];
     const { hosts, errors } = hostsOf(purpose);
-    if (errors.length) return; // shown under the field; the button is disabled too
+    if (errors.length) { // shown under the field; focus it so the error is read out
+      checkHosts(purpose);
+      document.getElementById(`fp-hosts-${purpose}`)?.focus();
+      return;
+    }
     await saveRanges(purpose === "baseline" ? { baselineEarliest: earliest, baselineLatest: latest, baselineSourceIps: hosts }
       : { detectEarliest: earliest, detectLatest: latest, detectSourceIps: hosts });
     const csrf = csrfFromCookie(document.cookie, env.port); // fresh: it changes when the user logs in again
     const r = await runOp("loadSplunk", { purpose, earliest, latest, csrf, sourceIps: hosts }).catch(() => null);
     if (r && !r.sessions && hosts.length) {
       toast(`No sessions found for ${listHosts(hosts)}. Check the addresses, that they sent traffic in this range (at least `
-        + `Settings → Minimum flows per session), and that a search without source IPs finds FortiGate traffic.`, "warn");
+        + `Settings → Minimum flows), and that a search without source IPs finds FortiGate traffic.`, "warn");
     } else if (r && !r.sessions) toast(NO_SESSIONS[s.source] || NO_SESSIONS.raw, "warn"); // the shipped macro names no index, so on most roles it searches only the default indexes
     else if (r && !r.source?.warnings?.length) toast(`Loaded ${fmtNum(r.sessions)} sessions from Splunk`); // warnings are toasted by the engine log
   };
@@ -137,7 +199,7 @@ export function DataView() {
         <dl class="fp-kv">
           <dt>Current baseline</dt><dd>{b.sessions ? <><b>{fmtNum(b.sessions)}</b> sessions · {fmtNum(b.hosts)} host profiles · built {fmtWhen(b.built_at || b.imported_at)}</> : "none yet"}</dd>
           {b.from && <><dt>Covers</dt><dd>{fmtTime(b.from)} → {fmtTime(b.to)}</dd></>}
-          {b.sourceIps?.length > 0 && <><dt>Source IPs</dt><dd>only {listHosts(b.sourceIps)}<span class="fp-warntext fp-small" style={{ marginLeft: "8px" }}>peers look rarer than they are: rebuild without a source IP filter for normal use</span></dd></>}
+          {b.sourceIps?.length > 0 && <><dt>Source IPs</dt><dd>only {listHosts(b.sourceIps)}<span class="fp-warntext fp-small" style={{ marginLeft: "8px" }}>with few hosts, external peers look rarer than they are and other hosts have no history: rebuild without a source IP filter for normal use</span></dd></>}
           {b.readers?.length > 0 && <><dt>Read from</dt><dd>{b.readers.map((r) => READERS[r] || r).join(" and ")}{b.readers.length > 1 && <span class="fp-warntext fp-small" style={{ marginLeft: "8px" }}>mixed sources: rebuild from one</span>}</dd></>}
         </dl>
         <div class="fp-grid cols-2" style={{ marginTop: "12px" }}>
@@ -145,8 +207,9 @@ export function DataView() {
             <h3>From Splunk</h3>
             {env.inSplunk ? <>
               <TimeRange purpose="baseline" earliest={range.be} latest={range.bl} onChange={(a, z) => setRange((r) => ({ ...r, be: a, bl: z }))} />
-              <HostFilter purpose="baseline" value={hostText.baseline} onInput={(v) => setHostText((h) => ({ ...h, baseline: v }))} />
-              <div class="fp-row" style={{ marginTop: "8px" }}><button class="fp-btn" type="button" disabled={hostsOf("baseline").errors.length > 0} onClick={() => loadSplunk("baseline")}>Search Splunk</button></div>
+              <HostFilter purpose="baseline" value={hostText.baseline} onInput={(v) => setHosts("baseline", v)}
+                          checked={hostChecked.baseline} onCheck={() => checkHosts("baseline")} hint={hint} />
+              <div class="fp-row" style={{ marginTop: "8px" }}><button class="fp-btn" type="button" onClick={() => loadSplunk("baseline")}>Search Splunk</button></div>
             </> : <p class="fp-muted fp-small">Open this page inside Splunk Web to search Splunk directly.</p>}
           </div>
           <div>
@@ -167,7 +230,7 @@ export function DataView() {
         </div>
       </Card>
 
-      <Card title="Thresholds" sub="OUTLIER = nearest baseline session less similar than the outlier threshold. CLUSTER = sessions from 3+ different hosts more similar to each other than the cluster threshold. Auto-tune derives the outlier threshold from the baseline's own leave-one-out similarities; clusters also need key signals and no near-exact baseline match (cluster_max_nn), so their threshold is set by hand.">
+      <Card title="Thresholds" sub={`OUTLIER = nearest baseline session less similar than the outlier threshold. CLUSTER = sessions from ${status.cfg.cluster_min_hosts}+ different hosts more similar to each other than the cluster threshold. Auto-tune derives the outlier threshold from the baseline's own leave-one-out similarities; clusters also need key signals and no near-exact baseline match (cluster_max_nn), so their threshold is set by hand.`}>
         <div class="fp-row">
           <span>Outlier <b>{status.cfg.outlier_threshold}</b> · Cluster <b>{status.cfg.cluster_threshold}</b></span>
           <button class="fp-btn" type="button" disabled={b.sessions < 10} onClick={async () => { const t = await runOp("tune", {}).catch(() => null); if (t) setTuned(t); }}>Auto-tune from baseline</button>
@@ -188,8 +251,9 @@ export function DataView() {
             <h3>From Splunk</h3>
             {env.inSplunk ? <>
               <TimeRange purpose="live" earliest={range.de} latest={range.dl} onChange={(a, z) => setRange((r) => ({ ...r, de: a, dl: z }))} />
-              <HostFilter purpose="live" value={hostText.live} onInput={(v) => setHostText((h) => ({ ...h, live: v }))} />
-              <div class="fp-row" style={{ marginTop: "8px" }}><button class="fp-btn" type="button" disabled={hostsOf("live").errors.length > 0} onClick={() => loadSplunk("live")}>Search Splunk</button></div>
+              <HostFilter purpose="live" value={hostText.live} onInput={(v) => setHosts("live", v)}
+                          checked={hostChecked.live} onCheck={() => checkHosts("live")} hint={hint} />
+              <div class="fp-row" style={{ marginTop: "8px" }}><button class="fp-btn" type="button" onClick={() => loadSplunk("live")}>Search Splunk</button></div>
             </> : <p class="fp-muted fp-small">Open this page inside Splunk Web to search Splunk directly.</p>}
           </div>
           <div>
@@ -212,12 +276,15 @@ export function DataView() {
         </div>
       </Card>
 
-      <Card title="The SPL behind it" sub={`Runs as your Splunk user through Splunk Web; it returns one row per (session, peer, service). Reading from ${SOURCE_NAME[s.source] || SOURCE_NAME.raw}: change that in Settings → Data source.`}>
+      <Card title="The SPL behind it" sub={`Runs as your Splunk user through Splunk Web; it returns one row per (session, peer, service). Reading from ${SOURCE_NAME[s.source] || SOURCE_NAME.raw}: change that in Settings → Data source. It uses the Detect panel's source IPs, and Open in Search its time range.`}>
         <pre class="fp-pre">{spl || "…"}</pre>
         <div class="fp-row" style={{ marginTop: "8px" }}>
           <CopyButton text={spl || ""} toast={toast} label="Copy SPL" />
           {env.inSplunk && spl && <a class="fp-btn sm" target="_blank" rel="noopener" href={env.searchUrl(spl, range.de, range.dl)}>Open in Search</a>}
         </div>
+        {/* below the buttons: it appears when the Detect field is left, which a press on them does */}
+        {hostChecked.live && hostsOf("live").errors.length > 0 && <p class="fp-warntext fp-small" style={{ margin: "8px 0 0" }}>
+          The source IP list under Detect is not valid, so this SPL is for the last valid one: {lastLive.current.length ? listHosts(lastLive.current) : "no source IPs"}.</p>}
       </Card>
     </div>
   );

@@ -183,6 +183,17 @@ export class SplunkClient {
     }
   }
 
+  /**
+   * Whether a search is a single `search` command once Splunk expands its macros
+   * (search/parser with parse_only: it starts no job). Throws when Splunk
+   * cannot parse it.
+   */
+  async isOneSearch(search, { signal } = {}) {
+    const json = await this.request(this.ns("search/parser"), { method: "POST", form: { q: search, parse_only: "true", output_mode: "json" }, signal });
+    if (!Array.isArray(json?.commands)) throw new SplunkError("Splunk's search parser returned no commands");
+    return json.commands.length === 1 && json.commands[0]?.command === "search";
+  }
+
   /** Resolve Splunk time modifiers ("-7d@d", "now", epoch) to epoch seconds, in the user's time zone. */
   async parseTimes(times, { signal } = {}) {
     const params = new URLSearchParams([...times.map((t) => ["time", String(t)]), ["output_mode", "json"], ["output_time_format", "%s.%Q"]]);

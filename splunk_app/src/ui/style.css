@@ -25,8 +25,10 @@
 .fp-root *, .fp-root *::before, .fp-root *::after { box-sizing: border-box; }
 .fp-root button, .fp-root input, .fp-root select, .fp-root textarea { font: inherit; color: inherit; }
 
+/* only the tabs stick: the header's pills wrap onto more lines on narrower screens, and a sticky header would
+   hide the tabs or take much of a small screen (the stuck detail cards in Anomalies and Embedding map sit below the tabs) */
 .fp-header { display: flex; align-items: center; gap: 16px; padding: 10px 20px; background: var(--surface-1);
-  border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; }
+  border-bottom: 1px solid var(--border); }
 .fp-brand { font-weight: 650; font-size: 15px; letter-spacing: .2px; white-space: nowrap; }
 .fp-brand small { font-weight: 400; color: var(--text-secondary); margin-left: 8px; font-size: 12px; }
 .fp-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; align-items: center; }
@@ -43,7 +45,10 @@
 .fp-iconbtn:hover { background: var(--surface-2); }
 
 .fp-tabs { display: flex; gap: 2px; padding: 0 20px; background: var(--surface-1); border-bottom: 1px solid var(--border);
-  position: sticky; top: 49px; z-index: 19; overflow-x: auto; }
+  position: sticky; top: 0; z-index: 20; overflow-x: auto; }
+/* a focused control scrolled into view is not left under the tab bar (42 px, 57 with a scrollbar when the tabs overflow);
+   not the tabs themselves, which are stuck at the top */
+.fp-root .fp-main :focus { scroll-margin-top: 60px; }
 .fp-tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; cursor: pointer;
   color: var(--text-secondary); white-space: nowrap; }
 .fp-tab:hover { color: var(--text-primary); }
@@ -147,6 +152,15 @@
 .fp-nb .txt { color: var(--text-secondary); font-size: 12px; margin-top: 2px; max-height: 3.2em; overflow: hidden; }
 .fp-muted { color: var(--text-secondary); }
 .fp-small { font-size: 12px; }
+/* a field's error line keeps its height when empty, so an error that appears on blur moves nothing below it
+   (a click landing as the field blurs would otherwise miss its button); long errors are cut, their full text stays readable */
+.fp-errline { display: block; min-height: 1.5em; font-size: 12px; line-height: 1.5; }
+.fp-errline > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Splunk's dashboard CSS (classic view) gives labels a 14px font, a 20px line and a 5px margin: fields look as in the page view */
+.fp-root .fp-field > label { font: inherit; margin: 0; }
+.fp-root label.fp-field { line-height: inherit; margin: 0; }
+.fp-root label.fp-check, .fp-root label.fp-btn { font-size: inherit; line-height: inherit; margin: 0; }
+.fp-root label.fp-btn.sm { font-size: 12px; }
 .fp-root .fp-link { color: var(--accent); cursor: pointer; text-decoration: none; background: none; border: 0; padding: 0; }
 .fp-root .fp-link:hover { text-decoration: underline; }
 .fp-drop { border: 1.5px dashed var(--border-strong); border-radius: 10px; padding: 16px; text-align: center; color: var(--text-secondary); }

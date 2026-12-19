@@ -69,7 +69,7 @@ export function OverviewView() {
       {s.warnings?.map((w) => <p key={w} class="fp-warntext fp-small" role="status" style={{ margin: "0 0 10px" }}>{w}</p>)}
       {s.sourceIps?.length > 0 && <p class="fp-muted fp-small" style={{ margin: "0 0 10px" }}>
         This run analysed only source IP{s.sourceIps.length > 1 ? "s" : ""} {s.sourceIps.length > 5 ? `${s.sourceIps.slice(0, 5).join(", ")} and ${s.sourceIps.length - 5} more` : s.sourceIps.join(", ")}.
-        CLUSTER only groups sessions from 3 or more of the hosts searched.</p>}
+        CLUSTER only groups sessions from {status.cfg.cluster_min_hosts} or more of the hosts searched.</p>}
       <div class="fp-tiles">
         <Tile label="Sessions analysed" value={fmtNum(s.sessions)} note={`${fmtWhen(s.at)}${s.source?.rescored ? " · re-scored" : ""}`} />
         <Tile label="Anomalous sessions" value={fmtNum(s.anomalies)} note={`${s.sessions ? ((100 * s.anomalies) / s.sessions).toFixed(1) : 0}% of sessions`} />

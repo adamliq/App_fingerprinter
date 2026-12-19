@@ -71,7 +71,8 @@ export function MapView() {
           </div>
         )}
       </Card>
-      <Card style={{ position: "sticky", top: "100px", maxHeight: "calc(100vh - 116px)", overflow: "auto" }}>
+      {/* stuck below the 42 px tab bar; 112 = 52 + .fp-main's 60 px bottom padding, which the grid cannot pass */}
+      <Card style={{ position: "sticky", top: "52px", maxHeight: "calc(100vh - 112px)", overflow: "auto" }}>
         {detail ? <SessionPanel detail={detail} env={env} toast={toast} engine={engine} onOpen={showDetail} onShowGraph={showGraph} />
           : <div class="fp-empty"><h2>Click a dot</h2>See its fingerprint and nearest baseline sessions here. Live sessions can be opened in the Anomalies view.</div>}
         {detail?.collection === "live" && <div class="fp-row" style={{ marginTop: "10px" }}><button class="fp-btn sm" type="button" onClick={() => openSession(detail.doc.session_id)}>Open in Anomalies</button></div>}

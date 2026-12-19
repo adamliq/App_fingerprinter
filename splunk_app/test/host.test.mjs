@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { EngineHost, parseCsvRows } from "../src/worker/host.js";
-import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, validateSource, dataModelParts, dmFilterWarnings, parseHosts, hostPushdown } from "../src/splunk/spl.js";
+import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, validateSource, dataModelParts, dmFilterWarnings, parseHosts, hostPushdown, hostPushdownNote } from "../src/splunk/spl.js";
 import { SplunkClient } from "../src/splunk/rest.js";
 import { makeConfig } from "../src/engine/config.js";
 import { VectorDB } from "../src/vdb/db.js";
@@ -266,7 +266,10 @@ test("SPL builder: the CIM data-model sources", () => {
   assert.equal(buildRawEventsSpl(cfg, "10.0.0.5", { source: "datamodel", dmFilter: "index=fw" }),
     '| datamodel Network_Traffic All_Traffic strict_fields=false search\n| search (srcip="10.0.0.5" OR src_ip="10.0.0.5") index=fw\n'
     + "| table _time srcip dstip dstport proto service action vendor_action logid sentbyte rcvdbyte policyid app index sourcetype");
-  assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", {}).startsWith("search `fortiprint_traffic` (srcip=\"10.0.0.5\""));
+  // raw: after the whole base search, whose pipes may make srcip (the optimizer merges it into a one-command one)
+  assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", {}).startsWith("search `fortiprint_traffic`\n| search (srcip=\"10.0.0.5\" OR src_ip=\"10.0.0.5\")\n| table "));
+  assert.ok(buildRawEventsSpl(cfg, "10.0.0.5", { baseSearch: "index=fw | eval srcip=coalesce(srcip, src)" })
+    .startsWith("search index=fw | eval srcip=coalesce(srcip, src)\n| search (srcip=\"10.0.0.5\""));
   // validation
   assert.deepEqual(dataModelParts(" Network_Traffic.All_Traffic "), ["Network_Traffic", "All_Traffic"]);
   for (const bad of ["Network_Traffic", "a.b.c", "x y.z", "a.b | delete", ""]) assert.throws(() => dataModelParts(bad), /Model\.Dataset/, bad);
@@ -750,36 +753,99 @@ test("source IP filter: parsing, and how each source narrows its search", () => 
     assert.ok(parseHosts(bad).errors.length > 0, `refused: ${bad}`);
   }
   assert.match(parseHosts(Array.from({ length: 101 }, (_, i) => `10.0.${i >> 8}.${i & 255}`)).errors[0], /at most 100/);
+  // the list-level error goes first, so a cut error line never hides it
+  assert.match(parseHosts([...Array.from({ length: 101 }, (_, i) => `10.0.${i >> 8}.${i & 255}`), "nope"]).errors[0], /^at most 100/);
+  // a long token is shortened, so the error fits on one line
+  assert.deepEqual(parseHosts("fileserver-backup-01.branch-office.example.com 2001:db8:aaaa:bbbb:cccc:dddd:eeee:ffff/129").errors,
+    ['"fileserver-backup-01.br…" is not an IP address or CIDR range', '"2001:db8:aaaa:bbbb:cccc…": the prefix length must be at most 128']);
   assert.deepEqual(parseHosts("").hosts, []);
 
-  assert.deepEqual(hostPushdown("raw", ["10.1.2.3", "fc00::1", "fc00::/7"]), ["10.1.2.3", "fc00::1/128", "fc00::/7"]);
-  assert.deepEqual(hostPushdown("datamodel", ["10.1.2.3", "10.1.0.0/20"]), ["10.1.2.3", "10.1.0.0/20"]);
-  assert.equal(hostPushdown("datamodel", ["10.1.2.3", "fc00::1"]), null);
-  // tstats: whole-octet wildcard prefixes, never CIDR; IPv6 or wider than /8 is not narrowed
-  assert.deepEqual(hostPushdown("tstats", ["10.1.2.3", "10.1.0.0/20", "10.1.5.0/24", "172.16.0.0/12", "10.2.3.4/32"]),
-    ["10.1.2.3", "10.1.*", "10.1.5.*", "172.*", "10.2.3.4/32".split("/")[0]]);
+  // raw: only for a base search that is one search command (oneSearch); CIDR ranges as they are; IPv6 only in the
+  // forms checked in Splunk, as a range of at most /96 (below)
+  const one = { oneSearch: true };
+  // IPv6 at most /96: the index scan must not need the last 32 bits, which may be logged as a dotted IPv4 tail (NAT64, ISATAP)
+  assert.deepEqual(hostPushdown("raw", ["10.2.2.3", "10.1.0.0/20", "fc00::1", "2001:db8::/32", "0db8::1", "64:ff9b::c000:207", "2001:db9::c000:0/112"], one),
+    ["10.2.2.3", "10.1.0.0/20", "fc00::1/96", "2001:db8::/32", "0db8::1/96", "64:ff9b::c000:207/96", "2001:db9::c000:0/96"]);
+  // a value another value's range covers adds only a redundant term: left out (the exact cidrmatch after it tells them apart)
+  assert.deepEqual(hostPushdown("raw", ["fc00::1", "fc00::2"], one), ["fc00::1/96"]);
+  assert.deepEqual(hostPushdown("raw", Array.from({ length: 100 }, (_, i) => `fc00::${(i + 1).toString(16)}`), one), ["fc00::1/96"]);
+  assert.deepEqual(hostPushdown("raw", ["10.1.2.3", "10.1.2.0/24", "10.1.2.9/24", "10.1.3.4", "2001:db8:1::5", "2001:db8::/32", "fc00::1:0:1"], one),
+    ["10.1.2.0/24", "10.1.3.4", "2001:db8::/32", "fc00::1:0:1/96"]);
+  for (const h of ["::ffff:192.0.2.1", "64:ff9b::192.0.2.1", "::1", "0:0::1", "fc00::/7", "10.0.0.0/7", "0.0.0.0/0"]) {
+    assert.equal(hostPushdown("raw", ["10.1.2.3", h], one), null, `raw does not narrow to ${h}`);
+  }
+  // ...unless a pushed value's range covers it (and then the note does not name it)
+  assert.deepEqual(hostPushdown("raw", ["64:ff9b::192.0.2.7", "64:ff9b::/96", "2001:db8::10.0.0.1", "2001:db8::/32"], one),
+    ["64:ff9b::/96", "2001:db8::/32"]);
+  assert.equal(hostPushdownNote("raw", ["64:ff9b::192.0.2.7", "64:ff9b::/96"], one), null);
+  assert.match(hostPushdownNote("raw", ["64:ff9b::192.0.2.7", "::ffff:192.0.2.8", "64:ff9b::/96"], one),
+    /^This search cannot be narrowed to ::ffff:192\.0\.2\.8 \(.*though faster than a full one\.$/, "no hex form: ::ffff: is never narrowed");
+  // dotted entries that hex would narrow: the note says how to write them, when that narrows the whole list
+  assert.match(hostPushdownNote("raw", ["2001:db8::192.0.2.0/120", "10.1.2.3"], one),
+    / Written in hex, the list can be narrowed: 2001:db8::192\.0\.2\.0\/120 is 2001:db8::c000:200\/120\.$/);
+  assert.match(hostPushdownNote("raw", ["2001:db8::1.2.3.4", "2001:db8:1::5.6.7.8", "10.1.2.3"], one),
+    / the list can be narrowed: 2001:db8::1\.2\.3\.4 is 2001:db8::102:304; 2001:db8:1::5\.6\.7\.8 is 2001:db8:1::506:708\.$/);
+  assert.match(hostPushdownNote("raw", Array.from({ length: 5 }, (_, i) => `2001:db8:${i}::1.2.3.4`), one),
+    /^This search cannot be narrowed to .* and 2 more \(.*\), so the search is not narrowed: .* Written in hex, the list can be narrowed: 2001:db8:0::1\.2\.3\.4 is 2001:db8::102:304; 2001:db8:1::1\.2\.3\.4 is 2001:db8:1::102:304; 2001:db8:2::1\.2\.3\.4 is 2001:db8:2::102:304; and 2 more\.$/);
+  assert.match(hostPushdownNote("raw", ["::1"], one), /, so the search is not narrowed: Splunk reads every event/, "no 'rest of the list' when every entry blocks");
+  assert.match(hostPushdownNote("raw", ["10.0.0.0/4", "2001:db8::1.2.3.4"], one), /^This search cannot be narrowed to 10\.0\.0\.0\/4, 2001:db8::1\.2\.3\.4 \(.*faster than a full one\.$/,
+    "no hex hint while another entry still blocks");
+  assert.deepEqual(hostPushdown("raw", ["2001:db8::c000:200/120", "10.1.2.3"], one), ["2001:db8::c000:200/96", "10.1.2.3"]);
+  assert.equal(hostPushdown("tstats", ["fc00::1", "10.1.0.0/16"]), null, "an IPv4 range never covers an IPv6 entry");
+  assert.equal(hostPushdown("raw", ["10.1.2.3"], { oneSearch: false }), null, "a base search with pipes is not narrowed");
+  assert.equal(hostPushdown("raw", ["10.1.2.3"]), null, "nor one that was not checked");
+  // datamodel: never (the appendpipe turns the optimizer off)
+  assert.equal(hostPushdown("datamodel", ["10.1.2.3"], one), null);
+  // tstats: whole-octet wildcard prefixes, never CIDR; IPv6 or wider than /8 is not narrowed; the base search plays no part
+  assert.deepEqual(hostPushdown("tstats", ["10.3.2.3", "10.1.0.0/20", "10.2.5.0/24", "172.16.0.0/12", "10.2.3.4/32"]),
+    ["10.3.2.3", "10.1.*", "10.2.5.*", "172.*", "10.2.3.4"]);
+  assert.deepEqual(hostPushdown("tstats", ["10.1.2.3", "10.1.5.0/24", "10.1.0.0/20", "10.2.3.4", "10.2.3.4/32"]), ["10.1.*", "10.2.3.4"]);
   assert.equal(hostPushdown("tstats", ["10.0.0.0/7"]), null);
   assert.equal(hostPushdown("tstats", ["fc00::1"]), null);
-  assert.equal(hostPushdown("raw", []), null);
+  assert.equal(hostPushdown("raw", [], one), null);
+  assert.equal(hostPushdownNote("raw", ["10.1.2.3"], one), null);
+  assert.equal(hostPushdownNote("datamodel", []), null);
+  assert.match(hostPushdownNote("datamodel", ["10.1.2.3"]), /^The data model source cannot narrow its search to source IPs: Splunk reads every event/);
+  assert.match(hostPushdownNote("raw", ["10.1.2.3"], { oneSearch: false }), /^The base search is more than one command once its macros are expanded/);
+  assert.match(hostPushdownNote("raw", ["10.1.2.3"]), /^FortiPrint could not check with Splunk/);
+  assert.match(hostPushdownNote("tstats", ["10.1.2.3", "fc00::1"]),
+    /^This search cannot be narrowed to fc00::1 \(the accelerated data model is narrowed only to IPv4 .*\), so .*Splunk reads every summary row in the range/);
+  const many = hostPushdownNote("raw", ["10.1.2.3", "::1", "::2", "::3", "::ffff:192.0.2.1"], one);
+  assert.match(many, /^This search cannot be narrowed to ::1, ::2, ::3 and 1 more \(.*hold no dotted IPv4 part\), so it is not narrowed for the rest of the list either: Splunk reads every event/);
 
   const cfg = makeConfig({ internal_nets: ["10.0.0.0/8"], sources: "internal" });
-  const raw = buildEdgesSpl(cfg, { hosts: ["10.1.2.3", "203.0.113.0/24"] }).split("\n");
-  assert.equal(raw[0], "search `fortiprint_traffic`");
-  assert.equal(raw[1], "| search (srcip=10.1.2.3 OR src_ip=10.1.2.3 OR srcip=203.0.113.0/24 OR src_ip=203.0.113.0/24)");
+  // raw: the terms open the first search command (a later | search is not merged into the index scan)
+  const raw = buildEdgesSpl(cfg, { hosts: ["10.1.2.3", "203.0.113.0/24"], oneSearch: true }).split("\n");
+  assert.equal(raw[0], "search (srcip=10.1.2.3 OR src_ip=10.1.2.3 OR srcip=203.0.113.0/24 OR src_ip=203.0.113.0/24) `fortiprint_traffic`");
+  assert.ok(raw[1].startsWith("| eval src="), raw[1]);
   const w = raw.find((l) => l.startsWith("| where isnotnull(src)"));
   assert.ok(w.endsWith(' AND (cidrmatch("10.1.2.3/32",src) OR cidrmatch("203.0.113.0/24",src))'), w);
   assert.ok(!w.includes('cidrmatch("10.0.0.0/8",src)'), "the list replaces internal only");
-  assert.ok(buildEdgesSpl(cfg).split("\n")[1].startsWith("| eval src="), "no narrowing line without hosts");
+  assert.equal(buildEdgesSpl(cfg).split("\n")[0], "search `fortiprint_traffic`", "no narrowing without hosts");
+  // a one-command base search with an OR keeps it, after the terms (implicit AND binds loosest)
+  assert.equal(buildEdgesSpl(cfg, { baseSearch: "search index=a OR index=b", hosts: ["10.1.2.3"], oneSearch: true }).split("\n")[0],
+    "search (srcip=10.1.2.3 OR src_ip=10.1.2.3) index=a OR index=b");
+  // a base search with pipes is not narrowed: a pipe could make srcip after the terms were tested
+  const piped = buildEdgesSpl(cfg, { baseSearch: "index=a | rename src AS srcip", hosts: ["10.1.2.3"], oneSearch: false }).split("\n");
+  assert.equal(piped[0], "search index=a | rename src AS srcip");
+  assert.ok(piped.some((l) => l.includes('cidrmatch("10.1.2.3/32",src)')), "...but the exact test still applies");
+  assert.equal(buildEdgesSpl(cfg, { hosts: ["10.1.2.3"] }).split("\n")[0], "search `fortiprint_traffic`", "unchecked: not narrowed");
+  const raw6 = buildEdgesSpl(cfg, { hosts: ["::ffff:192.0.2.1"], oneSearch: true }).split("\n");
+  assert.equal(raw6[0], "search `fortiprint_traffic`", "not narrowed");
+  assert.ok(raw6.some((l) => l.includes('cidrmatch("::ffff:192.0.2.1/128",src)')), "...but the exact test still applies");
 
   const dm = buildEdgesSpl(cfg, { source: "datamodel", hosts: ["10.1.2.3"] }).split("\n");
-  assert.deepEqual(dm.slice(0, 3), ["| datamodel Network_Traffic All_Traffic strict_fields=false search", "| search `fortiprint_dm_filter`", "| search (All_Traffic.src=10.1.2.3)"]);
-  const dm6 = buildEdgesSpl(cfg, { source: "datamodel", hosts: ["fc00::1"] }).split("\n");
-  assert.ok(dm6[2].startsWith("| eval src="), "IPv6: no narrowing line for the datamodel command");
-  assert.ok(dm6.some((l) => l.includes('cidrmatch("fc00::1/128",src)')), "...but the exact test still applies");
+  assert.deepEqual(dm.slice(0, 2), ["| datamodel Network_Traffic All_Traffic strict_fields=false search", "| search `fortiprint_dm_filter`"]);
+  assert.ok(dm[2].startsWith("| eval src="), "no narrowing line for the datamodel command");
+  assert.ok(dm.some((l) => l.includes('cidrmatch("10.1.2.3/32",src)')), "...but the exact test still applies");
 
-  const ts = buildEdgesSpl(cfg, { source: "tstats", hosts: ["10.1.2.3", "10.1.0.0/20"] });
-  assert.ok(ts.includes(" where (`fortiprint_dm_filter`) AND (All_Traffic.src=10.1.2.3 OR All_Traffic.src=10.1.*) by "), ts.split("\n")[0]);
-  assert.ok(ts.includes('AND (cidrmatch("10.1.2.3/32",src) OR cidrmatch("10.1.0.0/20",src))'));
+  const ts = buildEdgesSpl(cfg, { source: "tstats", hosts: ["10.2.2.3", "10.1.0.0/20"] });
+  assert.ok(ts.includes(" where (`fortiprint_dm_filter`) AND (All_Traffic.src=10.2.2.3 OR All_Traffic.src=10.1.*) by "), ts.split("\n")[0]);
+  assert.ok(ts.includes('AND (cidrmatch("10.2.2.3/32",src) OR cidrmatch("10.1.0.0/20",src))'));
+  // an address inside a listed range: one narrowing term, both exact tests
+  const tsIn = buildEdgesSpl(cfg, { source: "tstats", hosts: ["10.1.2.3", "10.1.0.0/20"] });
+  assert.ok(tsIn.includes(" AND (All_Traffic.src=10.1.*) by "), tsIn.split("\n")[0]);
+  assert.ok(tsIn.includes('AND (cidrmatch("10.1.2.3/32",src) OR cidrmatch("10.1.0.0/20",src))'));
   const ts0 = buildEdgesSpl(cfg, { source: "tstats", dmFilter: "index=fw OR index=fw2", hosts: ["fc00::/7"] });
   assert.ok(ts0.includes(" where index=fw OR index=fw2 by "), "not narrowed: the filter is left as it is");
   assert.ok(ts0.includes('cidrmatch("fc00::/7",src)'));
@@ -803,8 +869,10 @@ test("source IP filter: loads record it, baselines keep it, and a filtered basel
   const page = (s0, srcs) => ({ fields: ["src", "s_start", "s_end", "s_flows", "truncated", "burst", "dst", "service", "flows", "blocked", "sent", "rcvd", "first", "last", "iv_mean", "iv_cv"],
     columns: [srcs, srcs.map(() => s0), srcs.map(() => s0 + 4), srcs.map(() => 5), srcs.map(() => 0), srcs.map(() => 1), srcs.map(() => "10.0.0.1"),
       srcs.map(() => "53/udp"), srcs.map(() => 5), srcs.map(() => 0), srcs.map(() => 100), srcs.map(() => 200), srcs.map(() => s0), srcs.map(() => s0 + 4), srcs.map(() => 1), srcs.map(() => 0)] });
+  let baseShape = true, parsed = 0; // the parser's answer: true = one search command, false = more, an Error = it failed
   host.splunk = {
     parseTimes: async () => [E, L],
+    isOneSearch: async (q) => { parsed++; assert.equal(q, "search `fortiprint_traffic`"); if (baseShape instanceof Error) throw baseShape; return baseShape; },
     run: async (spl, { onPage }) => {
       spls.push(spl);
       if (/sk_lo/.test(spl)) { onPage({ fields: ["sk_lo", "sk_hi", "n"], columns: [[0], [0], [10]] }); return { sid: "P", results: 1, warnings: [], status: {} }; }
@@ -823,7 +891,7 @@ test("source IP filter: loads record it, baselines keep it, and a filtered basel
   assert.deepEqual(ds.source.sourceIps, ["10.1.1.1", "10.1.1.2"]);
   assert.equal(ds.hosts, 2);
   const edges = spls.filter((x) => x.includes("s_start>="));
-  assert.ok(edges.length > 0 && edges.every((x) => x.includes("| search (srcip=10.1.1.1 OR src_ip=10.1.1.1 OR srcip=10.1.1.2 OR src_ip=10.1.1.2)")));
+  assert.ok(edges.length > 0 && edges.every((x) => x.startsWith("search (srcip=10.1.1.1 OR src_ip=10.1.1.1 OR srcip=10.1.1.2 OR src_ip=10.1.1.2) `fortiprint_traffic`\n")));
   assert.ok(spls.filter((x) => x.includes("sk_lo")).every((x) => !x.includes("srcip=10.1.1.1")), "the clock probe reads every source");
   assert.ok(infos.some((m) => m === "Searching only source IPs 10.1.1.1, 10.1.1.2"), infos.join("; "));
   let st = await host.call("buildBaseline", { mode: "replace" });
@@ -838,7 +906,7 @@ test("source IP filter: loads record it, baselines keep it, and a filtered basel
   assert.deepEqual(r.summary.sourceIps, ["10.1.1.3"]);
   assert.equal(typeof r.summary.hosts, "number", "still the anomalous-host count");
   assert.equal(r.summary.warnings.length, 1);
-  assert.match(r.summary.warnings[0], /^The baseline holds sessions from only 10\.1\.1\.1, 10\.1\.1\.2\. /);
+  assert.match(r.summary.warnings[0], /^The baseline holds sessions from only 10\.1\.1\.1, 10\.1\.1\.2 \(2 hosts\)\. .* external peers look rare/);
   assert.ok(warned.some((w) => w.startsWith("The baseline holds sessions from only")));
   assert.deepEqual((await host.call("status")).run.sourceIps, ["10.1.1.3"]);
   r = await host.call("detect", { rescore: true });
@@ -871,13 +939,111 @@ test("source IP filter: loads record it, baselines keep it, and a filtered basel
   assert.ok(r.summary.learned > 0, "clean sessions were learned");
   assert.equal((await host.call("status")).baseline.sourceIps, undefined);
 
-  // the SPL card shows the Detect panel's source IPs; a bad list falls back to none
-  assert.ok((await host.call("getSpl", { sourceIps: ["10.1.1.3"] })).edges.includes("| search (srcip=10.1.1.3 OR src_ip=10.1.1.3)"));
-  assert.ok(!(await host.call("getSpl", { sourceIps: ["bad"] })).edges.includes("| search (srcip"));
+  // the SPL card shows the Detect panel's source IPs and whether the base search is one command (asked once, then kept)
+  parsed = 0;
+  let g = await host.call("getSpl", { sourceIps: ["10.1.1.3"] });
+  assert.ok(g.edges.startsWith("search (srcip=10.1.1.3 OR src_ip=10.1.1.3) "));
+  assert.equal(g.oneSearch, true);
+  assert.ok(!(await host.call("getSpl", { sourceIps: ["bad"] })).edges.includes("srcip=10.1.1.3"));
+  assert.equal(parsed, 0, "the loads above already asked");
 
-  // a source that cannot narrow says so
+  // a base search with pipes: no narrowing, and a warning that says why; each load asks the parser again
+  baseShape = false; spls.length = 0; warned.length = 0;
+  ds = await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now", sourceIps: ["10.1.1.3"] });
+  assert.equal(ds.hosts, 1);
+  assert.equal(parsed, 1);
+  assert.ok(spls.filter((x) => x.includes("s_start>=")).every((x) => x.startsWith("search `fortiprint_traffic`\n")));
+  assert.ok(warned.some((m) => /^The base search is more than one command/.test(m)), warned.join("; "));
+  g = await host.call("getSpl", { sourceIps: ["10.1.1.3"] });
+  assert.equal(g.oneSearch, false);
+  assert.ok(g.edges.startsWith("search `fortiprint_traffic`\n"));
+  // the parser fails: not narrowed either
+  baseShape = new Error("HTTP 403"); spls.length = 0; warned.length = 0;
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now", sourceIps: ["10.1.1.3"] });
+  assert.ok(spls.filter((x) => x.includes("s_start>=")).every((x) => x.startsWith("search `fortiprint_traffic`\n")));
+  assert.ok(warned.some((m) => /^FortiPrint could not check with Splunk/.test(m)), warned.join("; "));
+  assert.equal((await host.call("getSpl", {})).oneSearch, null);
+  // a failure is not kept: the next call asks again; calls in flight share one parser request
+  baseShape = true; parsed = 0;
+  const both = await Promise.all([host.call("getSpl", {}), host.call("getSpl", {})]);
+  assert.deepEqual(both.map((x) => x.oneSearch), [true, true]);
+  assert.equal(parsed, 1);
+  await host.call("getSpl", {});
+  assert.equal(parsed, 1, "kept for a while once known");
+  // an unfiltered load does not ask
+  parsed = 0;
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  assert.equal(parsed, 0);
+  baseShape = true;
+
+  // a source that cannot narrow says so, as a warning (the page toasts only warnings and errors)
   await host.call("setConfig", { settings: { source: "tstats" } });
-  infos.length = 0;
+  warned.length = 0;
   await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now", sourceIps: ["fc00::1"] });
-  assert.ok(infos.some((m) => /cannot narrow its search to IPv6/.test(m)), infos.join("; "));
+  assert.ok(warned.some((m) => /^This search cannot be narrowed to fc00::1 /.test(m)), warned.join("; "));
+  await host.call("setConfig", { settings: { source: "datamodel" } });
+  warned.length = 0;
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now", sourceIps: ["10.1.1.3"] });
+  assert.ok(warned.some((m) => /^The data model source cannot narrow/.test(m)), warned.join("; "));
+  await host.call("setConfig", { settings: { source: "raw" } });
+  warned.length = 0;
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now", sourceIps: ["10.1.1.3"] });
+  assert.ok(!warned.some((m) => /cannot (?:narrow|be narrowed)|could not check|more than one command/.test(m)), warned.join("; "));
+});
+
+test("the base-search check: kept a minute, a fresh answer wins, a cancelled load's check is not kept", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "t_onesearch" });
+  host.emit = () => {};
+  const asks = []; // the parser requests in flight, answered by the test
+  host.splunk = {
+    isOneSearch: (q, { signal } = {}) => new Promise((resolve, reject) => {
+      asks.push({ resolve, reject });
+      signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+    }),
+  };
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    let p = host.baseOneSearch();
+    asks[0].resolve(true);
+    assert.equal(await p, true);
+    now += 59_000;
+    assert.equal(await host.baseOneSearch(), true);
+    assert.equal(asks.length, 1, "kept for a minute");
+    now += 2_000;
+    p = host.baseOneSearch();
+    assert.equal(asks.length, 2, "then asked again");
+    asks[1].resolve(true);
+    assert.equal(await p, true);
+
+    // a fresh check (a load) that answers first wins; the older check's late answer goes to its own caller only
+    now += 61_000;
+    const old = host.baseOneSearch(), fresh = host.baseOneSearch({ fresh: true });
+    assert.equal(asks.length, 4);
+    asks[3].resolve(false);
+    assert.equal(await fresh, false);
+    asks[2].resolve(true);
+    assert.equal(await old, true);
+    assert.equal(await host.baseOneSearch(), false);
+    assert.equal(asks.length, 4, "the fresh answer is kept");
+
+    // a cancelled load: its check rejects, the SPL card sharing it is not narrowed, and nothing is kept
+    const ac = new AbortController();
+    const load = host.baseOneSearch({ fresh: true, signal: ac.signal });
+    const card = host.call("getSpl", { sourceIps: ["10.1.1.3"] });
+    assert.equal(asks.length, 5, "the card shares the load's check");
+    ac.abort();
+    await assert.rejects(load, { name: "AbortError" });
+    const g = await card;
+    assert.equal(g.oneSearch, null);
+    assert.ok(g.edges.startsWith("search `fortiprint_traffic`\n"), g.edges.split("\n")[0]);
+    p = host.baseOneSearch();
+    assert.equal(asks.length, 6, "asked again");
+    asks[5].resolve(true);
+    assert.equal(await p, true);
+  } finally {
+    Date.now = realNow;
+  }
 });

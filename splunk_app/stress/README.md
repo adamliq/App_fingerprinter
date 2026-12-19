@@ -21,6 +21,7 @@ attacks.
 | Splunk search | About 20 µs per event on one search-head core; a 5.4M-event day takes about 2 minutes. Memory was about 1.0–1.35 GB up to 16M events in a job (repeat runs vary), and 1.6 GB at 32.7M. |
 | Several hundred million events | A sliced batch load of hours, not an interactive one, and not at that volume per day without precomputed edge rows ([section 6](#6-hundreds-of-millions-of-events)). |
 | Reading through the CIM `Network_Traffic` data model | The model captures FortiGate traffic (with the Fortinet add-on), but it adds statistics and start logs as flows and maps `ip-conn` to allowed. Version 0.2.0 can read it, as events or from accelerated summaries (`tstats`), and keeps raw events as the default. On the live day, `tstats` found all 7 attack hosts with 12–13 benign flags (raw events: 11) but took 247 s against 194 s; it is not faster, because FortiPrint needs a row per connection ([section 7](#7-reading-through-the-cim-network_traffic-data-model)). |
+| Loading only some source IPs (0.3.0) | On the 5.4M-event stress day (127 s in full, raw events): one host in 4.2 s, a /24 in 16.2 s, with the same edges as the full load. The data model's `datamodel` source cannot be narrowed (62 s for one host) ([section 8](#8-loading-only-some-source-ips)). |
 | 5-day baseline through the real UI | 565 s across 10 time-sliced searches (28.9M events scanned for 27.3M in range). Building and saving to IndexedDB took 3.3 s, 24 MB. |
 | Live day through the real UI | 132 s in Splunk, then 3.1 s to detect and save. |
 | Interactive views | All under 1.5 s, except UMAP at 8 s. Reload from IndexedDB takes 1 s. The renderer peaked at 641 MB. |
@@ -965,3 +966,62 @@ this over one real hour:
 ```
 `fortiprint_traffic` | eval kind=case(tonumber(logid)==20, "statistics", tonumber(logid)==21, "sniffer statistics", coalesce(vendor_action, action)=="start", "start", true(), "other") | stats count by kind
 ```
+
+## 8. Loading only some source IPs
+
+Version 0.3.0 can load only listed source IPs and CIDR ranges (the app's README has the
+details). The question here is whether Splunk then reads less, and whether the listed hosts
+come out as in a full load. Measured on the stress day (2026-11-07: 5.4 million events, 5.8
+million read by the full sliced load, whose slices overlap) and the demo day, on an otherwise
+idle Splunk 10.6, with `spl_bench.mjs --sliced --source-ips …`:
+
+| Load | Source | Time | Events read | Sessions |
+|---|---|---|---|---|
+| Whole day | raw events | 126.9 s | 5,769,232 | 3,363 |
+| Whole day | `tstats` | 188.3 s | 6,554,363 | 3,431 |
+| One host (10.20.0.19) | raw events | 4.2 s | 148,519 | 2 |
+| One host | `tstats` | 5.9 s | 149,979 | 2 |
+| One host | `datamodel` command | 62.0 s | 5,769,232 | 2 |
+| A /24 (10.20.1.0/24) | raw events | 16.2 s | 1,702,210 | 444 |
+| A /24 | `tstats` | 16.9 s | 1,713,442 | 456 |
+
+**The listed hosts come out as in a full load.** Every filtered load had the same sessions, edges,
+flow counts and bursts as the full load from the same source, restricted to those hosts. Only
+`truncated`, the flows after the window, differed: on 36 of the /24's raw-event sessions and 135
+of its `tstats` sessions. A filtered load reads fewer events, so it is cut into fewer time
+slices, and a session still running at a slice's end counts its later flows only up to there;
+the filtered counts were all higher, that is, more complete, by up to 2.6 times. `truncated` is
+shown in a session's details but is not part of its fingerprint vector, so scores did not
+change. On the demo day, the engine flagged the same anomalies for the listed hosts as in the
+full run, CLUSTER included; on the stress day's /24 from `tstats`, one host lost a CLUSTER whose
+other six hosts were outside the list.
+
+**The narrowing has to be in the first search command.** The edge search's burst step uses
+`appendpipe`, which turns Splunk's search optimizer off for the whole search. A `| search
+srcip=…` after the base search is then never merged into the index scan: in a single job over
+the stress day, one host read all 5,443,667 events (34.1 s) and a /24 the same (37.3 s). With
+the same terms first in the first search command, one host read 147,611 events (1.5 s) and the
+/24 read 1,691,636 (14.5 s), with identical rows. The same holds for the `datamodel` command:
+a filter on `All_Traffic.src` after it is not pushed into the model's search, so that source
+reads every event. `tstats` filters in its own `where` clause and is not affected.
+
+Terms first in the first search command are tested before any pipe of the base search runs. A
+base search that makes `srcip` in a pipe (`index=… | rename src AS srcip`) then loses the listed
+hosts' events: a review's check kept 0 of 3,336, where the piped form kept all. FortiPrint
+therefore narrows raw events only when Splunk's search parser says the base search, macros
+expanded, is a single `search` command, and otherwise reads every event and says so.
+
+**CIDR ranges and IPv6.** The search command matched CIDR ranges for IPv4 and IPv6, quoted or
+not, with the same result as `cidrmatch`, and `srcip=fc00::1/128` matched the address in its
+compressed and expanded forms. An IPv4-mapped address did not: `srcip=::ffff:192.0.2.7/128` is
+looked up as the hex groups `c000` and `0207` and found 0 of 3 events logged in dotted form (1 of
+3 in an OR list). The same lookup would miss a NAT64 or ISATAP address logged with a dotted
+IPv4 tail (`64:ff9b::192.0.2.7`). FortiPrint therefore narrows an IPv6 entry to at most its
+/96, whose lookup needs no tokens from the last 32 bits and which matched the compressed,
+expanded and dotted spellings, and only when it has no dotted part, a non-zero first group and a
+prefix of at least /16; it leaves IPv4 ranges wider than /8 unnarrowed. Ranges read a superset:
+the lookup uses the address parts a range fixes, so `10.20.0.0/20` and `10.20.0.0/16` both read
+2.4 million events.
+FortiPrint cuts every load exactly with `cidrmatch` afterwards. For `tstats`, CIDR
+matching on accelerated summaries is reported to be unreliable across Splunk versions, so
+ranges become whole-octet wildcard prefixes (`10.20.1.*`), and IPv6 is not narrowed.

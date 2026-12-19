@@ -6,7 +6,7 @@ interactions only. It then embeds the fingerprints and compares them with a base
 vector database. It reports two kinds of finding:
 
 * **OUTLIER:** a session unlike anything seen before.
-* **CLUSTER:** near-identical sessions from three or more hosts.
+* **CLUSTER:** near-identical sessions from three or more hosts (by default).
 
 Everything after the search runs in your browser: the engine, the vector database (IndexedDB),
 the detection and the graphs. The app has no server-side code, scripted inputs, KV Store
@@ -32,6 +32,50 @@ Install the app on your search heads only. It has no parts for indexers or forwa
    ranges are fingerprinted.
 3. On **Data & baseline**, search 1–4 weeks of history, build the baseline, then search recent
    traffic and press **Analyse**.
+
+## Searching only some source IPs
+
+Both **Search Splunk** panels on **Data & baseline** take an optional list of source IPs and
+CIDR ranges, IPv4 or IPv6, up to 100 entries separated by commas, spaces or new lines: for
+example `10.1.2.3, 10.1.5.0/24`. The search then keeps only sessions from those hosts. The list
+replaces *Settings → Sources* for that search; left empty, that setting applies (internal hosts
+only by default). Each panel remembers its list.
+
+* **Detect:** FortiPrint computes every value per source host and compares each session with
+  the baseline only, so the listed hosts get the same sessions and scores as in a full search,
+  with two exceptions:
+  * CLUSTER needs alike sessions from at least *Settings → CLUSTER min hosts* (3) hosts, and
+    sees only the listed ones.
+  * A filtered search reads fewer events, so it runs as fewer time slices. A session still
+    running at a slice's end counts its flows after the window only up to that end, so that
+    count can differ from a full search. It is shown in the session's details but is not
+    scored. With the accelerated summaries, a connection that crosses a slice boundary and
+    lasts longer than the slice's merge margin (an hour, less for slices under six hours) can
+    also be one flow in one search and two in the other, which can change scores slightly.
+* **Baseline:** leave the list empty. FortiPrint judges an external peer by how many baseline
+  hosts reached it, so in a baseline of a few hosts most external peers look rare, and hosts
+  outside the list have no history. The Data tab marks such a baseline, and detection warns
+  about it. Appending unfiltered data, or learning from an unfiltered run, makes it a full
+  baseline again.
+
+How much faster a filtered search is depends on where it reads traffic from (*Settings → Read
+traffic from*):
+
+| Source | What Splunk reads |
+|---|---|
+| Raw events | Only events that contain the listed addresses anywhere in them (for a range, the parts of the address it fixes), so usually far fewer. This needs a base search that is a single search command once its macros are expanded, such as the shipped `fortiprint_traffic` macro: terms placed before a pipe would be tested before the pipe could create or rename `srcip`. FortiPrint asks Splunk's search parser, which starts no search. An IPv6 entry is narrowed to at most its /96, because an address's last 32 bits may be logged as a dotted IPv4 tail (`64:ff9b::192.0.2.7`), which Splunk's index lookup would miss. Not narrowed for IPv4 ranges wider than /8, or for IPv6 entries wider than /16, starting with a zero group (such as `::1`) or written with a dotted IPv4 part (such as `::ffff:192.0.2.7`). An entry with a dotted IPv4 part and a non-zero first group is still narrowed when a narrowed IPv6 entry covers it: `64:ff9b::/96`, or `64:ff9b::1` (narrowed to its /96), covers `64:ff9b::192.0.2.7`; or write it in hex (`64:ff9b::c000:207`). |
+| CIM data model: events | Every event in the range: this search cannot be narrowed. It saves only the work after reading, so it is much slower than a narrowed search, though faster than a full one. |
+| CIM data model: accelerated summaries | Only summary rows of the listed addresses, with ranges widened to whole octets (`10.1.0.0/20` reads `10.1.*`). Not narrowed for IPv6 entries or ranges wider than /8. |
+
+One entry that cannot be narrowed leaves the whole list unnarrowed, because narrowing to the
+other entries would drop its events. When that happens, the hint under the field names the
+entries and the reason, and a warning says so again when the search starts. Either way,
+FortiPrint then keeps exactly the listed hosts.
+
+On a test day of 5.4 million events (5.8 million read by the sliced full load, which took 127
+seconds), one host loaded in 4 seconds (149,000 events read) and a /24 of 444 sessions in 16
+seconds (1.7 million events read), from raw events. From the accelerated summaries it took 6
+and 17 seconds, and from the data model's events 62 seconds for one host.
 
 ## Reading the CIM data model
 
@@ -199,6 +243,15 @@ are built from `splunk_app/src` there with `npm run package`.
 
 ## Release notes
 
+* **0.3.0:** both *Search Splunk* panels on *Data & baseline* can search only some source IPs
+  and CIDR ranges (see *Searching only some source IPs*). Raw events (with a base search that
+  is a single search command) and the accelerated summaries then read far fewer events; the
+  hint under the field says how each source narrows. The list is kept with the loaded data,
+  the baseline and the detection run, and the Overview and Data tabs show it. Detection warns
+  when the baseline was built from a source IP list. The raw-event drill-down search now
+  filters after the whole base search, so a base search with pipes works there too. In the
+  full-page view, only the tabs now stay at the top while scrolling (the header scrolls away),
+  so they are no longer hidden when the header's badges wrap onto two lines.
 * **0.2.0:** FortiPrint can read the CIM Network_Traffic data model instead of raw events,
   either as events (the `datamodel` command) or from acceleration summaries (`tstats`); choose under
   *Settings → Read traffic from* (see *Reading the CIM data model*). A new macro,

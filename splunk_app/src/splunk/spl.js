@@ -38,10 +38,18 @@
 //                  so a long session crossing a slice boundary is split there.
 //
 // A load can be limited to source IPs and CIDR ranges (parseHosts). Every per-session
-// value is computed per source IP, so those hosts' sessions come out exactly as in a
-// full search. The search is narrowed as early as each source allows (hostPushdown) and
-// then cut exactly with cidrmatch, so a narrowing Splunk does not honour costs speed,
-// never correctness.
+// value is computed per source IP, so those hosts' sessions come out as in a full search
+// (except where a session crosses a time slice's edge: a filtered load is cut into fewer
+// slices). The search is narrowed where the source allows (hostPushdown) and always
+// cut exactly with cidrmatch, so a narrowing Splunk does not honour costs speed, never
+// correctness. Narrowing must be in the first search command: the burst's appendpipe
+// turns Splunk's search optimizer off, so a later | search is never merged into the
+// index scan (checked on Splunk 10.6: a host's 147,611 events read instead of 5,443,667).
+// Terms there are tested before any pipe of the base search runs, so the raw source
+// narrows only a base search that is one search command once its macros are expanded
+// (oneSearch, checked with Splunk's parser): a pipe could make or rename srcip.
+
+import { parseIP, compressV6 } from "../engine/net.js";
 
 const q = (s) => `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
@@ -78,17 +86,18 @@ export function parseHosts(input) {
   const tokens = (Array.isArray(input) ? input.map((x) => String(x ?? "")) : [String(input ?? "")])
     .flatMap((t) => t.split(/[\s,;]+/)).filter(Boolean);
   const hosts = [], errors = [], seen = new Set();
+  const shown = (tok) => `"${tok.length > 24 ? `${tok.slice(0, 23)}…` : tok}"`; // errors fit on one line
   for (const tok of tokens) {
     const t = tok.toLowerCase();
     const m = /^([^/]+)(?:\/(\d{1,3}))?$/.exec(t);
     const ip = m?.[1], bits = m?.[2] !== undefined ? Number(m[2]) : null;
     const v4 = !!ip && isIPv4(ip), v6 = !v4 && !!ip && isIPv6(ip);
-    if (!v4 && !v6) { errors.push(`"${tok.slice(0, 60)}" is not an IP address or CIDR range`); continue; }
-    if (bits !== null && bits > (v4 ? 32 : 128)) { errors.push(`"${tok.slice(0, 60)}": the prefix length must be at most ${v4 ? 32 : 128}`); continue; }
+    if (!v4 && !v6) { errors.push(`${shown(tok)} is not an IP address or CIDR range`); continue; }
+    if (bits !== null && bits > (v4 ? 32 : 128)) { errors.push(`${shown(tok)}: the prefix length must be at most ${v4 ? 32 : 128}`); continue; }
     const e = bits === null || bits === (v4 ? 32 : 128) ? ip : `${ip}/${bits}`;
     if (!seen.has(e)) { seen.add(e); hosts.push(e); }
   }
-  if (hosts.length > MAX_HOSTS) errors.push(`at most ${MAX_HOSTS} source IPs or ranges: use CIDR ranges to cover more`);
+  if (hosts.length > MAX_HOSTS) errors.unshift(`at most ${MAX_HOSTS} source IPs or ranges: use CIDR ranges to cover more`);
   return { hosts, errors };
 }
 
@@ -96,31 +105,122 @@ const hostRange = (h) => (h.includes("/") ? h : `${h}/${h.includes(":") ? 128 : 
 /** The exact test, for `where`: true when `field` is one of the hosts. */
 export const hostsExpr = (field, hosts) => cidrExpr(field, hosts.map(hostRange));
 
+// One entry's narrowing value, or null when this source cannot be narrowed to it (see hostPushdown).
+function pushOne(source, h) {
+  const [ip, b] = h.split("/");
+  const v6 = ip.includes(":"), bits = b === undefined ? (v6 ? 128 : 32) : Number(b);
+  if (v6) {
+    if (source !== "raw" || ip.includes(".") || bits < 16 || !/^0*[1-9a-f][0-9a-f]*:/.test(ip)) return null;
+    // at most /96: only an address's last 32 bits can be logged as a dotted IPv4 tail (NAT64, ISATAP), and Splunk's
+    // index scan looks them up as hex groups, so it must not need them
+    return `${ip}/${Math.min(bits, 96)}`;
+  }
+  const keep = Math.floor(bits / 8);
+  if (keep < 1) return null;
+  return source === "raw" ? h : keep >= 4 ? ip : `${ip.split(".").slice(0, keep).join(".")}.*`;
+}
+
 /**
  * How a source can narrow its search to the hosts before any processing, as
- * values for `<field>=<value>` terms ORed together; null when it cannot. The
- * search command matches CIDR ranges (checked on Splunk 10.6, IPv4 and IPv6);
- * the datamodel command translates its src field back into the base search for
- * IPv4 only here. tstats on accelerated summaries does not match CIDR ranges
- * reliably across Splunk versions, so ranges become the wildcard prefix of their
- * whole octets (10.1.0.0/20 -> 10.1.*), a superset that the exact test cuts back;
- * an IPv6 entry or a range wider than /8 leaves it unnarrowed.
+ * values for `<field>=<value>` terms ORed together; null when it cannot (see
+ * hostPushdownNote for why). The narrowing is a superset: the exact cidrmatch
+ * test after it decides. One entry that cannot be narrowed leaves the whole
+ * list unnarrowed, since leaving it out would drop its events - unless a pushed
+ * value's range covers it (64:ff9b::192.0.2.7 inside 64:ff9b::/96). A value whose
+ * range another value covers is left out (it would only repeat a term).
+ *  raw: only with opts.oneSearch === true (the base search is one search command
+ *    once its macros are expanded): the terms go first in it, before its own
+ *    terms, and are tested on the fields as the events are read. That command
+ *    matches CIDR ranges (checked on Splunk 10.6, IPv4 and IPv6), and its index
+ *    scan looks only at events holding the tokens of the address parts a range
+ *    fixes (octets, or hex groups). IPv6 entries are pushed only in the forms
+ *    checked there: no embedded IPv4 address, a non-zero first group, a prefix
+ *    of at least /16, and as a range of at most /96 - the scan looks up the last
+ *    32 bits as hex groups, so an address logged with a dotted IPv4 tail
+ *    (::ffff:192.0.2.7, a NAT64 or ISATAP address) would be missed at /128. A
+ *    /96 range matched the compressed, expanded and dotted spellings. IPv4
+ *    ranges wider than /8 are not pushed.
+ *  datamodel: never - the burst's appendpipe turns off the optimizer that would
+ *    translate a filter on the model's src into the model's base search.
+ *  tstats: its own where clause. CIDR matching on accelerated summaries is not
+ *    reliable across Splunk versions, so a range becomes the wildcard prefix of
+ *    its whole octets (10.1.0.0/20 -> 10.1.*); IPv4 only, at least /8.
  */
-export function hostPushdown(source, hosts) {
-  if (!hosts?.length) return null;
-  if (source === "raw") return hosts.map((h) => (h.includes(":") && !h.includes("/") ? `${h}/128` : h));
-  if (hosts.some((h) => h.includes(":"))) return null;
-  if (source === "datamodel") return hosts;
-  const out = [];
-  for (const h of hosts) {
-    if (!h.includes("/")) { out.push(h); continue; }
-    const [ip, bits] = h.split("/");
-    const keep = Math.floor(Number(bits) / 8);
-    if (keep < 1) return null;
-    out.push(keep >= 4 ? ip : `${ip.split(".").slice(0, keep).join(".")}.*`);
-  }
-  return [...new Set(out)];
+export function hostPushdown(source, hosts, { oneSearch = null } = {}) {
+  if (!hosts?.length || source === "datamodel" || (source === "raw" && oneSearch !== true)) return null;
+  const { values, blocked } = pushPlan(source, hosts);
+  return blocked.length ? null : values;
 }
+
+// The pushed values, and the entries that cannot be pushed and that no pushed value's range covers.
+function pushPlan(source, hosts) {
+  const out = hosts.map((h) => pushOne(source, h));
+  const values = withoutCovered(out.filter((v) => v !== null)), ranges = values.map(pushedRange);
+  const covered = (h) => { const r = pushedRange(h); return ranges.some((k) => coversRange(k, r)); };
+  return { values, blocked: hosts.filter((h, i) => out[i] === null && !covered(h)) };
+}
+
+// A pushed value as an address family, its first `bits` bits (one bit string) and `bits`; "10.1.*" is 10.1.0.0/16.
+function pushedRange(v) {
+  const [ip, b] = v.split("/"), star = ip.endsWith(".*");
+  const parts = star ? ip.slice(0, -2).split(".") : null;
+  const a = parseIP(star ? [...parts, ...Array(4 - parts.length).fill("0")].join(".") : ip);
+  if (!a) return null;
+  const bits = star ? 8 * parts.length : b !== undefined ? Number(b) : a.v === 4 ? 32 : 128;
+  const all = a.v === 4 ? a.n.toString(2).padStart(32, "0") : a.h.map((x) => x.toString(2).padStart(16, "0")).join("");
+  return { v: a.v, bits, net: all.slice(0, bits) };
+}
+const coversRange = (k, r) => !!k && !!r && k.v === r.v && k.bits <= r.bits && r.net.startsWith(k.net);
+
+// The values whose range no other value's covers (the first of equal ranges stays), in their order and spelling:
+// an address inside a listed range, or a second address of the same IPv6 /96, adds only a redundant term.
+function withoutCovered(values) {
+  const uniq = [...new Set(values)], r = uniq.map(pushedRange);
+  const covers = (j, i) => coversRange(r[j], r[i]);
+  return uniq.filter((_, i) => !uniq.some((__, j) => j !== i && covers(j, i) && (r[j].bits < r[i].bits || j < i)));
+}
+
+// An IPv6 entry with its dotted IPv4 part written as hex groups (64:ff9b::192.0.2.7 -> 64:ff9b::c000:207).
+const hexForm = (h) => { const [ip, b] = h.split("/"); return `${compressV6(parseIP(ip).h)}${b === undefined ? "" : `/${b}`}`; };
+
+const listShort = (xs, n = 3) => (xs.length > n ? `${xs.slice(0, n).join(", ")} and ${xs.length - n} more` : xs.join(", "));
+
+/**
+ * Why hostPushdown cannot narrow this source's search to the hosts (user-facing),
+ * or null when it can. opts.oneSearch as for hostPushdown: true, false (the base
+ * search is more than one command) or null (not known).
+ */
+export function hostPushdownNote(source, hosts, { oneSearch = null } = {}) {
+  if (!hosts?.length || hostPushdown(source, hosts, { oneSearch })) return null;
+  const tail = `Splunk reads every ${source === "tstats" ? "summary row" : "event"} in the range and FortiPrint keeps the listed hosts `
+    + "afterwards, which is much slower than a narrowed search, though faster than a full one.";
+  if (source === "datamodel") {
+    return `The data model source cannot narrow its search to source IPs: ${tail} For a much faster filtered search, choose raw `
+      + "events or the accelerated data model (tstats) in Settings → Data source.";
+  }
+  if (source === "raw" && oneSearch === false) {
+    return "The base search is more than one command once its macros are expanded, so FortiPrint cannot put the source IPs into its "
+      + `first command: ${tail} To narrow it, make the base search (Settings → Base search, or the fortiprint_traffic macro) a single `
+      + "search without pipes.";
+  }
+  if (source === "raw" && oneSearch !== true) {
+    return `FortiPrint could not check with Splunk that the base search is a single command, so it does not narrow it: ${tail}`;
+  }
+  const bad = pushPlan(source, hosts).blocked;
+  const why = source === "tstats" ? "the accelerated data model is narrowed only to IPv4 addresses and ranges of /8 or longer"
+    : "raw events are narrowed only to IPv4 entries of /8 or longer, and to IPv6 entries of /16 or longer that start with a "
+      + "non-zero group and hold no dotted IPv4 part";
+  // IPv6 entries written with a dotted IPv4 part: when hex spellings would let the whole list be narrowed, say so
+  const fix = source === "raw" ? bad.filter((h) => h.includes(":") && h.includes(".") && pushOne(source, hexForm(h)) !== null) : [];
+  const fixes = fix.length > 0 && !pushPlan(source, hosts.map((h) => (fix.includes(h) ? hexForm(h) : h))).blocked.length;
+  const pairs = fix.map((h) => `${h} is ${hexForm(h)}`);
+  const hex = fixes ? ` Written in hex, the list can be narrowed: ${pairs.slice(0, 3).join("; ")}${pairs.length > 3 ? `; and ${pairs.length - 3} more` : ""}.` : "";
+  const rest = bad.length < hosts.length ? "it is not narrowed for the rest of the list either" : "the search is not narrowed";
+  return `This search cannot be narrowed to ${listShort(bad)} (${why}), so ${rest}: ${tail}${hex}`;
+}
+
+/** The first command of a raw-event search: the base search, as a search command. */
+export const rawHead = (baseSearch) => `search ${String(baseSearch).replace(/^search\s+/i, "")}`;
 
 export const DEFAULT_BASE_SEARCH = "`fortiprint_traffic`";
 export const SOURCES = Object.freeze(["raw", "datamodel", "tstats"]);
@@ -203,13 +303,15 @@ export function dmFilterWarnings(settings = {}) {
     + `on summarized data. Use index, sourcetype, source or host, or the model's own fields with their prefix (${ds}.<field>).`];
 }
 
-// the generating head of a raw-event search: the base search, or the data model's events with every field
-function eventsHead(src) {
+// The generating head of a raw-event search: the base search, or the data model's events with every field.
+// `narrow` (raw only, when the base search is one search command) goes first in it; implicit AND binds
+// loosest in a search command, so an OR in the base search stays inside its own terms.
+function eventsHead(src, narrow = "") {
   if (src.source === "datamodel") {
     const [model, ds] = dataModelParts(src.dataModel);
     return [`| datamodel ${model} ${ds} strict_fields=false search`, ...(src.dmFilter ? [`| search ${src.dmFilter}`] : [])];
   }
-  return [`search ${src.baseSearch.replace(/^search\s+/i, "")}`];
+  return [narrow ? `search ${narrow} ${src.baseSearch.replace(/^search\s+/i, "")}` : rawHead(src.baseSearch)];
 }
 
 // a flow's time: FortiOS eventtime (s, ms, us or ns) when present, else _time
@@ -254,12 +356,12 @@ const PROTO_NUM = `case(transport=="tcp",6,transport=="udp",17,transport=="icmp"
  * The lines that turn the source's records into one row per flow with the
  * fields t src dst dport proto blocked sent rcvd dst_int (nothing else).
  */
-function flowLines(cfg, src, { hosts = null, tRange = null } = {}) {
+function flowLines(cfg, src, { hosts = null, tRange = null, oneSearch = null } = {}) {
   const nets = cfg.internal_nets;
   hosts = hosts?.length ? hosts : null;
   // a host list names the sources itself, so it replaces "internal only"
   const srcFilter = hosts ? ` AND (${hostsExpr("src", hosts)})` : cfg.sources === "internal" ? ` AND (${cidrExpr("src", nets)})` : "";
-  const push = hostPushdown(src.source, hosts);
+  const push = hostPushdown(src.source, hosts, { oneSearch });
   const terms = (fields) => (push ? `(${push.flatMap((v) => fields.map((f) => `${f}=${v}`)).join(" OR ")})` : "");
   const tCut = tRange ? [`| where t>=${Number(tRange[0])} AND t<${Number(tRange[1])}`] : [];
   const keep = [`| fields t src dst dport proto blocked sent rcvd dst_int | fields - _*`];
@@ -293,12 +395,8 @@ function flowLines(cfg, src, { hosts = null, tRange = null } = {}) {
       ...keep,
     ];
   }
-  // narrows the events read; Splunk merges this into the search before it (raw), or
-  // translates the model's src back into it (datamodel)
-  const narrow = push ? [`| search ${terms(src.source === "datamodel" ? [`${dataModelParts(src.dataModel)[1]}.src`] : ["srcip", "src_ip"])}`] : [];
   return [
-    ...eventsHead(src),
-    ...narrow,
+    ...eventsHead(src, terms(["srcip", "src_ip"])),
     `| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))`,
     `| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start"${srcFilter}`,
     // one pass over _raw for both cumulative byte counters (FortiOS writes sentbyte first)
@@ -319,9 +417,11 @@ function flowLines(cfg, src, { hosts = null, tRange = null } = {}) {
  * [lo, hi) - the slice's job searches a wider _time range when the two clocks
  * disagree, and this cuts it back exactly.
  * opts.hosts: only these source IPs and CIDR ranges (parseHosts entries); they
- * replace cfg.sources.
+ * replace cfg.sources. opts.oneSearch: whether the base search is one search
+ * command once its macros are expanded (see hostPushdown); the raw source is
+ * narrowed only when it is true.
  */
-export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, hosts = null, starts = null, tRange = null, ...rest } = {}) {
+export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, hosts = null, oneSearch = null, starts = null, tRange = null, ...rest } = {}) {
   const src = sourceOf({ ...rest, baseSearch });
   const W = Number(cfg.burst_window), IDLE = Number(cfg.idle_gap), MIN = Number(cfg.min_flows);
   const inWindow = cfg.window ? `if(t-s_start<=${Number(cfg.window)}, 1, 0)` : "1";
@@ -334,7 +434,7 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, hosts = n
   // eventstats only ever runs on edge rows. Session totals ride along as
   // sentinel edges: dst "~o" counts the flows after the window, "~b" carries the burst.
   return [
-    ...flowLines(cfg, src, { hosts, tRange }),
+    ...flowLines(cfg, src, { hosts, tRange, oneSearch }),
     `| sort 0 t`,
     // sessions: a new one starts after idle_gap seconds of silence from the source
     `| streamstats current=f last(t) as prev_t by src`,
@@ -376,7 +476,9 @@ export function buildRawEventsSpl(cfg, entity, opts = {}) {
   // action where the Fortinet add-on maps action to CIM values)
   const rawTable = "| table _time srcip dstip dstport proto service action vendor_action logid sentbyte rcvdbyte policyid app";
   const who = `(srcip=${q(entity)} OR src_ip=${q(entity)})`;
-  if (src.source === "raw") return `search ${src.baseSearch.replace(/^search\s+/i, "")} ${who}\n${rawTable}`;
+  // after the whole base search, whose pipes may make srcip; with no appendpipe in this search, Splunk's
+  // optimizer still merges it into a one-command base search's index scan
+  if (src.source === "raw") return `${rawHead(src.baseSearch)}\n| search ${who}\n${rawTable}`;
   // strict_fields=false keeps index (and every other event field), so a filter on index still matches
   const [model, ds] = dataModelParts(src.dataModel);
   const head = `| datamodel ${model} ${ds} strict_fields=false search\n| search `;

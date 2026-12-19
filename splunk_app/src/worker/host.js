@@ -16,7 +16,7 @@ import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
 import { SplunkClient } from "../splunk/rest.js";
 import {
   buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, buildSummaryCountSpl, sourceOf, validateSource,
-  DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER, SOURCES, dmFilterWarnings, parseHosts, hostPushdown,
+  DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER, SOURCES, dmFilterWarnings, parseHosts, hostPushdownNote, rawHead,
 } from "../splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
 import { pca2, umapLayout } from "./project.js";
@@ -45,7 +45,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   dmSummariesOnly: false,
   baselineEarliest: "-8d@d", baselineLatest: "-1d@d",
   detectEarliest: "-24h@h", detectLatest: "now",
-  // the last source IP / CIDR lists searched for (Data tab); empty = every source
+  // the source IP / CIDR lists last searched for on the Data tab; empty = the sources cfg.sources picks
   baselineSourceIps: [], detectSourceIps: [],
   learn: false,
   // time-sliced Splunk loading: aim for at most this many events per search job
@@ -235,11 +235,45 @@ export class EngineHost {
     return this.rpc_status();
   }
 
-  async rpc_getSpl({ entity = null, sourceIps = [] } = {}) {
+  /**
+   * Whether the raw base search is one search command once Splunk expands its
+   * macros: true, false, or null when it is not the raw source or Splunk could
+   * not tell. Only then can source IP terms go first in it (spl.js
+   * hostPushdown). For the page's hints and SPL card an answer is kept for a
+   * minute per base search (a failure is not kept), and calls in flight are
+   * shared; fresh = ask again, as each load does: the macro may have changed.
+   */
+  async baseOneSearch({ fresh = false, signal } = {}) {
+    const src = sourceOf(this.settings);
+    if (src.source !== "raw" || !this.splunk?.isOneSearch) return null;
+    if (!this.oneSearchOf) this.oneSearchOf = new Map();
+    const key = src.baseSearch, hit = this.oneSearchOf.get(key);
+    if (!fresh && hit && (hit.pending || Date.now() - hit.at < 60000)) return hit.pending || hit.value;
+    const pending = this.splunk.isOneSearch(rawHead(key), { signal }).then((v) => v, (e) => {
+      if (e?.name === "AbortError") throw e;
+      if (fresh) this.log(`Could not check the base search with Splunk: ${e.message}`, "info");
+      return null;
+    });
+    this.oneSearchOf.set(key, { pending });
+    try {
+      const value = await pending;
+      if (this.oneSearchOf.get(key)?.pending === pending) {
+        if (value === null) this.oneSearchOf.delete(key); else this.oneSearchOf.set(key, { value, at: Date.now() });
+      }
+      return value;
+    } catch (e) {
+      if (this.oneSearchOf.get(key)?.pending === pending) this.oneSearchOf.delete(key);
+      throw e;
+    }
+  }
+
+  async rpc_getSpl({ entity = null, sourceIps = [], csrf = null } = {}) {
     const src = sourceOf(this.settings);
     const only = parseHosts(sourceIps);
-    return { edges: buildEdgesSpl(this.cfg, { ...src, hosts: only.errors.length ? null : only.hosts }), source: src.source,
-             raw: entity ? buildRawEventsSpl(this.cfg, entity, src) : null };
+    if (csrf && this.splunk) this.splunk.csrf = csrf; // the parser check is a POST
+    const oneSearch = await this.baseOneSearch().catch(() => null); // a load sharing the check may have been cancelled
+    return { edges: buildEdgesSpl(this.cfg, { ...src, hosts: only.errors.length ? null : only.hosts, oneSearch }), source: src.source,
+             oneSearch, raw: entity ? buildRawEventsSpl(this.cfg, entity, src) : null };
   }
 
   // ------------------------------------------------------------------ data in
@@ -253,12 +287,11 @@ export class EngineHost {
     const asm = new EdgeRowAssembler(this.cfg);
     const jobs = [], warnings = [];
     for (const w of dmFilterWarnings(this.settings)) this.log(w, "warn");
+    const oneSearch = filter ? await this.baseOneSearch({ fresh: true, signal: this.signal }) : null;
     if (filter) {
       this.log(`Searching only source IP${filter.length > 1 ? "s" : ""} ${hostList(filter)}`);
-      if (!hostPushdown(sourceOf(this.settings).source, filter)) {
-        this.log("The data model cannot narrow its search to IPv6 addresses or ranges wider than /8, so Splunk reads every "
-          + "event in the range and FortiPrint keeps the listed hosts afterwards: as slow as a full search.", "info");
-      }
+      const note = hostPushdownNote(sourceOf(this.settings).source, filter, { oneSearch });
+      if (note) this.log(note, "warn");
     }
     let range = null;
     if (earliest && latest !== undefined && latest !== "") {
@@ -274,7 +307,7 @@ export class EngineHost {
     }
     if (!range || !(range[1] > range[0])) {
       this.log(`Dispatching ${purpose} search (${earliest || "all time"} to ${latest || "now"})`);
-      const res = await this.runEdgeSearch(asm, { earliest, latest, label: "search" }, { hosts: filter });
+      const res = await this.runEdgeSearch(asm, { earliest, latest, label: "search" }, { hosts: filter, oneSearch });
       jobs.push(res); warnings.push(...res.warnings);
     } else {
       const quotaMB = await this.splunk.diskQuotaMB?.({ signal: this.signal }) ?? null;
@@ -285,7 +318,7 @@ export class EngineHost {
         let res;
         try {
           // a slice that can still be split is retried smaller rather than read finalized (partial)
-          res = await this.runEdgeSearch(asm, slice, { stopIfFinalized: slice.canSplit, hosts: filter });
+          res = await this.runEdgeSearch(asm, slice, { stopIfFinalized: slice.canSplit, hosts: filter, oneSearch });
         } catch (e) {
           if (!e?.finalized || !slice.canSplit) throw e;
           slice.retry(e.job);
@@ -480,8 +513,8 @@ export class EngineHost {
   }
 
   /** One edge search job; rows go straight into the assembler page by page. */
-  async runEdgeSearch(asm, { earliest, latest, starts = null, tRange = null, label, progress = null }, { stopIfFinalized = false, hosts = null } = {}) {
-    const spl = buildEdgesSpl(this.cfg, { ...sourceOf(this.settings), starts, tRange, hosts });
+  async runEdgeSearch(asm, { earliest, latest, starts = null, tRange = null, label, progress = null }, { stopIfFinalized = false, hosts = null, oneSearch = null } = {}) {
+    const spl = buildEdgesSpl(this.cfg, { ...sourceOf(this.settings), starts, tRange, hosts, oneSearch });
     const [off, total] = progress || [0, 0];
     const span = starts ? starts[1] - starts[0] : 0;
     return this.splunk.run(spl, {
@@ -674,9 +707,10 @@ export class EngineHost {
     }
     const bh = this.baselineInfo?.sourceIps;
     if (Array.isArray(bh) && bh.length) {
-      warnings.push(`The baseline holds sessions from only ${hostList(bh)}. FortiPrint counts how many baseline hosts reached each `
-        + "peer, so with few hosts most peers look rare, and hosts outside the list have no history: expect extra anomalies. "
-        + "For normal use, build the baseline without a source IP filter.");
+      const n = this.profiles.hosts.size;
+      warnings.push(`The baseline holds sessions from only ${hostList(bh)} (${n} host${n === 1 ? "" : "s"}). FortiPrint judges an external `
+        + "peer by how many baseline hosts reached it, so with few hosts most external peers look rare, and hosts outside the list "
+        + "have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter.");
     }
     for (const w of warnings) this.log(w, "warn");
     const report = await detect(aggs, {
