@@ -1,0 +1,103 @@
+# Slice-planner simulation with 0.4.0: stress/experiments/quota_sizing.mjs on results/event_profile_15m.csv
+# (one day's 15-minute event counts from the stress index, 00:00-24:00 UTC, scaled to each volume; 5-day range
+# starting at a UTC midnight). The script replays EngineHost.sliceRange from src/worker/host.js with makeConfig()'s
+# defaults, so it runs the 0.4.0 planner with session_cap 86400 (lookFrom's look-back near midnight, the midnight
+# nudge, jobs planned at DISK_MB_PER_M_EVENTS 45, i.e. 2.22M events at 100 MB); the script was run unchanged.
+# A job counts as finalized once it would pass 46.5 MB per million events (the script's default).
+# Check against the real run (user role, 100 MB, 2026-11-02..04, 0.4.0, results/quota_sliced_040.json):
+# simulated 30 jobs / 1.47x; measured 29 jobs / 1.448x (15,799,381 events scanned for 10,912,034).
+# Compare results/quota_sizing_sim.txt (0.3.0, no session cap).
+
+## Check: 2 days at 5.44M under 100 MB
+{"profile_peak_to_avg":1.65,"days":2,"quota_mb":100,"mb_per_m":46.5,"slice_events":4000000}
+{"per_day_M":5.44,"jobs":30,"retries":0,"partial_slices":0,"scanned_ratio":1.47,"commonest_slice_h":1.5,"shortest_slice_h":1}
+
+## 100 MB (user role), default 4M events per job
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":100,"mb_per_m":46.5,"slice_events":4000000}
+{"per_day_M":2,"jobs":16,"retries":0,"partial_slices":0,"scanned_ratio":1.09,"commonest_slice_h":7.75,"shortest_slice_h":1}
+{"per_day_M":4,"jobs":47,"retries":0,"partial_slices":0,"scanned_ratio":1.29,"commonest_slice_h":2.5,"shortest_slice_h":1}
+{"per_day_M":5.44,"jobs":78,"retries":0,"partial_slices":0,"scanned_ratio":1.49,"commonest_slice_h":1.5,"shortest_slice_h":1}
+{"per_day_M":6,"jobs":94,"retries":0,"partial_slices":0,"scanned_ratio":1.59,"commonest_slice_h":1.25,"shortest_slice_h":1}
+{"per_day_M":8,"jobs":115,"retries":0,"partial_slices":0,"scanned_ratio":1.73,"commonest_slice_h":1,"shortest_slice_h":0.75}
+{"per_day_M":10,"jobs":117,"retries":0,"partial_slices":0,"scanned_ratio":1.74,"commonest_slice_h":1,"shortest_slice_h":0.5}
+{"per_day_M":15,"jobs":120,"retries":0,"partial_slices":0,"scanned_ratio":1.76,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":18,"jobs":121,"retries":0,"partial_slices":0,"scanned_ratio":1.76,"commonest_slice_h":1,"shortest_slice_h":0.25}
+{"per_day_M":19,"jobs":159,"retries":1,"partial_slices":0,"scanned_ratio":2.01,"commonest_slice_h":0.75,"shortest_slice_h":0.25}
+{"per_day_M":20,"jobs":161,"retries":2,"partial_slices":0,"scanned_ratio":2.04,"commonest_slice_h":0.75,"shortest_slice_h":0.25}
+{"per_day_M":25,"jobs":240,"retries":3,"partial_slices":0,"scanned_ratio":2.56,"commonest_slice_h":0.5,"shortest_slice_h":0.25}
+{"per_day_M":30,"jobs":459,"retries":4,"partial_slices":0,"scanned_ratio":3.97,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":35,"jobs":457,"retries":2,"partial_slices":130,"scanned_ratio":3.82,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":40,"jobs":463,"retries":5,"partial_slices":155,"scanned_ratio":3.65,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+{"per_day_M":50,"jobs":466,"retries":4,"partial_slices":185,"scanned_ratio":3.28,"commonest_slice_h":0.25,"shortest_slice_h":0.25}
+
+## 500 MB (power role), default 4M events per job
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":500,"mb_per_m":46.5,"slice_events":4000000}
+{"per_day_M":2,"jobs":5,"retries":0,"partial_slices":0,"scanned_ratio":1.03,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":4,"jobs":8,"retries":0,"partial_slices":0,"scanned_ratio":1.04,"commonest_slice_h":16.75,"shortest_slice_h":1}
+{"per_day_M":5.44,"jobs":12,"retries":0,"partial_slices":0,"scanned_ratio":1.07,"commonest_slice_h":10.5,"shortest_slice_h":1}
+{"per_day_M":6,"jobs":14,"retries":0,"partial_slices":0,"scanned_ratio":1.08,"commonest_slice_h":8.5,"shortest_slice_h":1}
+{"per_day_M":8,"jobs":21,"retries":0,"partial_slices":0,"scanned_ratio":1.12,"commonest_slice_h":5.75,"shortest_slice_h":1}
+{"per_day_M":10,"jobs":30,"retries":0,"partial_slices":0,"scanned_ratio":1.18,"commonest_slice_h":4,"shortest_slice_h":0.75}
+{"per_day_M":15,"jobs":51,"retries":0,"partial_slices":0,"scanned_ratio":1.32,"commonest_slice_h":2.25,"shortest_slice_h":1}
+{"per_day_M":18,"jobs":69,"retries":0,"partial_slices":0,"scanned_ratio":1.44,"commonest_slice_h":1.75,"shortest_slice_h":1}
+{"per_day_M":19,"jobs":75,"retries":0,"partial_slices":0,"scanned_ratio":1.47,"commonest_slice_h":1.5,"shortest_slice_h":0.25}
+{"per_day_M":20,"jobs":79,"retries":0,"partial_slices":0,"scanned_ratio":1.5,"commonest_slice_h":1.5,"shortest_slice_h":0.25}
+{"per_day_M":25,"jobs":114,"retries":0,"partial_slices":0,"scanned_ratio":1.72,"commonest_slice_h":1,"shortest_slice_h":0.75}
+{"per_day_M":30,"jobs":115,"retries":0,"partial_slices":0,"scanned_ratio":1.73,"commonest_slice_h":1,"shortest_slice_h":0.75}
+{"per_day_M":35,"jobs":116,"retries":0,"partial_slices":0,"scanned_ratio":1.74,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":40,"jobs":118,"retries":0,"partial_slices":0,"scanned_ratio":1.74,"commonest_slice_h":1,"shortest_slice_h":0.5}
+{"per_day_M":50,"jobs":120,"retries":0,"partial_slices":0,"scanned_ratio":1.76,"commonest_slice_h":1,"shortest_slice_h":1}
+{"per_day_M":100,"jobs":161,"retries":2,"partial_slices":0,"scanned_ratio":2.04,"commonest_slice_h":0.75,"shortest_slice_h":0.25}
+
+## Recommended settings: events per job ~ daily volume / 4, quota ~ 90 MB per million of it; and admin (10,000 MB) at 50M
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":225,"mb_per_m":46.5,"slice_events":2500000}
+{"per_day_M":10,"jobs":58,"retries":0,"partial_slices":0,"scanned_ratio":1.36,"commonest_slice_h":2,"shortest_slice_h":0.25}
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":450,"mb_per_m":46.5,"slice_events":5000000}
+{"per_day_M":20,"jobs":58,"retries":0,"partial_slices":0,"scanned_ratio":1.36,"commonest_slice_h":2,"shortest_slice_h":0.25}
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":1125,"mb_per_m":46.5,"slice_events":12500000}
+{"per_day_M":50,"jobs":58,"retries":0,"partial_slices":0,"scanned_ratio":1.36,"commonest_slice_h":2,"shortest_slice_h":0.25}
+{"profile_peak_to_avg":1.65,"days":5,"quota_mb":10000,"mb_per_m":46.5,"slice_events":4000000}
+{"per_day_M":50,"jobs":120,"retries":0,"partial_slices":0,"scanned_ratio":1.76,"commonest_slice_h":1,"shortest_slice_h":1}
+
+## The cap's share: the same runs with session_cap 0 and 86400, from a copy of the script that only adds
+## makeConfig({ session_cap }) and counts, for the accepted slices, those whose look-back lookFrom widened beyond
+## idle_gap (widened_slices), the events in that extra look-back (widened_extra_events) and the longest look-back
+## (max_lookback_min); scanned ratios to 4 decimals. With session_cap 0 it reproduces quota_sizing_sim.txt ("After"
+## and "Recommended" sections) except one row: 500 MB at 2M a day gives 5 jobs (1.02x) where that file has 4 (1.02x).
+## Slices start on quarter hours from midnight here, so the longest look-back is 60 minutes (the slice starting at 00:15).
+{"days":2,"quota_mb":100,"slice_events":4000000,"per_day_M":5.44,"jobs_cap0":30,"jobs_cap":30,"scanned_cap0":1.4713,"scanned_cap":1.4747,"widened_slices":1,"widened_extra_events":36616,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":2,"jobs_cap0":16,"jobs_cap":16,"scanned_cap0":1.0928,"scanned_cap":1.0942,"widened_slices":1,"widened_extra_events":13462,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":4,"jobs_cap0":47,"jobs_cap":47,"scanned_cap0":1.2878,"scanned_cap":1.2908,"widened_slices":2,"widened_extra_events":53847,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":5.44,"jobs_cap0":78,"jobs_cap":78,"scanned_cap0":1.4885,"scanned_cap":1.4899,"widened_slices":1,"widened_extra_events":36616,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":6,"jobs_cap0":94,"jobs_cap":94,"scanned_cap0":1.5883,"scanned_cap":1.5912,"widened_slices":2,"widened_extra_events":80770,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":8,"jobs_cap0":115,"jobs_cap":115,"scanned_cap0":1.7232,"scanned_cap":1.73,"widened_slices":5,"widened_extra_events":269234,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":10,"jobs_cap0":117,"jobs_cap":117,"scanned_cap0":1.7347,"scanned_cap":1.7361,"widened_slices":1,"widened_extra_events":67309,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":15,"jobs_cap0":120,"jobs_cap":120,"scanned_cap0":1.7487,"scanned_cap":1.7554,"widened_slices":5,"widened_extra_events":504814,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":18,"jobs_cap0":120,"jobs_cap":121,"scanned_cap0":1.7487,"scanned_cap":1.7556,"widened_slices":2,"widened_extra_events":242311,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":19,"jobs_cap0":158,"jobs_cap":159,"scanned_cap0":2.0079,"scanned_cap":2.0146,"widened_slices":2,"widened_extra_events":255773,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":20,"jobs_cap0":160,"jobs_cap":161,"scanned_cap0":2.0359,"scanned_cap":2.0426,"widened_slices":2,"widened_extra_events":269234,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":25,"jobs_cap0":236,"jobs_cap":240,"scanned_cap0":2.5236,"scanned_cap":2.5567,"widened_slices":9,"widened_extra_events":2185635,"max_lookback_min":60,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":30,"jobs_cap0":459,"jobs_cap":459,"scanned_cap0":3.9491,"scanned_cap":3.9666,"widened_slices":9,"widened_extra_events":2622762,"max_lookback_min":60,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":35,"jobs_cap0":457,"jobs_cap":457,"scanned_cap0":3.8059,"scanned_cap":3.8234,"widened_slices":9,"widened_extra_events":3059889,"max_lookback_min":60,"partial_cap0":130,"partial_cap":130}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":40,"jobs_cap0":463,"jobs_cap":463,"scanned_cap0":3.6327,"scanned_cap":3.6502,"widened_slices":9,"widened_extra_events":3497016,"max_lookback_min":60,"partial_cap0":155,"partial_cap":155}
+{"days":5,"quota_mb":100,"slice_events":4000000,"per_day_M":50,"jobs_cap0":466,"jobs_cap":466,"scanned_cap0":3.2591,"scanned_cap":3.2766,"widened_slices":9,"widened_extra_events":4371270,"max_lookback_min":60,"partial_cap0":185,"partial_cap":185}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":2,"jobs_cap0":5,"jobs_cap":5,"scanned_cap0":1.0246,"scanned_cap":1.0259,"widened_slices":1,"widened_extra_events":13462,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":4,"jobs_cap0":8,"jobs_cap":8,"scanned_cap0":1.0429,"scanned_cap":1.0443,"widened_slices":1,"widened_extra_events":26923,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":5.44,"jobs_cap0":12,"jobs_cap":12,"scanned_cap0":1.0677,"scanned_cap":1.069,"widened_slices":1,"widened_extra_events":36616,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":6,"jobs_cap0":14,"jobs_cap":14,"scanned_cap0":1.0812,"scanned_cap":1.0826,"widened_slices":1,"widened_extra_events":40385,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":8,"jobs_cap0":21,"jobs_cap":21,"scanned_cap0":1.1208,"scanned_cap":1.1239,"widened_slices":2,"widened_extra_events":107694,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":10,"jobs_cap0":30,"jobs_cap":30,"scanned_cap0":1.1808,"scanned_cap":1.1821,"widened_slices":1,"widened_extra_events":67309,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":15,"jobs_cap0":51,"jobs_cap":51,"scanned_cap0":1.3131,"scanned_cap":1.3152,"widened_slices":2,"widened_extra_events":201926,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":18,"jobs_cap0":68,"jobs_cap":69,"scanned_cap0":1.4249,"scanned_cap":1.4361,"widened_slices":5,"widened_extra_events":605777,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":19,"jobs_cap0":75,"jobs_cap":75,"scanned_cap0":1.4678,"scanned_cap":1.4692,"widened_slices":1,"widened_extra_events":127886,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":20,"jobs_cap0":78,"jobs_cap":79,"scanned_cap0":1.4886,"scanned_cap":1.4954,"widened_slices":2,"widened_extra_events":269234,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":25,"jobs_cap0":114,"jobs_cap":114,"scanned_cap0":1.7161,"scanned_cap":1.7229,"widened_slices":5,"widened_extra_events":841357,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":30,"jobs_cap0":115,"jobs_cap":115,"scanned_cap0":1.7232,"scanned_cap":1.73,"widened_slices":5,"widened_extra_events":1009629,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":35,"jobs_cap0":116,"jobs_cap":116,"scanned_cap0":1.7305,"scanned_cap":1.7372,"widened_slices":5,"widened_extra_events":1177900,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":40,"jobs_cap0":118,"jobs_cap":118,"scanned_cap0":1.7398,"scanned_cap":1.7411,"widened_slices":1,"widened_extra_events":269234,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":50,"jobs_cap0":120,"jobs_cap":120,"scanned_cap0":1.7487,"scanned_cap":1.7554,"widened_slices":5,"widened_extra_events":1682714,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":500,"slice_events":4000000,"per_day_M":100,"jobs_cap0":160,"jobs_cap":161,"scanned_cap0":2.0359,"scanned_cap":2.0426,"widened_slices":2,"widened_extra_events":1346171,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":225,"slice_events":2500000,"per_day_M":10,"jobs_cap0":58,"jobs_cap":58,"scanned_cap0":1.3598,"scanned_cap":1.3611,"widened_slices":1,"widened_extra_events":67309,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":450,"slice_events":5000000,"per_day_M":20,"jobs_cap0":58,"jobs_cap":58,"scanned_cap0":1.3598,"scanned_cap":1.3611,"widened_slices":1,"widened_extra_events":134617,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":1125,"slice_events":12500000,"per_day_M":50,"jobs_cap0":58,"jobs_cap":58,"scanned_cap0":1.3598,"scanned_cap":1.3611,"widened_slices":1,"widened_extra_events":336543,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}
+{"days":5,"quota_mb":10000,"slice_events":4000000,"per_day_M":50,"jobs_cap0":120,"jobs_cap":120,"scanned_cap0":1.7487,"scanned_cap":1.7554,"widened_slices":5,"widened_extra_events":1682714,"max_lookback_min":45,"partial_cap0":0,"partial_cap":0}

@@ -30,6 +30,9 @@ class ProfileStore:
     def __init__(self) -> None:
         self.hosts: dict[str, HostProfile] = defaultdict(HostProfile)
         self.peer_sources: dict[str, set[str]] = defaultdict(set)  # dstip -> srcips
+        # Derived, never saved: subnet -> number of its addresses in peer_sources (destinations
+        # with permitted traffic from any baseline source). Rebuilt by load().
+        self.subnet_known: dict[str, int] = defaultdict(int)
 
     def update(self, agg: SessionAgg) -> None:
         h = self.hosts[agg.entity]
@@ -43,7 +46,10 @@ class ProfileStore:
             h.peers.add(e.dst)
             h.peer_services.add(f"{e.dst}|{e.service}")
             h.services.add(e.service)
-            h.subnets.add(subnet_of(e.dst))
+            net = subnet_of(e.dst)
+            h.subnets.add(net)
+            if e.dst not in self.peer_sources:
+                self.subnet_known[net] += 1
             self.peer_sources[e.dst].add(agg.entity)
 
     def get(self, entity: str) -> HostProfile | None:
@@ -54,6 +60,14 @@ class ProfileStore:
         if not srcs:
             return 0
         return len(srcs) - (1 if exclude in srcs else 0)
+
+    def has_peer(self, dst: str) -> bool:
+        """Did any baseline source have permitted traffic to dst?"""
+        return dst in self.peer_sources
+
+    def subnet_known_count(self, subnet: str) -> int:
+        """Addresses of subnet (a subnet_of() string) with permitted traffic from any baseline source."""
+        return self.subnet_known.get(subnet, 0)
 
     # --- persistence ----------------------------------------------------------
     def save(self, path: Path) -> None:
@@ -90,4 +104,5 @@ class ProfileStore:
             )
         for k, v in data["peer_sources"].items():
             ps.peer_sources[k] = set(v)
+            ps.subnet_known[subnet_of(k)] += 1
         return ps

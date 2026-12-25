@@ -36,6 +36,23 @@ const rssTimer = setInterval(() => {
   const errors = [];
   page.on("pageerror", (e) => { errors.push(e.message); log("PAGEERROR", e.message); });
   page.on("console", (m) => { if (m.type() === "error") { errors.push(m.text()); log("CONSOLE", m.text().slice(0, 300)); } });
+  // engine calls (method, duration) seen from the page: a view whose work takes less than the
+  // progress box's appearance delay is timed by its call, not by a wait for the box
+  await ctx.addInitScript(() => {
+    const W = window.Worker, T = () => performance.timeOrigin + performance.now();
+    window.__fp = { calls: [] };
+    window.Worker = class extends W {
+      constructor(...a) {
+        super(...a);
+        const pend = new Map(), pm = this.postMessage.bind(this);
+        this.postMessage = (m, ...r) => { try { if (m && m.method) pend.set(m.id, { method: m.method, t0: T() }); } catch {} return pm(m, ...r); };
+        this.addEventListener("message", (e) => { try {
+          const d = e.data;
+          if (d && d.id != null && pend.has(d.id)) { const p = pend.get(d.id); pend.delete(d.id); window.__fp.calls.push({ method: p.method, ms: Math.round(T() - p.t0), ok: d.ok }); }
+        } catch {} });
+      }
+    };
+  });
   const cdp = await ctx.newCDPSession(page);
   await page.goto(`${BASE}/en-US/account/login`);
   await page.fill("#username", process.env.SPLUNK_USER || "admin");
@@ -53,6 +70,12 @@ const rssTimer = setInterval(() => {
       if (t && t !== last) { last = t; log("  ", t.slice(0, 160)); }
     }, 15000);
     try { await page.waitForSelector(".fp-progress", { state: "detached", timeout }); } finally { clearInterval(poll); }
+  };
+  // wait until one more `method` call than `before` has answered, then for any progress box to go
+  const nCalls = async (m) => page.evaluate((m) => window.__fp.calls.filter((c) => c.method === m).length, m);
+  const callDone = async (m, before, timeout = 1800000) => {
+    await page.waitForFunction(([m, n]) => window.__fp.calls.filter((c) => c.method === m).length > n, [m, before], { timeout, polling: 50 });
+    await page.waitForSelector(".fp-progress", { state: "detached", timeout });
   };
   const step = async (name, fn) => { const t = Date.now(); const r = await fn(); out.steps[name] = Number(((Date.now() - t) / 1000).toFixed(1)); log(name, out.steps[name], "s"); return r; };
   const tab = async (name) => { await page.click(`.fp-tab:has-text("${name}")`); await page.waitForTimeout(300); };
@@ -102,13 +125,13 @@ const rssTimer = setInterval(() => {
   out.info.anomaly_rows = await page.$$eval(".fp-table tbody tr", (els) => els.length);
   await step("anomaly_detail", async () => { await page.click(".fp-table tbody tr:first-child"); await page.waitForSelector(".fp-pre"); });
   await shot("s03-anomalies");
-  await step("graph_view", async () => { await tab("Network graph"); await opDone(600000); await page.waitForSelector(".fp-graph canvas", { timeout: 120000 }); });
+  await step("graph_view", async () => { const n = await nCalls("graph"); await tab("Network graph"); await callDone("graph", n); await page.waitForSelector(".fp-graph canvas", { timeout: 120000 }); });
   await page.waitForTimeout(1500);
   await shot("s04-graph");
-  await step("map_pca", async () => { await tab("Embedding map"); await opDone(600000); });
+  await step("map_pca", async () => { const n = await nCalls("embeddingMap"); await tab("Embedding map"); await callDone("embeddingMap", n); });
   await page.waitForTimeout(1000);
   await shot("s05-map");
-  await step("map_umap", async () => { await page.click('.fp-seg button:has-text("UMAP")'); await opDone(1800000); });
+  await step("map_umap", async () => { const n = await nCalls("embeddingMap"); await page.click('.fp-seg button:has-text("UMAP")'); await callDone("embeddingMap", n); });
   await page.waitForTimeout(1000);
   await shot("s06-umap");
   await tab("Vector DB");

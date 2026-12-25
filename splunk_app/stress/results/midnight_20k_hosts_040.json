@@ -1,0 +1,153 @@
+{
+ "note": "FortiPrint 0.4.0 (default settings, session_cap 86400), 20,000-host engine run of stress README section 4: live day 2026-11-07, baseline 2026-11-02..06, tuned outlier threshold. Midnight sessions = live sessions starting within 120 s after 00:00Z. Inputs: sessionize_logs.mjs per day; anomalies_20k_hosts_040.jsonl; truth_20k_hosts_2026-11-07.json.",
+ "flag_rates": {
+  "midnight_120s": {
+   "sessions": 3091,
+   "flagged": 43,
+   "rate_pct": 1.391,
+   "benign_sessions": 3091,
+   "benign_flagged": 43,
+   "benign_rate_pct": 1.391
+  },
+  "midnight_120s_servers": {
+   "sessions": 3000,
+   "flagged": 43,
+   "rate_pct": 1.433,
+   "benign_sessions": 3000,
+   "benign_flagged": 43,
+   "benign_rate_pct": 1.433
+  },
+  "other": {
+   "sessions": 39458,
+   "flagged": 98,
+   "rate_pct": 0.248,
+   "benign_sessions": 39443,
+   "benign_flagged": 91,
+   "benign_rate_pct": 0.231
+  },
+  "all": {
+   "sessions": 42549,
+   "flagged": 141,
+   "rate_pct": 0.331,
+   "benign_sessions": 42534,
+   "benign_flagged": 134,
+   "benign_rate_pct": 0.315
+  },
+  "by_group": {
+   "midnight_srv": {
+    "sessions": 3000,
+    "flagged": 43,
+    "flagged_benign": 43
+   },
+   "midnight_iot": {
+    "sessions": 91,
+    "flagged": 0,
+    "flagged_benign": 0
+   },
+   "other_iot": {
+    "sessions": 100,
+    "flagged": 0,
+    "flagged_benign": 0
+   },
+   "other_ws": {
+    "sessions": 39358,
+    "flagged": 98,
+    "flagged_benign": 91
+   }
+  }
+ },
+ "nn_ranges": {
+  "attack_flags": [
+   0.6012,
+   0.8158
+  ],
+  "benign_flags": [
+   0.8257,
+   0.937
+  ],
+  "benign_midnight_flags": [
+   0.862,
+   0.937
+  ]
+ },
+ "attack_flags": [
+  "10.20.0.19@02:41:24 OUTLIER nn=0.6012",
+  "10.20.1.86@03:00:03 OUTLIER nn=0.8154",
+  "10.20.1.87@03:00:03 OUTLIER nn=0.791",
+  "10.20.1.85@03:00:13 OUTLIER nn=0.7755",
+  "10.20.1.88@03:00:16 OUTLIER nn=0.8153",
+  "10.20.3.163@14:00:56 OUTLIER nn=0.7598",
+  "10.20.4.202@09:03:21 OUTLIER nn=0.8158"
+ ],
+ "benign_flags_by_role": {
+  "srv": 43,
+  "ws": 91
+ },
+ "benign_flags_by_role_hour": {
+  "srv midnight": 43,
+  "ws h07": 3,
+  "ws h08": 1,
+  "ws h09": 6,
+  "ws h10": 9,
+  "ws h11": 15,
+  "ws h12": 11,
+  "ws h13": 7,
+  "ws h14": 15,
+  "ws h15": 11,
+  "ws h16": 6,
+  "ws h17": 1,
+  "ws h18": 2,
+  "ws h19": 3,
+  "ws h20": 1
+ },
+ "benign_signal_kinds": {
+  "novel_internal_peer": 51,
+  "novel_service": 27,
+  "novel_internal_subnet": 5,
+  "rare_external_peer": 1
+ },
+ "continuity_check": {
+  "note": "2026-11-06 22:00-24:00 and 2026-11-07 00:00-02:00 regenerated with gen.mjs and sessionized together (continuous data, as the app sees it), compared with the per-day file for sessions starting 00:00-01:00Z (session_id, flows, edges).",
+  "window": "sessions starting 2026-11-07 00:00-01:00Z",
+  "perday_vs_headonly": {
+   "perday": 3627,
+   "headonly": 3627,
+   "only_perday": 0,
+   "only_headonly": 0,
+   "only_perday_examples": [],
+   "only_headonly_examples": [],
+   "differing": 0,
+   "differing_examples": []
+  },
+  "perday_vs_continuous": {
+   "perday": 3627,
+   "continuous": 3627,
+   "only_perday": 0,
+   "only_continuous": 0,
+   "only_perday_examples": [],
+   "only_continuous_examples": [],
+   "differing": 0,
+   "differing_examples": []
+  },
+  "midnight_120s": {
+   "perday": 3091,
+   "continuous": 3091
+  },
+  "cap_off_vs_on_on_continuous_data": [
+   {
+    "session_cap": 0,
+    "sessions": 5681,
+    "start_00_00_to_00_02": 0,
+    "of_which_servers": 0,
+    "start_00_00_to_01_00": 436
+   },
+   {
+    "session_cap": 86400,
+    "sessions": 8872,
+    "start_00_00_to_00_02": 3091,
+    "of_which_servers": 3000,
+    "start_00_00_to_01_00": 3627
+   }
+  ]
+ }
+}

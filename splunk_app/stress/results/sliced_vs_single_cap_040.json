@@ -1,0 +1,715 @@
+{
+ "what": "spec 8.2 items 1 and 2 (FortiPrint 0.4.0, session_cap 86400): sliced load equals one search, JS reference cross-check, always-on servers per day",
+ "base": "index=fortiprint_stress sourcetype=fortigate_traffic",
+ "single": {
+  "command": "node stress/spl_bench.mjs --base 'index=fortiprint_stress sourcetype=fortigate_traffic' --earliest 2026-11-02 --latest 2026-11-05 --rows single.json",
+  "result": {
+   "source": "raw",
+   "base": "index=fortiprint_stress sourcetype=fortigate_traffic",
+   "source_ips": [],
+   "session_cap": 86400,
+   "earliest": "2026-11-02",
+   "latest": "2026-11-05",
+   "sid": "1797777714.316",
+   "events_scanned": 16358040,
+   "run_s": 336.342,
+   "wall_s": 337.4,
+   "result_rows": 154221,
+   "pages": 4,
+   "fetch_and_assemble_s": 337.1,
+   "sessions": 11301,
+   "hosts": 2288,
+   "warnings": [],
+   "peak": {
+    "mem_mb": 1443.629,
+    "pct_cpu": 111.8
+   },
+   "disk_mb": 282.329088
+  }
+ },
+ "sliced": {
+  "command": "node stress/spl_bench.mjs --sliced --base 'index=fortiprint_stress sourcetype=fortigate_traffic' --earliest 2026-11-03 --latest 2026-11-05 --rows sliced.json",
+  "result": {
+   "mode": "sliced",
+   "source": "raw",
+   "base": "index=fortiprint_stress sourcetype=fortigate_traffic",
+   "source_ips": [],
+   "session_cap": 86400,
+   "earliest": "2026-11-03",
+   "latest": "2026-11-05",
+   "wall_s": 251.7,
+   "jobs": 5,
+   "events": 11629197,
+   "sessions": 7546,
+   "hosts": 2282,
+   "rows": 102844,
+   "max_job_mem_mb": 1415.84,
+   "max_job_disk_mb": 159.1,
+   "retried": 0,
+   "warnings": [],
+   "slices": [
+    {
+     "searched_from": "2026-11-02T23:14:59.000Z",
+     "searched_to": "2026-11-03T01:15:01.000Z",
+     "events": 292433,
+     "rows": 4254,
+     "finalized": false,
+     "peak_disk_mb": 6.1
+    },
+    {
+     "searched_from": "2026-11-03T00:29:59.000Z",
+     "searched_to": "2026-11-03T18:30:01.000Z",
+     "events": 4546443,
+     "rows": 44435,
+     "finalized": false,
+     "peak_disk_mb": 159.1
+    },
+    {
+     "searched_from": "2026-11-03T17:44:59.000Z",
+     "searched_to": "2026-11-04T04:15:01.000Z",
+     "events": 1601541,
+     "rows": 8771,
+     "finalized": false,
+     "peak_disk_mb": 45.9
+    },
+    {
+     "searched_from": "2026-11-04T03:29:59.000Z",
+     "searched_to": "2026-11-04T16:00:01.000Z",
+     "events": 3483975,
+     "rows": 42328,
+     "finalized": false,
+     "peak_disk_mb": 119.5
+    },
+    {
+     "searched_from": "2026-11-04T15:14:59.000Z",
+     "searched_to": "2026-11-05T00:00:01.000Z",
+     "events": 1704805,
+     "rows": 3056,
+     "finalized": false,
+     "peak_disk_mb": 49.1
+    }
+   ],
+   "retries": []
+  }
+ },
+ "sliced_small": {
+  "command": "... --sliced --slice-events 500000 ... --rows sliced_small.json",
+  "result": {
+   "mode": "sliced",
+   "source": "raw",
+   "base": "index=fortiprint_stress sourcetype=fortigate_traffic",
+   "source_ips": [],
+   "session_cap": 86400,
+   "earliest": "2026-11-03",
+   "latest": "2026-11-05",
+   "wall_s": 413.3,
+   "jobs": 46,
+   "events": 18886042,
+   "sessions": 7546,
+   "hosts": 2282,
+   "rows": 102844,
+   "max_job_mem_mb": 1084.422,
+   "max_job_disk_mb": 26.1,
+   "retried": 0,
+   "warnings": [],
+   "slices": [
+    {
+     "searched_from": "2026-11-02T23:14:59.000Z",
+     "searched_to": "2026-11-03T01:15:01.000Z",
+     "events": 292433,
+     "rows": 4254,
+     "finalized": false,
+     "peak_disk_mb": 4.7
+    },
+    {
+     "searched_from": "2026-11-03T00:29:59.000Z",
+     "searched_to": "2026-11-03T02:45:01.000Z",
+     "events": 330674,
+     "rows": 782,
+     "finalized": false,
+     "peak_disk_mb": 7.3
+    },
+    {
+     "searched_from": "2026-11-03T01:59:59.000Z",
+     "searched_to": "2026-11-03T04:15:01.000Z",
+     "events": 328749,
+     "rows": 786,
+     "finalized": false,
+     "peak_disk_mb": 7.2
+    },
+    {
+     "searched_from": "2026-11-03T03:29:59.000Z",
+     "searched_to": "2026-11-03T05:45:01.000Z",
+     "events": 328647,
+     "rows": 934,
+     "finalized": false,
+     "peak_disk_mb": 5
+    },
+    {
+     "searched_from": "2026-11-03T04:59:59.000Z",
+     "searched_to": "2026-11-03T07:15:01.000Z",
+     "events": 337211,
+     "rows": 1589,
+     "finalized": false,
+     "peak_disk_mb": 7.5
+    },
+    {
+     "searched_from": "2026-11-03T06:29:59.000Z",
+     "searched_to": "2026-11-03T08:30:01.000Z",
+     "events": 394905,
+     "rows": 12429,
+     "finalized": false,
+     "peak_disk_mb": 9.6
+    },
+    {
+     "searched_from": "2026-11-03T07:44:59.000Z",
+     "searched_to": "2026-11-03T09:30:01.000Z",
+     "events": 508283,
+     "rows": 13789,
+     "finalized": false,
+     "peak_disk_mb": 18.4
+    },
+    {
+     "searched_from": "2026-11-03T08:44:59.000Z",
+     "searched_to": "2026-11-03T10:30:01.000Z",
+     "events": 620495,
+     "rows": 5217,
+     "finalized": false,
+     "peak_disk_mb": 25.7
+    },
+    {
+     "searched_from": "2026-11-03T09:44:59.000Z",
+     "searched_to": "2026-11-03T11:30:01.000Z",
+     "events": 650934,
+     "rows": 587,
+     "finalized": false,
+     "peak_disk_mb": 20.8
+    },
+    {
+     "searched_from": "2026-11-03T10:44:59.000Z",
+     "searched_to": "2026-11-03T12:30:01.000Z",
+     "events": 641789,
+     "rows": 115,
+     "finalized": false,
+     "peak_disk_mb": 22.6
+    },
+    {
+     "searched_from": "2026-11-03T11:44:59.000Z",
+     "searched_to": "2026-11-03T13:30:01.000Z",
+     "events": 603662,
+     "rows": 3837,
+     "finalized": false,
+     "peak_disk_mb": 23.4
+    },
+    {
+     "searched_from": "2026-11-03T12:44:59.000Z",
+     "searched_to": "2026-11-03T14:30:01.000Z",
+     "events": 619752,
+     "rows": 4049,
+     "finalized": false,
+     "peak_disk_mb": 25
+    },
+    {
+     "searched_from": "2026-11-03T13:44:59.000Z",
+     "searched_to": "2026-11-03T15:30:01.000Z",
+     "events": 631951,
+     "rows": 112,
+     "finalized": false,
+     "peak_disk_mb": 18.2
+    },
+    {
+     "searched_from": "2026-11-03T14:44:59.000Z",
+     "searched_to": "2026-11-03T16:30:01.000Z",
+     "events": 582434,
+     "rows": 94,
+     "finalized": false,
+     "peak_disk_mb": 19.6
+    },
+    {
+     "searched_from": "2026-11-03T15:44:59.000Z",
+     "searched_to": "2026-11-03T17:30:01.000Z",
+     "events": 498921,
+     "rows": 78,
+     "finalized": false,
+     "peak_disk_mb": 13.2
+    },
+    {
+     "searched_from": "2026-11-03T16:44:59.000Z",
+     "searched_to": "2026-11-03T18:30:01.000Z",
+     "events": 397599,
+     "rows": 37,
+     "finalized": false,
+     "peak_disk_mb": 6.5
+    },
+    {
+     "searched_from": "2026-11-03T17:44:59.000Z",
+     "searched_to": "2026-11-03T19:30:01.000Z",
+     "events": 317216,
+     "rows": 110,
+     "finalized": false,
+     "peak_disk_mb": 5.2
+    },
+    {
+     "searched_from": "2026-11-03T18:44:59.000Z",
+     "searched_to": "2026-11-03T20:30:01.000Z",
+     "events": 275231,
+     "rows": 577,
+     "finalized": false,
+     "peak_disk_mb": 5.6
+    },
+    {
+     "searched_from": "2026-11-03T19:44:59.000Z",
+     "searched_to": "2026-11-03T21:30:01.000Z",
+     "events": 259932,
+     "rows": 700,
+     "finalized": false,
+     "peak_disk_mb": 5.2
+    },
+    {
+     "searched_from": "2026-11-03T20:44:59.000Z",
+     "searched_to": "2026-11-03T22:30:01.000Z",
+     "events": 256104,
+     "rows": 693,
+     "finalized": false,
+     "peak_disk_mb": 5.1
+    },
+    {
+     "searched_from": "2026-11-03T21:44:59.000Z",
+     "searched_to": "2026-11-03T23:30:01.000Z",
+     "events": 256519,
+     "rows": 750,
+     "finalized": false,
+     "peak_disk_mb": 3.6
+    },
+    {
+     "searched_from": "2026-11-03T22:44:59.000Z",
+     "searched_to": "2026-11-04T00:15:01.000Z",
+     "events": 218772,
+     "rows": 192,
+     "finalized": false,
+     "peak_disk_mb": 3.2
+    },
+    {
+     "searched_from": "2026-11-03T23:14:59.000Z",
+     "searched_to": "2026-11-04T01:15:01.000Z",
+     "events": 290382,
+     "rows": 4064,
+     "finalized": false,
+     "peak_disk_mb": 4.4
+    },
+    {
+     "searched_from": "2026-11-04T00:29:59.000Z",
+     "searched_to": "2026-11-04T02:15:01.000Z",
+     "events": 255896,
+     "rows": 650,
+     "finalized": false,
+     "peak_disk_mb": 4.9
+    },
+    {
+     "searched_from": "2026-11-04T01:29:59.000Z",
+     "searched_to": "2026-11-04T03:15:01.000Z",
+     "events": 256573,
+     "rows": 528,
+     "finalized": false,
+     "peak_disk_mb": 4.9
+    },
+    {
+     "searched_from": "2026-11-04T02:29:59.000Z",
+     "searched_to": "2026-11-04T04:15:01.000Z",
+     "events": 255929,
+     "rows": 507,
+     "finalized": false,
+     "peak_disk_mb": 4.8
+    },
+    {
+     "searched_from": "2026-11-04T03:29:59.000Z",
+     "searched_to": "2026-11-04T05:15:01.000Z",
+     "events": 255505,
+     "rows": 607,
+     "finalized": false,
+     "peak_disk_mb": 4.8
+    },
+    {
+     "searched_from": "2026-11-04T04:29:59.000Z",
+     "searched_to": "2026-11-04T06:15:01.000Z",
+     "events": 255561,
+     "rows": 368,
+     "finalized": false,
+     "peak_disk_mb": 4.8
+    },
+    {
+     "searched_from": "2026-11-04T05:29:59.000Z",
+     "searched_to": "2026-11-04T07:15:01.000Z",
+     "events": 264497,
+     "rows": 1391,
+     "finalized": false,
+     "peak_disk_mb": 5.1
+    },
+    {
+     "searched_from": "2026-11-04T06:29:59.000Z",
+     "searched_to": "2026-11-04T08:15:01.000Z",
+     "events": 325916,
+     "rows": 8580,
+     "finalized": false,
+     "peak_disk_mb": 5.2
+    },
+    {
+     "searched_from": "2026-11-04T07:29:59.000Z",
+     "searched_to": "2026-11-04T09:15:01.000Z",
+     "events": 466996,
+     "rows": 14934,
+     "finalized": false,
+     "peak_disk_mb": 11.9
+    },
+    {
+     "searched_from": "2026-11-04T08:29:59.000Z",
+     "searched_to": "2026-11-04T10:15:01.000Z",
+     "events": 598531,
+     "rows": 7255,
+     "finalized": false,
+     "peak_disk_mb": 24.7
+    },
+    {
+     "searched_from": "2026-11-04T09:29:59.000Z",
+     "searched_to": "2026-11-04T11:15:01.000Z",
+     "events": 648223,
+     "rows": 1342,
+     "finalized": false,
+     "peak_disk_mb": 25.3
+    },
+    {
+     "searched_from": "2026-11-04T10:29:59.000Z",
+     "searched_to": "2026-11-04T12:15:01.000Z",
+     "events": 646610,
+     "rows": 120,
+     "finalized": false,
+     "peak_disk_mb": 20.2
+    },
+    {
+     "searched_from": "2026-11-04T11:29:59.000Z",
+     "searched_to": "2026-11-04T13:15:01.000Z",
+     "events": 610359,
+     "rows": 1999,
+     "finalized": false,
+     "peak_disk_mb": 19.2
+    },
+    {
+     "searched_from": "2026-11-04T12:29:59.000Z",
+     "searched_to": "2026-11-04T14:15:01.000Z",
+     "events": 613769,
+     "rows": 5379,
+     "finalized": false,
+     "peak_disk_mb": 25.8
+    },
+    {
+     "searched_from": "2026-11-04T13:29:59.000Z",
+     "searched_to": "2026-11-04T15:15:01.000Z",
+     "events": 637500,
+     "rows": 311,
+     "finalized": false,
+     "peak_disk_mb": 26.1
+    },
+    {
+     "searched_from": "2026-11-04T14:29:59.000Z",
+     "searched_to": "2026-11-04T16:15:01.000Z",
+     "events": 600504,
+     "rows": 67,
+     "finalized": false,
+     "peak_disk_mb": 20.5
+    },
+    {
+     "searched_from": "2026-11-04T15:29:59.000Z",
+     "searched_to": "2026-11-04T17:15:01.000Z",
+     "events": 521164,
+     "rows": 61,
+     "finalized": false,
+     "peak_disk_mb": 17.5
+    },
+    {
+     "searched_from": "2026-11-04T16:29:59.000Z",
+     "searched_to": "2026-11-04T18:15:01.000Z",
+     "events": 420099,
+     "rows": 40,
+     "finalized": false,
+     "peak_disk_mb": 8.3
+    },
+    {
+     "searched_from": "2026-11-04T17:29:59.000Z",
+     "searched_to": "2026-11-04T19:15:01.000Z",
+     "events": 331346,
+     "rows": 22,
+     "finalized": false,
+     "peak_disk_mb": 5.3
+    },
+    {
+     "searched_from": "2026-11-04T18:29:59.000Z",
+     "searched_to": "2026-11-04T20:15:01.000Z",
+     "events": 281515,
+     "rows": 613,
+     "finalized": false,
+     "peak_disk_mb": 5.7
+    },
+    {
+     "searched_from": "2026-11-04T19:29:59.000Z",
+     "searched_to": "2026-11-04T21:15:01.000Z",
+     "events": 262794,
+     "rows": 666,
+     "finalized": false,
+     "peak_disk_mb": 3.4
+    },
+    {
+     "searched_from": "2026-11-04T20:29:59.000Z",
+     "searched_to": "2026-11-04T22:15:01.000Z",
+     "events": 257409,
+     "rows": 684,
+     "finalized": false,
+     "peak_disk_mb": 3.6
+    },
+    {
+     "searched_from": "2026-11-04T21:29:59.000Z",
+     "searched_to": "2026-11-04T23:15:01.000Z",
+     "events": 256842,
+     "rows": 549,
+     "finalized": false,
+     "peak_disk_mb": 3.3
+    },
+    {
+     "searched_from": "2026-11-04T22:29:59.000Z",
+     "searched_to": "2026-11-05T00:00:01.000Z",
+     "events": 219909,
+     "rows": 396,
+     "finalized": false,
+     "peak_disk_mb": 3.5
+    }
+   ],
+   "retries": []
+  }
+ },
+ "sliced_from_0015": {
+  "command": "... --sliced --earliest 2026-11-03T00:15:00Z --latest 2026-11-05 (first slice starts 15 min after midnight: lookFrom case 2)",
+  "result": {
+   "mode": "sliced",
+   "source": "raw",
+   "base": "index=fortiprint_stress sourcetype=fortigate_traffic",
+   "source_ips": [],
+   "session_cap": 86400,
+   "earliest": "2026-11-03T00:15:00Z",
+   "latest": "2026-11-05",
+   "wall_s": 254.6,
+   "jobs": 5,
+   "events": 11613173,
+   "sessions": 7136,
+   "hosts": 2277,
+   "rows": 99033,
+   "max_job_mem_mb": 1593.426,
+   "max_job_disk_mb": 157.3,
+   "retried": 0,
+   "warnings": [],
+   "slices": [
+    {
+     "searched_from": "2026-11-02T23:14:59.000Z",
+     "searched_to": "2026-11-03T01:30:01.000Z",
+     "events": 329437,
+     "rows": 570,
+     "finalized": false,
+     "peak_disk_mb": 5.3
+    },
+    {
+     "searched_from": "2026-11-03T00:44:59.000Z",
+     "searched_to": "2026-11-03T18:45:01.000Z",
+     "events": 4554836,
+     "rows": 44313,
+     "finalized": false,
+     "peak_disk_mb": 157.3
+    },
+    {
+     "searched_from": "2026-11-03T17:59:59.000Z",
+     "searched_to": "2026-11-04T04:30:01.000Z",
+     "events": 1586090,
+     "rows": 8919,
+     "finalized": false,
+     "peak_disk_mb": 51.4
+    },
+    {
+     "searched_from": "2026-11-04T03:44:59.000Z",
+     "searched_to": "2026-11-04T16:15:01.000Z",
+     "events": 3525166,
+     "rows": 42200,
+     "finalized": false,
+     "peak_disk_mb": 144.5
+    },
+    {
+     "searched_from": "2026-11-04T15:29:59.000Z",
+     "searched_to": "2026-11-05T00:00:01.000Z",
+     "events": 1617644,
+     "rows": 3031,
+     "finalized": false,
+     "peak_disk_mb": 32.3
+    }
+   ],
+   "retries": []
+  }
+ },
+ "compare": {
+  "single vs sliced [1793664000,1793836800)": {
+   "a": 7546,
+   "b": 7546,
+   "only_a": 0,
+   "only_b": 0,
+   "differing": 0,
+   "examples": {
+    "only_a": [],
+    "only_b": [],
+    "differing": []
+   }
+  },
+  "single vs sliced_small [1793664000,1793836800)": {
+   "a": 7546,
+   "b": 7546,
+   "only_a": 0,
+   "only_b": 0,
+   "differing": 0,
+   "examples": {
+    "only_a": [],
+    "only_b": [],
+    "differing": []
+   }
+  },
+  "single vs sliced_from_0015 [1793664900,1793836800)": {
+   "a": 7136,
+   "b": 7136,
+   "only_a": 0,
+   "only_b": 0,
+   "differing": 0
+  },
+  "single vs sessionize_logs.mjs (3 regenerated days together) [1793664000,1793836800)": {
+   "only_a": 0,
+   "only_b": 0,
+   "differing": 7153,
+   "note": "same 7,546 session ids and flows (sum 311,102 both); every difference is start/first/last by at most 2.38e-7 s and iv_mean/iv_cv derived from them: the SPL rounds t to 6 decimals (round(...,6)), the JS parser divides eventtime by 1e9 without rounding. With the parser timestamps rounded to microseconds, compare_aggs gives differing 0 (all times bit-identical; iv_cv within 1e-9)."
+  },
+  "single vs sessionize_logs.mjs with ts rounded to microseconds": {
+   "a": 7546,
+   "b": 7546,
+   "only_a": 0,
+   "only_b": 0,
+   "differing": 0,
+   "examples": {
+    "only_a": [],
+    "only_b": [],
+    "differing": []
+   }
+  }
+ },
+ "regenerated_days": {
+  "2026-11-02": {
+   "lines": 5461281,
+   "flows": 5204830,
+   "splunk_events": 5461281
+  },
+  "2026-11-03": {
+   "lines": 5450753,
+   "flows": 5193680,
+   "splunk_events": 5450753
+  },
+  "2026-11-04": {
+   "lines": 5446006,
+   "flows": 5189139,
+   "splunk_events": 5446006
+  }
+ },
+ "sessions_per_day_sliced": [
+  {
+   "day": "2026-11-03",
+   "sessions": 3818,
+   "ratio_to_3755": 1.0168,
+   "server_sessions": 375,
+   "servers_with_session": 375,
+   "servers_without_session": 0,
+   "servers_with_more_than_one": 0,
+   "first_session_at_first_flow_after_midnight": 375,
+   "first_session_not_at_first_flow": 0,
+   "idle_gap_over_midnight": 0,
+   "server_session_start_offset_s": {
+    "min": 0.057604074478149414,
+    "max": 29.83073592185974
+   },
+   "flows_of_server_sessions": {
+    "min": 15,
+    "max": 509
+   }
+  },
+  {
+   "day": "2026-11-04",
+   "sessions": 3728,
+   "ratio_to_3755": 0.9928,
+   "server_sessions": 375,
+   "servers_with_session": 375,
+   "servers_without_session": 0,
+   "servers_with_more_than_one": 0,
+   "first_session_at_first_flow_after_midnight": 375,
+   "first_session_not_at_first_flow": 0,
+   "idle_gap_over_midnight": 0,
+   "server_session_start_offset_s": {
+    "min": 0.053169965744018555,
+    "max": 29.899017095565796
+   },
+   "flows_of_server_sessions": {
+    "min": 15,
+    "max": 553
+   }
+  }
+ ],
+ "js_engine_sessions_per_day_same_3_days": {
+  "cap_0": {
+   "2026-11-02": {
+    "all": 3755,
+    "srv": 375,
+    "ws": 3349,
+    "iot": 31,
+    "other": 0
+   },
+   "2026-11-03": {
+    "all": 3408,
+    "srv": 0,
+    "ws": 3408,
+    "iot": 0,
+    "other": 0
+   },
+   "2026-11-04": {
+    "all": 3320,
+    "srv": 0,
+    "ws": 3320,
+    "iot": 0,
+    "other": 0
+   }
+  },
+  "cap_86400": {
+   "2026-11-02": {
+    "all": 3755,
+    "srv": 375,
+    "ws": 3349,
+    "iot": 31,
+    "other": 0
+   },
+   "2026-11-03": {
+    "all": 3818,
+    "srv": 375,
+    "ws": 3408,
+    "iot": 35,
+    "other": 0
+   },
+   "2026-11-04": {
+    "all": 3728,
+    "srv": 375,
+    "ws": 3320,
+    "iot": 33,
+    "other": 0
+   }
+  }
+ },
+ "notes": [
+  "The single job ran partly concurrently with another search (a first sliced attempt that stopped at its 4th slice with HTTP 503: Splunk minimum free disk space 5000 MB reached while regenerated logs sat on the root disk; that attempt was discarded and the sliced load rerun alone), so its run_s and peak memory are not clean benchmarks; stress/results/single_job_040.jsonl has the same 3-day job run alone (154,221 rows, 11,301 sessions).",
+  "The per-day totals are 1.017x and 0.993x the 3,755 sessions of the one-day load of 2026-11-02, not 1.12x: a one-day load (cap on or off) already starts a session for every always-on host at the range start (375 servers and 31 IoT on 2026-11-02). Against a day inside a multi-day cap-off sessionisation of the same logs (3,408 and 3,320 sessions, 0 server sessions) the cap gives 1.120x and 1.123x."
+ ]
+}

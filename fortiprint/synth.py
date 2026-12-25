@@ -56,6 +56,15 @@ class Writer:
         )
 
 
+def flow_line(f) -> str:
+    """One FortiGate key=value traffic log line for a parsed Flow (tests write logs from flows with it)."""
+    dt = datetime.fromtimestamp(f.ts, tz=timezone.utc)
+    return (f'date={dt:%Y-%m-%d} time={dt:%H:%M:%S} eventtime={round(f.ts * 1e9)} tz="+0000" '
+            f'logid="0000000013" type="traffic" subtype="forward" srcip={f.srcip} srcport=51000 '
+            f'dstip={f.dstip} dstport={f.dstport} proto={f.proto} action="{f.action}" '
+            f'duration={int(f.duration)} sentbyte={f.sentbyte} rcvdbyte={f.rcvdbyte}')
+
+
 def _host_favourites(rng: random.Random, host: str) -> list[str]:
     hr = random.Random(f"fav-{host}")
     return hr.sample(EXTERNAL[:20], 6) + hr.sample(EXTERNAL[20:], 4)

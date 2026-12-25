@@ -10,6 +10,14 @@ day. It covers the three places the work happens:
 The raw results are in [`results/`](results/). The scripts that produced them are in this
 folder and in [`experiments/`](experiments/).
 
+**Which version was measured.** Unless a section says otherwise, the figures here were
+measured with FortiPrint 0.3.0 or earlier, before the session cap and the 0.4.0 fingerprint.
+Version 0.4.0 starts a session at midnight UTC for every source IP that never goes 30 minutes
+quiet (*Session cap*, default 24 hours), so session and row counts, slice look-backs near midnight,
+detection times and flag rates differ from the figures below until they are measured again.
+[Session cap near midnight UTC](#session-cap-near-midnight-utc-040) describes what 0.4.0
+changes in slicing; its figures are computed and simulated, not measured in Splunk.
+
 ## Summary
 
 The test used a single 4-vCPU Splunk 10.6 instance. The data was 2,500 hosts producing
@@ -162,8 +170,17 @@ own job. A slice `[a, b)` is searched over `[a − 30 min, b + 15 min]`:
 * the 15-minute lookahead (`window`) completes the sessions that start just before `b`.
 
 The SPL then keeps only the sessions with `a ≤ start < b`. A slice therefore returns exactly
-what a single search returns for those sessions. The one exception is the display-only count
-of flows after the window, which stops at the slice's end.
+what a single search returns for those sessions. The one exception is the count of flows
+after the window, which stops at the end of the slice's search (`b + 15 min`). Since 0.4.0
+that count feeds the evidence quality, so the app marks a session that may go on past that
+end (`truncated_open`, from the session's last flow `s_last`), and its evidence is rated
+limited.
+
+Since 0.4.0, with the session cap, a slice that contains midnight UTC, or starts less than 30
+minutes after it, reads from 45 minutes before midnight at the latest, which is up to 75
+minutes before its own start (`lookFrom` in [`host.js`](../src/worker/host.js)), so that the
+sessions the cap starts at midnight come out as in a single search
+([below](#session-cap-near-midnight-utc-040)).
 
 Slices are sized from the busiest event rate seen so far, aiming at *Settings → Events per
 Splunk search job* (default 4M). They use 1.5× headroom until a full day has been seen and
@@ -258,6 +275,53 @@ Simulated at 10M, 20M and 50M events a day, this gives 2-hour slices and 1.36× 
 scanned. With the default 4M events per job, 50M a day runs in 1-hour slices and 1.75×, even
 as `admin`. Allow more if your busiest quarter hour is sharper than this data's 1.65× the daily
 average.
+
+### Session cap near midnight UTC (0.4.0)
+
+With the session cap (default 24 hours), a source IP that never goes 30 minutes quiet starts a
+new session at its first flow after midnight UTC, if its activity began at least `window`
+(15 minutes) before midnight. A slice must see where that activity began, so slices near
+midnight read further back (`lookFrom` in [`host.js`](../src/worker/host.js)):
+
+* a slice that contains midnight reads from 45 minutes (`window` + `idle_gap`) before
+  midnight at the latest;
+* a slice that starts less than 30 minutes after midnight also reads from 45 minutes before
+  midnight, that is up to 75 minutes before its own start;
+* the planner sizes each slice with its look-back, and ends a slice on midnight when midnight
+  falls in its last 30 minutes, so that the next slice starts there and needs only 45 minutes.
+
+Slices are whole quarter hours, so however a range is cut, the slice that holds the session
+starts from 00:15 to 00:30 reads at least 90 minutes of events (60 minutes without the cap).
+Under the default `user` quota (100 MB, planned at 45 MB per million events, so about 2.22M
+events per job) that lowers the event rate around midnight UTC at which a load is still
+complete:
+
+| Source | Without the cap | With the 24-hour cap |
+|---|---|---|
+| Raw or data-model events | 617 events/s | about 411 events/s |
+| Accelerated summaries (`tstats`) | 570 events/s | about 390 events/s |
+
+Above that, the slice at midnight is finalized at its 15-minute minimum and read partially,
+with Splunk's incomplete-results warning. The quota needed is about 0.243 MB per event per
+second around midnight UTC with raw events, and 0.257 MB with `tstats`. Midnight UTC is 08:00
+to 10:00 local time in UTC+8 to UTC+10, a morning peak there.
+
+The slice planner was simulated with the 24-hour cap and a 100 MB quota (`test/host.test.mjs`,
+tests t7c and t9c; simulations, not Splunk runs):
+
+* **Raw events, 400 events/s, one day from 08:00 UTC:** one finalized attempt
+  ([08:00, 09:00)), then none over the quota. The slices are 45 minutes long except
+  [08:00, 08:30) (the retry), [23:30, 00:00) (ended on midnight) and [00:00, 00:30), which
+  reads 45 minutes before midnight. No job reads more than 2.22M events.
+* **`tstats`, 350 events/s, two days from midnight:** one finalized attempt ([00:00, 01:00)).
+  The accepted first slice, [00:00, 00:30), reads from 45 minutes before midnight; the slice
+  over the second midnight is [23:45, 00:30), with a 30-minute look-back. Every later job
+  reads at most 3.2 times its slice, and none is over the quota.
+* At 400 events/s (`tstats`) or 450 events/s (raw) from midnight, the 15-minute slice
+  [00:15, 00:30) cannot fit (its job reads 6 times its length, 6.33 with `tstats`): it is
+  finalized and read partially, with the warning.
+
+Not yet measured in Splunk.
 
 ## 2. The in-browser engine
 
@@ -360,7 +424,7 @@ threshold split it into pairs below the 3-host minimum.
 * **Quiet devices form no sessions.** IoT devices with a few beacons an hour never reach
   `min_flows` (5) in 15 minutes.
 * **The baseline needs history.** Hosts with fewer than `min_history` (3) sessions are marked
-  `new_host`, not judged on novelty. This data averages 1.5 sessions per host a day, so that
+  `new_host`, not judged on novelty against their own history (rare external peers still are). This data averages 1.5 sessions per host a day, so that
   covers about the first 2 days of a host's baseline.
 
 ## 4. A 20,000-host fleet (engine only)
@@ -424,11 +488,14 @@ threshold was 0.9371.
 
 * **All 7 attack hosts were found.** Their nearest-neighbour scores were 0.60–0.82; the 134
   benign flags scored 0.83–0.937.
-* **43 of the benign flags are a test artifact.** All 43 are servers whose session starts in
-  the first 30 seconds after midnight. This benchmark sessionized each day's file on its own,
-  so every session running across midnight was cut, and about 3,000 a day (7% of all
-  sessions) appear to start at 00:00. The app's Splunk search does not cut there: it looks back
-  30 minutes before a range and drops sessions that started earlier.
+* **43 of the benign flags were servers whose session started in the first 30 seconds after
+  midnight.** This benchmark (0.3.0, without the session cap) sessionized each day's file on
+  its own, so every session running across midnight was cut, and about 3,000 a day (7% of all
+  sessions) appeared to start at 00:00. The 0.3.0 Splunk search did not cut there: it looked
+  back 30 minutes before a range and dropped sessions that started earlier. Since 0.4.0 the
+  session cap (default 24 hours) does start a new session at the first flow after midnight UTC
+  for a source IP whose activity began at least 15 minutes before midnight, in the app too, so most
+  such sessions are now real ones. Their flag rate with 0.4.0 has not been measured yet.
 * **The other 91 (0.21%)** are workstations between 07:00 and 21:00, mostly with a first-time
   internal peer or service, as at 2,500 hosts.
 
@@ -971,7 +1038,7 @@ this over one real hour:
 
 Version 0.3.0 can load only listed source IPs and CIDR ranges (the app's README has the
 details). The question here is whether Splunk then reads less, and whether the listed hosts
-come out as in a full load. Measured on the stress day (2026-11-07: 5.4 million events, 5.8
+come out as in a full load. Measured on 0.3.0, on the stress day (2026-11-07: 5.4 million events, 5.8
 million read by the full sliced load, whose slices overlap) and the demo day, on an otherwise
 idle Splunk 10.6, with `spl_bench.mjs --sliced --source-ips …`:
 

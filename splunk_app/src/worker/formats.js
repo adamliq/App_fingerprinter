@@ -134,11 +134,32 @@ const plainObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 const numOrNull = (v) => (finite(v) ? v : null);
 const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-/** Baseline info from a bundle: timestamps, mode, fingerprint order and a flat source summary. */
+// the settings that decide what a session is, with their config types (baseline_info.session_params)
+const SESSION_PARAM_TYPES = { idle_gap: "number", window: "number", min_flows: "number", session_cap: "number", sources: "string", internal_nets: "list" };
+
+/** Session settings from stored or imported data, each with its config type; undefined when none is usable. */
+export function cleanSessionParams(p) {
+  if (!plainObj(p)) return undefined;
+  const out = [];
+  for (const [k, type] of Object.entries(SESSION_PARAM_TYPES)) {
+    const v = p[k];
+    if (type === "number" ? finite(v) : type === "string" ? typeof v === "string" && v.length <= 64
+      : Array.isArray(v) && v.length <= 1000 && v.every((x) => typeof x === "string" && x.length <= 64)) {
+      out.push([k, type === "list" ? v.slice() : v]);
+    }
+  }
+  return out.length ? Object.fromEntries(out) : undefined;
+}
+
+/** Baseline info from a bundle: timestamps, mode, fingerprint order and format, session settings and a flat source summary. */
 export function cleanBaselineInfo(info) {
   const out = {};
   if (!plainObj(info)) return out;
   for (const k of ["built_at", "learned_at", "from", "to", "added"]) if (finite(info[k])) out[k] = info[k];
+  if (Number.isInteger(info.format_version) && info.format_version > 0) out.format_version = info.format_version;
+  const params = cleanSessionParams(info.session_params);
+  if (params) out.session_params = params;
+  if (Array.isArray(info.accepted_ids)) out.accepted_ids = info.accepted_ids.filter((x) => typeof x === "string" && x.length <= 200).slice(0, 20000);
   if (info.mode === "replace" || info.mode === "append") out.mode = info.mode;
   if (info.fingerprints === "in-order") out.fingerprints = "in-order";
   if (Array.isArray(info.readers)) out.readers = [...new Set(info.readers.filter((r) => r === "tstats" || r === "events"))].sort();
@@ -171,6 +192,25 @@ function numMap(m) {
   return Object.fromEntries(out);
 }
 
+// The baseline measures whose percentiles auto-tune reports (P2.7), all kept in the trimmed baseline documents.
+export const PERCENTILE_FEATURES = Object.freeze([
+  "max_distinct_peers_per_burst", "max_dsts_per_service", "max_services_per_dst", "max_tcp_ports_per_dst", "max_udp_ports_per_dst",
+  "broad_hosts_count", "max_auth_allowed_flows", "deny_ratio", "bytes_sent", "distinct_pairs", "record_rate_window_per_min",
+  "flows", "flows_after_window",
+]);
+const PERCENTILE_KEYS = ["p50", "p90", "p99", "max", "n"];
+
+/** Baseline percentiles from a bundle: known measures only, each {p50, p90, p99, max, n} of numbers or nulls; null when none is usable. */
+function cleanPercentiles(fp) {
+  if (!plainObj(fp)) return null;
+  const out = [];
+  for (const k of PERCENTILE_FEATURES) {
+    const v = fp[k];
+    if (plainObj(v)) out.push([k, Object.fromEntries(PERCENTILE_KEYS.map((q) => [q, numOrNull(v[q])]))]);
+  }
+  return out.length ? Object.fromEntries(out) : null;
+}
+
 /** A tuning result from a bundle, or null when its histograms are unusable. */
 export function cleanTune(t) {
   if (!plainObj(t)) return null;
@@ -184,5 +224,65 @@ export function cleanTune(t) {
     suggested_outlier_threshold: thr(t.suggested_outlier_threshold), suggested_cluster_threshold: thr(t.suggested_cluster_threshold),
     loo_hist, cross_hist,
     params: { outlierPct: finite(p.outlierPct) ? p.outlierPct : 0.5, margin: finite(p.margin) ? p.margin : 0.02 },
+    // the baseline's own measures (tunes from before 0.4.0 have none)
+    ...(Object.hasOwn(t, "feature_percentiles") ? { feature_percentiles: cleanPercentiles(t.feature_percentiles) } : {}),
+    ...(typeof t.percentiles_sampled === "boolean" ? { percentiles_sampled: t.percentiles_sampled } : {}),
+    ...(finite(t.percentiles_docs) ? { percentiles_docs: t.percentiles_docs } : {}),
+    ...(typeof t.percentiles_note === "string" ? { percentiles_note: t.percentiles_note.slice(0, 500) } : {}),
   };
+}
+
+// ---- analyst dispositions (kv value "dispositions", bundles) ----------------
+export const DISPOSITION_LABELS = Object.freeze(["true_positive", "false_positive", "expected", "unknown"]);
+export const DISPOSITIONS_MAX = 20000;
+export const DISPOSITION_NOTE_MAX = 500;
+
+/**
+ * Stored or imported dispositions, { [session_id]: {label, note, at, entity, start, level, exec_class, patterns, types} },
+ * rebuilt from known fields: an entry with an unknown label, a note over 500 characters, a time that is not a number or
+ * a string over 200 characters is dropped; beyond 20,000 entries the oldest (by at) go. A time more than a day after `now`
+ * becomes `now`, so an entry cannot win every later merge (mergeDispositions keeps the newer one).
+ */
+export function cleanDispositions(v, now = Date.now()) {
+  if (!plainObj(v)) return {};
+  const str = (x) => typeof x === "string" && x.length <= 200;
+  const strList = (x) => Array.isArray(x) && x.length <= 200 && x.every(str);
+  const out = [];
+  for (const [id, e] of Object.entries(v)) {
+    if (BAD_KEYS.has(id) || !str(id) || !id || !plainObj(e) || !DISPOSITION_LABELS.includes(e.label) || !finite(e.at)) continue;
+    if (e.note !== undefined && !(typeof e.note === "string" && e.note.length <= DISPOSITION_NOTE_MAX)) continue;
+    if (![e.entity, e.level, e.exec_class].every((x) => x === undefined || x === null || str(x))) continue;
+    if (!(e.start === undefined || e.start === null || finite(e.start))) continue;
+    if (![e.patterns, e.types].every((x) => x === undefined || strList(x))) continue;
+    out.push([id, {
+      label: e.label, note: e.note ?? "", at: e.at > now + 86400000 ? now : e.at, entity: e.entity ?? null, start: e.start ?? null,
+      level: e.level ?? null, exec_class: e.exec_class ?? null, patterns: [...(e.patterns || [])], types: [...(e.types || [])],
+    }]);
+  }
+  if (out.length > DISPOSITIONS_MAX) out.sort((a, b) => b[1].at - a[1].at).length = DISPOSITIONS_MAX;
+  return Object.fromEntries(out);
+}
+
+/** Drop the oldest entries (by at) of a dispositions object beyond 20,000, in place; returns it. */
+export function trimDispositions(d) {
+  const ids = Object.keys(d);
+  if (ids.length <= DISPOSITIONS_MAX) return d;
+  ids.sort((a, b) => d[a].at - d[b].at || (a < b ? -1 : a > b ? 1 : 0));
+  for (const id of ids.slice(0, ids.length - DISPOSITIONS_MAX)) delete d[id];
+  return d;
+}
+
+/**
+ * Merge cleaned dispositions (cleanDispositions) into `mine`, in place: an entry is taken when `mine` has none for its
+ * session or an older one (by at). Returns how many entries were added or replaced.
+ */
+export function mergeDispositions(mine, theirs) {
+  let n = 0;
+  for (const [id, e] of Object.entries(theirs)) {
+    if (Object.hasOwn(mine, id) && !(e.at > mine[id].at)) continue;
+    mine[id] = e;
+    n++;
+  }
+  trimDispositions(mine);
+  return n;
 }

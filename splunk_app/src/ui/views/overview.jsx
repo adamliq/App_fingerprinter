@@ -2,18 +2,47 @@ import { useContext, useMemo, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, Tile, Empty, DataTable, Seg, TypeBadges } from "../components.jsx";
 import { Chart, timelineOption, histogramOption, rankedBarsOption, heatmapOption } from "../charts.jsx";
-import { fmtNum, fmtScore, fmtTime, fmtWhen } from "../format.js";
+import { fmtNum, fmtScore, fmtTime, fmtWhen, fmtDur } from "../format.js";
+import { LEGACY_RUN_BANNER, isLegacyRun, runMarkPhrase, analystValidation, ratePct } from "../triage.js";
 
 export const SIGNAL_LABEL = {
   new_host: "new host", novel_service: "novel service", novel_internal_peer: "novel internal peer",
   novel_internal_subnet: "novel subnet", rare_external_peer: "rare external peer", machine_speed_fanout: "machine-speed fan-out",
-  periodic_beacon: "periodic beacon", horizontal_sweep: "horizontal sweep", vertical_scan: "vertical port scan",
-  lateral_admin_fanout: "lateral admin fan-out", high_deny_ratio: "high deny ratio", large_upload: "large upload",
+  periodic_beacon: "periodic beacon", horizontal_sweep: "horizontal sweep", vertical_scan: "vertical scan",
+  lateral_admin_fanout: "permitted admin-port fan-out", high_deny_ratio: "high blocked share", large_upload: "large upload",
+  persistent_retry: "repeated blocked attempts", blocked_admin_fanout: "blocked admin-port attempts",
+  broad_discovery: "broad discovery", auth_service_repeat: "repeated auth-port connections",
 };
+
+const CLUSTER_SUB = "Near-identical sessions from different source IPs: consistent with automation, sanctioned or not (deployment, "
+  + "backup, monitoring, or a worm or bot); the operator cannot be determined from firewall logs.";
+const VALIDATION_SUB = "Your dispositions for this run's anomalies, stored in this browser. Confirmed rate = true positives ÷ (true "
+  + "positives + false positives + expected). Still unknown = (unknown + not reviewed) ÷ anomalies. Expected marks activity that was "
+  + "correctly assessed but is authorised, such as an approved scanner.";
+
+/** One "Analyst validation" table: first column {name}, then the disposition counts and the two rates. */
+function ValidationTable({ name, rows }) {
+  return (
+    <div>
+      <h3>By {name === "Level" ? "assessment level" : name === "Pattern" ? "pattern" : "execution class"}</h3>
+      <DataTable rowKey={(r) => r.key ?? "–"} rows={rows} maxHeight={260} columns={[
+        { key: "label", label: name },
+        { key: "anomalies", label: "Anomalies", num: true },
+        { key: "true_positive", label: "True positive", num: true },
+        { key: "false_positive", label: "False positive", num: true },
+        { key: "expected", label: "Expected", num: true },
+        { key: "unknown", label: "Unknown", num: true },
+        { key: "not_reviewed", label: "Not reviewed", num: true },
+        { key: "confirmed_rate", label: "Confirmed rate", num: true, render: (r) => ratePct(r.confirmed_rate) },
+        { key: "still_unknown", label: "Still unknown", num: true, render: (r) => ratePct(r.still_unknown) },
+      ]} />
+    </div>
+  );
+}
 export const sigLabel = (k) => SIGNAL_LABEL[k] || k.replace(/_/g, " ");
 
 export function OverviewView() {
-  const { status, run, openSession, showGraph, setTab } = useContext(Ctx);
+  const { status, run, dispositions, openSession, showGraph, setTab } = useContext(Ctx);
   const [hostMetric, setHostMetric] = useState("anomalies");
   const [showTable, setShowTable] = useState(false);
 
@@ -22,14 +51,15 @@ export function OverviewView() {
     const byHost = new Map();
     for (const r of run.results) {
       let h = byHost.get(r.entity);
-      if (!h) { h = { entity: r.entity, sessions: 0, anomalies: 0, risk: 0, minNn: 1 }; byHost.set(r.entity, h); }
+      if (!h) { h = { entity: r.entity, sessions: 0, anomalies: 0, score: null, minNn: 1 }; byHost.set(r.entity, h); }
       h.sessions++;
-      if (r.types.length) { h.anomalies++; h.risk = Math.max(h.risk, r.risk || 0); }
+      const score = r.score ?? null; // runs made by an older version have none
+      if (r.types.length) { h.anomalies++; if (score !== null) h.score = Math.max(h.score ?? 0, score); }
       h.minNn = Math.min(h.minNn, r.nn_score);
     }
     const hosts = [...byHost.values()];
-    // host x signal heatmap over hosts with anomalies (top 15 by risk)
-    const hot = hosts.filter((h) => h.anomalies).sort((a, b) => b.risk - a.risk || b.anomalies - a.anomalies).slice(0, 15);
+    // source IP x signal heatmap over source IPs with anomalies (top 15 by attack score)
+    const hot = hosts.filter((h) => h.anomalies).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.anomalies - a.anomalies).slice(0, 15);
     const hotSet = new Set(hot.map((h) => h.entity));
     const kindCount = new Map();
     const cellMap = new Map();
@@ -51,41 +81,55 @@ export function OverviewView() {
       if (!clusters.has(a.cluster.id)) clusters.set(a.cluster.id, { ...a.cluster, sessions: [] });
       clusters.get(a.cluster.id).sessions.push(a.session_id);
     }
-    return { hosts, heat: { hosts: hostNames, kinds: kinds.map(sigLabel), cells }, clusters: [...clusters.values()] };
+    const evidence = run.cluster_evidence || {};
+    return { hosts, heat: { hosts: hostNames, kinds: kinds.map(sigLabel), cells },
+             clusters: [...clusters.values()].map((c) => ({ ...c, evidence: Object.hasOwn(evidence, c.id) ? evidence[c.id] : null })) };
   }, [run]);
+  const validation = useMemo(() => (run && !isLegacyRun(run) ? analystValidation(run.anomalies, dispositions?.entries) : null),
+    [run, dispositions]);
 
+  // data written by a newer version: shown where the older-version banner goes, also before a run
+  const future = status.future && <p class="fp-warntext fp-small" role="status" style={{ margin: "0 0 10px" }}>{status.future.text}</p>;
   if (!status.baseline.sessions) {
-    return <Empty title="No baseline yet">Start on <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button>: pull a week of FortiGate traffic from Splunk (or drop log files) and build the baseline. Everything runs in this browser tab.</Empty>;
+    return <>{future}<Empty title="No baseline yet">Start on <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button>: pull a week of FortiGate traffic from Splunk (or drop log files) and build the baseline. Everything runs in this browser tab.</Empty></>;
   }
   if (!run) {
-    return <Empty title="No detection run yet">The baseline holds {fmtNum(status.baseline.sessions)} sessions. Go to <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button> and analyse recent traffic.</Empty>;
+    return <>{future}<Empty title="No detection run yet">The baseline holds {fmtNum(status.baseline.sessions)} sessions. Go to <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button> and analyse recent traffic.</Empty></>;
   }
   const s = status.run;
-  const topHosts = [...derived.hosts].filter((h) => (hostMetric === "anomalies" ? h.anomalies : h.risk))
-    .sort((a, b) => (hostMetric === "anomalies" ? b.anomalies - a.anomalies || b.risk - a.risk : b.risk - a.risk || b.anomalies - a.anomalies)).slice(0, 12);
+  const legacy = !!s.legacy || isLegacyRun(run);
+  const metric = legacy ? "anomalies" : hostMetric; // older runs have no attack score
+  const byScore = (a, b) => (b.score ?? -1) - (a.score ?? -1);
+  const topHosts = [...derived.hosts].filter((h) => (metric === "anomalies" ? h.anomalies : h.score))
+    .sort((a, b) => (metric === "anomalies" ? b.anomalies - a.anomalies || byScore(a, b) : byScore(a, b) || b.anomalies - a.anomalies)).slice(0, 12);
+  const lv = s.levels || { likely: 0, suspected: 0, possible: 0 };
 
   return (
     <div>
+      {future}
+      {legacy && <p class="fp-warntext fp-small" role="status" style={{ margin: "0 0 10px" }}>{LEGACY_RUN_BANNER}</p>}
       {s.warnings?.map((w) => <p key={w} class="fp-warntext fp-small" role="status" style={{ margin: "0 0 10px" }}>{w}</p>)}
       {s.sourceIps?.length > 0 && <p class="fp-muted fp-small" style={{ margin: "0 0 10px" }}>
         This run analysed only source IP{s.sourceIps.length > 1 ? "s" : ""} {s.sourceIps.length > 5 ? `${s.sourceIps.slice(0, 5).join(", ")} and ${s.sourceIps.length - 5} more` : s.sourceIps.join(", ")}.
-        CLUSTER only groups sessions from {status.cfg.cluster_min_hosts} or more of the hosts searched.</p>}
+        CLUSTER only groups sessions from {status.cfg.cluster_min_hosts} or more of the source IPs searched.</p>}
       <div class="fp-tiles">
         <Tile label="Sessions analysed" value={fmtNum(s.sessions)} note={`${fmtWhen(s.at)}${s.source?.rescored ? " · re-scored" : ""}`} />
         <Tile label="Anomalous sessions" value={fmtNum(s.anomalies)} note={`${s.sessions ? ((100 * s.anomalies) / s.sessions).toFixed(1) : 0}% of sessions`} />
+        <Tile label="Attack assessment" value={legacy ? "–" : fmtNum(lv.likely + lv.suspected)}
+              note={legacy ? "not available for runs made by an older version" : `${fmtNum(lv.likely)} likely · ${fmtNum(lv.suspected)} suspected · ${fmtNum(lv.possible)} possible`} />
         <Tile label="OUTLIER" value={fmtNum(s.outliers)} note={`NN similarity < ${s.thresholds.outlier}`} />
-        <Tile label="CLUSTER groups" value={fmtNum(s.clusters)} note={`≥ ${status.cfg.cluster_min_hosts} hosts at ≥ ${s.thresholds.cluster}`} />
-        <Tile label="Hosts affected" value={fmtNum(s.hosts)} note={`of ${fmtNum(derived.hosts.length)} active`} />
-        <Tile label="Baseline" value={fmtNum(status.baseline.sessions)} note={`${fmtNum(status.baseline.hosts)} host profiles${s.learned ? ` · +${s.learned} learned` : ""}`} />
+        <Tile label="CLUSTER groups" value={fmtNum(s.clusters)} note={`≥ ${status.cfg.cluster_min_hosts} source IPs at ≥ ${s.thresholds.cluster}`} />
+        <Tile label="Source IPs affected" value={fmtNum(s.hosts)} note={`of ${fmtNum(derived.hosts.length)} active`} />
+        <Tile label="Baseline" value={fmtNum(status.baseline.sessions)} note={`${fmtNum(status.baseline.hosts)} source IP profiles${s.learned ? ` · +${s.learned} learned` : ""}`} />
       </div>
 
       <div class="fp-grid cols-2">
-        <Card title="Sessions over time" sub="Each mark is one session (first 15 minutes after the host went active), placed by how similar it is to its nearest baseline session. Click a mark to open it."
+        <Card title="Sessions over time" sub={runMarkPhrase(run, status.cfg)}
               actions={<><Seg value={showTable ? "table" : "chart"} options={[["chart", "Chart"], ["table", "Table"]]} onChange={(v) => setShowTable(v === "table")} /></>}>
           {showTable ? (
             <DataTable maxHeight={300} rows={run.results} onRowClick={(r) => openSession(r.session_id)} initialSort={{ key: "nn_score", dir: "asc" }} columns={[
               { key: "start", label: "Start", render: (r) => fmtTime(r.start) },
-              { key: "entity", label: "Host", render: (r) => <span class="fp-mono">{r.entity}</span> },
+              { key: "entity", label: "Source IP", render: (r) => <span class="fp-mono">{r.entity}</span> },
               { key: "nn_score", label: "NN sim.", num: true, render: (r) => fmtScore(r.nn_score) },
               { key: "types", label: "Result", render: (r) => <TypeBadges types={r.types} />, sort: (r) => r.types.length },
             ]} />
@@ -100,31 +144,47 @@ export function OverviewView() {
       </div>
 
       <div class="fp-grid cols-2" style={{ marginTop: "14px" }}>
-        <Card title="Hosts to look at" sub="Click a bar to open the host in the network graph."
-              actions={<Seg value={hostMetric} options={[["anomalies", "By anomalies"], ["risk", "By max risk"]]} onChange={setHostMetric} />}>
+        <Card title="Source IPs to look at" sub="Click a bar to open the source IP in the network graph."
+              actions={<Seg value={metric} onChange={setHostMetric} options={[["anomalies", "By anomalies"],
+                ["score", "By max attack score", legacy ? { disabled: true, title: "Not available for runs made by an older version" } : undefined]]} />}>
           {topHosts.length ? (
-            <Chart height={Math.max(160, 26 * topHosts.length + 40)} label="Hosts ranked"
-                   option={rankedBarsOption({ items: topHosts.map((h) => ({ label: h.entity, id: h.entity, value: hostMetric === "anomalies" ? h.anomalies : h.risk })),
-                                              valueName: hostMetric === "anomalies" ? "anomalous sessions" : "max risk score" })}
+            <Chart height={Math.max(160, 26 * topHosts.length + 40)} label="Source IPs ranked"
+                   option={rankedBarsOption({ items: topHosts.map((h) => ({ label: h.entity, id: h.entity, value: metric === "anomalies" ? h.anomalies : h.score })),
+                                              valueName: metric === "anomalies" ? "anomalous sessions" : "max attack score" })}
                    onClick={(p) => p.name && showGraph(p.name)} />
-          ) : <div class="fp-muted">No anomalous hosts in this run.</div>}
+          ) : <div class="fp-muted">No anomalous source IPs in this run.</div>}
         </Card>
-        <Card title="What made them stand out" sub="Key signals in anomalous sessions, per host (sessions with the signal).">
+        <Card title="What made them stand out" sub="Key signals in anomalous sessions, per source IP (sessions with the signal).">
           {derived.heat.cells.length ? (
-            <Chart height={Math.max(220, 26 * derived.heat.kinds.length + 120)} label="Heatmap of key signals by host" option={heatmapOption(derived.heat)}
+            <Chart height={Math.max(220, 26 * derived.heat.kinds.length + 120)} label="Heatmap of key signals by source IP" option={heatmapOption(derived.heat)}
                    onClick={(p) => p.value && showGraph(derived.heat.hosts[p.value[0]])} />
           ) : <div class="fp-muted">No key signals among anomalies.</div>}
         </Card>
       </div>
 
       {derived.clusters.length > 0 && (
-        <Card title="CLUSTER groups" sub="Near-identical sessions from different hosts - typical of automation, worms or one operator replaying the same playbook." style={{ marginTop: "14px" }}>
+        <Card title="CLUSTER groups" sub={CLUSTER_SUB} style={{ marginTop: "14px" }}>
           <DataTable rowKey={(c) => c.id} rows={derived.clusters} maxHeight={260} onRowClick={(c) => openSession(c.sessions[0])} columns={[
             { key: "id", label: "Cluster" },
-            { key: "hosts", label: "Hosts", render: (c) => <span class="fp-mono">{c.hosts.join(", ")}</span>, sort: (c) => c.hosts.length },
+            { key: "hosts", label: "Source IPs", render: (c) => <span class="fp-mono">{c.hosts.join(", ")}</span>, sort: (c) => c.hosts.length },
             { key: "size", label: "Sessions", num: true },
             { key: "min_similarity", label: "Similarity", num: true, render: (c) => `${c.min_similarity} – ${c.max_similarity}` },
+            { key: "spread", label: "Start spread", num: true, sort: (c) => c.evidence?.start_spread_s ?? null,
+              render: (c) => (Number.isFinite(c.evidence?.start_spread_s) ? fmtDur(c.evidence.start_spread_s) : "–") },
+            { key: "shared", label: "Shared targets", num: true, sort: (c) => c.evidence?.shared ?? null,
+              render: (c) => (c.evidence ? <span title={c.evidence.common_targets?.length ? `Common targets: ${c.evidence.common_targets.join(", ")}` : undefined}>
+                {`${fmtNum(c.evidence.shared)} · Jaccard ${c.evidence.jaccard_mean ?? "–"}`}</span> : "–") },
           ]} />
+        </Card>
+      )}
+
+      {validation && run.anomalies.length > 0 && (
+        <Card title="Analyst validation" sub={VALIDATION_SUB} style={{ marginTop: "14px" }}>
+          <div class="fp-grid">
+            <ValidationTable name="Level" rows={validation.level} />
+            <ValidationTable name="Pattern" rows={validation.pattern} />
+            <ValidationTable name="Execution" rows={validation.execution} />
+          </div>
         </Card>
       )}
     </div>

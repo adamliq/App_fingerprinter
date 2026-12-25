@@ -3,21 +3,40 @@ import { ProfileStore } from "./profiles.js";
 import { fingerprintAgg } from "./fingerprint.js";
 import { cosine } from "./embed.js";
 import { SparseVectorStore, toSparse, sparseDot } from "../vdb/sparse.js";
+import { pyRound } from "./pyfmt.js";
 
 export function metaOf(fp) {
   return { session_id: fp.session_id, entity: fp.entity, start: fp.start,
            signals: fp.signals.map((s) => s.kind), text: fp.text };
 }
 
-export function edgeTable(agg, limit = 40) {
+/**
+ * One connection (as graph.py _edge_row): permitted (allowed) and blocked flows, first and last contact,
+ * and the timing (mean interval, CV) once the edge has at least minIntervals intervals.
+ */
+function edgeRow(e, agg, minIntervals) {
+  const timed = e.flows - 1 >= minIntervals;
+  return {
+    dst: e.dst, service: e.service, internal: e.internal, flows: e.flows, blocked: e.blocked,
+    sent: e.sent, rcvd: e.rcvd, offset_s: pyRound(e.first - agg.start, 1),
+    allowed: e.flows - e.blocked, last_s: pyRound(e.last - agg.start, 1), n_iv: e.flows - 1,
+    every_s: timed ? pyRound(e.iv_mean, 1) : null,
+    cv: !timed || e.iv_cv === null || e.iv_cv === undefined ? null : pyRound(e.iv_cv, 2),
+  };
+}
+
+/** The most informative edges for an analyst: blocked/internal/high-volume first (graph.py edge_table). */
+export function edgeTable(agg, limit = 40, minIntervals = 5) {
   const edges = [...agg.edges].sort((a, b) =>
     (b.blocked > 0) - (a.blocked > 0) || (b.internal - a.internal) || (b.sent + b.rcvd) - (a.sent + a.rcvd));
-  const out = edges.slice(0, limit).map((e) => ({
-    dst: e.dst, service: e.service, internal: e.internal, flows: e.flows, blocked: e.blocked,
-    sent: e.sent, rcvd: e.rcvd, offset_s: Math.round((e.first - agg.start) * 10) / 10,
-  }));
+  const out = edges.slice(0, limit).map((e) => edgeRow(e, agg, minIntervals));
   if (edges.length > limit) out.push({ note: `${edges.length - limit} more edges omitted` });
   return out;
+}
+
+/** The first `limit` edges in first-contact order (the aggregate's edge order), as edgeTable rows (graph.py edge_sequence). */
+export function edgeSequence(agg, limit = 40, minIntervals = 5) {
+  return agg.edges.slice(0, limit).map((e) => edgeRow(e, agg, minIntervals));
 }
 
 const byTime = (a, b) => a.start - b.start || (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0);
@@ -146,8 +165,10 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
     session_id: r.fp.session_id, entity: r.fp.entity, start: r.fp.start, end: r.fp.end, types: r.types,
     nn_score: r4(r.nn_score), nn_session: r.nn_session, own_history_score: r4(r.own_history_score),
     cluster: r.cluster || null, cluster_score: r4(r.cluster_score),
-    signals: r.fp.signals.map(({ pillar, kind, severity, text }) => ({ pillar, kind, severity, text })),
-    fingerprint: r.fp.text, features: r.fp.features, edges: edgeTable(r.agg),
+    signals: r.fp.signals.map(({ pillar, kind, severity, text, details }) => ({ pillar, kind, severity, text, details })),
+    fingerprint: r.fp.text, features: r.fp.features,
+    edges: edgeTable(r.agg, 40, cfg.min_timing_intervals),
+    edges_in_time_order: edgeSequence(r.agg, 40, cfg.min_timing_intervals),
   }));
 
   if (learn) {

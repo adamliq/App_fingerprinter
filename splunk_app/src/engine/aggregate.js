@@ -1,9 +1,17 @@
 // Sessionization + edge aggregation, mirroring fortiprint/sessionize.py and aggregate.py.
 import { NetClassifier } from "./net.js";
 import { compactUtc } from "./pyfmt.js";
+import { FORMAT_VERSION } from "./version.js";
 
-export const SCHEMA_VERSION = 1;
+// Every session aggregate carries v: the fingerprint format it was cut and aggregated with
+// (aggregates without it, or with 1, are from 0.3.0 or older).
+export const SCHEMA_VERSION = FORMAT_VERSION;
 
+/**
+ * Per-source activity sessions: a new one starts after idle_gap seconds of silence and, with
+ * session_cap, at the first flow after each multiple of session_cap seconds of UTC time that
+ * is at least window seconds into the activity (see fortiprint/sessionize.py).
+ */
 export function sessionize(flows, cfg) {
   const nets = new NetClassifier(cfg.internal_nets);
   const bySrc = new Map();
@@ -13,13 +21,19 @@ export function sessionize(flows, cfg) {
     bySrc.get(f.srcip).push(f);
   }
   const sessions = [];
+  const cap = Number(cfg.session_cap) || 0;
   for (const [src, fl] of bySrc) {
     fl.sort((a, b) => a.ts - b.ts); // stable, like Python's sort
-    let cur = null, last = null;
+    let cur = null, last = null, act = null, key = null;
     for (const f of fl) {
-      if (cur === null || f.ts - last > cfg.idle_gap) {
+      const fresh = cur === null || f.ts - last > cfg.idle_gap;
+      if (fresh) act = f.ts; // start of the activity period
+      let g = "h" + act;
+      if (cap) { const b = Math.floor(f.ts / cap) * cap; if (b - act >= cfg.window) g = "b" + b; }
+      if (fresh || g !== key) {
         if (cur) sessions.push(cur);
         cur = { entity: src, start: f.ts, flows: [], truncated: 0 };
+        key = g;
       }
       last = f.ts;
       if (cfg.window && f.ts - cur.start > cfg.window) cur.truncated++;

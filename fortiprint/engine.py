@@ -12,8 +12,9 @@ from .baseline import ProfileStore
 from .config import Config, NetClassifier
 from .embed import Embedder, get_embedder
 from .fingerprint import Fingerprint, fingerprint_agg
-from .graph import edge_table
+from .graph import edge_sequence, edge_table
 from .sessionize import Session
+from .version import FORMAT_VERSION, StateFormatError
 
 
 def to_aggs(sessions: list[Session], cfg: Config) -> list[SessionAgg]:
@@ -42,14 +43,25 @@ class State:
     def save(self, d: Path) -> None:
         d.mkdir(parents=True, exist_ok=True)
         (d / "config.json").write_text(json.dumps(
-            {"config": self.cfg.to_dict(), "embedder": self.embedder_name,
+            {"format_version": FORMAT_VERSION, "config": self.cfg.to_dict(), "embedder": self.embedder_name,
              "fingerprints": self.fingerprints}, indent=2))
         self.profiles.save(d / "profiles.json")
         self.store.save(d)
 
     @classmethod
     def load(cls, d: Path) -> "State":
+        """Raises StateFormatError for a state in another fingerprint format."""
         meta = json.loads((d / "config.json").read_text())
+        v = meta.get("format_version", 1)
+        if not isinstance(v, int) or isinstance(v, bool):
+            v = 1
+        if v > FORMAT_VERSION:
+            raise StateFormatError(f"{d} was built by a newer fortiprint (fingerprint format {v}); upgrade fortiprint to use it.")
+        if v < FORMAT_VERSION:
+            raise StateFormatError(
+                f"{d} holds a baseline in fingerprint format {v} from an older fortiprint. This version cuts sessions "
+                "at the session cap and uses new signals, so old and new fingerprints cannot be compared. "
+                f"Rebuild it: fortiprint baseline LOGS --state {d}")
         return cls(Config.from_dict(meta["config"]), meta["embedder"],
                    ProfileStore.load(d / "profiles.json"), NumpyStore.load(d),
                    fingerprints=meta.get("fingerprints"))
@@ -98,7 +110,7 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
     cfg = state.cfg
     fps = [fingerprint_agg(a, state.profiles, cfg) for a in aggs]
     if not fps:
-        return {"sessions": 0, "anomalies": []}
+        return {"format_version": FORMAT_VERSION, "sessions": 0, "anomalies": []}
     V = state.embedder.embed(fps)
 
     nn_any = state.store.search(V, k=3)
@@ -168,26 +180,32 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
         anomalies.append({
             "session_id": fp.session_id,
             "entity": fp.entity,
+            "start": fp.start,
+            "end": fp.end,
             "types": r["types"],
             "nn_score": round(r["nn_score"], 4),
             "nn_session": r["nn_session"],
             "own_history_score": None if r["own_history_score"] is None else round(r["own_history_score"], 4),
             "cluster": r.get("cluster"),
             "cluster_score": round(r["cluster_score"], 4) if "cluster_score" in r else None,
-            "signals": [{"pillar": s.pillar, "kind": s.kind, "severity": s.severity, "text": s.text}
-                        for s in fp.signals],
+            "signals": [{"pillar": s.pillar, "kind": s.kind, "severity": s.severity, "text": s.text,
+                         "details": s.details} for s in fp.signals],
             "fingerprint": fp.text,
             "features": fp.features,
-            "edges": edge_table(r["session"]),
+            "edges": edge_table(r["session"], 40, cfg.min_timing_intervals),
+            "edges_in_time_order": edge_sequence(r["session"], 40, cfg.min_timing_intervals),
         })
 
     if learn:
-        clean = [r["session"] for r in results if not r["types"]]
+        # sessions already in the baseline (overlapping inputs) are not added again, as in the browser (host.js rpc_detect)
+        have = {m["session_id"] for m in state.store.meta}
+        clean = [r["session"] for r in results if not r["types"] and r["session"].session_id not in have]
         if clean:
             fps2 = fingerprint_in_order(clean, state.profiles, cfg)
             state.store.add(state.embedder.embed(fps2), [_meta(fp) for fp in fps2])
 
     return {
+        "format_version": FORMAT_VERSION,
         "sessions": len(fps),
         "thresholds": {"outlier": cfg.outlier_threshold, "cluster": cfg.cluster_threshold},
         "score_distribution": {

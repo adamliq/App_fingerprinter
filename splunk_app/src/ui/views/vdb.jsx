@@ -5,6 +5,7 @@ import { Ctx } from "../app.jsx";
 import { Card, Tile, DataTable, Seg, useAsync } from "../components.jsx";
 import { Chart, histogramOption, simpleBarsOption, themeVars } from "../charts.jsx";
 import { fmtNum, fmtBytes, fmtScore, fmtTime, fmtWhen, download } from "../format.js";
+import { BUNDLE_SUB, futureText } from "../triage.js";
 
 function nnzHist(pairs) {
   if (!pairs?.length) return { lo: 0, hi: 1, counts: [] };
@@ -71,6 +72,7 @@ function QueryConsole() {
 function TuneCard() {
   const { status, runOp, engine, refresh, toast, theme } = useContext(Ctx);
   const t = status.tune;
+  const future = futureText(status); // data a newer version wrote: the engine refuses tuning
   const [params, setParams] = useState({ outlierPct: t?.params?.outlierPct ?? 0.5, margin: t?.params?.margin ?? 0.02 });
   const set = (k) => (e) => setParams((p) => ({ ...p, [k]: Number(e.target.value) }));
   const opts = useMemo(() => (t ? {
@@ -82,7 +84,7 @@ function TuneCard() {
       <div class="fp-row">
         <label class="fp-field">Outlier percentile<input type="number" step="0.1" min="0" max="50" value={params.outlierPct} onInput={set("outlierPct")} /></label>
         <label class="fp-field">Margin<input type="number" step="0.01" min="0" max="0.5" value={params.margin} onInput={set("margin")} /></label>
-        <button class="fp-btn" type="button" style={{ alignSelf: "flex-end" }} disabled={status.baseline.sessions < 10} onClick={() => runOp("tune", params).catch(() => {})}>Run tuning</button>
+        <button class="fp-btn" type="button" style={{ alignSelf: "flex-end" }} disabled={status.baseline.sessions < 10 || !!future} title={future || undefined} onClick={() => runOp("tune", params).catch(() => {})}>Run tuning</button>
         {t && <button class="fp-btn primary" type="button" style={{ alignSelf: "flex-end" }} onClick={async () => {
           await engine.call("setConfig", { cfg: { outlier_threshold: t.suggested_outlier_threshold } });
           await refresh(); toast("Suggested thresholds applied - re-score the last run to see the effect");
@@ -139,7 +141,7 @@ export function VectorDbView() {
       <QueryConsole />
       <TuneCard />
 
-      <Card title="Maintenance" sub="Bundles (.fpvdb) carry the baseline vectors, fingerprints, host profiles and thresholds - share one with a colleague, or move a baseline between browsers.">
+      <Card title="Maintenance" sub={BUNDLE_SUB}>
         <div class="fp-row">
           <button class="fp-btn" type="button" disabled={!status.baseline.sessions} onClick={async () => {
             const r = await runOp("exportBundle", {}, { refreshAfter: false }).catch(() => null);

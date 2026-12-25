@@ -115,9 +115,12 @@ export class VectorDB {
    *   docs    - session documents to write (all of them when replacing)
    *   values  - kv values switched together with the manifest ({key: value};
    *             undefined deletes the key)
+   *   delDocs - session ids whose documents go once the manifest is switched (not with
+   *             replace, which drops the old documents anyway); an interrupted delete
+   *             only leaves a document that no row has
    *   force   - overwrite whatever another tab stored (last writer wins)
    */
-  async commit(name, store, { replace = false, docs = [], values = {}, force = false } = {}) {
+  async commit(name, store, { replace = false, docs = [], values = {}, delDocs = [], force = false } = {}) {
     const key = manifestKey(name);
     const old = (await this.backend.get("kv", key)) || null;
     const expected = force ? (old?.token ?? null) : (this.tokens.has(name) ? this.tokens.get(name) : null);
@@ -158,6 +161,9 @@ export class VectorDB {
     this.collections.set(name, store);
     this.tokens.set(name, gen);
     this.lineages.set(name, lineage);
+    if (!newLineage) {
+      for (const sid of delDocs) await this.backend.del("docs", `${docPrefix(name, lineage)}\u0000${sid}`).catch(() => {});
+    }
     if (old) {
       await this.backend.delPrefix("blobs", `${name}/${old.gen}/`).catch(() => {});
       if (newLineage) await this.backend.delPrefix("docs", `${docPrefix(name, old.lineage)}\u0000`).catch(() => {});

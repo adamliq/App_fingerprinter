@@ -12,14 +12,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NoReturn
 
-from .analyst import analyse_all
-from .config import Config
+from .analyst import AI_SENTENCE, IMPACT_SENTENCE, analyse_all
+from .config import Config, js_text
 from .aggregate import SessionAgg
 from .engine import State, build_baseline, detect, to_aggs, tune
+from .version import FORMAT_VERSION, StateFormatError
 from .fingerprint import fingerprint_agg
 from .graph import to_cypher
 from .parser import read_flows
@@ -30,33 +34,220 @@ def _cfg_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("sessionization")
     g.add_argument("--idle-gap", type=float, help="seconds of silence that start a new session (default 1800)")
     g.add_argument("--window", type=float, help="seconds after session start to analyse, 0 = all (default 900)")
+    g.add_argument("--session-cap", type=float, help="start a new session at each UTC multiple of this many seconds, for activity "
+                                                     "that began at least --window seconds before it (0 = off; default 86400)")
     g.add_argument("--internal", action="append", help="internal CIDR (repeatable; default RFC1918)")
     g.add_argument("--sources", choices=["internal", "all"])
 
 
+# the dest of each _cfg_args flag (None when not given on the command line)
+SESSION_FLAGS = ("idle_gap", "window", "session_cap", "internal", "sources")
+
+
+def _whole(v):
+    """A whole number as an int, so a state's config and an export's session_params hold 21600, not 21600.0."""
+    return int(v) if isinstance(v, float) and v.is_integer() else v
+
+
+def _fail(text: str) -> NoReturn:
+    print(f"error: {text}", file=sys.stderr)
+    raise SystemExit(1)
+
+
 def _apply_cfg(cfg: Config, a: argparse.Namespace) -> Config:
     if getattr(a, "idle_gap", None) is not None:
-        cfg.idle_gap = a.idle_gap
+        cfg.idle_gap = _whole(a.idle_gap)
     if getattr(a, "window", None) is not None:
-        cfg.window = a.window
+        cfg.window = _whole(a.window)
+    if getattr(a, "session_cap", None) is not None:
+        cfg.session_cap = _whole(a.session_cap)
     if getattr(a, "internal", None):
         cfg.internal_nets = a.internal
     if getattr(a, "sources", None):
         cfg.sources = a.sources
+    errs = cfg.validate()
+    if errs:
+        for e in errs:
+            print(f"error: {e}", file=sys.stderr)
+        raise SystemExit(1)
     return cfg
 
 
-def _load_aggs(paths: list[str], cfg: Config) -> list[SessionAgg]:
+# The settings that decide what a session is: sessions cut with other values cannot be compared.
+SESSION_PARAMS = ("idle_gap", "window", "min_flows", "session_cap", "sources", "internal_nets")
+
+
+def session_params(cfg: Config) -> dict:
+    return {k: getattr(cfg, k) for k in SESSION_PARAMS}
+
+
+def _fmt_param(v) -> str:
+    """A session setting in a text, as fmtParam and paramsDiff in host.js write it."""
+    return " ".join(js_text(x) for x in v) if isinstance(v, list) else js_text(v)
+
+
+# The type of each session setting a file may record (SESSION_PARAM_TYPES in splunk_app/src/worker/formats.js).
+SESSION_PARAM_TYPES = {"idle_gap": "number", "window": "number", "min_flows": "number", "session_cap": "number",
+                       "sources": "text", "internal_nets": "texts"}
+
+
+def _finite(v) -> bool:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:  # an integer too large for a double: Infinity in JavaScript
+        return False
+
+
+def _short_text(v) -> bool:
+    """A string of at most 64 characters, counted as JavaScript counts them (UTF-16 code units)."""
+    return isinstance(v, str) and len(v.encode("utf-16-le")) <= 128
+
+
+def clean_session_params(p) -> dict:
+    """The session settings a file records that have their config type, as formats.js cleanSessionParams keeps
+    them: finite numbers (not true or false), a text of at most 64 characters, a list of at most 1000 such texts.
+    Anything else is ignored, as if it was not recorded."""
+    if not isinstance(p, dict):
+        return {}
+    out = {}
+    for k, t in SESSION_PARAM_TYPES.items():
+        v = p.get(k)
+        if (_finite(v) if t == "number" else _short_text(v) if t == "text"
+                else isinstance(v, list) and len(v) <= 1000 and all(_short_text(x) for x in v)):
+            out[k] = list(v) if t == "texts" else v
+    return out
+
+
+def _fmt_int(v) -> int:
+    """A format number from a file: an integer, else 1 (the format before it was recorded)."""
+    return v if isinstance(v, int) and not isinstance(v, bool) else 1
+
+
+def _params_diff(stored: dict, cur: dict) -> str:
+    """'k: old → new; …' for each session setting in `stored` that differs in `cur`
+    (the same text as paramsDiff in splunk_app/src/worker/host.js)."""
+    out = []
+    for k in SESSION_PARAMS:
+        if k not in stored or stored[k] == cur.get(k):
+            continue
+        out.append("internal ranges changed" if k == "internal_nets" else f"{k}: {_fmt_param(stored[k])} → {_fmt_param(cur.get(k))}")
+    return "; ".join(out)
+
+
+def _cut_text(p: str, own: dict, cur: dict, keys: list[str]) -> str:
+    """'{p}: sessions were cut with k=v, …; the current settings are k=v, ….' for the differing `keys`."""
+    return (f"{p}: sessions were cut with {', '.join(f'{k}={_fmt_param(own[k])}' for k in keys)}; "
+            f"the current settings are {', '.join(f'{k}={_fmt_param(cur[k])}' for k in keys)}.")
+
+
+@dataclass
+class Cut:
+    """How one input file's sessions were cut: only sessions cut the same way can be compared."""
+    path: str
+    params: dict          # the session settings (SESSION_PARAMS) they were cut with
+    legacy: bool = False  # format 1 (0.3.0 or older): cut without the session cap, so params has session_cap 0
+
+
+# What export and baseline say when they refuse JSON sessions cut otherwise than they would record:
+# (legacy sessions while the session cap is on, other session settings)
+EXPORT_REFUSAL = ("Export them again from the raw logs with this version, or pass --session-cap 0.",
+                  "Export from the raw logs, or pass the same session settings.")
+BASELINE_REFUSAL = ("A baseline with the session cap needs sessions cut by this version: build it from the raw logs, "
+                    "or pass --session-cap 0.",
+                    "Pass the same session settings, or build the baseline from the raw logs.")
+
+# The fields of a session aggregate and of its edges, with their types ("number": finite, not true or false;
+# "number?": also null); fields marked optional may be left out (they have defaults).
+_SESSION_FIELDS = {"session_id": "text", "entity": "text", "start": "number", "end": "number", "flows": "number",
+                   "truncated": "number optional", "burst": "number optional", "edges": "list"}
+_EDGE_FIELDS = {"dst": "text", "service": "text", "internal": "bool", "flows": "number optional",
+                "blocked": "number optional", "sent": "number optional", "rcvd": "number optional",
+                "first": "number optional", "last": "number optional", "iv_mean": "number optional",
+                "iv_cv": "number? optional"}
+
+
+def _fields_ok(d: dict, fields: dict) -> bool:
+    for k, t in fields.items():
+        if k not in d:
+            if "optional" in t:
+                continue
+            return False
+        v = d[k]
+        ok = (isinstance(v, str) if t == "text" else isinstance(v, bool) if t == "bool"
+              else isinstance(v, list) if t == "list" else (v is None and "?" in t) or _finite(v))
+        if not ok:
+            return False
+    return True
+
+
+def _session_ok(d: dict) -> bool:
+    """A session aggregate with every field of the type the engine reads, so a wrong file is refused before use."""
+    return _fields_ok(d, _SESSION_FIELDS) and all(isinstance(e, dict) and _fields_ok(e, _EDGE_FIELDS) for e in d["edges"])
+
+
+def _read_sessions(p: str) -> tuple[dict, list[SessionAgg]]:
+    """A JSON sessions file and its sessions; exits with an error for any other file."""
+    try:
+        # utf-8-sig: a byte order mark is skipped, as the browser's TextDecoder does
+        data = json.loads(Path(p).read_text(encoding="utf-8-sig"))
+        if isinstance(data, dict) and isinstance(data.get("sessions"), list) \
+                and all(isinstance(d, dict) for d in data["sessions"]):
+            newest = max([_fmt_int(d.get("v", 1)) for d in data["sessions"]]
+                         + ([_fmt_int(data["format_version"])] if "format_version" in data else []), default=FORMAT_VERSION)
+            if newest > FORMAT_VERSION:
+                _fail(f"{p}: sessions written by a newer fortiprint (format {newest}); upgrade fortiprint to read them.")
+            if all(_session_ok(d) for d in data["sessions"]):
+                return data, [SessionAgg.from_dict(d) for d in data["sessions"]]
+    # not JSON (or not UTF-8), nested too deeply, or edges with fields the aggregate does not have
+    except (ValueError, KeyError, TypeError, RecursionError):
+        pass
+    _fail(f"{p} is not a fortiprint sessions file.")
+
+
+def _load_aggs(paths: list[str], cfg: Config, run_warnings: list[dict] | None = None,
+               cuts: list[Cut] | None = None, refuse: tuple[str, str] | None = None) -> list[SessionAgg]:
     """Raw FortiGate logs, or JSON session aggregates written by `export`
-    (or by the Splunk app's export button)."""
+    (or by the Splunk app's export button). Problems with JSON files from another
+    version are printed and, when `run_warnings` is given, appended to it.
+    `cuts` (when given) gets how each file's sessions were cut: raw logs with `cfg`.
+    With `refuse` (EXPORT_REFUSAL, BASELINE_REFUSAL), a JSON file whose sessions are legacy or
+    were cut with other session settings than `cfg` is an error instead of a warning."""
     aggs: list[SessionAgg] = []
     raw = []
+    cur = session_params(cfg)
+
+    def warn(text: str) -> None:
+        print(f"warning: {text}", file=sys.stderr)
+        if run_warnings is not None:
+            run_warnings.append({"severity": "minor", "text": text})
+
     for p in paths:
         if p.endswith(".json"):
-            data = json.loads(Path(p).read_text())
-            aggs.extend(SessionAgg.from_dict(d) for d in data["sessions"])
+            data, loaded = _read_sessions(p)
+            legacy = any(_fmt_int(d.get("v", 1)) < FORMAT_VERSION for d in data["sessions"])
+            # as the browser (host.js rpc_loadFiles): the recorded settings of their type over the current ones;
+            # older versions had no cap, so their sessions are cut as with session_cap 0
+            own = clean_session_params(data.get("session_params"))
+            keys = [k for k in own if own[k] != cur[k]]
+            cut = {**cur, **({"session_cap": 0} if legacy else {}), **own}
+            if cuts is not None:
+                cuts.append(Cut(p, cut, legacy))
+            if refuse and legacy and cut["session_cap"] != cur["session_cap"]:
+                _fail(f"{p} holds sessions written by an older fortiprint (cut without the session cap). {refuse[0]}")
+            if refuse and keys:
+                _fail(f"{_cut_text(p, own, cur, keys)} {refuse[1]}")
+            if legacy:
+                warn(f"{p}: sessions written by an older version, without the session cap: an always-on source IP is "
+                     "one long session there. Load the raw logs, or export them again with this version, if you can.")
+            if keys:
+                warn(_cut_text(p, own, cur, keys))
+            aggs.extend(loaded)
         else:
             raw.append(p)
+            if cuts is not None:
+                cuts.append(Cut(p, dict(cur)))
     if raw:
         aggs.extend(to_aggs(sessionize(read_flows(raw), cfg), cfg))
     aggs.sort(key=lambda s: (s.start, s.entity))
@@ -75,7 +266,8 @@ def cmd_synth(a):
 
 def cmd_baseline(a):
     cfg = _apply_cfg(Config(), a)
-    aggs = _load_aggs(a.logs, cfg)
+    # the state records cfg as the settings its sessions were cut with
+    aggs = _load_aggs(a.logs, cfg, refuse=BASELINE_REFUSAL)
     print(f"Sessionized baseline: {len(aggs)} sessions from "
           f"{len({s.entity for s in aggs})} source IPs")
     state = build_baseline(aggs, cfg, a.embedder)
@@ -87,8 +279,16 @@ def cmd_baseline(a):
               f"(apply with: fortiprint tune --apply)")
 
 
+def _open_state(path: str) -> State:
+    try:
+        return State.load(Path(path))
+    except StateFormatError as e:
+        print(f"error: {e}", file=sys.stderr)
+        raise SystemExit(1)
+
+
 def _load_state(path: str) -> State:
-    state = State.load(Path(path))
+    state = _open_state(path)
     if state.fingerprints != "in-order":
         print(f"warning: {path} was built by an older fortiprint, which fingerprinted the baseline "
               "against each host's final history; rebuild it with `fortiprint baseline` "
@@ -98,7 +298,10 @@ def _load_state(path: str) -> State:
 
 def cmd_tune(a):
     state = _load_state(a.state)
-    t = tune(state, a.outlier_pct, a.margin)
+    try:
+        t = tune(state, a.outlier_pct, a.margin)
+    except ValueError as e:  # too few baseline sessions
+        _fail(str(e))
     print(json.dumps(t, indent=2))
     if a.apply:
         state.cfg.outlier_threshold = t["suggested_outlier_threshold"]
@@ -113,37 +316,61 @@ def cmd_detect(a):
         cfg.outlier_threshold = a.outlier_threshold
     if a.cluster_threshold is not None:
         cfg.cluster_threshold = a.cluster_threshold
-    aggs = _load_aggs(a.logs, cfg)
+    run_warnings: list[dict] = []
+    cuts: list[Cut] = []
+    aggs = _load_aggs(a.logs, cfg, run_warnings, cuts)
+    # sessions cut otherwise than the baseline's are not learned (as rpc_detect in the browser)
+    diffs = list(dict.fromkeys(d for d in (_params_diff(session_params(cfg), c.params) for c in cuts) if d))
+    learn = a.learn and not diffs
     print("--- Running Anomaly Detection and Classification ---")
     print(f"Searching for nearest neighbours for {len(aggs)} new sessions "
           f"against {len(state.store)} baseline sessions...")
-    report = detect(aggs, state, learn=a.learn)
-    report = analyse_all(report, a.analyst, a.model)
+    report = detect(aggs, state, learn=learn)
+    report = analyse_all(report, a.analyst, a.model, cfg=cfg, run_warnings=run_warnings)
     outl = [x for x in report["anomalies"] if "OUTLIER" in x["types"]]
     clus = [x for x in report["anomalies"] if "CLUSTER" in x["types"]]
     print(f"Found {len(outl)} potential Outlier anomalies (score < {cfg.outlier_threshold}).")
     print(f"Found {len(clus)} potential Cluster anomalies (cross-host score > {cfg.cluster_threshold}).\n")
     for x in report["anomalies"]:
-        an = x["analysis"]
-        tag = "+".join(x["types"])
-        extra = f" cluster={x['cluster']['id']}({len(x['cluster']['hosts'])} hosts)" if x.get("cluster") else ""
-        print(f"[{tag}] {x['session_id']}  nn={x['nn_score']}{extra}  "
-              f"risk={an['risk_score']}/10 {an['verdict'].upper()}")
-        for s in x["signals"][:4]:
-            print(f"    - [{s['pillar']}] {s['text']}")
-        print(f"    > {an['summary'][:300]}")
+        print("\n".join(_anomaly_lines(x)))
     if a.report:
         Path(a.report).write_text(json.dumps(report, indent=2, default=str))
         print(f"\nFull report: {a.report}")
-    if a.learn:
+    if learn:
         state.save(Path(a.state))
         print("Non-anomalous sessions added to the baseline.")
+    elif a.learn:
+        for d in diffs:
+            print(f"warning: Clean sessions were not added to the baseline: it was built with different session settings ({d}). "
+                  "Rebuild the baseline to use the new settings.", file=sys.stderr)
     return 0 if not report["anomalies"] else 2
+
+
+def _anomaly_lines(x: dict) -> list[str]:
+    """One anomaly's block in the detect output: the five triage parts, the first signals and the summary."""
+    an = x["analysis"]
+    aa, quality = an["attack_assessment"], an["evidence_quality"]["rating"]
+    if quality == "good":
+        quality += " (within FortiPrint's checks)"
+    tag = "+".join(x["types"])
+    extra = f" cluster={x['cluster']['id']}({len(x['cluster']['hosts'])} hosts)" if x.get("cluster") else ""
+    # the summary without its fixed tail, which has a line of its own
+    body = an["summary"].removesuffix(" " + IMPACT_SENTENCE + " " + AI_SENTENCE)
+    if len(body) > 300:
+        body = body[:300] + "…"
+    return [f"[{tag}] {x['session_id']}  nn={x['nn_score']}{extra}",
+            f"    attack: {aa['label']} (score {aa['score']}/10) | execution: {an['execution']['label']} | evidence: {quality}",
+            f"    impact: {an['impact']} | AI involvement: {an['ai_involvement']}",
+            *(f"    - [{s['pillar']}] {s['text']}" for s in x["signals"][:4]),
+            f"    > {body}"]
 
 
 def cmd_show(a):
     if a.state:
-        state = State.load(Path(a.state))
+        if any(getattr(a, k) is not None for k in SESSION_FLAGS):
+            print("note: session settings given on the command line are ignored with --state; "
+                  "the state's own settings are used.", file=sys.stderr)
+        state = _open_state(a.state)
         cfg, profiles = state.cfg, state.profiles
     else:
         from .baseline import ProfileStore
@@ -168,10 +395,12 @@ def cmd_graph(a):
 
 def cmd_export(a):
     cfg = _apply_cfg(Config(), a)
-    aggs = _load_aggs(a.logs, cfg)
+    # the file records cfg as the settings its sessions were cut with
+    aggs = _load_aggs(a.logs, cfg, refuse=EXPORT_REFUSAL)
     if a.src:
         aggs = [s for s in aggs if s.entity == a.src]
-    Path(a.out).write_text(json.dumps({"config": cfg.to_dict(), "sessions": [s.to_dict() for s in aggs]}))
+    Path(a.out).write_text(json.dumps({"format_version": FORMAT_VERSION, "config": cfg.to_dict(),
+                                       "session_params": session_params(cfg), "sessions": [s.to_dict() for s in aggs]}))
     print(f"wrote {len(aggs)} session aggregates to {a.out}")
 
 

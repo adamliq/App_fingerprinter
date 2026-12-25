@@ -17,8 +17,11 @@ from dataclasses import asdict, dataclass, field
 
 from .config import Config, NetClassifier
 from .sessionize import Session
+from .version import FORMAT_VERSION
 
-SCHEMA_VERSION = 1
+# Every session aggregate carries "v": the fingerprint format it was cut and aggregated with
+# (aggregates without it, or with 1, are from 0.3.0 or older).
+SCHEMA_VERSION = FORMAT_VERSION
 
 
 @dataclass
@@ -51,9 +54,14 @@ class SessionAgg:
     truncated: int
     burst: int              # max distinct internal peers within cfg.burst_window seconds
     edges: list[Edge] = field(default_factory=list)
+    # truncated is a lower bound: counted only to the end of a time-sliced Splunk search, and the
+    # session may go on past it (set by the Splunk app; written only when true)
+    truncated_open: bool = False
 
     def to_dict(self) -> dict:
         d = asdict(self)
+        if not self.truncated_open:
+            del d["truncated_open"]
         d["v"] = SCHEMA_VERSION
         return d
 
@@ -61,7 +69,7 @@ class SessionAgg:
     def from_dict(cls, d: dict) -> "SessionAgg":
         edges = [Edge(**e) for e in d["edges"]]
         return cls(d["session_id"], d["entity"], d["start"], d["end"], d["flows"],
-                   d.get("truncated", 0), d.get("burst", 0), edges)
+                   d.get("truncated", 0), d.get("burst", 0), edges, d.get("truncated_open") is True)
 
 
 def max_distinct_in_window(times_dsts: list[tuple[float, str]], window: float) -> int:

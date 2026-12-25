@@ -11,6 +11,9 @@ export class ProfileStore {
   constructor() {
     this.hosts = new Map();
     this.peerSources = new Map(); // dst -> Set(src)
+    // derived, never saved: subnet -> number of its addresses in peerSources (destinations with
+    // permitted traffic from any baseline source); rebuilt by fromJSON
+    this.subnetKnown = new Map();
   }
 
   update(agg) {
@@ -24,9 +27,13 @@ export class ProfileStore {
       h.peers.add(e.dst);
       h.peer_services.add(`${e.dst}|${e.service}`);
       h.services.add(e.service);
-      h.subnets.add(subnetOf(e.dst));
+      const net = subnetOf(e.dst);
+      h.subnets.add(net);
       let s = this.peerSources.get(e.dst);
-      if (!s) { s = new Set(); this.peerSources.set(e.dst, s); }
+      if (!s) {
+        s = new Set(); this.peerSources.set(e.dst, s);
+        this.subnetKnown.set(net, (this.subnetKnown.get(net) || 0) + 1);
+      }
       s.add(agg.entity);
     }
   }
@@ -38,6 +45,12 @@ export class ProfileStore {
     if (!s) return 0;
     return s.size - (s.has(exclude) ? 1 : 0);
   }
+
+  /** Did any baseline source have permitted traffic to dst? */
+  hasPeer(dst) { return this.peerSources.has(dst); }
+
+  /** Addresses of subnet (a subnetOf() string) with permitted traffic from any baseline source. */
+  subnetKnownCount(subnet) { return this.subnetKnown.get(subnet) || 0; }
 
   toJSON() {
     const sorted = (set) => [...set].sort();
@@ -59,7 +72,11 @@ export class ProfileStore {
                         services: new Set(v.services), subnets: new Set(v.subnets),
                         first_seen: v.first_seen, last_seen: v.last_seen });
     }
-    for (const [k, v] of Object.entries(data.peer_sources || {})) ps.peerSources.set(k, new Set(v));
+    for (const [k, v] of Object.entries(data.peer_sources || {})) {
+      ps.peerSources.set(k, new Set(v));
+      const net = subnetOf(k);
+      ps.subnetKnown.set(net, (ps.subnetKnown.get(net) || 0) + 1);
+    }
     return ps;
   }
 }

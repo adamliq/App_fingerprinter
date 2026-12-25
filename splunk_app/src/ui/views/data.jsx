@@ -1,10 +1,11 @@
 import { useContext, useState, useEffect, useRef, useMemo } from "preact/hooks";
 import { Ctx } from "../app.jsx";
-import { Card, CopyButton } from "../components.jsx";
+import { Card, CopyButton, DataTable } from "../components.jsx";
 import { fmtNum, fmtTime, fmtWhen, fmtBytes, download } from "../format.js";
 import { csrfFromCookie } from "../../splunk/rest.js";
 import { parseHosts, hostPushdownNote } from "../../splunk/spl.js";
 import { pressHold, attachPressHold } from "../presshold.js";
+import { cutPhrase, percentileRows, percentilesNote, futureText, LEGACY_BASELINE, LEGACY_RESCORE } from "../triage.js";
 
 const PRESETS = {
   baseline: [["-8d@d|-1d@d", "Previous 7 days"], ["-15d@d|-1d@d", "Previous 14 days"], ["-31d@d|-1d@d", "Previous 30 days"]],
@@ -59,12 +60,13 @@ function hostHint(purpose, value, { source, clusterMin, oneSearch }) {
   const head = hosts.length || errors.length ? "Replaces Settings → Sources for this search."
     : "Empty: the sources picked in Settings → Sources (internal only by default). A list replaces that setting for this search.";
   const what = purpose === "baseline"
-    ? " Leave it empty for a baseline: FortiPrint judges an external peer by how many baseline hosts reached it, so a baseline of a few "
-      + "hosts makes most external peers look rare, and other hosts have no history."
-    : ` Listed hosts get the same sessions and scores as in a full search, except that CLUSTER (alike sessions from ${clusterMin} or more `
-      + "hosts) sees only the listed hosts. A filtered search is cut into fewer time slices, so a session running past a slice's end can "
-      + "count its flows after the window (shown in its details, not scored) differently"
-      + (source === "tstats" ? ", and a long connection crossing a slice boundary can count as one flow or two, which can change scores slightly." : ".");
+    ? " Leave it empty for a baseline: FortiPrint judges an external peer by how many baseline source IPs reached it, so a baseline of a few "
+      + "source IPs makes most external peers look rare, and other source IPs have no history."
+    : ` Listed source IPs get the same sessions and scores as in a full search, except that CLUSTER (alike sessions from ${clusterMin} or more `
+      + "source IPs) sees only the listed source IPs. A filtered search is cut into fewer time slices. A session's flows after the window "
+      + "are counted only to the end of its slice's search, so the count can differ from a full search. When the session's last flow "
+      + "comes no more than the idle gap before that end, it may still be running, and its evidence quality is rated limited."
+      + (source === "tstats" ? " A long connection crossing a slice boundary can also count as one flow or two, which can change scores slightly." : "");
   if (!hosts.length || errors.length || (source === "raw" && oneSearch === undefined)) return head + what;
   return `${head}${what} ${hostPushdownNote(source, hosts, { oneSearch }) || NARROWED[source] || ""}`;
 }
@@ -111,12 +113,33 @@ function DatasetSummary({ ds }) {
   const src = ds.source || {};
   return (
     <dl class="fp-kv" style={{ margin: "10px 0" }}>
-      <dt>Loaded</dt><dd><b>{fmtNum(ds.sessions)}</b> sessions from <b>{fmtNum(ds.hosts)}</b> hosts{ds.edges ? ` · ${fmtNum(ds.edges)} edges` : ""}</dd>
+      <dt>Loaded</dt><dd><b>{fmtNum(ds.sessions)}</b> sessions from <b>{fmtNum(ds.hosts)}</b> source IPs{ds.edges ? ` · ${fmtNum(ds.edges)} edges` : ""}</dd>
       {ds.from && <><dt>Span</dt><dd>{fmtTime(ds.from)} → {fmtTime(ds.to)}</dd></>}
       <dt>Source</dt><dd>{src.kind === "splunk" ? `Splunk ${SOURCE_NAME[src.mode || "raw"] || "raw events"}${src.dataModel ? ` of ${src.dataModel}` : ""}, ${src.earliest} → ${src.latest} (${src.searches > 1 ? `${src.searches} time-sliced searches` : `job ${src.sid}`}, ${src.events ? `${fmtNum(src.events)} events → ` : ""}${fmtNum(src.rows)} rows)` : (src.files || []).join(", ")}</dd>
       {src.sourceIps?.length > 0 && <><dt>Source IPs</dt><dd>only {listHosts(src.sourceIps)}</dd></>}
       {src.warnings?.length > 0 && <><dt>Warnings</dt><dd class="fp-warntext">{src.warnings.map((w) => <div key={w}>⚠ {w}</div>)}</dd></>}
+      {src.notes?.length > 0 && <><dt>Notes</dt><dd>{src.notes.map((n) => <div key={n} class="fp-muted">{n}</div>)}</dd></>}
     </dl>
+  );
+}
+
+const PERCENTILE_COLUMNS = [
+  { key: "measure", label: "Measure", render: (r) => (r.title ? <span title={r.title}>{r.measure} <span class="fp-help" aria-hidden="true">?</span></span> : r.measure) },
+  { key: "setting", label: "Setting", render: (r) => <span title={r.settingKey || undefined}>{r.setting}</span> },
+  ...[["current", "Current"], ["p50", "p50"], ["p90", "p90"], ["p99", "p99"], ["max", "Max"], ["sessions", "Sessions"]]
+    .map(([key, label]) => ({ key, label, num: true, sort: (r) => r.raw[key] })),
+];
+
+/** Baseline percentiles of the measures signal thresholds are compared with (the last auto-tune's, P2.7). */
+function Percentiles({ tune, cfg }) {
+  if (!tune || !Object.hasOwn(tune, "feature_percentiles")) return null; // no auto-tune yet, or one from an older version
+  if (!tune.feature_percentiles) return tune.percentiles_note ? <p class="fp-small fp-muted" style={{ margin: "10px 0 0" }}>{tune.percentiles_note}</p> : null;
+  return (
+    <div style={{ marginTop: "12px" }}>
+      <h3>Baseline percentiles (your data)</h3>
+      <DataTable rowKey={(r) => r.key} rows={percentileRows(tune, cfg)} columns={PERCENTILE_COLUMNS} maxHeight={420} />
+      <p class="fp-small fp-muted" style={{ margin: "6px 0 0" }}>{percentilesNote(tune)}</p>
+    </div>
   );
 }
 
@@ -137,7 +160,7 @@ export function DataView() {
   const lastLive = useRef(parseHosts(hostText.live).hosts); // the last valid Detect list, which the SPL card shows
   const [learn, setLearn] = useState(!!s.learn);
   const [spl, setSpl] = useState(null);
-  const [tuned, setTuned] = useState(status.tune);
+  const tuned = status.tune; // the stored result: a Replace build or an import drops or replaces it
   // back to this window or tab: the base search may have changed meanwhile, so the SPL card asks again (the engine
   // keeps the parser's answer for a minute)
   const [shown, setShown] = useState(0);
@@ -192,14 +215,19 @@ export function DataView() {
   };
   const b = status.baseline;
   const dsB = status.datasets.baseline, dsL = status.datasets.live;
+  const legacyBaseline = b.format === "legacy";
+  // data written by a newer version: only a Replace build or an import may write (the engine refuses the rest)
+  const future = futureText(status);
+  // re-scoring needs a run and a baseline from this version (the engine refuses otherwise)
+  const noRescore = future || (status.run?.legacy ? LEGACY_RESCORE : legacyBaseline ? LEGACY_BASELINE : null);
 
   return (
     <div class="fp-steps">
-      <Card title="Baseline · learn normal behaviour" sub="Pull historical FortiGate traffic, cut it into per-source sessions (first 15 minutes after 30 minutes of silence) and store one fingerprint vector per session in the in-browser vector database.">
+      <Card title="Baseline · learn normal behaviour" sub={`Pull historical FortiGate traffic, cut it into per-source sessions (${cutPhrase(status.cfg)}) and store one fingerprint vector per session in the in-browser vector database.`}>
         <dl class="fp-kv">
-          <dt>Current baseline</dt><dd>{b.sessions ? <><b>{fmtNum(b.sessions)}</b> sessions · {fmtNum(b.hosts)} host profiles · built {fmtWhen(b.built_at || b.imported_at)}</> : "none yet"}</dd>
+          <dt>Current baseline</dt><dd>{b.sessions ? <><b>{fmtNum(b.sessions)}</b> sessions{legacyBaseline && <span class="fp-tag" title={LEGACY_BASELINE}>legacy</span>} · {fmtNum(b.hosts)} source IP profiles · built {fmtWhen(b.built_at || b.imported_at)}</> : "none yet"}</dd>
           {b.from && <><dt>Covers</dt><dd>{fmtTime(b.from)} → {fmtTime(b.to)}</dd></>}
-          {b.sourceIps?.length > 0 && <><dt>Source IPs</dt><dd>only {listHosts(b.sourceIps)}<span class="fp-warntext fp-small" style={{ marginLeft: "8px" }}>with few hosts, external peers look rarer than they are and other hosts have no history: rebuild without a source IP filter for normal use</span></dd></>}
+          {b.sourceIps?.length > 0 && <><dt>Source IPs</dt><dd>only {listHosts(b.sourceIps)}<span class="fp-warntext fp-small" style={{ marginLeft: "8px" }}>with few source IPs, external peers look rarer than they are and other source IPs have no history: rebuild without a source IP filter for normal use</span></dd></>}
           {b.readers?.length > 0 && <><dt>Read from</dt><dd>{b.readers.map((r) => READERS[r] || r).join(" and ")}{b.readers.length > 1 && <span class="fp-warntext fp-small" style={{ marginLeft: "8px" }}>mixed sources: rebuild from one</span>}</dd></>}
         </dl>
         <div class="fp-grid cols-2" style={{ marginTop: "12px" }}>
@@ -221,7 +249,7 @@ export function DataView() {
         <DatasetSummary ds={dsB} />
         <div class="fp-row" style={{ marginTop: "8px" }}>
           <button class="fp-btn primary" type="button" disabled={!dsB?.sessions} onClick={() => runOp("buildBaseline", { mode: "replace" }).then(() => { toast("Baseline built"); askPersist(); }).catch(() => {})}>Build baseline</button>
-          <button class="fp-btn" type="button" disabled={!dsB?.sessions || !b.sessions} onClick={() => runOp("buildBaseline", { mode: "append" }).then(() => toast("Baseline extended")).catch(() => {})}>Append to baseline</button>
+          <button class="fp-btn" type="button" disabled={!dsB?.sessions || !b.sessions || !!future} title={future || undefined} onClick={() => runOp("buildBaseline", { mode: "append" }).then(() => toast("Baseline extended")).catch(() => {})}>Append to baseline</button>
           <span style={{ flex: 1 }} />
           <button class="fp-btn sm" type="button" disabled={!b.sessions} onClick={async () => {
             const r = await runOp("exportBundle", {}, { refreshAfter: false }).catch(() => null);
@@ -230,10 +258,10 @@ export function DataView() {
         </div>
       </Card>
 
-      <Card title="Thresholds" sub={`OUTLIER = nearest baseline session less similar than the outlier threshold. CLUSTER = sessions from ${status.cfg.cluster_min_hosts}+ different hosts more similar to each other than the cluster threshold. Auto-tune derives the outlier threshold from the baseline's own leave-one-out similarities; clusters also need key signals and no near-exact baseline match (cluster_max_nn), so their threshold is set by hand.`}>
+      <Card title="Thresholds" sub={`OUTLIER = nearest baseline session less similar than the outlier threshold. CLUSTER = sessions from ${status.cfg.cluster_min_hosts}+ different source IPs more similar to each other than the cluster threshold. Auto-tune derives the outlier threshold from the baseline's own leave-one-out similarities; clusters also need key signals and no near-exact baseline match (cluster_max_nn), so their threshold is set by hand.`}>
         <div class="fp-row">
           <span>Outlier <b>{status.cfg.outlier_threshold}</b> · Cluster <b>{status.cfg.cluster_threshold}</b></span>
-          <button class="fp-btn" type="button" disabled={b.sessions < 10} onClick={async () => { const t = await runOp("tune", {}).catch(() => null); if (t) setTuned(t); }}>Auto-tune from baseline</button>
+          <button class="fp-btn" type="button" disabled={b.sessions < 10 || !!future} title={future || undefined} onClick={() => runOp("tune", {}).catch(() => {})}>Auto-tune from baseline</button>
           {tuned && <>
             <span class="fp-muted">suggested outlier <b>{tuned.suggested_outlier_threshold}</b></span>
             <button class="fp-btn sm" type="button" onClick={async () => {
@@ -243,9 +271,10 @@ export function DataView() {
           </>}
           <button class="fp-link" type="button" onClick={() => setTab("vdb")}>distribution charts →</button>
         </div>
+        <Percentiles tune={tuned} cfg={status.cfg} />
       </Card>
 
-      <Card title="Detect · hunt OUTLIER and CLUSTER sessions" sub="Fingerprint recent sessions against the baseline, search the vector database for each one's nearest neighbours, and group near-identical sessions across hosts.">
+      <Card title="Detect · hunt OUTLIER and CLUSTER sessions" sub="Fingerprint recent sessions against the baseline, search the vector database for each one's nearest neighbours, and group near-identical sessions across source IPs.">
         <div class="fp-grid cols-2">
           <div>
             <h3>From Splunk</h3>
@@ -263,7 +292,7 @@ export function DataView() {
         </div>
         <DatasetSummary ds={dsL} />
         <div class="fp-row" style={{ marginTop: "8px" }}>
-          <button class="fp-btn primary" type="button" disabled={!dsL?.sessions || !b.sessions} onClick={async () => {
+          <button class="fp-btn primary" type="button" disabled={!dsL?.sessions || !b.sessions || legacyBaseline || !!future} onClick={async () => {
             await engine.call("setConfig", { settings: { learn } });
             const r = await runOp("detect", { learn }).catch(() => null);
             if (r) { toast(`${r.summary.anomalies} anomalies in ${fmtNum(r.summary.sessions)} sessions`); setTab("overview"); }
@@ -271,8 +300,11 @@ export function DataView() {
           <label class="fp-check"><input type="checkbox" checked={learn} onChange={(e) => setLearn(e.target.checked)} /> fold clean sessions into the baseline afterwards</label>
           {!b.sessions && <span class="fp-muted fp-small">Build or import a baseline first.</span>}
           {status.run?.warnings?.map((w) => <span key={w} class="fp-warntext fp-small" role="status">Last run: {w}</span>)}
-          {b.outdated && <span class="fp-warntext fp-small">This baseline was built by an older version and flags too much: rebuild it above.</span>}
-          {status.run && <button class="fp-btn sm" type="button" onClick={() => runOp("detect", { rescore: true }).then(() => toast("Last run re-scored with the current thresholds")).catch(() => {})}>Re-score last run</button>}
+          {future ? <span class="fp-warntext fp-small" role="status">{future}</span>
+            : legacyBaseline ? <span class="fp-warntext fp-small" role="status">{LEGACY_BASELINE}</span>
+            : b.outdated && <span class="fp-warntext fp-small">This baseline was built by an older version and flags too much: rebuild it above.</span>}
+          {status.run && <button class="fp-btn sm" type="button" disabled={!!noRescore} title={noRescore || undefined}
+                                 onClick={() => runOp("detect", { rescore: true }).then(() => toast("Last run re-scored with the current thresholds")).catch(() => {})}>Re-score last run</button>}
         </div>
       </Card>
 

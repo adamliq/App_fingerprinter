@@ -415,7 +415,10 @@ function flowLines(cfg, src, { hosts = null, tRange = null, oneSearch = null } =
  * [a - idle_gap, b + window) so session starts and windows are exact.
  * opts.tRange = [lo, hi]: keep only flows whose own time (eventtime) is in
  * [lo, hi) - the slice's job searches a wider _time range when the two clocks
- * disagree, and this cuts it back exactly.
+ * disagree, and this cuts it back exactly. Such a job also returns s_last, the
+ * session's last flow (in the window or after it): its flows after the window
+ * are counted only up to hi, and s_last tells whether the session may go on
+ * past hi (EdgeRowAssembler).
  * opts.hosts: only these source IPs and CIDR ranges (parseHosts entries); they
  * replace cfg.sources. opts.oneSearch: whether the base search is one search
  * command once its macros are expanded (see hostPushdown); the raw source is
@@ -424,8 +427,11 @@ function flowLines(cfg, src, { hosts = null, tRange = null, oneSearch = null } =
 export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, hosts = null, oneSearch = null, starts = null, tRange = null, ...rest } = {}) {
   const src = sourceOf({ ...rest, baseSearch });
   const W = Number(cfg.burst_window), IDLE = Number(cfg.idle_gap), MIN = Number(cfg.min_flows);
+  const C = Number(cfg.session_cap) || 0, WIN = Number(cfg.window) || 0;
   const inWindow = cfg.window ? `if(t-s_start<=${Number(cfg.window)}, 1, 0)` : "1";
   const slice = starts ? ` AND s_start>=${Number(starts[0])} AND s_start<${Number(starts[1])}` : "";
+  // a sliced job (tRange) also returns the session's last flow, in the window or after it (rows.js)
+  const sLast = tRange ? [" max(last) as s_last", " s_last"] : ["", ""];
   // Cost: every command below `sort` runs on the search head over every flow,
   // so per-flow work is kept to four evals (several assignments each) and the
   // service name is only built on the aggregated rows. Memory: the buffering
@@ -436,13 +442,30 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, hosts = n
   return [
     ...flowLines(cfg, src, { hosts, tRange, oneSearch }),
     `| sort 0 t`,
-    // sessions: a new one starts after idle_gap seconds of silence from the source
-    `| streamstats current=f last(t) as prev_t by src`,
-    `| eval s0=if(isnull(prev_t) OR t-prev_t>${IDLE}, t, null())`,
-    `| streamstats last(s0) as s_start by src`,
-    // inter-arrival per edge within one session (state keyed by edge, not session)
-    `| streamstats current=f last(t) as e_prev last(s_start) as e_s by src dst dport proto`,
-    `| eval inw=${inWindow}, iv=if(inw==1 AND e_s==s_start, t-e_prev, null()), dst=if(inw==1, dst, "~o"), dport=if(inw==1, dport, 0), proto=if(inw==1, proto, 0)`,
+    ...(C > 0 ? [
+      // sessions: an activity (fp_a: its first flow) starts after idle_gap seconds of silence from the
+      // source; with the session cap a new session also starts at the first flow on or after each
+      // multiple of the cap (fp_b) that is at least the window into the activity (fortiprint/sessionize.py)
+      `| streamstats current=f last(t) as prev_t by src`,
+      `| eval s0=if(isnull(prev_t) OR t-prev_t>${IDLE}, t, null()), fp_b=floor(t/${C})*${C}`,
+      `| streamstats last(s0) as fp_a by src`,
+      // the first flow of the (activity, grid point) group: rows are in time order, so min is the first
+      `| streamstats min(t) as fp_m by src fp_a fp_b`,
+      // inter-arrival per edge within one session: same activity and, when the session began at a grid
+      // point, the same grid bucket (state keyed by edge, not session)
+      `| streamstats current=f last(t) as e_prev last(fp_a) as e_a last(fp_b) as e_b by src dst dport proto`,
+      `| eval s_start=if(fp_b-fp_a>=${WIN}, fp_m, fp_a), inw=${inWindow}, iv=if(inw==1 AND e_a==fp_a AND (e_b==fp_b OR fp_b-fp_a<${WIN}), t-e_prev, null()), dst=if(inw==1, dst, "~o"), dport=if(inw==1, dport, 0), proto=if(inw==1, proto, 0)`,
+      // the buffering commands below need none of these
+      `| fields - prev_t s0 fp_a fp_b fp_m e_prev e_a e_b`,
+    ] : [
+      // sessions: a new one starts after idle_gap seconds of silence from the source
+      `| streamstats current=f last(t) as prev_t by src`,
+      `| eval s0=if(isnull(prev_t) OR t-prev_t>${IDLE}, t, null())`,
+      `| streamstats last(s0) as s_start by src`,
+      // inter-arrival per edge within one session (state keyed by edge, not session)
+      `| streamstats current=f last(t) as e_prev last(s_start) as e_s by src dst dport proto`,
+      `| eval inw=${inWindow}, iv=if(inw==1 AND e_s==s_start, t-e_prev, null()), dst=if(inw==1, dst, "~o"), dport=if(inw==1, dport, 0), proto=if(inw==1, proto, 0)`,
+    ]),
     // Burst = most distinct internal peers within any burst_window seconds (as
     // max_distinct_in_window). streamstats time_window is not used: its window is
     // capped at max_stream_window (10k) events across ALL groups, so a busy
@@ -461,11 +484,11 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, hosts = n
       + ` | stats max(b_open) as burst by src s_start | eval dst="~b", dport=0, proto=0, inw=1 ]`,
     `| stats count as flows sum(blocked) as blocked sum(sent) as sent sum(rcvd) as rcvd min(t) as first max(t) as last avg(iv) as iv_mean stdevp(iv) as iv_sd max(burst) as burst by src s_start dst dport proto`,
     `| eval fp_edge=if(dst=="~o" OR dst=="~b", 0, 1), in_n=if(fp_edge==1, flows, 0), out_n=if(dst=="~o", flows, 0), in_last=if(fp_edge==1, last, null())`,
-    `| eventstats sum(in_n) as s_flows sum(out_n) as truncated max(in_last) as s_end max(burst) as burst by src s_start`,
+    `| eventstats sum(in_n) as s_flows sum(out_n) as truncated max(in_last) as s_end max(burst) as burst${sLast[0]} by src s_start`,
     `| where fp_edge==1 AND s_flows>=${MIN}${slice}`,
     `| eval pname=${PROTO_NAME}, service=if(proto==1 OR proto==58, pname, dport."/".pname), `
       + `burst=coalesce(burst, 0), iv_mean=coalesce(iv_mean, 0), iv_cv=if(iv_mean>0, iv_sd/iv_mean, null())`,
-    `| table src s_start s_end s_flows truncated burst dst service flows blocked sent rcvd first last iv_mean iv_cv`,
+    `| table src s_start s_end s_flows truncated burst dst service flows blocked sent rcvd first last iv_mean iv_cv${sLast[1]}`,
   ].join("\n");
 }
 

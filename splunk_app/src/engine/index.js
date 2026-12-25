@@ -1,3 +1,4 @@
+export * from "./version.js";
 export * from "./config.js";
 export * from "./net.js";
 export * from "./pyfmt.js";

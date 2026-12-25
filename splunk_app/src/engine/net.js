@@ -29,6 +29,8 @@ function parseV6(s) {
   const parsePart = (part) => (part === "" ? [] : part.split(":"));
   const head = parsePart(dbl[0]);
   const tail = dbl.length === 2 ? parsePart(dbl[1]) : [];
+  // as Python's ipaddress: "::" must stand for at least one group (the embedded IPv4 counts as two)
+  if (dbl.length === 2 && head.length + tail.length > 7) return null;
   const groups = dbl.length === 2 ? [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail] : head;
   if (groups.length !== 8) return null;
   const out = [];
@@ -41,6 +43,11 @@ function parseV6(s) {
     out[7] = tail4 % 65536;
   }
   return out;
+}
+
+/** An IPv4 address as an integer (as Python int(ipaddress.ip_address(s))); null for IPv6 or an invalid address. */
+export function ipv4Int(s) {
+  return typeof s === "string" ? parseV4(s) : null;
 }
 
 export function parseIP(s) {
@@ -103,6 +110,45 @@ function parseCidr(c) {
     return { v: 4, lo: a.n - (a.n % size), size };
   }
   return { v: 6, net: v6Bits(a.h, plen), plen };
+}
+
+// The whitespace the annotation lists ignore around a CIDR and that does not count as text: ASCII only, because
+// String.trim() and Python's str.strip() strip different Unicode characters (SPACE in fortiprint/config.py).
+const SPACE = " \t\n\r\f\v";
+/** s without leading and trailing ASCII whitespace (Python s.strip(SPACE)). */
+export function trimSpace(s) {
+  let i = 0, j = s.length;
+  while (i < j && SPACE.includes(s[i])) i++;
+  while (j > i && SPACE.includes(s[j - 1])) j--;
+  return s.slice(i, j);
+}
+
+// an address with nothing around it (parseIP trims; Python's ip_address refuses " 10.0.0.1")
+const bareIP = (ip) => (typeof ip === "string" && ip === ip.trim() ? parseIP(ip) : null);
+
+/**
+ * An approved-source or asset-role CIDR, written "address" or "address/length", as
+ * { v, plen, contains(ip) }; null when it does not parse. Reads what Python's
+ * ipaddress.ip_network(c.strip(SPACE), strict=False) reads in these two forms (fortiprint/config.py entry_network).
+ * contains() takes the address as Python's ipaddress.ip_address does: with spaces around it, it matches nothing.
+ */
+export function cidrEntry(c) {
+  if (typeof c !== "string") return null;
+  const s = trimSpace(c);
+  const i = s.indexOf("/");
+  const addr = i < 0 ? s : s.slice(0, i), len = i < 0 ? null : s.slice(i + 1);
+  if (addr.includes("%") || (len !== null && !/^[0-9]+$/.test(len))) return null;
+  const v4 = parseV4(addr), v6 = v4 === null ? parseV6(addr) : null;
+  if (v4 === null && v6 === null) return null;
+  const max = v4 !== null ? 32 : 128;
+  const plen = len === null ? max : Number(len);
+  if (plen > max) return null;
+  if (v4 !== null) {
+    const size = 2 ** (32 - plen), lo = v4 - (v4 % size);
+    return { v: 4, plen, contains: (ip) => { const a = bareIP(ip); return a?.v === 4 && a.n >= lo && a.n < lo + size; } };
+  }
+  const net = v6Bits(v6, plen);
+  return { v: 6, plen, contains: (ip) => { const a = bareIP(ip); return a?.v === 6 && v6Bits(a.h, plen).every((x, k) => x === net[k]); } };
 }
 
 export class NetClassifier {

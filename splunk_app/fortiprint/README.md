@@ -1,12 +1,20 @@
 # FortiPrint
 
-FortiPrint detects compromised hosts and credentials in FortiGate traffic logs. It cuts traffic
-into per-host activity sessions and fingerprints the first 15 minutes of each, from IP
-interactions only. It then embeds the fingerprints and compares them with a baseline in a
-vector database. It reports two kinds of finding:
+FortiPrint flags unusual FortiGate traffic per source IP and triages it. It cuts traffic
+into per-source-IP activity sessions (a new one after 30 minutes of silence, and one a day
+for source IPs that never go quiet) and fingerprints the first 15 minutes of each, from IP
+interactions only. Activity that runs across midnight UTC and began 15 minutes or more before
+it also gets a new session just after midnight. It then embeds the fingerprints and compares
+them with a baseline in a vector database. It reports two kinds of finding:
 
-* **OUTLIER:** a session unlike anything seen before.
-* **CLUSTER:** near-identical sessions from three or more hosts (by default).
+* **OUTLIER:** a session unlike anything in the baseline. Unusual is not the same as
+  malicious.
+* **CLUSTER:** near-identical sessions from three or more source IPs (by default):
+  consistent with automation, sanctioned or not; the operator cannot be determined from
+  firewall logs.
+
+Each finding gets a triage in five separate parts: attack assessment, execution, evidence
+quality, impact and AI involvement (see *What FortiPrint can and cannot tell you*).
 
 Everything after the search runs in your browser: the engine, the vector database (IndexedDB),
 the detection and the graphs. The app has no server-side code, scripted inputs, KV Store
@@ -28,33 +36,89 @@ Install the app on your search heads only. It has no parts for indexers or forwa
    Network_Traffic data model instead, see *Reading the CIM data model* below.
 2. Open **FortiPrint** and set your internal networks on the **Settings** tab. By default
    they are the RFC 1918 ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) plus
-   100.64.0.0/10 (carrier-grade NAT) and fc00::/7 (IPv6 unique local). Only hosts in these
-   ranges are fingerprinted.
+   100.64.0.0/10 (carrier-grade NAT) and fc00::/7 (IPv6 unique local). Only source IPs in
+   these ranges are fingerprinted.
 3. On **Data & baseline**, search 1–4 weeks of history, build the baseline, then search recent
    traffic and press **Analyse**.
+
+## What FortiPrint can and cannot tell you
+
+FortiPrint sees firewall metadata only: source and destination IPs, ports and protocols,
+the firewall's action, byte counts and timing. Its triage keeps five parts separate:
+
+* **Attack assessment:** no indication, possible, suspected, likely (firewall-only), or
+  unknown when the evidence is insufficient, with a score from 0 to 10. The score uses
+  attack-type signals only (scanning, discovery, admin-port fan-out, blocked admin-port
+  attempts, new management-service access, authentication-port repetition, beaconing, large
+  uploads); being an OUTLIER or part of a CLUSTER adds nothing. 10 is the strongest indication
+  firewall logs can give, never a confirmed compromise. Command-and-control, exfiltration,
+  lateral movement and authentication abuse are at most *possible* from firewall logs; each
+  needs endpoint, identity or other evidence to confirm.
+* **Execution:** likely scripted, consistent with interactive activity, or mixed/unknown,
+  with reasons. Likely scripted automation does not identify who created or controlled the
+  tool.
+* **Evidence quality:** good, limited or poor, from the history, the sample size and the
+  data source. FortiPrint does not check unrecognised firewall actions, duplicate records,
+  whether denied traffic is logged, connection outcome or device/VDOM scope, so *good*
+  means good within those checks.
+* **Impact:** not established by firewall logs.
+* **AI involvement:** unknown. Firewall logs can support detection of automation, but they
+  generally cannot determine whether AI generated or controlled the activity.
+
+Three rules apply everywhere:
+
+* **Allowed is not success.** An allowed flow shows that the policy permitted it, not that
+  a connection, logon or exploit succeeded.
+* **Blocked is not intent.** Blocked means the firewall action was deny, drop, reject or
+  blocked; on raw and data-model events also ip-conn (no reply); on accelerated summaries
+  the data model's blocked (policy denies and UTM blocks). A blocked count is not a count
+  of policy denies, and a blocked attempt can be a misconfiguration.
+* **An IP address is not a person or device.** DHCP, NAT, VPN pools, VDI and proxies change
+  who is behind an address. Identify the device and user at the session's start (DHCP,
+  VPN, NAC, AD or FSSO logs) before acting.
+
+*Settings → Approved sources and asset roles* only annotate findings: an approved source is
+still scored, because an approved source can still be compromised. Record your conclusion
+on each anomaly (true positive, false positive, expected, unknown); the Overview's
+*Analyst validation* card counts them.
+
+### Logging
+
+* **Visibility.** The FortiGate only sees traffic that crosses it. Lateral movement inside
+  one flat VLAN is invisible. Coverage improves with internal segmentation (server VLANs,
+  east-west policies) or with `set log-all-traffic`/implicit-deny logging enabled on the
+  relevant policies.
+* **Logging.** Enable traffic logging (`set logtraffic all`) on the policies you care
+  about. With only "security events" logging, most flows are missing. `logtraffic-start`
+  doubles the volume for no benefit; FortiPrint only needs session-close logs.
 
 ## Searching only some source IPs
 
 Both **Search Splunk** panels on **Data & baseline** take an optional list of source IPs and
 CIDR ranges, IPv4 or IPv6, up to 100 entries separated by commas, spaces or new lines: for
-example `10.1.2.3, 10.1.5.0/24`. The search then keeps only sessions from those hosts. The list
-replaces *Settings → Sources* for that search; left empty, that setting applies (internal hosts
-only by default). Each panel remembers its list.
+example `10.1.2.3, 10.1.5.0/24`. The search then keeps only sessions from those source IPs. The list
+replaces *Settings → Sources* for that search; left empty, that setting applies (internal
+source IPs only by default). Each panel remembers its list.
 
-* **Detect:** FortiPrint computes every value per source host and compares each session with
-  the baseline only, so the listed hosts get the same sessions and scores as in a full search,
-  with two exceptions:
-  * CLUSTER needs alike sessions from at least *Settings → CLUSTER min hosts* (3) hosts, and
-    sees only the listed ones.
-  * A filtered search reads fewer events, so it runs as fewer time slices. A session still
-    running at a slice's end counts its flows after the window only up to that end, so that
-    count can differ from a full search. It is shown in the session's details but is not
-    scored. With the accelerated summaries, a connection that crosses a slice boundary and
-    lasts longer than the slice's merge margin (an hour, less for slices under six hours) can
-    also be one flow in one search and two in the other, which can change scores slightly.
+* **Detect:** FortiPrint computes every value per source IP and compares each session with
+  the baseline only, so the listed source IPs get the same sessions and scores as in a full
+  search, with two exceptions:
+  * CLUSTER needs alike sessions from at least *Settings → CLUSTER min hosts* (3) source IPs,
+    and sees only the listed ones.
+  * A filtered search reads fewer events, so it runs as fewer time slices. In a time-sliced
+    load, a session's flows after the window are counted only up to the end of its slice's
+    search, so that count can differ from a full search. The count is not part of the scores.
+    When the session's last flow comes no more than *Settings → Idle gap* (30 minutes) before
+    that end, the session may still be running, so the count may be incomplete: the session's
+    details say so and its evidence quality is rated limited. With one-hour slices (about 750
+    events a second or more with the default *Events per Splunk search job*), most sessions
+    are marked this way: 85 of the demo's 90 live sessions (computed, not measured in Splunk).
+    With the accelerated summaries, a connection that crosses a slice boundary and lasts longer
+    than the slice's merge margin (an hour, less for slices under six hours) can also be one
+    flow in one search and two in the other, which can change scores slightly.
 * **Baseline:** leave the list empty. FortiPrint judges an external peer by how many baseline
-  hosts reached it, so in a baseline of a few hosts most external peers look rare, and hosts
-  outside the list have no history. The Data tab marks such a baseline, and detection warns
+  source IPs reached it, so in a baseline of a few source IPs most external peers look rare,
+  and source IPs outside the list have no history. The Data tab marks such a baseline, and detection warns
   about it. Appending unfiltered data, or learning from an unfiltered run, makes it a full
   baseline again.
 
@@ -70,12 +134,12 @@ traffic from*):
 One entry that cannot be narrowed leaves the whole list unnarrowed, because narrowing to the
 other entries would drop its events. When that happens, the hint under the field names the
 entries and the reason, and a warning says so again when the search starts. Either way,
-FortiPrint then keeps exactly the listed hosts.
+FortiPrint then keeps exactly the listed source IPs.
 
-On a test day of 5.4 million events (5.8 million read by the sliced full load, which took 127
-seconds), one host loaded in 4 seconds (149,000 events read) and a /24 of 444 sessions in 16
-seconds (1.7 million events read), from raw events. From the accelerated summaries it took 6
-and 17 seconds, and from the data model's events 62 seconds for one host.
+Measured with 0.3.0 on a test day of 5.4 million events (5.8 million read by the sliced full
+load, which took 127 seconds), one source IP loaded in 4 seconds (149,000 events read) and a /24
+of 444 sessions in 16 seconds (1.7 million events read), from raw events. From the accelerated summaries it took 6
+and 17 seconds, and from the data model's events 62 seconds for one source IP.
 
 ## Reading the CIM data model
 
@@ -131,8 +195,10 @@ For the accelerated source:
   are not yet summarized, including the newest minutes, are silently left out. Summaries are
   built per index bucket, so a range that reaches past the summary range comes back partly
   summarized and looks like quiet days rather than missing ones: keep the baseline range
-  inside the summary range. The 30 minutes before a range must be summarized too, or hosts
-  already active then look like new sessions at its start; FortiPrint checks this and warns. Unticked, Splunk reads raw events for
+  inside the summary range. The time before a range must be summarized too: 30 minutes, or
+  up to 75 minutes when the range starts between 23:45 and 00:30 UTC with the default session
+  cap (the warning names the exact minutes). Otherwise source IPs already active then look
+  like new sessions at its start; FortiPrint checks this and warns. Unticked, Splunk reads raw events for
   ranges without summaries, which is slower than either other source.
 * Build the baseline and run detection from the same kind of source. FortiPrint warns when
   one came from summaries and the other from events (raw or the `datamodel` command), because
@@ -167,13 +233,25 @@ search job* and capped by the role's search disk quota. For high volumes, set ev
 to about a quarter of a day's events and give the analysts' role about 90 MB of search disk
 quota per million events in a job. In the browser, a 17,000-session baseline builds in about
 2 seconds; at 20,000 hosts, detection over a whole day takes a few minutes, so detect over a
-few hours at a time.
+few hours at a time. These figures were measured with 0.3.0, before the session cap.
+
+**Around midnight UTC.** With the session cap (default 24 hours), source IPs that never go
+quiet start a new session just after midnight UTC, and so does any activity that runs across
+midnight UTC and began 15 minutes or more before it. The search jobs around midnight read up
+to 90 minutes beyond their slice (45 at other times) so that these sessions come out exactly
+as in one search. Under the default 100 MB quota, a load stays complete while the
+traffic around midnight UTC stays below about 411 events per second (raw or data-model
+events) or 390 (accelerated summaries), against 617 and 570 at other times. Above that,
+FortiPrint shows Splunk's incomplete-results warning; give the role about 0.25 MB of search
+disk quota per event per second at midnight UTC (250 MB for 1,000 events/s). In time zones
+UTC+8 to UTC+10 midnight UTC is the morning peak.
 
 ## Data and privacy
 
-* What is stored: the baseline (session fingerprints, embedding vectors and per-host profiles,
-  all with internal IP addresses), thresholds and settings, and the last detection run, in this
-  browser's IndexedDB database `fortiprint:<Splunk username>`. The theme choice is kept in
+* What is stored: the baseline (session fingerprints, embedding vectors and per-source-IP
+  profiles, all with internal IP addresses), thresholds and settings, the last detection run,
+  and your dispositions and sessions accepted as normal, in this browser's IndexedDB database
+  `fortiprint:<Splunk username>`. The theme choice is kept in
   local storage (`fortiprint:theme`). Nothing is written to Splunk indexes, the KV Store or
   configuration files. The search jobs the app runs are cancelled after their results are
   read, and Splunk removes abandoned ones within minutes.
@@ -189,6 +267,10 @@ few hours at a time.
 * Over plain-HTTP Splunk Web the browser may evict that storage. Export a `.fpvdb` bundle on
   the **Vector DB** tab as a backup.
 * Bundles and copied LLM prompts contain internal IP addresses, so handle them accordingly.
+* Bundles and run exports (**Anomalies → Export CSV** or **Export JSON**) include your
+  dispositions and their notes: a bundle carries all of them, a run export those of the run's
+  sessions. Importing a bundle merges its dispositions into yours: for a session both have,
+  the newer entry replaces yours.
 
 ## Troubleshooting
 
@@ -215,15 +297,25 @@ few hours at a time.
 * **"HTTP · storage best-effort" in the header:** Splunk Web is on plain HTTP, so the browser
   may evict the stored baseline. Export a `.fpvdb` bundle on the **Vector DB** tab as a
   backup, or enable HTTPS on Splunk Web.
-* **A stored baseline is reported as built by an older version:** rebuild it on the
-  **Data & baseline** tab.
+* **A stored baseline, bundle or run is reported as built by an older version:** rebuild the
+  baseline on the **Data & baseline** tab. An older run stays viewable until then: the rebuild
+  (or importing a bundle or Python state from this version) removes it, so export it first
+  (**Anomalies → Export CSV** or **Export JSON**) if you need it.
+* **"This browser's data was written by a newer FortiPrint":** an older version of the app
+  was installed over a newer one. Install the newer version again, or replace the data: build
+  a new baseline on the **Data & baseline** tab, or import a bundle or Python state from this
+  version. Until then, detection, appending, auto-tune, dispositions and *accept as normal*
+  are refused.
 
 ## Upgrading
 
 Install the new `.spl` over the old one (**Install app from file**, with **Upgrade app**
 ticked). Each version has a new `build` number in `app.conf`, so browsers fetch the new
 JavaScript. Baselines stored in browsers are kept; a version that needs a rebuild says so on
-the **Data & baseline** tab.
+the **Data & baseline** tab. 0.4.0 changes the fingerprint and the session rules: baselines,
+bundles and Python states from older versions are refused for detection with a message until
+you rebuild. A detection run made by an older version stays viewable until then; the rebuild
+removes it, so export it first (**Anomalies → Export CSV** or **Export JSON**) if you need it.
 
 ## Uninstall
 
@@ -243,6 +335,42 @@ are built from `splunk_app/src` there with `npm run package`.
 
 ## Release notes
 
+* **0.4.0:** **Rebuild your baseline after upgrading.** Older baselines, bundles and Python
+  states are refused for detection with a message. An older run stays viewable until you
+  rebuild, which removes it: export it first (**Anomalies → Export CSV** or **Export JSON**)
+  if you need it.
+
+  * **Session cap.** A source IP that never goes 30 minutes quiet now gets a new session just
+    after midnight UTC (*Settings → Session cap*, default 24 hours), so always-on servers are
+    fingerprinted too. So does any activity that runs across midnight UTC and began 15
+    minutes or more before it. Search jobs around midnight UTC read up to 90 minutes beyond
+    their slice (45 at other times); see *Sizing*.
+  * **Triage in five separate parts**, following the framework "Firewall IP-Based Attack
+    Classification Metrics":
+    * an attack assessment from attack-type signals only: no indication, possible,
+      suspected, likely (firewall-only) or unknown, scored 0–10 (10 is the strongest
+      firewall-only indication, never a confirmed compromise), with a qualifier per pattern:
+      command-and-control, exfiltration, lateral movement and authentication abuse are at
+      most *possible*;
+    * execution (likely scripted, consistent with interactive, or mixed/unknown) with
+      reasons;
+    * evidence quality, with what this version does not check;
+    * impact ("Not established by firewall logs.");
+    * AI involvement ("Unknown; no corroborating evidence.").
+
+    OUTLIER, CLUSTER and similarity no longer raise the score. ATT&CK labels are marked
+    *possible*, and the valid-accounts mapping became a recommended action.
+  * **New signals:** repeated blocked attempts, blocked admin-port attempts, broad discovery
+    and repeated permitted connections to authentication ports. Admin-port fan-out now
+    counts only destinations with a permitted connection, beacons now need at least one
+    permitted connection, and the blocked share no longer repeats what a scan already
+    shows. "Blocked" is defined in *What FortiPrint can and cannot tell you*.
+  * **New views and tools:** session measures in the session panel (including TCP and UDP
+    ports per destination, direction and protocol splits), a *Destinations* tab, cluster
+    evidence, analyst dispositions (true positive, false positive, expected, unknown) with an
+    *Analyst validation* card and *accept as normal*, baseline percentiles next to the
+    thresholds, and approved-source and asset-role annotations (findings stay scored).
+  * The CSV export and the copyable LLM prompt carry the same five parts.
 * **0.3.0:** both *Search Splunk* panels on *Data & baseline* can search only some source IPs
   and CIDR ranges (see *Searching only some source IPs*). Raw events (with a base search that
   is a single search command) and the accelerated summaries then read far fewer events; the

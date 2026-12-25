@@ -11,18 +11,35 @@ import json
 from .aggregate import SessionAgg
 
 
-def edge_table(agg: SessionAgg, limit: int = 40) -> list[dict]:
-    """The most informative edges for an analyst: blocked/internal/high-volume first."""
-    edges = list(agg.edges)
-    edges.sort(key=lambda e: (-(e.blocked > 0), -e.internal, -(e.sent + e.rcvd)))
-    out = [{
+def _edge_row(e, agg: SessionAgg, min_intervals: int) -> dict:
+    """One connection: permitted (allowed) and blocked flows, first and last contact, and the
+    timing (mean interval, CV) once the edge has at least min_intervals intervals."""
+    timed = e.flows - 1 >= min_intervals
+    return {
         "dst": e.dst, "service": e.service, "internal": e.internal, "flows": e.flows,
         "blocked": e.blocked, "sent": e.sent, "rcvd": e.rcvd,
         "offset_s": round(e.first - agg.start, 1),
-    } for e in edges[:limit]]
+        "allowed": e.flows - e.blocked,
+        "last_s": round(e.last - agg.start, 1),
+        "n_iv": e.flows - 1,
+        "every_s": round(e.iv_mean, 1) if timed else None,
+        "cv": None if (not timed or e.iv_cv is None) else round(e.iv_cv, 2),
+    }
+
+
+def edge_table(agg: SessionAgg, limit: int = 40, min_intervals: int = 5) -> list[dict]:
+    """The most informative edges for an analyst: blocked/internal/high-volume first."""
+    edges = list(agg.edges)
+    edges.sort(key=lambda e: (-(e.blocked > 0), -e.internal, -(e.sent + e.rcvd)))
+    out = [_edge_row(e, agg, min_intervals) for e in edges[:limit]]
     if len(edges) > limit:
         out.append({"note": f"{len(edges) - limit} more edges omitted"})
     return out
+
+
+def edge_sequence(agg: SessionAgg, limit: int = 40, min_intervals: int = 5) -> list[dict]:
+    """The first `limit` edges in first-contact order (the aggregate's edge order), as edge_table rows."""
+    return [_edge_row(e, agg, min_intervals) for e in agg.edges[:limit]]
 
 
 def to_cypher(aggs: list[SessionAgg], extra: dict[str, dict] | None = None) -> str:

@@ -2,10 +2,14 @@
 
 FortiGate traffic logs have no logon event, so the "logon" is inferred: a
 session starts when a source IP becomes active after `idle_gap` seconds of
-silence. Like PLoB we then focus on the critical first `window` seconds.
+silence, and, with `session_cap`, at the first flow after each multiple of
+`session_cap` seconds of UTC time that is at least `window` seconds into the
+activity, so a source IP that never goes quiet still gets one fingerprinted
+window per cap. Like PLoB we then focus on the critical first `window` seconds.
 """
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -41,15 +45,25 @@ def sessionize(flows: Iterable[Flow], cfg: Config) -> list[Session]:
         by_src[f.srcip].append(f)
 
     sessions: list[Session] = []
+    cap = cfg.session_cap
     for src, fl in by_src.items():
         fl.sort(key=lambda f: f.ts)
         cur: Session | None = None
-        last_ts = None
+        last_ts = act = key = None
         for f in fl:
-            if cur is None or (f.ts - last_ts) > cfg.idle_gap:
+            fresh = cur is None or (f.ts - last_ts) > cfg.idle_gap
+            if fresh:
+                act = f.ts                        # start of the activity period
+            g = ("h", act)
+            if cap:
+                b = math.floor(f.ts / cap) * cap  # grid point at or before this flow
+                if b - act >= cfg.window:
+                    g = ("b", b)
+            if fresh or g != key:
                 if cur is not None:
                     sessions.append(cur)
                 cur = Session(entity=src, start=f.ts)
+                key = g
             last_ts = f.ts
             if cfg.window and f.ts - cur.start > cfg.window:
                 cur.truncated_flows += 1

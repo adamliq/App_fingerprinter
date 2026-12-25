@@ -8,8 +8,8 @@
 //   value:config  {cfg, settings}  value:profiles  value:baseline_info
 //   value:run (last detection run) value:run_aggs   value:tune
 import {
-  makeConfig, sanitizeConfig, validateConfig, ProfileStore, fingerprintInOrder, HashingEmbedder, detect, tune, analyseAll,
-  parseText, sessionize, aggregate, NetClassifier, edgeTable, buildPrompt,
+  makeConfig, sanitizeConfigWithNotes, validateConfig, ProfileStore, fingerprintInOrder, fingerprintAgg, HashingEmbedder, detect, tune, analyseAll,
+  parseText, sessionize, aggregate, NetClassifier, edgeTable, edgeSequence, buildPrompt, annotateAnomaly, FORMAT_VERSION, formatOf, pyRound, parseIP,
 } from "../engine/index.js";
 import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
@@ -21,7 +21,10 @@ import {
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
 import { pca2, umapLayout } from "./project.js";
 import { buildGraph, columnsLayout, forceLayout } from "./graph.js";
-import { parseNpy, encodeBundle, decodeBundle, cleanBaselineInfo, cleanTune } from "./formats.js";
+import {
+  parseNpy, encodeBundle, decodeBundle, cleanBaselineInfo, cleanSessionParams, cleanTune, cleanDispositions, trimDispositions, mergeDispositions,
+  DISPOSITION_LABELS, DISPOSITION_NOTE_MAX, PERCENTILE_FEATURES,
+} from "./formats.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 // Peak dispatch disk of one edge search per million events scanned (sort spill files).
@@ -70,6 +73,23 @@ const readerOf = (source) => {
   return null;
 };
 const READER_NAME = { tstats: "the accelerated data model (tstats)", events: "events (raw or the datamodel command)" };
+
+/**
+ * The run's data warnings for the triage's evidence quality: Splunk's own warnings (the results may
+ * be incomplete) are major; load notes, the detect warnings (reader mismatch, session settings,
+ * filtered baseline) and tstats data are minor.
+ */
+export function runWarningsOf(source, warnings) {
+  const strings = (xs) => (Array.isArray(xs) ? xs.filter((x) => typeof x === "string") : []);
+  return [
+    ...strings(source?.warnings).map((w) => ({ severity: "major", text: `The Splunk search may be incomplete: ${w}` })),
+    ...strings(source?.notes).map((text) => ({ severity: "minor", text })),
+    ...warnings.map((text) => ({ severity: "minor", text })),
+    ...(readerOf(source) === "tstats" ? [{ severity: "minor", text: "Flows came from accelerated summaries (tstats): ip-conn "
+      + "counts as allowed, UTM blocks count as blocked, and timing is in whole seconds, so blocked shares and timing are less "
+      + "exact." }] : []),
+  ];
+}
 // every reader a baseline was built from: appending and learning can mix them
 const readersOf = (info) => {
   const out = new Set(Array.isArray(info?.readers) ? info.readers.filter((r) => r in READER_NAME) : []);
@@ -94,6 +114,59 @@ const minOf = (xs) => { let m = Infinity; for (const x of xs) if (x < m) m = x; 
 const maxOf = (xs) => { let m = -Infinity; for (const x of xs) if (x > m) m = x; return m; };
 const pushAll = (dst, src) => { for (const x of src) dst.push(x); return dst; };
 
+// The settings that decide what a session is (baseline_info.session_params, run.session_params):
+// sessions cut with other values cannot be compared.
+const SESSION_PARAMS = ["idle_gap", "window", "min_flows", "session_cap", "sources", "internal_nets"];
+const sessionParams = (cfg) => Object.fromEntries(SESSION_PARAMS.map((k) => [k, Array.isArray(cfg[k]) ? [...cfg[k]] : cfg[k]]));
+// "k: old → new; ..." for each stored session setting that differs from cur (a config, or the settings other sessions were
+// cut with); "" when none differs or none is stored
+function paramsDiff(stored, cur) {
+  if (!stored || typeof stored !== "object") return "";
+  const out = [];
+  for (const k of SESSION_PARAMS) {
+    if (!Object.hasOwn(stored, k)) continue;
+    if (k === "internal_nets") { if (JSON.stringify(stored[k]) !== JSON.stringify(cur[k])) out.push("internal ranges changed"); }
+    else if (stored[k] !== cur[k]) out.push(`${k}: ${stored[k]} → ${cur[k]}`);
+  }
+  return out.join("; ");
+}
+// The settings some sessions were cut with: those recorded (a session file's, a run's) over cfg for the keys not recorded.
+// A dataset is stamped with them when it is loaded, because Settings may change before it is used.
+const cutWith = (recorded, cfg) => sessionParams({ ...cfg, ...cleanSessionParams(recorded) });
+const fmtParam = (v) => (Array.isArray(v) ? v.join(" ") : String(v));
+// paramsDiff for each way some sessions were cut (cuts), each different text once
+const paramsDiffs = (stored, cuts) => [...new Set(cuts.map((c) => paramsDiff(stored, c)).filter(Boolean))];
+// The ways a loaded dataset's sessions were cut: one, unless files cut in different ways were loaded together.
+const cutsOf = (ds, cfg) => (ds.cuts?.length ? ds.cuts : [ds.params ?? sessionParams(cfg)]);
+// The ways a run's sessions were cut: its session_cuts when they were loaded from files cut in different ways, else its
+// session_params (both over cfg for keys not recorded).
+const runCuts = (run, cfg) => (Array.isArray(run?.session_cuts) && run.session_cuts.length
+  ? run.session_cuts.map((c) => cutWith(c, cfg)) : [cutWith(run?.session_params, cfg)]);
+// "k: a and b; ..." for each session setting on which some cuts differ
+function cutsDiffer(cuts) {
+  const out = [];
+  for (const k of SESSION_PARAMS) {
+    const vs = [...new Set(cuts.map((c) => (k === "internal_nets" ? JSON.stringify(c[k]) : fmtParam(c[k]))))];
+    if (vs.length > 1) out.push(k === "internal_nets" ? "internal ranges differ" : `${k}: ${vs.join(" and ")}`);
+  }
+  return out.join("; ");
+}
+const sameParam = (a, b) => (Array.isArray(a) || Array.isArray(b) ? JSON.stringify(a) === JSON.stringify(b) : a === b);
+// user lists that are site policy: an imported bundle or Python state never replaces them (Settings)
+const LOCAL_LISTS = ["approved_sources", "asset_roles"];
+
+const LEGACY_BASELINE = "The stored baseline was built by an older version (fingerprint format 1). This version cuts sessions at the session cap "
+  + "and uses new signals, so old and new fingerprints cannot be compared. Rebuild the baseline (Data & baseline → Build baseline) before running detection.";
+const LEGACY_RUN_REMOVED = "The last detection run was made by an older version and was removed: its sessions cannot be compared with the new baseline. Run detection again.";
+const FUTURE_RUN_REMOVED = "The last detection run was made by a newer version and was removed: its sessions cannot be compared with the new baseline. Run detection again.";
+// this browser's data was written by a newer version: only a Replace build or an import, which replace it, may write
+const futureStore = (n) => `This browser's data was written by a newer FortiPrint (format ${n}). Update the app, or replace it with a new baseline.`;
+// live vectors and baseline rows in different formats are never compared (a run made by an older version next to a new baseline)
+const otherFormat = (what) => `${what} needs a detection run from this version: run detection again.`;
+// a bundle document's lists and measures must be what the UI reads: features an object, edges and signals arrays (or absent)
+const docShapeOk = (d) => [[d.features, false], [d.edges, true], [d.signals, true]]
+  .every(([v, list]) => v === undefined || v === null || (list ? Array.isArray(v) : typeof v === "object" && !Array.isArray(v)));
+
 function histogram(xs, { bins = 40, lo = null, hi = null } = {}) {
   const v = xs.filter(Number.isFinite);
   if (!v.length) return { lo: 0, hi: 1, counts: [] };
@@ -104,11 +177,209 @@ function histogram(xs, { bins = 40, lo = null, hi = null } = {}) {
   return { lo: a, hi: b, counts };
 }
 
-function docOf(fp, extra = {}) {
+// Features left out of baseline documents: the per-session tables (about 1.8 KB a session on the demo)
+// are only shown for live sessions; every measure the percentiles use stays.
+const BASELINE_DROPPED_FEATURES = ["service_order", "edge_timing", "by_direction", "by_protocol", "subnet_coverage", "after_block"];
+
+function docOf(fp, extra = {}, { baseline = false } = {}) {
+  let features = fp.features;
+  if (baseline && features) {
+    features = { ...features };
+    for (const k of BASELINE_DROPPED_FEATURES) delete features[k];
+  }
   return {
     session_id: fp.session_id, entity: fp.entity, start: fp.start, end: fp.end, text: fp.text,
-    signals: fp.signals.map(({ pillar, kind, severity, text, tags }) => ({ pillar, kind, severity, text, tags })),
-    features: fp.features, ...extra,
+    signals: fp.signals.map(({ pillar, kind, severity, text, tags, details }) =>
+      ({ pillar, kind, severity, text, tags, details: (details || []).slice(0, baseline ? 10 : 50) })),
+    features, ...extra,
+  };
+}
+
+// The run's per-level anomaly counts (zeros for a run made by an older version, whose triage has no levels).
+const LEVELS = ["likely", "suspected", "possible", "unknown", "no_indication"];
+function levelCounts(run) {
+  const out = Object.fromEntries(LEVELS.map((l) => [l, 0]));
+  if (formatOf(run) < FORMAT_VERSION) return out;
+  for (const a of run.anomalies) {
+    const l = a.analysis?.attack_assessment?.level;
+    if (Object.hasOwn(out, l)) out[l]++;
+  }
+  return out;
+}
+
+/**
+ * What the members of each CLUSTER have in common (the session panel and the Overview's CLUSTER card): source IPs, how far
+ * apart their sessions started, the destination/service pairs every member contacted and how alike their pair sets are.
+ */
+export function clusterEvidence(anomalies, aggById) {
+  const members = new Map();
+  for (const a of anomalies) {
+    const agg = a.cluster?.id ? aggById.get(a.session_id) : null;
+    if (!agg) continue;
+    if (!members.has(a.cluster.id)) members.set(a.cluster.id, []);
+    members.get(a.cluster.id).push(agg);
+  }
+  const out = {};
+  for (const [id, aggs] of members) {
+    const sets = aggs.map((g) => new Set(g.edges.map((e) => `${e.dst}|${e.service}`)));
+    const flows = new Map();
+    for (const g of aggs) for (const e of g.edges) { const k = `${e.dst}|${e.service}`; flows.set(k, (flows.get(k) || 0) + e.flows); }
+    const shared = [...sets[0]].filter((k) => sets.every((x) => x.has(k)));
+    let sum = 0, pairs = 0;
+    for (let i = 0; i < sets.length; i++) {
+      for (let j = i + 1; j < sets.length; j++) {
+        let both = 0;
+        for (const k of sets[i]) if (sets[j].has(k)) both++;
+        const union = sets[i].size + sets[j].size - both;
+        sum += union ? both / union : 1;
+        pairs++;
+      }
+    }
+    const starts = aggs.map((g) => g.start);
+    out[id] = {
+      sources: new Set(aggs.map((g) => g.entity)).size,
+      start_spread_s: maxOf(starts) - minOf(starts),
+      shared: shared.length,
+      jaccard_mean: pairs ? pyRound(sum / pairs, 3) : null,
+      common_targets: shared.sort((x, y) => flows.get(y) - flows.get(x) || (x < y ? -1 : x > y ? 1 : 0)).slice(0, 5).map((k) => k.replace("|", " ")),
+    };
+  }
+  return out;
+}
+
+const cmpStr = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+export const DEST_KINDS = ["dst", "dst_service", "pair"];
+
+/**
+ * The Destinations view's rows (P2.5) over a run's analysed sessions (aggs: the run's aggregates; anomalous: the session
+ * ids of its anomalies), from each session's edges, so only the first window of each session counts:
+ *  * "dst": per destination - sources, flagged sources (with an anomalous session touching it), sessions, flows, blocked,
+ *    blocked share, services and the top 3 by flows ("445/tcp x91"), bytes sent and received; by (-sources, -flows, dst);
+ *  * "dst_service": the same per destination and service; by (-sources, -flows, dst, service);
+ *  * "pair": per source -> destination - sessions, flows, blocked, services (the first 5 by name), bytes, first and last
+ *    flow time, whether any of its sessions is anomalous, and its first session (first_session); by (-flows, src, dst).
+ * scope "anomalies" keeps the anomalous sessions only.
+ */
+export function destinationRows(aggs, anomalous, { kind = "dst", scope = "all" } = {}) {
+  const groups = new Map();
+  const keyOf = kind === "pair" ? (a, e) => `${a.entity}|${e.dst}` : kind === "dst_service" ? (a, e) => `${e.dst}|${e.service}` : (a, e) => e.dst;
+  for (const a of aggs) {
+    const flagged = anomalous.has(a.session_id);
+    if (scope === "anomalies" && !flagged) continue;
+    for (const e of a.edges || []) {
+      const k = keyOf(a, e);
+      let g = groups.get(k);
+      if (!g) {
+        g = { src: a.entity, dst: e.dst, service: e.service, internal: !!e.internal, sources: new Set(), flaggedSources: new Set(),
+              lastSession: null, sessions: 0, flows: 0, blocked: 0, sent: 0, rcvd: 0, services: new Map(), first: null, last: null,
+              flagged: false, firstSession: null, firstStart: Infinity };
+        groups.set(k, g);
+      }
+      if (g.lastSession !== a.session_id) { // one session's edges come together
+        g.lastSession = a.session_id;
+        g.sessions++;
+        if (a.start < g.firstStart || (a.start === g.firstStart && cmpStr(a.session_id, g.firstSession) < 0)) {
+          g.firstStart = a.start; g.firstSession = a.session_id;
+        }
+      }
+      g.sources.add(a.entity);
+      if (flagged) { g.flaggedSources.add(a.entity); g.flagged = true; }
+      const flows = Number(e.flows) || 0;
+      g.flows += flows; g.blocked += Number(e.blocked) || 0; g.sent += Number(e.sent) || 0; g.rcvd += Number(e.rcvd) || 0;
+      g.services.set(e.service, (g.services.get(e.service) || 0) + flows);
+      if (Number.isFinite(e.first) && (g.first === null || e.first < g.first)) g.first = e.first;
+      if (Number.isFinite(e.last) && (g.last === null || e.last > g.last)) g.last = e.last;
+    }
+  }
+  const share = (g) => (g.flows > 0 ? pyRound(g.blocked / g.flows, 3) : null);
+  const rows = [];
+  for (const g of groups.values()) {
+    if (kind === "pair") {
+      rows.push({ src: g.src, dst: g.dst, internal: g.internal, sessions: g.sessions, flows: g.flows, blocked: g.blocked,
+                  services: g.services.size, service_list: [...g.services.keys()].sort(cmpStr).slice(0, 5), sent: g.sent, rcvd: g.rcvd,
+                  first: g.first, last: g.last, flagged: g.flagged, first_session: g.firstSession });
+    } else {
+      const row = { dst: g.dst, ...(kind === "dst_service" ? { service: g.service } : {}), internal: g.internal, sources: g.sources.size,
+                    flagged_sources: g.flaggedSources.size, sessions: g.sessions, flows: g.flows, blocked: g.blocked, blocked_share: share(g) };
+      if (kind === "dst") {
+        const top = [...g.services].sort((x, y) => y[1] - x[1] || cmpStr(x[0], y[0]));
+        Object.assign(row, { services: g.services.size, top_services: top.slice(0, 3).map(([s, n]) => `${s} x${n}`), sent: g.sent, rcvd: g.rcvd });
+      }
+      rows.push(row);
+    }
+  }
+  if (kind === "pair") rows.sort((x, y) => y.flows - x.flows || cmpStr(x.src, y.src) || cmpStr(x.dst, y.dst));
+  else rows.sort((x, y) => y.sources - x.sources || y.flows - x.flows || cmpStr(x.dst, y.dst) || cmpStr(x.service ?? "", y.service ?? ""));
+  return rows;
+}
+
+/**
+ * The Destinations view's text filter: "dst:" and a complete IP address selects rows whose destination is that address
+ * (what a click on a destination row sets), "dst:" and other text rows whose destination contains it; a complete IP
+ * address alone selects rows whose source or destination is that address; other text matches part of the source,
+ * destination or service (case-insensitive). Null for an empty filter.
+ */
+export function destinationFilter(q) {
+  let needle = typeof q === "string" ? q.trim().toLowerCase() : "";
+  if (needle.startsWith("dst:")) {
+    needle = needle.slice(4).trim();
+    if (!needle) return null;
+    if (parseIP(needle)) return (r) => r.dst?.toLowerCase() === needle;
+    return (r) => typeof r.dst === "string" && r.dst.toLowerCase().includes(needle);
+  }
+  if (!needle) return null;
+  if (parseIP(needle)) return (r) => r.dst?.toLowerCase() === needle || r.src?.toLowerCase() === needle;
+  const has = (v) => typeof v === "string" && v.toLowerCase().includes(needle);
+  return (r) => has(r.dst) || has(r.src) || has(r.service) || (r.service_list || []).some(has);
+}
+
+/** Nearest-rank percentiles (q 0.5, 0.9, 0.99) and the maximum of a list of numbers: {p50, p90, p99, max, n}; nulls below 20 values. */
+export function percentileStats(values) {
+  const v = values.filter(Number.isFinite).sort((a, b) => a - b);
+  const n = v.length;
+  if (n < 20) return { p50: null, p90: null, p99: null, max: null, n };
+  // nearest rank: v[ceil(q·n) − 1]; the tolerance keeps q·n from rounding up past a whole number
+  const at = (q) => v[Math.max(0, Math.ceil(q * n - 1e-9) - 1)];
+  return { p50: at(0.5), p90: at(0.9), p99: at(0.99), max: v[n - 1], n };
+}
+
+/**
+ * Percentiles of the baseline documents' measures (PERCENTILE_FEATURES; the blocked share only over sessions of 10 or
+ * more flows). Documents without features (imported Python baselines) are skipped; null when none has features.
+ */
+export function featurePercentiles(docs) {
+  const withFeatures = docs.filter((d) => d && d.features && typeof d.features === "object");
+  if (!withFeatures.length) return null;
+  const out = {};
+  for (const k of PERCENTILE_FEATURES) {
+    const rows = k === "deny_ratio" ? withFeatures.filter((d) => d.features.flows >= 10) : withFeatures;
+    out[k] = percentileStats(rows.map((d) => d.features[k]));
+  }
+  return out;
+}
+const PERCENTILES_MAX_DOCS = 20000;
+const PYTHON_PERCENTILES_NOTE = "Not available for imported Python baselines: their documents hold no measures. Build the baseline here to see them.";
+
+// The run export's CSV columns (one row per analysed session; the triage columns only for anomalies).
+export const RUN_CSV_COLUMNS = ["session_id", "entity", "start", "end", "types", "nn_score", "own_history_score", "cluster", "level", "score",
+  "attack_label", "patterns", "execution", "execution_reasons", "evidence_quality", "impact", "ai_involvement", "disposition",
+  "disposition_note", "signals"];
+
+/**
+ * One CSV row of the run export: the result `r`, the triage `a` of its anomaly (null for normal sessions) and its
+ * disposition `d`. A triage from an older version fills only attack_label, with its verdict.
+ */
+function runCsvRow(r, a, d) {
+  const five = a?.attack_assessment ? a : null;
+  const aa = five?.attack_assessment, ex = five?.execution;
+  return {
+    session_id: r.session_id, entity: r.entity, start: r.start, end: r.end, types: r.types, nn_score: r.nn_score,
+    own_history_score: r.own_history_score, cluster: r.cluster,
+    level: aa?.level, score: aa?.score, attack_label: five ? aa.label : a?.verdict,
+    patterns: five ? (aa.patterns || []).map((p) => p.name) : null,
+    execution: ex?.label, execution_reasons: ex ? (ex.reasons || []).join(" | ") : null,
+    evidence_quality: five?.evidence_quality?.rating, impact: five?.impact, ai_involvement: five?.ai_involvement,
+    disposition: d?.label, disposition_note: d?.note, signals: r.signals,
   };
 }
 
@@ -131,7 +402,7 @@ export class EngineHost {
 
   /** Dispatch an RPC call; one long operation at a time. */
   async call(method, args = {}) {
-    const quick = new Set(["status", "sessionDetail", "neighbours", "query", "vdbStats", "getSpl", "prompt"]);
+    const quick = new Set(["status", "sessionDetail", "neighbours", "query", "vdbStats", "getSpl", "prompt", "destinations", "dispositions", "setDisposition"]);
     if (typeof this[`rpc_${method}`] !== "function") throw new Error(`unknown method ${method}`);
     if (!quick.has(method)) {
       if (this.busy) throw new Error(`busy with ${this.busy}`);
@@ -162,7 +433,9 @@ export class EngineHost {
     this.stale = false;
     this.corrupt = [];
     const conf = (await this.db.getValue("config")) || {};
-    this.cfg = sanitizeConfig(conf.cfg || {});
+    const { cfg, notes } = sanitizeConfigWithNotes(conf.cfg || {});
+    this.cfg = cfg;
+    for (const n of notes) this.log(n, "warn");
     this.settings = { ...DEFAULT_SETTINGS, ...(conf.settings || {}) };
     const prof = await this.db.getValue("profiles");
     try { this.profiles = prof ? ProfileStore.fromJSON(prof) : new ProfileStore(); } catch (e) { this.corrupt.push("profiles"); this.profiles = new ProfileStore(); }
@@ -181,25 +454,91 @@ export class EngineHost {
     this.run = (await this.db.getValue("run")) || null;
     this.runAggs = new Map(((await this.db.getValue("run_aggs")) || []).map((a) => [a.session_id, a]));
     this.tuneResult = (await this.db.getValue("tune")) || null;
+    // analyst dispositions per session id, kept across runs (session ids are stable for the same data)
+    this.dispositions = cleanDispositions(await this.db.getValue("dispositions"));
+    this.destCache = new Map(); // the Destinations view's sorted rows of the last run (rpc_destinations)
     if (splunk) this.splunk = new SplunkClient(splunk);
-    if (this.baselineOutdated()) {
+    const future = this.futureFormat();
+    if (future) {
+      this.log(futureStore(future), "warn");
+      return this.rpc_status();
+    }
+    if (this.baselineLegacy()) this.log(LEGACY_BASELINE, "warn");
+    else if (this.baselineOutdated()) {
       this.log("The stored baseline was built by an older version, which fingerprinted each session against its "
         + "host's final history. It scores live traffic too low and flags too much: rebuild it (Data & baseline → Build baseline).", "warn");
+    }
+    if (this.runLegacy() && this.baseline.size > 0 && !this.baselineLegacy()) {
+      // a new baseline next to an older run: the run's removal after the baseline was saved did not happen (the tab closed
+      // in between, or a tab of the older version saved a run since)
+      await this.dropLegacyRun();
+    } else if (this.runLegacy()) {
+      this.log("The last detection run was made by an older version. It stays viewable, but its triage uses the old verdicts; "
+        + "run detection again for the five-part assessment.", "info");
     }
     return this.rpc_status();
   }
 
-  /** A stored baseline from before time-ordered fingerprinting (see rpc_buildBaseline). */
-  baselineOutdated() { return this.baseline.size > 0 && this.baselineInfo?.fingerprints !== "in-order"; }
+  /** A stored baseline in an older fingerprint format (0.3.0 or before): it cannot be compared with this version's sessions. */
+  baselineLegacy() {
+    return this.baseline.size > 0 && (formatOf(this.baselineInfo) < FORMAT_VERSION || this.baseline.fingerprintFormat < FORMAT_VERSION);
+  }
+
+  /** A stored detection run made by an older version: viewable, but never re-scored or compared with a new baseline. */
+  runLegacy() { return !!this.run && formatOf(this.run) < FORMAT_VERSION; }
+
+  /** A stored baseline written by a newer version. */
+  baselineFuture() {
+    return this.baseline.size > 0 && (formatOf(this.baselineInfo) > FORMAT_VERSION || this.baseline.fingerprintFormat > FORMAT_VERSION);
+  }
+
+  /** The format of this browser's data when a newer version wrote it (the baseline, the live vectors or the run), else null. */
+  futureFormat() {
+    const v = Math.max(this.baselineInfo ? formatOf(this.baselineInfo) : 0, this.baseline.size ? this.baseline.fingerprintFormat : 0,
+                       this.live.size ? this.live.fingerprintFormat : 0, this.run ? formatOf(this.run) : 0);
+    return v > FORMAT_VERSION ? v : null;
+  }
+
+  /** Every write but a Replace build or an import (which replace the data) is refused while a newer version's data is stored. */
+  refuseFuture() {
+    const v = this.futureFormat();
+    if (v) throw new Error(futureStore(v));
+  }
+
+  /**
+   * Live vectors and baseline rows in different fingerprint formats (each the older of what the collection's header and
+   * its record, the run or the baseline info, say): neighbours, queries and the embedding map never compare them.
+   */
+  mixedFormats() {
+    if (!this.live.size || !this.baseline.size) return false;
+    const live = Math.min(this.live.fingerprintFormat, this.run ? formatOf(this.run) : this.live.fingerprintFormat);
+    const base = Math.min(this.baseline.fingerprintFormat, formatOf(this.baselineInfo));
+    return live !== base;
+  }
+
+  /** A stored baseline from before time-ordered fingerprinting (see rpc_buildBaseline), or in an older format. */
+  baselineOutdated() { return this.baseline.size > 0 && (this.baselineInfo?.fingerprints !== "in-order" || this.baselineLegacy()); }
+
+  /** After a new-format baseline is committed: a run in an older (or a newer) format cannot be compared with it. */
+  async dropLegacyRun() {
+    const newer = (this.run && formatOf(this.run) > FORMAT_VERSION) || (this.live.size > 0 && this.live.fingerprintFormat > FORMAT_VERSION);
+    if (!this.runLegacy() && !newer) return;
+    await this.rpc_clear({ what: "run" });
+    this.log(newer ? FUTURE_RUN_REMOVED : LEGACY_RUN_REMOVED, "info");
+  }
 
   async rpc_status() {
     const est = await this.db.estimate();
+    const future = this.futureFormat();
     return {
       persistent: this.db.persistent, backend: this.db.backend.kind, storage: est ? { usage: est.usage, quota: est.quota } : null,
       splunk: !!this.splunk, cfg: this.cfg, settings: this.settings,
       // readers also derived from the source, for baselines kept from older versions, Python states and old bundles
       baseline: { ...(this.baselineInfo || {}), readers: [...readersOf(this.baselineInfo)].sort(), sessions: this.baseline.size,
-                  hosts: this.profiles.hosts.size, outdated: this.baselineOutdated() },
+                  hosts: this.profiles.hosts.size, outdated: this.baselineOutdated(),
+                  format: this.baselineLegacy() ? "legacy" : this.baselineFuture() ? "future" : FORMAT_VERSION },
+      // data written by a newer version: {format, text}, the text the UI shows in place of the older-version banners
+      future: future ? { format: future, text: futureStore(future) } : null,
       datasets: Object.fromEntries(Object.entries(this.datasets).map(([k, v]) => [k, v ? v.summary : null])),
       run: this.run ? this.runSummary() : null,
       tune: this.tuneResult,
@@ -213,7 +552,8 @@ export class EngineHost {
     return { at: r.at, source: r.source, sessions: r.sessions, thresholds: r.thresholds, anomalies: r.anomalies.length,
              outliers: r.anomalies.filter((a) => a.types.includes("OUTLIER")).length,
              clusters: new Set(r.anomalies.filter((a) => a.cluster).map((a) => a.cluster.id)).size,
-             hosts: new Set(r.anomalies.map((a) => a.entity)).size, learned: r.learned || 0,
+             hosts: new Set(r.anomalies.map((a) => a.entity)).size, learned: r.learned || 0, legacy: formatOf(r) < FORMAT_VERSION,
+             levels: levelCounts(r),
              warnings: Array.isArray(r.warnings) ? r.warnings.filter((w) => typeof w === "string") : [],
              sourceIps: Array.isArray(r.source?.sourceIps) ? r.source.sourceIps.filter((h) => typeof h === "string") : [] };
   }
@@ -222,17 +562,32 @@ export class EngineHost {
     const next = makeConfig({ ...this.cfg, ...cfg });
     const errs = [...validateConfig(next), ...validateSource(settings)];
     if (errs.length) throw new Error(`Invalid settings: ${errs.join("; ")}`);
+    const was = this.cfg;
     this.cfg = next;
     this.settings = { ...this.settings, ...settings };
     await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
+    this.noteSessionChange(was);
     return this.rpc_status();
   }
 
   async rpc_resetConfig() {
+    const was = this.cfg;
     this.cfg = makeConfig();
     this.settings = { ...DEFAULT_SETTINGS };
     await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
+    this.noteSessionChange(was);
     return this.rpc_status();
+  }
+
+  /**
+   * Loaded data keeps the sessions it was cut with (its dataset's params), and baselines and runs record
+   * those: after a change of the session settings, say that the loaded data has to be loaded again to use them.
+   */
+  noteSessionChange(was) {
+    const diff = paramsDiff(sessionParams(was), this.cfg);
+    if (diff && (this.datasets.baseline || this.datasets.live)) {
+      this.log(`Session settings changed (${diff}). The data already loaded was cut with the old settings: load it again to cut it with the new ones.`, "warn");
+    }
   }
 
   /**
@@ -284,6 +639,7 @@ export class EngineHost {
     if (only.errors.length) throw new Error(`Source IPs: ${only.errors.join("; ")}`);
     const filter = only.hosts.length ? only.hosts : null;
     if (csrf) this.splunk.csrf = csrf; // the page re-reads the cookie each time (it changes on re-login)
+    const params = sessionParams(this.cfg); // what the edge SPL cuts sessions with
     const asm = new EdgeRowAssembler(this.cfg);
     const jobs = [], warnings = [];
     for (const w of dmFilterWarnings(this.settings)) this.log(w, "warn");
@@ -318,7 +674,7 @@ export class EngineHost {
         let res;
         try {
           // a slice that can still be split is retried smaller rather than read finalized (partial)
-          res = await this.runEdgeSearch(asm, slice, { stopIfFinalized: slice.canSplit, hosts: filter, oneSearch });
+          res = await this.runEdgeSearch(asm, slice, { stopIfFinalized: slice.canSplit, hosts: filter, oneSearch, rangeEnd: range[1] });
         } catch (e) {
           if (!e?.finalized || !slice.canSplit) throw e;
           slice.retry(e.job);
@@ -333,34 +689,40 @@ export class EngineHost {
     const aggs = asm.aggs();
     const scanned = jobs.reduce((a, j) => a + Number(j.status?.scanCount || 0), 0);
     const src = sourceOf(this.settings);
+    // data-quality notes that do not mean "the search may be incomplete" (those are warnings)
+    const notes = [];
+    if (asm.skipped > 0) notes.push(`${asm.skipped} Splunk result rows had no source IP, destination or session start and were skipped.`);
     const source = { kind: "splunk", mode: src.source,
                      ...(src.source === "raw" ? { baseSearch: src.baseSearch } : { dataModel: src.dataModel, dmFilter: src.dmFilter }),
                      earliest, latest, sid: jobs.map((j) => j.sid).join(", "), searches: jobs.length,
-                     rows: asm.rows, events: scanned, warnings, ...(filter ? { sourceIps: filter } : {}) };
-    this.datasets[purpose] = { aggs, summary: summarize(aggs, source) };
+                     rows: asm.rows, skipped: asm.skipped, events: scanned, warnings, notes, ...(filter ? { sourceIps: filter } : {}) };
+    this.datasets[purpose] = { aggs, summary: summarize(aggs, source), params };
     this.log(`Loaded ${aggs.length} sessions (${asm.rows} edge rows from ${scanned} events, ${jobs.length} search${jobs.length > 1 ? "es" : ""}) from Splunk`);
     for (const w of warnings) this.log(`Splunk results may be incomplete: ${w}`, "warn");
+    for (const n of notes) this.log(n, "info");
     return this.datasets[purpose].summary;
   }
 
   /**
-   * With tstats and "summaries only": a warning (string) when the idle_gap
-   * before the range is not fully summarized, else null. Sessions start after
-   * idle_gap seconds of silence, so a host that was busy just before the range
-   * but whose events there are missing from the summaries looks like it starts
-   * a new session at the range's start - on a test day 350 such false sessions
-   * against 3,431. Counts the events there from the summaries and from
-   * everything; the second count reads raw events only where summaries are
-   * missing, i.e. exactly when the warning is due.
+   * With tstats and "summaries only": a warning (string) when the time before
+   * the range that its first slice reads (the idle_gap, or with a session cap
+   * up to window + idle_gap before a grid point: lookFrom) is not fully
+   * summarized, else null. Sessions start after idle_gap seconds of silence,
+   * so a host that was busy just before the range but whose events there are
+   * missing from the summaries looks like it starts a new session at the
+   * range's start - on a test day 350 such false sessions against 3,431.
+   * Counts the events there from the summaries and from everything; the second
+   * count reads raw events only where summaries are missing, i.e. exactly when
+   * the warning is due.
    */
-  async summaryCoverage([E]) {
+  async summaryCoverage([E, L]) {
     const src = sourceOf(this.settings);
     if (!buildSummaryCountSpl(src)) return null;
-    const idle = Number(this.cfg.idle_gap);
+    const x = this.lookFrom(E, L);
     const count = async (only) => {
       let n = NaN;
       await this.splunk.run(buildSummaryCountSpl(src, only), {
-        earliest: String(E - idle), latest: String(E), signal: this.signal,
+        earliest: String(x), latest: String(E), signal: this.signal,
         onPage: (page) => { n = Number(page.columns[page.fields.indexOf("fp_cov")]?.[0]); },
       });
       return n;
@@ -368,7 +730,7 @@ export class EngineHost {
     try {
       const summarized = await count(true), all = await count(false);
       if (!(all > 0) || summarized >= 0.98 * all) return null;
-      const mins = Math.round(idle / 60);
+      const mins = Math.round((E - x) / 60);
       if (!(summarized > 0)) {
         return `none of the events in the ${mins} minutes before this range are in the accelerated summaries: is the data model `
           + "accelerated, and does its summary range reach this far back? Hosts already active then look like new sessions at the "
@@ -417,11 +779,25 @@ export class EngineHost {
     return skew;
   }
 
+  /** Earliest flow time a slice [a, b) must read so its sessions are cut as in one search. */
+  lookFrom(a, b) {
+    const idle = Number(this.cfg.idle_gap), win = Number(this.cfg.window) || 0, cap = Number(this.cfg.session_cap) || 0;
+    let x = a - idle;
+    if (cap > 0) {
+      const G = Math.ceil(a / cap) * cap, B0 = Math.floor(a / cap) * cap;
+      if (G < b) x = Math.min(x, G - win - idle);                       // grid point inside the slice
+      if (a - B0 > 0 && a - B0 < idle) x = Math.min(x, B0 - win - idle); // slice starts just after one
+    }
+    return x;
+  }
+
   /**
    * Cut [E, L) into consecutive slices of session start times, each searched
-   * as its own job over [a - idle_gap, b + window] (capped at L), so a slice
+   * as its own job over [lookFrom(a, b), b + window] (capped at L), so a slice
    * sees exactly what a single search would for its sessions - except that
-   * flows after the window are only counted up to the slice's end. The first
+   * flows after the window are only counted up to the slice's end (a session
+   * that may go on past it is marked truncated_open, and the triage rates its
+   * evidence limited). The first
    * slice is one hour; later ones are sized from the busiest slice rate seen
    * so far so a job handles about `target` events - with 1.5x headroom until
    * a whole day has been seen (night-time rates say little about office
@@ -438,8 +814,9 @@ export class EngineHost {
    * finalized anyway is retried (slice.retry) with the quota estimate lowered
    * to what that job had scanned, the target to half of that, and a length
    * sized for them - at most half the old one, at least 15 minutes.
-   * Sessions that started before E are left out, so the idle_gap before E is
-   * searched only to tell real session starts from the edge of the range.
+   * Sessions that started before E are left out, so the time before E
+   * (lookFrom) is searched only to tell real session starts from the edge of
+   * the range.
    * Those bounds are on the flows' own time (eventtime): the job's _time range
    * is wider by `skew` seconds and the SPL cuts it back (tRange).
    * With tstats the job is also wider on each side by an hour or a sixth of the
@@ -449,32 +826,51 @@ export class EngineHost {
    * Until a slice has held a tenth of the target, the next one is at most 24
    * times as long: a thin first slice (a quiet hour, or time the acceleration
    * has not summarized) says little about the rate further on.
+   * With a session cap, a slice that contains a multiple of the cap, or starts
+   * less than idle_gap after one, reads up to window + idle_gap before the grid
+   * point, so the cap's splits come out as in one search; slices are sized with
+   * that look-back (lenIn) and end on a multiple of the cap when one falls in
+   * their last idle_gap. The slice holding starts 15 to 30 minutes after a grid
+   * point reads at least 2 × (idle_gap + window) of events however the range is
+   * cut, so near a grid point the quota allows about two thirds of the event
+   * rate it allows elsewhere.
    */
   *sliceRange([E, L], { quotaMB = null, skew = 0 } = {}) {
     const idle = Number(this.cfg.idle_gap), win = Number(this.cfg.window) || 0, DAY = 86400;
+    const capS = Number(this.cfg.session_cap) || 0;
     const merge = sourceOf(this.settings).source === "tstats";
     // the longest slice whose job reads at most `secs` seconds: the slice, idle_gap + window, and
     // with tstats twice its margin (an hour, or a sixth of the slice below six hours)
-    const lenIn = (secs) => {
+    const closed = (secs) => {
       const free = secs - idle - win;
       if (!merge) return free;
       return free >= 8 * TSTATS_MERGE_MARGIN ? free - 2 * TSTATS_MERGE_MARGIN : (free * 3) / 4;
     };
+    // the same for a slice starting at `a`, less the session cap's extra look-back there (lookFrom)
+    const lenIn = (a, secs) => {
+      const x0 = closed(secs);
+      if (!(x0 > 0)) return x0;
+      const extra = (a - idle) - this.lookFrom(a, a + x0);
+      return closed(secs - extra);
+    };
     let target = Math.max(1e5, Number(this.settings.sliceEvents) || DEFAULT_SETTINGS.sliceEvents);
     let cap = quotaMB > 0 ? (quotaMB / DISK_MB_PER_M_EVENTS) * 1e6 : Infinity; // events a job holds before it is finalized
     if (quotaMB > 0) target = Math.max(1e5, Math.min(target, Math.floor(0.5 * cap)));
-    // seconds of session starts per job at `rate` events/s (with headroom h), in whole quarter hours
-    const lenFor = (rate, h) => {
-      const fit = lenIn(target / (h * rate));
+    // seconds of session starts per job at `rate` events/s (with headroom h) for a slice at `a`, in whole quarter hours
+    const lenFor = (rate, h, a) => {
+      const fit = lenIn(a, target / (h * rate));
       if (fit >= 3600) return Math.floor(Math.min(fit, 366 * 86400) / 900) * 900;
-      return Math.max(900, Math.floor(Math.min(3600, lenIn(cap / rate)) / 900) * 900);
+      return Math.max(900, Math.floor(Math.min(3600, lenIn(a, cap / rate)) / 900) * 900);
     };
     let a = E, len = Math.min(3600, L - E), peak = 0, k = 0, seen = 0, split = false, sized = false;
     while (a < L) {
       // no tiny tail slice - except right after a split, which must come out shorter than the slice it replaces
-      const b = !split && L - a - len < 600 ? L : Math.min(L, a + len);
+      let b = !split && L - a - len < 600 ? L : Math.min(L, a + len);
+      // end on a grid point that falls in the slice's last idle_gap: the next slice then starts on it and
+      // needs window + idle_gap of look-back, not up to 2 × idle_gap + window
+      if (capS > 0 && b < L) { const G = Math.floor(b / capS) * capS; if (G < b && b - G < idle && G - a >= 900) b = G; }
       split = false;
-      const lo = a - idle, hi = Math.min(L, b + win), margin = merge ? marginOf(b - a) : 0;
+      const lo = this.lookFrom(a, b), hi = Math.min(L, b + win), margin = merge ? marginOf(b - a) : 0;
       const from = lo - skew - Math.min(margin, lo - Math.floor(lo / DAY) * DAY);
       const to = hi + skew + Math.min(margin, Math.ceil(hi / DAY) * DAY - hi);
       let retried = 0; // events the finalized attempt had scanned
@@ -500,21 +896,26 @@ export class EngineHost {
       yield slice;
       if (retried) { // same start: at most half the length, sized for the lowered target and quota
         const rate = Math.max(peak, retried / Math.max(1, to - from));
-        len = Math.max(900, Math.min(Math.floor((b - a) / 2 / 900) * 900, lenFor(rate, 1)));
+        len = Math.max(900, Math.min(Math.floor((b - a) / 2 / 900) * 900, lenFor(rate, 1, a)));
         split = true;
         continue;
       }
       const was = b - a;
       seen += was;
       a = b;
-      len = peak > 0 ? lenFor(peak, seen >= 86400 ? 1.25 : 1.5) : 366 * 86400;
+      len = peak > 0 ? lenFor(peak, seen >= 86400 ? 1.25 : 1.5, a) : 366 * 86400;
       if (!sized) len = Math.min(len, 24 * was);
     }
   }
 
-  /** One edge search job; rows go straight into the assembler page by page. */
-  async runEdgeSearch(asm, { earliest, latest, starts = null, tRange = null, label, progress = null }, { stopIfFinalized = false, hosts = null, oneSearch = null } = {}) {
+  /**
+   * One edge search job; rows go straight into the assembler page by page. A slice's job (tRange, with
+   * rangeEnd the end of the whole range) counts flows after the window only up to tRange's end: the
+   * assembler marks the sessions that may go on past it (truncated_open).
+   */
+  async runEdgeSearch(asm, { earliest, latest, starts = null, tRange = null, label, progress = null }, { stopIfFinalized = false, hosts = null, oneSearch = null, rangeEnd = null } = {}) {
     const spl = buildEdgesSpl(this.cfg, { ...sourceOf(this.settings), starts, tRange, hosts, oneSearch });
+    const cut = tRange && rangeEnd !== null ? { hi: Number(tRange[1]), end: Number(rangeEnd) } : null;
     const [off, total] = progress || [0, 0];
     const span = starts ? starts[1] - starts[0] : 0;
     return this.splunk.run(spl, {
@@ -526,7 +927,7 @@ export class EngineHost {
           : `${String(p.state || "").toLowerCase()}${p.scanned ? `, ${p.scanned.toLocaleString()} events` : ""}`;
         this.emit({ type: "progress", op: "loadSplunk", phase: `${label}: ${what}`, done: pct, total: 100, detail: p });
       },
-      onPage: (page) => asm.addAll(colsToRows(page)),
+      onPage: (page) => asm.addAll(colsToRows(page), cut),
     });
   }
 
@@ -541,20 +942,47 @@ export class EngineHost {
 
     const aggs = [];
     const flowsAll = [];
+    const notes = [];
+    let legacy = false;
+    // the session settings each file's sessions were cut with: logs and edge-row CSVs here, with cfg
+    const cur = sessionParams(this.cfg), cuts = [];
     for (const f of files) {
       const text = dec.decode(f.data);
       const head = text.slice(0, 2000);
       if (/^\s*[{[]/.test(head)) {
         const j = JSON.parse(text);
-        if (Array.isArray(j?.sessions)) { pushAll(aggs, j.sessions); continue; }
+        if (Array.isArray(j?.sessions)) {
+          // each aggregate's v is the format it was cut with (aggregate.js SCHEMA_VERSION); none or 1: 0.3.0 or older
+          const vs = j.sessions.map((x) => (Number.isInteger(x?.v) ? x.v : 1));
+          const newest = vs.reduce((m, v) => Math.max(m, v), 0);
+          if (newest > FORMAT_VERSION) throw new Error(`${f.name}: sessions written by a newer FortiPrint (format ${newest}); upgrade the app to read them.`);
+          const old = vs.some((v) => v < FORMAT_VERSION);
+          if (old) {
+            legacy = true;
+            notes.push(`${f.name}: sessions written by an older version, without the session cap: an always-on source IP is one long session there. `
+              + "Load the raw logs, or export them again, if you can.");
+          }
+          // as recorded by `fortiprint export`; older versions had no cap; else assume the current settings
+          const own = cleanSessionParams(j.session_params);
+          const keys = own ? SESSION_PARAMS.filter((k) => Object.hasOwn(own, k) && !sameParam(own[k], cur[k])) : [];
+          if (keys.length) {
+            notes.push(`${f.name}: sessions were cut with ${keys.map((k) => `${k}=${fmtParam(own[k])}`).join(", ")}; `
+              + `the current settings are ${keys.map((k) => `${k}=${fmtParam(cur[k])}`).join(", ")}.`);
+          }
+          cuts.push(cutWith({ ...(old ? { session_cap: 0 } : {}), ...own }, this.cfg));
+          pushAll(aggs, j.sessions);
+          continue;
+        }
         throw new Error(`${f.name}: JSON is not a fortiprint export ({"sessions": [...]})`);
       }
       const firstLine = head.split(/\r?\n/, 1)[0];
       if (/\bs_start\b/.test(firstLine) && /\bservice\b/.test(firstLine)) {
         pushAll(aggs, new EdgeRowAssembler(this.cfg).addAll(parseCsvRows(text)).aggs());
+        cuts.push(cur);
         continue;
       }
       pushAll(flowsAll, parseText(text));
+      cuts.push(cur); // in file order, as the Python CLI lists them
       this.checkAbort();
     }
     if (flowsAll.length) {
@@ -562,9 +990,15 @@ export class EngineHost {
       pushAll(aggs, sessionize(flowsAll, this.cfg).map((s) => aggregate(s, this.cfg, nets)));
     }
     sortAggs(aggs);
-    const source = { kind: "files", files: files.map((f) => f.name), flows: flowsAll.length };
-    this.datasets[purpose] = { aggs, summary: summarize(aggs, source) };
+    const source = { kind: "files", files: files.map((f) => f.name), flows: flowsAll.length, notes, ...(legacy ? { legacy_sessions: true } : {}) };
+    // each way the files were cut, once: files cut in different ways have no one setting, so the current ones stand for them
+    // in params (each file's differences are noted above), and cuts keeps every way for detection, learning and builds
+    const distinct = [];
+    for (const c of cuts) if (!distinct.some((d) => !paramsDiff(d, c))) distinct.push(c);
+    const params = distinct.length === 1 ? distinct[0] : cur;
+    this.datasets[purpose] = { aggs, summary: summarize(aggs, source), params, cuts: distinct.length ? distinct : [cur] };
     this.log(`Loaded ${aggs.length} sessions from ${files.length} file(s)`);
+    for (const n of notes) this.log(n, "warn");
     return this.datasets[purpose].summary;
   }
 
@@ -583,32 +1017,60 @@ export class EngineHost {
     const json = (name) => JSON.parse(dec.decode(byName.get(name).data));
     // validate everything before touching the current baseline
     const conf = byName.has("config.json") ? json("config.json") : {};
+    const v = formatOf(conf);
+    if (v > FORMAT_VERSION) throw new Error(`This Python state was built by a newer fortiprint (fingerprint format ${v}); upgrade the app to import it.`);
+    if (v < FORMAT_VERSION) {
+      throw new Error(`This Python state was built by an older fortiprint (fingerprint format ${v}). Rebuild it with the current fortiprint (\`fortiprint baseline\`) before importing.`);
+    }
     const { shape, data } = parseNpy(byName.get("vectors.npy").data);
     this.checkEmbedding(shape[1], conf.embedder);
     const meta = json("vectors_meta.json");
     if (!Array.isArray(meta) || meta.length !== shape[0]) throw new Error("vectors.npy and vectors_meta.json disagree on row count");
     const profiles = byName.has("profiles.json") ? ProfileStore.fromJSON(json("profiles.json")) : this.profiles;
-    const cfg = conf.config ? sanitizeConfig({ ...this.cfg, ...conf.config }) : this.cfg;
+    const cfg = conf.config ? this.importedConfig(conf.config) : this.cfg;
     const store = new SparseVectorStore({ dim: shape[1], name: "baseline" });
     const rows = [];
     for (let i = 0; i < shape[0]; i++) rows.push(toSparse(data.subarray(i * shape[1], (i + 1) * shape[1])));
     store.add(rows, meta.map((m) => ({ session_id: m.session_id, entity: m.entity, start: m.start, signals: m.signals || [] })));
     const docs = meta.map((m) => ({ session_id: m.session_id, entity: m.entity, start: m.start, text: m.text, signals: (m.signals || []).map((k) => ({ kind: k })) }));
     const info = { built_at: Date.now(), source: { kind: "python-state", files: [...byName.keys()] }, sessions: store.size,
-                   fingerprints: conf.fingerprints ?? null };
-    await this.commitBaseline(store, { replace: true, docs, profiles, info, values: { config: { cfg, settings: this.settings } } });
+                   fingerprints: conf.fingerprints ?? null, format_version: FORMAT_VERSION, session_params: sessionParams(cfg) };
+    // the stored auto-tune result described the replaced baseline: it goes with it
+    await this.commitBaseline(store, { replace: true, docs, profiles, info, values: { config: { cfg, settings: this.settings }, tune: undefined } });
+    this.tuneResult = null;
+    const was = this.cfg;
     this.cfg = cfg;
+    this.noteSessionChange(was);
     this.log(`Imported Python baseline: ${store.size} sessions, ${profiles.hosts.size} host profiles`);
+    await this.dropLegacyRun();
     return { imported: "python-state", sessions: store.size };
+  }
+
+  /**
+   * The config of an imported bundle or Python state over the current one: invalid values fall back
+   * (each note logged), and the local approved-source and asset-role lists are kept.
+   */
+  importedConfig(theirs) {
+    const raw = theirs && typeof theirs === "object" && !Array.isArray(theirs) ? theirs : {};
+    // their lists are never used, so they are not sanitized either: no notes about entries this browser does not keep
+    const own = Object.fromEntries(Object.entries(raw).filter(([k]) => !LOCAL_LISTS.includes(k)));
+    const { cfg, notes } = sanitizeConfigWithNotes({ ...this.cfg, ...own });
+    for (const n of notes) this.log(n, "warn");
+    const dropped = LOCAL_LISTS.filter((k) => Array.isArray(raw[k]) && raw[k].length && JSON.stringify(raw[k]) !== JSON.stringify(this.cfg[k]));
+    for (const k of LOCAL_LISTS) cfg[k] = this.cfg[k];
+    if (dropped.length) {
+      this.log("The bundle's approved sources and asset roles were not imported: this browser keeps its own (Settings → Approved sources and asset roles).", "info");
+    }
+    return cfg;
   }
 
   /**
    * Persist a new baseline state - vectors, documents, host profiles and
    * baseline info switch together or not at all - then adopt it in memory.
    */
-  async commitBaseline(store, { replace, docs = [], profiles, info, values = {} }) {
+  async commitBaseline(store, { replace, docs = [], profiles, info, values = {}, delDocs = [] }) {
     await this.db.commit("baseline", store, {
-      replace, docs, values: { profiles: profiles.toJSON(), baseline_info: info, ...values },
+      replace, docs, delDocs, values: { profiles: profiles.toJSON(), baseline_info: info, ...values },
     });
     this.baseline = store;
     this.profiles = profiles;
@@ -617,11 +1079,25 @@ export class EngineHost {
 
   // ------------------------------------------------------------------ baseline
   async rpc_buildBaseline({ mode = "replace" }) {
+    const append = mode === "append" && this.baseline.size > 0;
+    if (append) this.refuseFuture();
+    if (append && this.baselineLegacy()) throw new Error("Cannot add to a baseline built by an older version: build a new baseline (Replace) instead.");
     const ds = this.datasets.baseline;
     if (!ds?.aggs.length) throw new Error("load baseline data first (Splunk search or files)");
+    // the settings the loaded sessions were cut with, which the current ones need not be (Settings may have changed since);
+    // a baseline records one way, so files cut in different ways cannot make one
+    const cuts = cutsOf(ds, this.cfg);
+    if (cuts.length > 1) {
+      throw new Error(`Cannot build a baseline from this data: its files were cut with different session settings (${cutsDiffer(cuts)}). `
+        + "A baseline needs sessions cut one way: load only files cut the same way.");
+    }
+    const params = cuts[0];
+    if (append) {
+      const diff = paramsDiff(this.baselineInfo?.session_params, params);
+      if (diff) throw new Error(`Cannot add to this baseline: it was built with different session settings (${diff}). Build a new baseline (Replace) instead.`);
+    }
     let aggs = ds.aggs;
     let store, profiles;
-    const append = mode === "append" && this.baseline.size > 0;
     const now = readerOf(ds.summary.source), was = append ? otherReaders(this.baselineInfo, now) : [];
     if (was.length) {
       this.log(`This baseline was built ${readersOf(this.baselineInfo).size > 1 ? "partly " : ""}from ${was.map((r) => READER_NAME[r]).join(" and ")}, but this data came from ${READER_NAME[now]}. `
@@ -643,7 +1119,7 @@ export class EngineHost {
     for (let i = 0; i < aggs.length; i += B) {
       const fps = fingerprintInOrder(aggs.slice(i, i + B), profiles, this.cfg);
       store.add(fps.map((fp) => this.embedder.embedSparse(fp)), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
-      for (const fp of fps) docs.push(docOf(fp));
+      for (const fp of fps) docs.push(docOf(fp, {}, { baseline: true }));
       this.progress("buildBaseline", Math.min(i + B, aggs.length), aggs.length, "fingerprint + embed");
       await tick();
       this.checkAbort();
@@ -660,15 +1136,23 @@ export class EngineHost {
     };
     // the source IPs it holds, when every part of it was loaded with a source IP filter
     const sourceIps = append ? hostsUnion(this.baselineInfo?.sourceIps, ds.summary.source?.sourceIps) : ds.summary.source?.sourceIps;
+    // sessions accepted as normal (Anomalies) stay listed while their vectors are kept: append keeps them, Replace drops them
+    const accepted = append && Array.isArray(this.baselineInfo?.accepted_ids) ? { accepted_ids: this.baselineInfo.accepted_ids } : {};
     const info = { built_at: Date.now(), mode, source: ds.summary.source, readers, from: span("from", Math.min), to: span("to", Math.max),
-                   sessions: store.size, added: aggs.length, fingerprints, ...(sourceIps?.length ? { sourceIps } : {}) };
-    await this.commitBaseline(store, { replace: !append, docs, profiles, info });
+                   sessions: store.size, added: aggs.length, fingerprints, ...(sourceIps?.length ? { sourceIps } : {}),
+                   format_version: FORMAT_VERSION, session_params: sessionParams(params), ...accepted };
+    // a Replace build drops the stored auto-tune result, which described the old baseline
+    await this.commitBaseline(store, { replace: !append, docs, profiles, info, ...(append ? {} : { values: { tune: undefined } }) });
+    if (!append) this.tuneResult = null;
     this.datasets.baseline = null;
     this.log(`Baseline ${mode === "append" ? "extended" : "built"}: ${aggs.length} sessions added, ${store.size} total`);
+    if (!append) await this.dropLegacyRun();
     return this.rpc_status();
   }
 
   async rpc_tune({ outlierPct = 0.5, margin = 0.02, apply = false }) {
+    this.refuseFuture();
+    if (this.baselineLegacy()) throw new Error("Auto-tune needs a baseline built by this version: rebuild the baseline first.");
     const t = tune(this.baseline, { outlierPct, margin, onProgress: (d, n) => this.progress("tune", d, n, "leave-one-out NN") });
     const result = {
       at: Date.now(), baseline_sessions: t.baseline_sessions, sampled: t.sampled, loo_nn: t.loo_nn, cross_host_nn: t.cross_host_nn,
@@ -676,6 +1160,7 @@ export class EngineHost {
       loo_hist: histogram(t.loo, { bins: 50, lo: Math.min(0, minOf(t.loo)), hi: 1 }),
       cross_hist: histogram(t.cross, { bins: 50, lo: Math.min(0, minOf(t.cross)), hi: 1 }),
       params: { outlierPct, margin },
+      ...(await this.baselinePercentiles()),
     };
     this.tuneResult = result;
     await this.db.setValue("tune", result);
@@ -685,17 +1170,45 @@ export class EngineHost {
     return result;
   }
 
+  /**
+   * The baseline's own measures for the threshold guidance (P2.7): percentiles over an even sample of at most 20,000
+   * baseline documents. {feature_percentiles, percentiles_sampled, percentiles_docs}, plus percentiles_note when no
+   * document holds measures (feature_percentiles null).
+   */
+  async baselinePercentiles() {
+    const ids = [...this.baseline.rowOfSession.keys()];
+    const m = Math.min(PERCENTILES_MAX_DOCS, ids.length);
+    const sample = [];
+    for (let i = 0; i < m; i++) sample.push(ids[Math.floor((i * ids.length) / m)]);
+    const fp = featurePercentiles(m ? await this.db.getDocs("baseline", sample) : []);
+    return { feature_percentiles: fp, percentiles_sampled: m < ids.length, percentiles_docs: m, ...(fp ? {} : { percentiles_note: PYTHON_PERCENTILES_NOTE }) };
+  }
+
   // ------------------------------------------------------------------ detection
   async rpc_detect({ learn = this.settings.learn, rescore = false }) {
-    let aggs, source;
+    this.refuseFuture();
+    if (rescore && this.runAggs.size && this.runLegacy()) {
+      throw new Error("The last run's sessions were cut by an older version. Load the data again and run detection instead of re-scoring.");
+    }
+    if (this.baselineLegacy()) {
+      throw new Error("The baseline was built by an older version (fingerprint format 1) and cannot be compared with this version's sessions. "
+        + "Rebuild it first (Data & baseline → Build baseline).");
+    }
+    // params: the settings the sessions were cut with (the last run's, or the loaded data's), which the current ones need not be;
+    // cuts: every way they were cut (more than one for files cut in different ways, when params holds the current settings)
+    let aggs, source, params, cuts;
     if (rescore) {
       if (!this.runAggs.size) throw new Error("no previous run to re-score");
       aggs = sortAggs([...this.runAggs.values()]);
       source = { ...(this.run?.source || {}), rescored: true };
+      params = cutWith(this.run?.session_params, this.cfg);
+      cuts = runCuts(this.run, this.cfg);
     } else {
       const ds = this.datasets.live;
       if (!ds?.aggs.length) throw new Error("load data to analyse first (Splunk search or files)");
       aggs = ds.aggs; source = ds.summary.source;
+      params = ds.params ?? sessionParams(this.cfg);
+      cuts = cutsOf(ds, this.cfg);
     }
     if (!this.baseline.size) throw new Error("build or import a baseline first");
     const now = readerOf(source), was = otherReaders(this.baselineInfo, now);
@@ -705,6 +1218,12 @@ export class EngineHost {
         + `but this data came from ${READER_NAME[now]}. They describe the same traffic differently (statistics and start logs, `
         + "ip-conn and UTM blocks, timing), so expect extra anomalies: use the same data source for both, or rebuild the baseline.");
     }
+    // one text per way the sessions were cut otherwise than the baseline's (as the Python CLI)
+    const paramDiffs = paramsDiffs(this.baselineInfo?.session_params, cuts);
+    for (const paramDiff of paramDiffs) {
+      warnings.push(`The baseline's sessions were cut with different settings (${paramDiff}). Sessions are only comparable when they are cut `
+        + "the same way: rebuild the baseline after changing Settings → Sessions.");
+    }
     const bh = this.baselineInfo?.sourceIps;
     if (Array.isArray(bh) && bh.length) {
       const n = this.profiles.hosts.size;
@@ -713,17 +1232,24 @@ export class EngineHost {
         + "have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter.");
     }
     for (const w of warnings) this.log(w, "warn");
+    const runWarnings = runWarningsOf(source, warnings);
     const report = await detect(aggs, {
       cfg: this.cfg, profiles: this.profiles, embedder: this.embedder, store: this.baseline,
       onProgress: (d, n, phase) => this.progress("detect", d, n, phase), signal: this.signal,
     });
-    analyseAll(report);
+    analyseAll(report, { cfg: this.cfg, runWarnings });
     const fpById = new Map(report.fingerprints.map((fp) => [fp.session_id, fp]));
     const aggById = new Map(aggs.map((a) => [a.session_id, a]));
     const anomalyById = new Map(report.anomalies.map((a) => [a.session_id, a]));
 
     let learned = 0;
-    if (learn) {
+    if (learn && paramDiffs.length) {
+      // no session of the run is added when any of them was cut otherwise
+      for (const paramDiff of paramDiffs) {
+        this.log(`Clean sessions were not added to the baseline: it was built with different session settings (${paramDiff}). `
+          + "Rebuild the baseline to use the new settings.", "warn");
+      }
+    } else if (learn) {
       // same as the Python `detect --learn`: fold clean sessions into profiles and the baseline
       const clean = report.results.filter((r) => !r.types.length).map((r) => aggById.get(r.session_id))
         .filter((a) => this.baseline.rowOf(a.session_id) === undefined);
@@ -735,7 +1261,7 @@ export class EngineHost {
         const sourceIps = hostsUnion(had, source?.sourceIps);
         const info = { ...rest, readers: withReader(this.baselineInfo, source), sessions: store.size, learned_at: Date.now(), ...(sourceIps ? { sourceIps } : {}) };
         try {
-          await this.commitBaseline(store, { replace: false, docs: fps.map((fp) => docOf(fp)), profiles, info });
+          await this.commitBaseline(store, { replace: false, docs: fps.map((fp) => docOf(fp, {}, { baseline: true })), profiles, info });
           learned = clean.length;
         } catch (e) {
           if (!(e instanceof ConflictError)) throw e;
@@ -746,10 +1272,17 @@ export class EngineHost {
 
     const scores = report.results.map((r) => r.nn_score);
     const run = {
-      at: Date.now(), source, sessions: report.sessions, thresholds: report.thresholds, learned, warnings,
-      anomalies: report.anomalies.map(({ edges, ...a }) => a), // edges live in the docs
-      results: report.results.map(({ vectorIndex, ...r }) => ({ ...r, flows: aggById.get(r.session_id).flows,
-        risk: anomalyById.get(r.session_id)?.analysis?.risk_score ?? 0 })),
+      at: Date.now(), format_version: FORMAT_VERSION, session_params: sessionParams(params),
+      ...(cuts.length > 1 ? { session_cuts: cuts.map(sessionParams) } : {}),
+      source, sessions: report.sessions, thresholds: report.thresholds, learned, warnings, run_warnings: runWarnings,
+      anomalies: report.anomalies.map(({ edges, edges_in_time_order, ...a }) => a), // edges live in the docs; the time-ordered ones come from run_aggs when needed
+      results: report.results.map(({ vectorIndex, ...r }) => {
+        const a = anomalyById.get(r.session_id)?.analysis;
+        return { ...r, flows: aggById.get(r.session_id).flows,
+                 level: a?.attack_assessment.level ?? null, score: a?.attack_assessment.score ?? null, label: a?.attack_assessment.label ?? null,
+                 exec_class: a?.execution.class ?? null, quality: a?.evidence_quality.rating ?? null };
+      }),
+      cluster_evidence: clusterEvidence(report.anomalies, aggById),
       score_hist: histogram(scores, { bins: 50, lo: Math.min(0, minOf(scores)), hi: 1 }),
     };
     // live collection: every analysed session, for neighbour search and the
@@ -758,17 +1291,132 @@ export class EngineHost {
     live.add(report.vectors, report.results.map((r) => ({ session_id: r.session_id, entity: r.entity, start: r.start, signals: r.signals })));
     const liveDocs = report.results.map((r) => docOf(fpById.get(r.session_id), {
       nn_score: r.nn_score, own_history_score: r.own_history_score, types: r.types, cluster: r.cluster,
-      edges: edgeTable(aggById.get(r.session_id), 60), analysis: anomalyById.get(r.session_id)?.analysis || null,
+      edges: edgeTable(aggById.get(r.session_id), 60, this.cfg.min_timing_intervals), analysis: anomalyById.get(r.session_id)?.analysis || null,
     }));
     await this.db.commit("live", live, { replace: true, docs: liveDocs, values: { run, run_aggs: aggs }, force: true });
     this.run = run;
     this.live = live;
     this.runAggs = aggById;
+    this.destCache = new Map();
     this.log(`Detection: ${report.sessions} sessions, ${report.anomalies.length} anomalies${learned ? `, ${learned} clean sessions learned` : ""}`);
     return { summary: this.runSummary(), run: this.run };
   }
 
   async rpc_getRun() { return this.run; }
+
+  // ------------------------------------------------------------------ analyst dispositions
+  /** Accepted as normal: listed in the baseline's accepted_ids and still one of its vectors (a Replace rebuild drops both). */
+  accepted(sessionId) {
+    return (this.baselineInfo?.accepted_ids || []).includes(sessionId) && this.baseline.rowOf(sessionId) !== undefined;
+  }
+
+  /** Every stored disposition, and the session ids accepted as normal that are still in the baseline. */
+  async rpc_dispositions() {
+    // a Set: the list can hold 20,000 ids (an imported bundle's), and the UI asks after every disposition change
+    const ids = new Set(Array.isArray(this.baselineInfo?.accepted_ids) ? this.baselineInfo.accepted_ids : []);
+    // a copy: on the page thread (no worker) the page would otherwise hold the object that later changes mutate
+    return { entries: { ...this.dispositions }, accepted: [...ids].filter((id) => this.baseline.rowOf(id) !== undefined) };
+  }
+
+  /**
+   * Record the analyst's disposition of an anomaly of the last run (label null deletes it). The note is kept when none is
+   * given. The change is made in memory before anything is awaited and the whole object is then written, so calls that
+   * overlap never lose one another's changes (IndexedDB runs the writes in order, each with every change made before it).
+   */
+  async rpc_setDisposition({ sessionId, label = null, note } = {}) {
+    if (label !== null && !DISPOSITION_LABELS.includes(label)) {
+      throw new Error(`Unknown disposition "${label}": use true_positive, false_positive, expected or unknown.`);
+    }
+    if (note !== undefined && note !== null && typeof note !== "string") throw new Error("A note must be text.");
+    if (typeof note === "string" && note.length > DISPOSITION_NOTE_MAX) throw new Error("A note can be at most 500 characters.");
+    this.refuseFuture();
+    if (label === null) {
+      if (typeof sessionId === "string" && Object.hasOwn(this.dispositions, sessionId)) delete this.dispositions[sessionId];
+    } else {
+      if (this.runLegacy()) throw new Error("Dispositions need a detection run from this version: run detection again.");
+      const a = typeof sessionId === "string" ? this.run?.anomalies.find((x) => x.session_id === sessionId) : null;
+      if (!a) throw new Error("Dispositions are kept for anomalies of the last run.");
+      const aa = a.analysis?.attack_assessment;
+      const prev = Object.hasOwn(this.dispositions, sessionId) ? this.dispositions[sessionId] : null;
+      this.dispositions[sessionId] = {
+        label, note: note ?? prev?.note ?? "", at: Date.now(), entity: a.entity, start: a.start,
+        level: aa?.level ?? null, exec_class: a.analysis?.execution?.class ?? null,
+        patterns: [...new Set((aa?.patterns || []).map((p) => p.key))], types: [...(a.types || [])],
+      };
+      trimDispositions(this.dispositions);
+    }
+    const entry = Object.hasOwn(this.dispositions, sessionId) ? this.dispositions[sessionId] : null;
+    await this.db.setValue("dispositions", this.dispositions);
+    return { sessionId, entry };
+  }
+
+  /**
+   * Add a session of the last run to the baseline as normal behaviour (P2.6): its host's history is updated first and the
+   * session is then fingerprinted against it, so the vector stored is the one a re-score computes. No disposition is set;
+   * the run itself is unchanged until it is re-scored.
+   */
+  async rpc_acceptAsNormal({ sessionId } = {}) {
+    this.refuseFuture();
+    if (this.baselineLegacy() || this.runLegacy()) throw new Error("Accept as normal needs a baseline and a detection run from this version.");
+    if (this.baseline.rowOf(sessionId) !== undefined) throw new Error("This session is already in the baseline.");
+    const agg = this.runAggs.get(sessionId);
+    if (!agg) throw new Error("The session's data is no longer loaded: run detection again.");
+    // the settings the session was cut with (the run's), which the current ones need not be; a run from files cut in
+    // different ways is refused when any of them differs, as learning is
+    const diff = paramsDiffs(this.baselineInfo?.session_params, runCuts(this.run, this.cfg)).join("; ");
+    if (diff) throw new Error(`Cannot add to this baseline: it was built with different session settings (${diff}). Build a new baseline (Replace) instead.`);
+    // work on copies: a failed save must leave the current baseline untouched
+    const store = this.baseline.clone(), profiles = ProfileStore.fromJSON(this.profiles.toJSON());
+    profiles.update(agg);
+    const fp = fingerprintAgg(agg, profiles, this.cfg);
+    store.add([this.embedder.embedSparse(fp)], [{ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) }]);
+    const at = Date.now();
+    const info = this.baselineInfo || {};
+    const ids = Array.isArray(info.accepted_ids) ? info.accepted_ids.filter((x) => x !== sessionId) : [];
+    await this.commitBaseline(store, {
+      replace: false, docs: [docOf(fp, { accepted_at: at }, { baseline: true })], profiles,
+      info: { ...info, sessions: store.size, accepted_ids: [...ids, sessionId] },
+    });
+    this.log(`Added ${sessionId} to the baseline as normal behaviour.`);
+    return { sessionId, accepted_at: at, sessions: store.size };
+  }
+
+  /** Take a session accepted as normal out of the baseline's vectors, and its document with it; the history it added to its host stays. */
+  async rpc_undoAccept({ sessionId } = {}) {
+    this.refuseFuture();
+    if (!this.accepted(sessionId)) throw new Error("This session was not accepted as normal.");
+    const store = this.baseline.clone();
+    store.remove([sessionId]);
+    const info = this.baselineInfo;
+    await this.commitBaseline(store, {
+      replace: false, profiles: this.profiles, delDocs: [sessionId],
+      info: { ...info, sessions: store.size, accepted_ids: info.accepted_ids.filter((x) => x !== sessionId) },
+    });
+    this.log(`Removed ${sessionId} from the baseline's vectors.`);
+    return { sessionId, sessions: store.size };
+  }
+
+  // ------------------------------------------------------------------ destinations
+  /**
+   * The Destinations view (P2.5): destinationRows of the last run for kind and scope, the first `limit` of those matching
+   * the text filter q (destinationFilter); total counts every match. The full sorted list is kept per run, kind and scope,
+   * so another page or filter only slices it; the two lists used last are kept.
+   */
+  async rpc_destinations({ kind = "dst", scope = "all", limit = 500, q = "" } = {}) {
+    if (!this.run) throw new Error("run a detection first");
+    if (!DEST_KINDS.includes(kind)) throw new Error(`unknown destinations kind ${kind}`);
+    if (scope !== "all" && scope !== "anomalies") throw new Error(`unknown destinations scope ${scope}`);
+    const key = `${this.run.at}|${kind}|${scope}`;
+    let rows = this.destCache.get(key);
+    if (rows) this.destCache.delete(key); // re-inserted below: most recently used last
+    else rows = destinationRows(this.runAggs.values(), new Set(this.run.anomalies.map((a) => a.session_id)), { kind, scope });
+    this.destCache.set(key, rows);
+    while (this.destCache.size > 2) this.destCache.delete(this.destCache.keys().next().value);
+    const hit = destinationFilter(q);
+    const matched = hit ? rows.filter(hit) : rows;
+    const n = Number.isInteger(limit) && limit > 0 ? limit : 500;
+    return { rows: matched.slice(0, n), total: matched.length, kind, scope };
+  }
 
   // ------------------------------------------------------------------ vector DB queries
   collectionOf(sessionId) {
@@ -778,12 +1426,19 @@ export class EngineHost {
   }
 
   async rpc_sessionDetail({ sessionId }) {
-    const [name] = this.collectionOf(sessionId);
+    const [name, coll] = this.collectionOf(sessionId);
     if (!name) throw new Error(`unknown session ${sessionId}`);
-    const doc = await this.db.getDoc(name, sessionId);
+    // a session without a document (an imported bundle's malformed one was dropped) shows what its row knows
+    const row = coll.meta(coll.rowOf(sessionId));
+    const doc = (await this.db.getDoc(name, sessionId)) || { session_id: sessionId, entity: row.entity, start: row.start };
     const anomaly = this.run?.anomalies.find((a) => a.session_id === sessionId) || null;
-    const neighbours = await this.rpc_neighbours({ sessionId, k: 5 });
-    return { collection: name, doc, anomaly, neighbours,
+    // none for a live session whose vectors are in another format than the baseline's (rpc_neighbours refuses)
+    const neighbours = name === "live" && this.mixedFormats() ? null : await this.rpc_neighbours({ sessionId, k: 5 });
+    // what the session's CLUSTER has in common (runs made by an older version have none)
+    const clusterEvidence = (anomaly?.cluster?.id && this.run.cluster_evidence?.[anomaly.cluster.id]) || null;
+    // accepted as normal: when (its baseline document's accepted_at)
+    const accepted = this.accepted(sessionId) ? { at: (await this.db.getDoc("baseline", sessionId))?.accepted_at ?? null } : null;
+    return { collection: name, doc, anomaly, neighbours, clusterEvidence, accepted,
              spl: buildRawEventsSpl(this.cfg, doc?.entity || sessionId.split("@")[0], this.drillSource(name)) };
   }
 
@@ -804,6 +1459,7 @@ export class EngineHost {
   async rpc_neighbours({ sessionId, k = 5 }) {
     const [name, coll] = this.collectionOf(sessionId);
     if (!coll) return null;
+    if (name === "live" && this.mixedFormats()) throw new Error(otherFormat("Neighbour search"));
     const row = coll.rowOf(sessionId);
     const q = coll.sparse(row);
     const entity = coll.entities[coll.entityOf[row]];
@@ -829,6 +1485,7 @@ export class EngineHost {
     if (!src) throw new Error(`unknown session ${sessionId}`);
     const q = src.sparse(src.rowOf(sessionId));
     const target = collection === "live" ? this.live : this.baseline;
+    if (src !== target && this.mixedFormats()) throw new Error(otherFormat("The vector search"));
     const opts = {};
     if (excludeEntity) opts.excludeEntity = excludeEntity;
     if (onlyEntity) opts.onlyEntity = onlyEntity;
@@ -857,10 +1514,22 @@ export class EngineHost {
   }
 
   async rpc_prompt({ sessionId }) {
+    if (this.runLegacy()) throw new Error("The LLM prompt needs a detection run from this version: run detection again.");
     const a = this.run?.anomalies.find((x) => x.session_id === sessionId);
     if (!a) throw new Error("prompts are built for anomalies of the last run");
-    const doc = await this.db.getDoc("live", sessionId);
-    return { prompt: buildPrompt({ ...a, edges: doc?.edges || [] }) };
+    // the connections in first-contact order from the run's aggregate, else the stored table's rows
+    // sorted by first contact (its "more edges omitted" note last)
+    const agg = this.runAggs.get(sessionId);
+    let edges;
+    if (agg) edges = edgeSequence(agg, 40, this.cfg.min_timing_intervals);
+    else {
+      const rows = (await this.db.getDoc("live", sessionId))?.edges || [];
+      const timed = rows.filter((e) => Number.isFinite(e?.offset_s));
+      edges = [...timed.sort((x, y) => x.offset_s - y.offset_s), ...rows.filter((e) => !timed.includes(e))];
+    }
+    const ev = { ...a, edges_in_time_order: edges };
+    annotateAnomaly(ev, this.cfg, this.run.run_warnings || []); // on a copy: the stored run keeps its own
+    return { prompt: buildPrompt(ev) };
   }
 
   // ------------------------------------------------------------------ visual data
@@ -875,6 +1544,7 @@ export class EngineHost {
   }
 
   async rpc_embeddingMap({ method = "pca", maxBaseline = 4000, maxLive = 4000, k = 15 }) {
+    if (this.mixedFormats()) throw new Error(otherFormat("The embedding map"));
     const items = [];
     const flagged = new Set((this.run?.anomalies || []).map((a) => a.session_id));
     // an even sample of each store - but every flagged live session is drawn, however many sessions there are
@@ -909,10 +1579,15 @@ export class EngineHost {
 
   // ------------------------------------------------------------------ portability
   async rpc_exportBundle() {
-    const docs = await this.db.allDocs("baseline");
+    // the live rows and their documents only: rows taken out (an undone accept as normal, a session built again) stay in the
+    // stored collection, so a copy of it is compacted; the stored collection is not changed
+    const store = this.baseline.alive === this.baseline.n ? this.baseline : this.baseline.clone().compact();
+    const docs = (await this.db.allDocs("baseline")).filter((d) => store.rowOf(d.session_id) !== undefined);
     const buf = encodeBundle({
-      meta: { exported_at: Date.now(), cfg: this.cfg, profiles: this.profiles.toJSON(), tune: this.tuneResult, baseline_info: this.baselineInfo },
-      collections: { baseline: this.baseline }, docs: { baseline: docs },
+      // a legacy baseline exports as legacy, so it can only be imported where it can be used
+      meta: { exported_at: Date.now(), format_version: formatOf(this.baselineInfo), cfg: this.cfg, profiles: this.profiles.toJSON(),
+              tune: this.tuneResult, baseline_info: this.baselineInfo, dispositions: this.dispositions },
+      collections: { baseline: store }, docs: { baseline: docs },
     });
     return { data: buf, bytes: buf.byteLength, sessions: this.baseline.size };
   }
@@ -923,28 +1598,57 @@ export class EngineHost {
     const { meta, collections, docs } = decodeBundle(data); // validates the collection structure
     const store = collections.baseline;
     if (!store) throw new Error("bundle has no baseline collection");
+    // the format the bundle says, and the one its vectors were saved with (bundles before 0.4.0 record neither)
+    const newest = Math.max(formatOf(meta), store.fingerprintFormat), oldest = Math.min(formatOf(meta), store.fingerprintFormat);
+    if (newest > FORMAT_VERSION) throw new Error(`This bundle was exported by a newer FortiPrint (fingerprint format ${newest}); upgrade the app to import it.`);
+    if (oldest < FORMAT_VERSION) {
+      throw new Error(`This bundle holds a baseline in fingerprint format ${oldest} from an older version. Rebuild the baseline here from Splunk `
+        + "or log files (or import the bundle into the version that exported it).");
+    }
     this.checkEmbedding(store.dim);
     if (!meta.profiles) throw new Error("bundle has no host profiles");
     let profiles;
     try { profiles = ProfileStore.fromJSON(meta.profiles); } catch (e) { throw new Error(`bundle host profiles are unreadable: ${e.message}`); }
-    const bdocs = docs.baseline || [];
-    if (!Array.isArray(bdocs) || bdocs.some((d) => !d || typeof d.session_id !== "string")) throw new Error("bundle documents are malformed");
-    const cfg = sanitizeConfig({ ...this.cfg, ...(meta.cfg || {}) });
-    // keep only known, well-typed fields: the UI renders these and charts the histograms
-    const info = { ...cleanBaselineInfo(meta.baseline_info), sessions: store.size, imported_at: Date.now() };
+    const all = docs.baseline || [];
+    if (!Array.isArray(all) || all.some((d) => !d || typeof d.session_id !== "string")) throw new Error("bundle documents are malformed");
+    // documents of sessions the bundle's collection holds (older bundles can carry those of removed rows), each of the shape the
+    // UI reads; the rows of dropped ones stay and show what the row knows
+    const held = all.filter((d) => store.rowOf(d.session_id) !== undefined);
+    const bdocs = held.filter(docShapeOk);
+    if (bdocs.length < held.length) {
+      const n = held.length - bdocs.length;
+      this.log(`${n} bundle document${n === 1 ? "" : "s"} had features, edges or signals of the wrong type and ${n === 1 ? "was" : "were"} not imported.`, "warn");
+    }
+    const cfg = this.importedConfig(meta.cfg || {});
+    // keep only known, well-typed fields: the UI renders these and charts the histograms; the format and
+    // session settings are set after cleaning, from the bundle itself, so they cannot be lost
+    const cleaned = cleanBaselineInfo(meta.baseline_info);
+    const params = cleanSessionParams(meta.baseline_info?.session_params);
+    const info = { ...cleaned, sessions: store.size, imported_at: Date.now(), format_version: meta.format_version, ...(params ? { session_params: params } : {}) };
     const tuneResult = cleanTune(meta.tune);
     await this.commitBaseline(store, { replace: true, docs: bdocs, profiles, info,
       values: { config: { cfg, settings: this.settings }, tune: tuneResult ?? undefined } });
+    const was = this.cfg;
     this.cfg = cfg;
+    this.noteSessionChange(was);
     this.tuneResult = tuneResult;
     this.log(`Imported baseline bundle: ${store.size} sessions`);
+    // the bundle's dispositions join this browser's; for a session both have, the newer one wins
+    const merged = mergeDispositions(this.dispositions, cleanDispositions(meta.dispositions));
+    if (merged) {
+      await this.db.setValue("dispositions", this.dispositions);
+      this.log(`Merged ${merged} disposition${merged === 1 ? "" : "s"} from the bundle (for a session with two, the newer one is kept).`);
+    }
+    await this.dropLegacyRun();
     return { imported: "bundle", sessions: store.size };
   }
 
   async rpc_exportRun({ format = "json" }) {
     if (!this.run) throw new Error("no detection run");
+    // dispositions of this run's sessions (runs made by an older version have none)
+    const legacy = this.runLegacy();
+    const dispositionOf = (id) => (!legacy && Object.hasOwn(this.dispositions, id) ? this.dispositions[id] : null);
     if (format === "csv") {
-      const cols = ["session_id", "entity", "start", "end", "types", "nn_score", "own_history_score", "cluster", "risk", "signals"];
       // text that a spreadsheet would run as a formula (=, +, -, @, tab, CR) gets a leading
       // apostrophe; entity names come from log data. Numbers (negative scores) are left alone.
       const esc = (v) => {
@@ -952,18 +1656,23 @@ export class EngineHost {
         if (typeof v !== "number" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
         return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
       };
-      const lines = [cols.join(",")];
-      for (const r of this.run.results) lines.push(cols.map((c) => esc(r[c])).join(","));
+      const analysisOf = new Map(this.run.anomalies.map((a) => [a.session_id, a.analysis]));
+      const lines = [RUN_CSV_COLUMNS.join(",")];
+      for (const r of this.run.results) {
+        const row = runCsvRow(r, analysisOf.get(r.session_id) || null, dispositionOf(r.session_id));
+        lines.push(RUN_CSV_COLUMNS.map((c) => esc(row[c])).join(","));
+      }
       return { text: lines.join("\n"), mime: "text/csv" };
     }
-    return { text: JSON.stringify({ ...this.run, results: undefined }, null, 1), mime: "application/json" };
+    const dispositions = Object.fromEntries(this.run.results.map((r) => [r.session_id, dispositionOf(r.session_id)]).filter(([, d]) => d));
+    return { text: JSON.stringify({ ...this.run, results: undefined, format_version: formatOf(this.run), dispositions }, null, 1), mime: "application/json" };
   }
 
   async rpc_clear({ what = "all" }) {
     if (what === "run") {
       await this.db.drop("live");
       this.live = new SparseVectorStore({ name: "live" });
-      this.run = null; this.runAggs = new Map();
+      this.run = null; this.runAggs = new Map(); this.destCache = new Map();
       await this.db.delValue("run"); await this.db.delValue("run_aggs");
     } else {
       await this.db.clearAll();

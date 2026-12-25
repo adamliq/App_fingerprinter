@@ -5,7 +5,7 @@ const validDate = (ms) => { const d = typeof ms === "number" && ms ? new Date(ms
 export const fmtTime = (t) => { const d = validDate(t * 1000); return d ? d.toISOString().replace("T", " ").slice(0, 19) + "Z" : "–"; };
 export const fmtWhen = (ms) => { const d = validDate(ms); return d ? d.toLocaleString() : "–"; };
 export function fmtBytes(b) {
-  if (b === null || b === undefined) return "–";
+  if (typeof b !== "number" || !Number.isFinite(b)) return "–"; // also what an imported bundle's documents may hold instead of a number
   const u = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }

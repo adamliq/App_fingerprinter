@@ -1,0 +1,287 @@
+{
+ "steps": {
+  "baseline_splunk_load": 661.9,
+  "baseline_build_and_save": 5.4,
+  "auto_tune": 2.9,
+  "live_splunk_load": 130.3,
+  "detect_and_save": 3.4,
+  "anomalies_view": 0.4,
+  "anomaly_detail": 0.1,
+  "graph_view": 0.9,
+  "map_pca": 0.6,
+  "map_umap": 8.1,
+  "vdb_query": 0.5,
+  "destinations_view": 0.4,
+  "reload_from_indexeddb": 1
+ },
+ "info": {
+  "baseline_loaded": "Loaded 18,856 sessions from 2,288 source IPs · 257,100 edges Span 2026-11-02 00:00:00Z → 2026-11-06 23:30:02Z Source Splunk raw events, 1793577600 → 1794009600 (10 time-sliced searches, 28,879,709 events → 257,100 rows)",
+  "idb_mb_after_baseline": 42,
+  "tune": "suggested outlier 0.8796 ",
+  "live_loaded": "Loaded 3,770 sessions from Splunk",
+  "idb_mb_after_run": 60,
+  "tiles": [
+   "Sessions analysed 3,770 12/20/2026, 2:22:30 PM",
+   "Anomalous sessions 18 0.5% of sessions",
+   "Attack assessment 6 1 likely · 5 suspected · 6 possible",
+   "OUTLIER 12 NN similarity < 0.8796",
+   "CLUSTER groups 3 ≥ 3 source IPs at ≥ 0.97",
+   "Source IPs affected 18 of 2,194 active",
+   "Baseline 18,856 2,288 source IP profiles"
+  ],
+  "anomaly_rows": 18,
+  "vdb_query": "10 hits from 18,856 vectors in 0.8 ms · query vector has 141 non-zero dimensions",
+  "destination_rows": 500,
+  "after_reload": "store IndexedDB / engine Web Worker / baseline 18,856 sessions · 2,288 hosts / last run 12/20/2026, 2:22:30 PM / 59.9 MB used",
+  "peak_renderer_rss_mb": 769,
+  "errors": [],
+  "console_warnings": [
+   "[.WebGL-0x390c003bfe00]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+  ]
+ },
+ "rpc_before_reload": [
+  {
+   "method": "init",
+   "ms": 13,
+   "ok": true
+  },
+  {
+   "method": "status",
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "method": "dispositions",
+   "ms": 7,
+   "ok": true
+  },
+  {
+   "method": "getSpl",
+   "ms": 12,
+   "ok": true
+  },
+  {
+   "method": "setConfig",
+   "ms": 7,
+   "ok": true
+  },
+  {
+   "method": "status",
+   "ms": 2,
+   "ok": true
+  },
+  {
+   "method": "dispositions",
+   "ms": 2,
+   "ok": true
+  },
+  {
+   "method": "getSpl",
+   "ms": 10,
+   "ok": true
+  },
+  {
+   "method": "setConfig",
+   "ms": 11,
+   "ok": true
+  },
+  {
+   "method": "loadSplunk",
+   "ms": 661759,
+   "ok": true
+  },
+  {
+   "method": "status",
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "method": "dispositions",
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "method": "getSpl",
+   "ms": 12,
+   "ok": true
+  },
+  {
+   "method": "buildBaseline",
+   "ms": 5358,
+   "ok": true
+  },
+  {
+   "method": "status",
+   "ms": 0,
+   "ok": true
+  },
+  {
+   "method": "dispositions",
+   "ms": 6,
+   "ok": true
+  },
+  {
+   "method": "getSpl",
+   "ms": 3,
+   "ok": true
+  },
+  {
+   "method": "tune",
+   "ms": 2381,
+   "ok": true
+  },
+  {
+   "method": "status",
+   "ms": 2,
+   "ok": true
+  },
+  {
+   "method": "dispositions",
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "method": "getSpl",
+   "ms": 9,
+   "ok": true
+  },
+  {
+   "method": "setConfig",
+   "ms": 14,
+   "ok": true
+  },
+  {
+   "method": "status",
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "method": "dispositions",
+   "ms": 2,
+   "ok": true
+  },
+  {
+   "method": "getSpl",
+   "ms": 3,
+   "ok": true
+  },
+  {
+   "method": "setConfig",
+   "ms": 11,
+   "ok": true
+  },
+  {
+   "method": "loadSplunk",
+   "ms": 129904,
+   "ok": true
+  },
+  {
+   "method": "status",
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "method": "dispositions",
+   "ms": 3,
+   "ok": true
+  },
+  {
+   "method": "getSpl",
+   "ms": 17,
+   "ok": true
+  },
+  {
+   "method": "setConfig",
+   "ms": 10,
+   "ok": true
+  },
+  {
+   "method": "detect",
+   "ms": 2930,
+   "ok": true
+  },
+  {
+   "method": "status",
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "method": "getRun",
+   "ms": 16,
+   "ok": true
+  },
+  {
+   "method": "getSpl",
+   "ms": 16,
+   "ok": true
+  },
+  {
+   "method": "dispositions",
+   "ms": 7,
+   "ok": true
+  },
+  {
+   "method": "sessionDetail",
+   "ms": 12,
+   "ok": true
+  },
+  {
+   "method": "graph",
+   "ms": 186,
+   "ok": true
+  },
+  {
+   "method": "embeddingMap",
+   "ms": 511,
+   "ok": true
+  },
+  {
+   "method": "embeddingMap",
+   "ms": 7972,
+   "ok": true
+  },
+  {
+   "method": "vdbStats",
+   "ms": 23,
+   "ok": true
+  },
+  {
+   "method": "query",
+   "ms": 11,
+   "ok": true
+  },
+  {
+   "method": "destinations",
+   "ms": 28,
+   "ok": true
+  }
+ ],
+ "engine_log": [
+  "info: Loaded 18856 sessions (257100 edge rows from 28879709 events, 10 searches) from Splunk",
+  "info: Baseline built: 18856 sessions added, 18856 total",
+  "info: Loaded 3770 sessions (51568 edge rows from 5805922 events, 3 searches) from Splunk",
+  "info: Detection: 3770 sessions, 18 anomalies"
+ ],
+ "rpc_after_reload": [
+  {
+   "method": "init",
+   "ms": 228,
+   "ok": true
+  },
+  {
+   "method": "status",
+   "ms": 1,
+   "ok": true
+  },
+  {
+   "method": "getRun",
+   "ms": 7,
+   "ok": true
+  },
+  {
+   "method": "dispositions",
+   "ms": 7,
+   "ok": true
+  }
+ ]
+}

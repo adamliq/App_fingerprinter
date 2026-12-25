@@ -27,7 +27,7 @@ SKIPPED_ACTIONS = {"start"}
 
 @dataclass(slots=True)
 class Flow:
-    ts: float  # epoch seconds (session start)
+    ts: float  # epoch seconds: eventtime of the log record (session close for most traffic logs)
     srcip: str
     dstip: str
     dstport: int

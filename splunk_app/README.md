@@ -30,32 +30,43 @@ Splunk search head                       Browser tab (Splunk Web page)
 ## What it does
 
 1. **Baseline.** It searches a week or more of traffic. The SPL cuts it into per-source-IP
-   activity sessions: a new session starts after 30 minutes of silence, and only the first 15
-   minutes of each session are used. The browser turns each session into a signal-first
-   fingerprint and a 2048-dimension vector, and stores them in the in-browser vector database.
+   activity sessions: a new session starts after 30 minutes of silence, or at the first flow
+   after midnight UTC for activity that began 15 minutes or more before midnight, such as a
+   source IP that never goes quiet (*Session cap*), and only the first 15 minutes of each
+   session are used. The browser turns each session into a signal-first fingerprint and a
+   2048-dimension vector, and stores them in the in-browser vector database.
 2. **Detect.** It searches recent traffic and fingerprints it the same way. For each session it
    asks the vector database for its nearest baseline neighbours.
    * **OUTLIER** means the session is unlike anything in the baseline.
-   * **CLUSTER** means near-identical sessions came from three or more hosts (by default),
-     which points to automation, a worm or a replayed playbook.
+   * **CLUSTER** means near-identical sessions came from three or more source IPs (by
+     default): consistent with automation, sanctioned or not; the operator cannot be
+     determined from firewall logs.
 
-   Each anomaly gets a heuristic verdict, a risk score, ATT&CK hints and recommended actions. A
-   *Copy LLM prompt* button lets the analyst ask an LLM of their choice for a second opinion.
-   The app never calls one itself.
+   Each anomaly gets a triage computed in the browser, in five separate parts: an attack
+   assessment (no indication, possible, suspected, likely (firewall-only) or unknown, with a
+   0–10 score and a qualifier per pattern), the execution class, evidence quality, and the
+   fixed impact and AI-involvement lines, plus ATT&CK hints marked *possible* and recommended
+   actions. A *Copy LLM prompt* button lets the analyst ask an LLM of their choice for a second
+   opinion with the same five parts. The app never calls one itself.
 3. **Explore.**
    * **Overview:** charts.
    * **Anomalies:** a triage table and a session panel. The panel shows the fingerprint, key
      signals, nearest baseline sessions, connections and a drill-down to the raw events in
-     Search.
+     Search, with dispositions (true positive, false positive, expected, unknown) and *accept
+     as normal*.
+   * **Destinations:** destinations and services contacted by many source IPs in the run, and
+     by flagged ones.
    * **Network graph:** WebGL graph of Host → Session → Peer.
    * **Embedding map:** PCA or UMAP of the vector space.
    * **Vector DB:** storage statistics, query-by-example and threshold tuning.
 
-On the bundled synthetic data, the Splunk path gives exactly the same results as the Python tool:
+On the bundled synthetic data, the Splunk path gave exactly the same results as the Python tool
+when this was checked in Splunk with 0.3.0 (not yet re-checked in Splunk with 0.4.0, whose
+Python results are the same figures):
 
-* **Baseline:** 825 sessions from 52 hosts.
+* **Baseline:** 825 sessions from 52 source IPs.
 * **Live day:** 90 sessions with 6 anomalies, on 10.10.1.15, .23 and .40–.43. One cluster spans
-  4 hosts.
+  4 source IPs.
 
 ## Requirements
 
@@ -128,7 +139,7 @@ Open **Apps → FortiPrint**.
    **Search Splunk**, then **Build baseline**. Optionally press **Auto-tune** to set thresholds
    from the baseline's own similarity distribution.
 2. **Detect.** In the same tab, pick a recent range, press **Search Splunk**, then **Analyse**.
-   To look at a few hosts only, list their source IPs or CIDR ranges under the range first; for
+   To look at a few source IPs only, list them or their CIDR ranges under the range first; for
    the baseline, leave that field empty (see *Searching only some source IPs* below).
 3. **Investigate.** Work through **Overview → Anomalies → Network graph / Embedding map**.
 
@@ -140,12 +151,27 @@ Files work as well as Splunk searches:
   `config.json`)
 * a `.fpvdb` baseline bundle exported from another browser
 
+### Settings added in 0.4.0
+
+| Setting (key) | Default | Notes |
+|---|---|---|
+| Session cap (`session_cap`) | 86400 | 0 = off; UTC multiples. The UI offers off, 4, 6, 8, 12 and 24 hours; the CLI takes any whole divisor of 86400 s of at least 900 s and the window. A session setting: rebuild the baseline after changing it. |
+| Retry flows (`retry_min_flows`) | 6 | Fully blocked flows on one destination and service that make `persistent_retry`. |
+| Authentication repeats (`auth_repeat_flows`) | 20 | Permitted flows that make `auth_service_repeat`: to one authentication port, on a destination this source IP had no permitted traffic to on that port before. |
+| Broad discovery hosts (`broad_hosts`) | 10 | Internal destinations for `broad_discovery`. |
+| Broad discovery services (`broad_services`) | 5 | Non-web services per destination that count towards `broad_discovery`. |
+| Minimum timing intervals (`min_timing_intervals`) | 5 | Intervals a connection needs before its timing CV is used (execution, Connections table). |
+| Approved sources (`approved_sources`) | none | One `CIDR, purpose, owner, expiry` entry per line (expiry optional; at most 500). Annotation only: approved sources are still scored. |
+| Asset roles (`asset_roles`) | none | One `CIDR, role` entry per line (at most 2,000). Annotation only. |
+
 ## Where the data lives
 
-* Vectors, fingerprints, host profiles, settings and the last run are stored in **IndexedDB in
-  this browser profile, per Splunk user** (database `fortiprint:<user>`). Nothing is written
+* Vectors, fingerprints, source IP profiles, settings, the last run and your dispositions are
+  stored in **IndexedDB in this browser profile, per Splunk user** (database `fortiprint:<user>`). Nothing is written
   back to Splunk. Two analysts share a baseline by exchanging `.fpvdb` bundles from the
-  **Vector DB** tab.
+  **Vector DB** tab. Bundles and run exports (CSV and JSON) include your dispositions and
+  their notes, and importing a bundle merges its dispositions into yours: for a session both
+  have, the newer entry replaces yours.
 * **Plain-HTTP Splunk Web.** Splunk Enterprise serves plain HTTP by default. On HTTP, browsers
   treat IndexedDB as best-effort storage and may evict it under storage pressure. The header
   then shows *HTTP · storage best-effort*. Keep an exported bundle as a backup, or enable HTTPS
@@ -160,8 +186,12 @@ Files work as well as Splunk searches:
 * **Imported bundles are untrusted input.** `decodeBundle` checks the vector and document
   layout; the settings merge takes known keys only, and the baseline info and tuning result
   are rebuilt from known, well-typed fields (`cleanBaselineInfo`, `cleanTune` in
-  `src/worker/formats.js`). CSV exports prefix cells starting with `= + - @`, tab or CR with
-  `'`, so entity names from log data cannot run as spreadsheet formulas.
+  `src/worker/formats.js`). Dispositions keep known labels and well-typed fields
+  (`cleanDispositions`), and a date more than a day ahead becomes now, so an entry cannot win
+  every later merge. Documents of sessions the bundle's collection does not hold, or whose
+  features, edges or signals have the wrong type, are left out. CSV exports prefix cells
+  starting with `= + - @`, tab or CR with `'`, so entity names from log data cannot run as
+  spreadsheet formulas.
 
 ## Development
 
@@ -177,7 +207,7 @@ npm run check                # heuristic AppInspect-style checks of the newest d
 
 | Path | What it is |
 |---|---|
-| `src/engine/` | JavaScript port of the Python engine: parse, sessionise, aggregate, profiles, fingerprint, hashing embedder, detect, tune, analyst. `tests/test_js_parity.py` in the repository root keeps it identical to Python. |
+| `src/engine/` | JavaScript port of the Python engine: parse, sessionise, aggregate, profiles, fingerprint, hashing embedder, detect, tune, triage (`analyst.js`). `tests/test_js_parity.py` in the repository root keeps it identical to Python. |
 | `src/vdb/` | The vector database. `sparse.js` holds the CSR store, inverted index, exact cosine search with filters, upsert, soft delete, compact and leave-one-out stats. `storage.js` is the IndexedDB/memory backend. `db.js` handles collections and generation-based chunked saves. |
 | `src/splunk/` | `spl.js` generates the SPL from the engine config. `rest.js` is the REST v2 job client. `rows.js` turns json_cols rows into SessionAggs. |
 | `src/worker/` | `host.js` (EngineHost: every operation the UI calls), `graph.js` (graph data plus ForceAtlas2), `project.js` (PCA, and UMAP seeded with exact kNN from the vector DB), `formats.js` (.fpvdb bundles, .npy), `entry.js` (worker shell). |
@@ -211,7 +241,7 @@ has to work on Splunk Enterprise's default plain-HTTP Splunk Web.
 
 fortiprint vectors are signed feature hashes, with about 40 non-zeros out of 2048 dimensions on
 the demo data. For vectors like that, an inverted index gives **exact** cosine search in
-milliseconds. One detect query (top-3 overall plus top-1 within the same host) was measured at
+milliseconds. One detect query (top-3 overall plus top-1 within the same source IP) was measured at
 100,000 vectors derived from the demo baseline, in Node 22 on a 4-vCPU VM:
 
 * p50 5.3 ms, p95 7.0 ms.
@@ -305,7 +335,8 @@ and baseline weeks run to millions of events. The SPL therefore does the session
   of variation
 
 `rows.js` rebuilds exactly the `SessionAgg` objects that the local log parser produces. On the
-demo data the two paths agree on all 90 live sessions with zero field mismatches.
+demo data the two paths agreed on all 90 live sessions with zero field mismatches (checked in
+Splunk with 0.3.0; not yet re-checked with 0.4.0).
 
 ### Reading the CIM data model (settings.source)
 
@@ -325,7 +356,8 @@ Settings → Data source chooses where the flows come from (`spl.js`, `sourceOf`
   (same device, session id and tuple, same UTC day) into one flow at its latest time and sums
   `bytes_out`/`bytes_in`. Rows without a session id are expanded back to one flow per log
   line. What still differs from raw events:
-  * `blocked` is the CIM action, which covers policy denies and UTM blocks but not `ip-conn`;
+  * `blocked` is the data model's action, which covers policy denies and UTM blocks but not
+    `ip-conn` (no reply), so blocked shares differ from raw events;
   * flows are timed by `_time` (whole seconds), not `eventtime`, so the skew probe is skipped;
   * byte totals are right only where FortiOS logs per-interval deltas (`sentdelta`); cumulative
     counters are over-counted;
@@ -335,10 +367,12 @@ Settings → Data source chooses where the flows come from (`spl.js`, `sourceOf`
     capped so that short (high-volume) slices do not multiply what each job reads: replaying
     the measured stress-day profile, a 10M-event day under a 100 MB quota takes 118 jobs that
     read 2.1 times the events (raw events: 116 jobs, 1.7 times);
-  * with *Accelerated summaries only*, the loader first compares two counts for the `idle_gap`
-    before the range: from the summaries and from everything (`summaryCoverage`). If that time
-    is not summarized, hosts already active then look like new sessions at the range's start
-    (350 false sessions against 3,431 on a test day), so it warns.
+  * with *Accelerated summaries only*, the loader first compares two counts for the look-back
+    before the range (`lookFrom`: `idle_gap`, or up to `window` + 2 × `idle_gap` when the range
+    starts near a multiple of the session cap): from the summaries and from everything
+    (`summaryCoverage`). If that time is not summarized, source IPs already active then look
+    like new sessions at the range's start (350 false sessions against 3,431 on a test day), so
+    it warns.
 
 The filter (the `fortiprint_dm_filter` macro) selects the FortiGate events. It must be one line,
 must not set `earliest` or `latest`, and for `tstats` should use only fields the summaries hold:
@@ -350,8 +384,9 @@ other reader, and the warning is kept with the run.
 
 These sources were tested on Splunk 10.6 with a test-only stand-in for CIM's `Network_Traffic`
 model and the add-on's field mappings, accelerated over the demo index and one stress day. On the
-demo data, `tstats` flagged the same 6 planted hosts with the same scores as raw events. It is
-**not faster**: the demo baseline took 16–20 s against 10.5–12.7 s for raw events. FortiPrint
+demo data, `tstats` flagged the same 6 planted source IPs with the same scores as raw events. It
+is **not faster**: the demo baseline took 16–20 s against 10.5–12.7 s for raw events (both
+measured with 0.3.0, before the session cap and the five-part triage). FortiPrint
 needs one row per connection, which the summaries cannot shorten, and those rows still go through
 the same search-head sort and `streamstats`. Section 7 of
 [stress/README.md](stress/README.md#7-reading-through-the-cim-network_traffic-data-model) has the
@@ -363,23 +398,25 @@ Each *Search Splunk* panel takes an optional list of source IPs and CIDR ranges 
 IPv4 or IPv6, at most 100, normalised and validated, so an entry is always safe in SPL). The
 list replaces `cfg.sources` for that load and is cut exactly with `cidrmatch` on `src`. Every
 per-session value in the SPL is computed `by src`, and `detect()` compares each session with the
-baseline only (nearest neighbours, own history, profiles), so the listed hosts' sessions and
-scores do not depend on which other hosts were loaded. The exceptions are CLUSTER, the one step
+baseline only (nearest neighbours, own history, profiles), so the listed source IPs' sessions
+and scores do not depend on which other source IPs were loaded. The exceptions are CLUSTER, the one step
 that compares live sessions with each other, and slice boundaries: a filtered load reads fewer
 events, so `sliceRange` cuts it into fewer slices. `truncated` (flows after the window, shown in
-the session's details but not part of the fingerprint vector) is counted only up to a slice's
-end, and `tstats` merges a FortiOS session only within a job's range plus its margin.
+the session's details but not part of the fingerprint vector) is counted only up to the end of
+a slice's search; a session that may go on past it gets `truncated_open` (from the SPL's
+`s_last`, the session's last flow), which rates its evidence quality limited. And `tstats`
+merges a FortiOS session only within a job's range plus its margin.
 
 Splunk must be told about the list early to read less (`hostPushdown`):
 
 * The edge SPL's burst `appendpipe` turns Splunk's search optimizer off for the whole search,
   so a later `| search srcip=…` is never merged into the index scan: on the stress day a
-  one-host job still read all 5,443,667 events. The raw source therefore puts
+  one-source-IP job still read all 5,443,667 events (measured with 0.3.0). The raw source therefore puts
   `(srcip=V OR src_ip=V …)` first in the first search command, before the base search's own
   terms (a top-level `OR` there stays intact: implicit AND binds loosest).
 * Terms there are tested on the fields as the events are read, before any pipe of the base
   search runs. A base search such as `index=fw | rename src AS srcip` would then lose every
-  listed host's events (a reviewer's check kept 0 of 3,336). So the raw source narrows only
+  listed source IP's events (a reviewer's check kept 0 of 3,336). So the raw source narrows only
   when the base search is one `search` command once its macros are expanded: each filtered
   load asks Splunk's parser (`search/parser` with `parse_only`, which starts no job;
   `SplunkClient.isOneSearch`, `EngineHost.baseOneSearch`). With pipes, or when the parser
@@ -419,14 +456,14 @@ load logs it as a
 warning. The list is kept on the dataset (`source.sourceIps`), the baseline
 (`baseline_info.sourceIps`: the union when every appended part was filtered, dropped as soon as
 one was not) and the run. Detection warns when the baseline was filtered, because peer rarity
-counts baseline hosts.
+counts baseline source IPs.
 
-Measured on Splunk 10.6 against full loads (`stress/spl_bench.mjs --sliced --source-ips`): on
-the demo day, two entries (one host and a /30) gave the same 13 sessions and 272 edge rows from
-all three sources, and the engine gave the same anomalies as the full run, CLUSTER included. On
-the stress day (5.4 million events; the sliced full load read 5.8 million in 127 s), raw
-events: one host in 4.2 s (148,519 events read, 2 sessions), a /24 in 16.2 s (1.7 million
-events, 444 sessions); `tstats`: 5.9 s and 16.9 s; the `datamodel` command: 62 s for one host.
+Measured with 0.3.0 on Splunk 10.6 against full loads (`stress/spl_bench.mjs --sliced
+--source-ips`): on the demo day, two entries (one source IP and a /30) gave the same 13 sessions
+and 272 edge rows from all three sources, and the engine gave the same anomalies as the full
+run, CLUSTER included. On the stress day (5.4 million events; the sliced full load read 5.8
+million in 127 s), raw events: one source IP in 4.2 s (148,519 events read, 2 sessions), a /24 in 16.2 s (1.7 million
+events, 444 sessions); `tstats`: 5.9 s and 16.9 s; the `datamodel` command: 62 s for one source IP.
 Edges, flow counts and bursts were identical to the full load from the same source. `truncated`
 differed on 36 of the raw /24's sessions and 135 of the `tstats` /24's, all higher (more
 complete) in the filtered load: up to 2.6 times.
@@ -435,7 +472,11 @@ complete) in the filtered load: up to 2.6 times.
 
 * **Scale.** The app was stress-tested with 5.4 million events a day from 2,500 hosts: a 5-day
   baseline of 27 million events plus a live day. The measurements, the method and how to rerun
-  them are in [stress/README.md](stress/README.md). In short:
+  them are in [stress/README.md](stress/README.md). The figures below were measured with 0.3.0,
+  before the session cap, except those marked as computed for 0.4.0, which were not yet
+  measured in Splunk. On the generator's data the cap adds about 12 % more sessions (one a day
+  per always-on source IP; computed for 0.4.0) and, near midnight UTC, longer slice
+  look-backs. In short:
   * **The Splunk search sets the pace.** It costs about 20 µs per event on one search-head
     core, so a 5.4M-event day takes about 2 minutes. Extrapolated, a 50M-event day would take
     about 17 minutes as one job, or 23–30 minutes once slicing overlap (below) is added.
@@ -447,10 +488,17 @@ complete) in the filtered load: up to 2.6 times.
   * **The search disk quota limits slice size.** Slices are capped by the user's role quota
     (`srchDiskQuota`; a job peaks at about 45 MB per million events). A slice that Splunk still
     cuts short is retried smaller, never read as partial data. Each slice also searches 45
-    extra minutes, so short slices cost more. Under the default 100 MB `user` role, loading
-    stays complete up to about 30M events a day, but it scans 1.5× the events at 5M a day, 2×
-    at 20M and 4× at 30M. Beyond that, some 15-minute slices cannot fit; they are accepted
-    with Splunk's warning, which the app shows.
+    extra minutes (30 before, 15 after), so short slices cost more. With the session cap, a
+    slice that contains midnight UTC or starts within 30 minutes after it reads up to 75
+    minutes before it (`lookFrom`), so the cap's splits match one search. Slices are sized with
+    that look-back and end on midnight when it falls in their last 30 minutes (0.4.0 behaviour,
+    not yet measured in Splunk). Computed for 0.4.0 (not yet measured in Splunk): near midnight
+    UTC the 100 MB quota therefore allows about 411 events/s (raw) or 390 (tstats), against 617
+    and 570 elsewhere, and the required quota is about 0.25 MB per event per second at midnight
+    UTC. Under the default 100 MB `user` role, loading stays complete up to about 30M events a
+    day, but it scans 1.5× the events at 5M a day, 2× at 20M and 4× at 30M (simulated without
+    the session cap). Beyond that, some 15-minute slices cannot fit; they are accepted with
+    Splunk's warning, which the app shows.
   * **Sizing for high volumes:** set *Events per Splunk search job* to about a quarter of a
     day's events, and give the analysts' role about 90 MB of quota per million of it. That is
     about 225 MB per 10M events a day, and it keeps slices at about 2 hours (1.4× scanned).

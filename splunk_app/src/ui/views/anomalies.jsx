@@ -1,17 +1,26 @@
 import { useContext, useMemo, useState, useEffect } from "preact/hooks";
 import { Ctx } from "../app.jsx";
-import { Card, Empty, DataTable, Seg, TypeBadges, Verdict, Risk, SessionPanel } from "../components.jsx";
+import { Card, Empty, DataTable, Seg, TypeBadges, Verdict, Level, Score, SessionPanel, EXEC_SHORT, QUALITY, analystActions } from "../components.jsx";
 import { fmtScore, fmtTime, fmtNum, download } from "../format.js";
 import { sigLabel } from "./overview.jsx";
+import { LEGACY_RUN_BANNER, QUALITY_SHORT, DISPOSITION_SHORT, isLegacyRun, isLegacyAnalysis, assessmentOf, rankKey, capitalise, futureText } from "../triage.js";
+
+const LEVELS = [["any", "any level"], ["likely", "likely"], ["suspected", "suspected"], ["possible", "possible"], ["no_indication", "no indication"], ["unknown", "unknown"]];
+const SUB = "Only sessions flagged OUTLIER or CLUSTER are triaged. Sorted by attack assessment, then score. The triage is a first-pass, "
+  + "firewall-only assessment computed in your browser from attack-type signals: OUTLIER and CLUSTER say a session is unusual, not "
+  + "that it is an attack. Copy the LLM prompt from a session for an optional second opinion.";
+const Dash = () => <span class="fp-muted">–</span>;
 
 export function AnomaliesView() {
-  const { engine, env, run, status, focus, setFocus, toast, showGraph, setTab } = useContext(Ctx);
+  const { engine, env, run, status, dispositions, refreshDispositions, runOp, focus, setFocus, toast, showGraph, setTab } = useContext(Ctx);
   const [scope, setScope] = useState("anomalies");
   const [type, setType] = useState("all");
   const [q, setQ] = useState("");
-  const [minRisk, setMinRisk] = useState(0);
+  const [minScore, setMinScore] = useState(0);
+  const [level, setLevel] = useState("any");
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [reload, setReload] = useState(0); // the session was added to or removed from the baseline
   const selected = focus.session;
 
   useEffect(() => {
@@ -22,7 +31,7 @@ export function AnomaliesView() {
       .then((d) => alive && setDetail(d), (e) => { if (alive) { setDetail(null); toast(e.message, "error"); } })
       .finally(() => alive && setLoading(false));
     return () => { alive = false; };
-  }, [selected, run?.at]);
+  }, [selected, run?.at, reload]);
 
   const rows = useMemo(() => {
     if (!run) return [];
@@ -30,10 +39,11 @@ export function AnomaliesView() {
     const base = scope === "anomalies" ? run.anomalies : run.results.map((r) => anomalyById.get(r.session_id) || r);
     const needle = q.trim().toLowerCase();
     return base.filter((r) => (type === "all" || r.types.includes(type))
-      && ((r.analysis?.risk_score ?? r.risk ?? 0) >= minRisk)
+      && ((r.analysis?.attack_assessment?.score ?? r.score ?? 0) >= minScore)
+      && (level === "any" || assessmentOf(r)?.level === level)
       && (!needle || r.entity.toLowerCase().includes(needle) || r.session_id.toLowerCase().includes(needle)
           || (r.signals || []).some((sg) => (typeof sg === "string" ? sg : `${sg.kind} ${sg.text}`).toLowerCase().includes(needle))));
-  }, [run, scope, type, q, minRisk]);
+  }, [run, scope, type, q, minScore, level]);
 
   if (!run) return <Empty title="No detection run yet">Analyse recent traffic on <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button>.</Empty>;
 
@@ -42,11 +52,30 @@ export function AnomaliesView() {
     download(`fortiprint-run-${new Date(run.at).toISOString().slice(0, 16).replace(/[:T]/g, "")}.${format}`, r.text, r.mime);
   };
 
+  const legacy = isLegacyRun(run);
+  const accepted = new Set(dispositions?.accepted || []);
+  const actions = analystActions({ engine, runOp, toast, refreshDispositions, onChanged: () => setReload((n) => n + 1) });
   const columns = [
-    { key: "risk", label: "Risk", num: true, sort: (r) => r.analysis?.risk_score ?? r.risk ?? 0, render: (r) => <Risk score={r.analysis?.risk_score ?? r.risk ?? 0} /> },
-    { key: "verdict", label: "Verdict", sort: (r) => r.analysis?.risk_score ?? -1, render: (r) => (r.analysis ? <Verdict verdict={r.analysis.verdict} /> : <span class="fp-muted">–</span>) },
+    { key: "assessment", label: "Assessment", sort: rankKey, render: (r) => {
+      if (isLegacyAnalysis(r.analysis)) return <Verdict verdict={r.analysis.verdict} muted />;
+      const aa = assessmentOf(r);
+      return aa ? <span class="fp-row" style={{ gap: "6px" }}><Level level={aa.level} />{aa.label && <span>{capitalise(aa.label)}</span>}</span> : <Dash />;
+    } },
+    { key: "score", label: "Score", num: true, sort: rankKey, render: (r) => {
+      const aa = isLegacyAnalysis(r.analysis) ? null : assessmentOf(r);
+      return aa ? <Score score={aa.score} /> : <Dash />;
+    } },
+    { key: "execution", label: "Execution", sort: (r) => r.analysis?.execution?.class ?? r.exec_class ?? null,
+      render: (r) => EXEC_SHORT[r.analysis?.execution?.class ?? r.exec_class] || <Dash /> },
+    { key: "evidence", label: "Evidence", sort: (r) => r.analysis?.evidence_quality?.rating ?? r.quality ?? null, render: (r) => {
+      const q = r.analysis?.evidence_quality?.rating ?? r.quality;
+      return QUALITY_SHORT[q] ? <span title={QUALITY[q]}>{QUALITY_SHORT[q]}</span> : <Dash />;
+    } },
     { key: "types", label: "Type", sort: (r) => r.types.join(","), render: (r) => <TypeBadges types={r.types} /> },
-    { key: "entity", label: "Host", render: (r) => <span class="fp-mono">{r.entity}</span> },
+    { key: "entity", label: "Source IP", render: (r) => {
+      const ap = r.annotations?.approved_source;
+      return <span class="fp-mono">{r.entity}{ap && !ap.expired && <span class="fp-tag" title={`Approved source: ${ap.purpose}, owner ${ap.owner}. Still scored.`}>approved (still scored)</span>}</span>;
+    } },
     { key: "start", label: "Start (UTC)", render: (r) => fmtTime(r.start) },
     { key: "nn_score", label: "NN sim.", num: true, render: (r) => fmtScore(r.nn_score) },
     { key: "signals", label: "Top signal", sort: (r) => (r.signals || []).length, render: (r) => {
@@ -54,21 +83,32 @@ export function AnomaliesView() {
         .sort((a, b) => (b.severity || 0) - (a.severity || 0));
       return sg.length ? <span title={sg.map((x) => x.text || sigLabel(x.kind)).join("\n")}>{sigLabel(sg[0].kind)}{sg.length > 1 ? <span class="fp-muted"> +{sg.length - 1}</span> : ""}</span> : <span class="fp-muted">–</span>;
     } },
+    { key: "disposition", label: "Disposition", sort: (r) => (legacy ? null : dispositions?.entries?.[r.session_id]?.label ?? null), render: (r) => {
+      if (legacy) return <Dash />;
+      const d = DISPOSITION_SHORT[dispositions?.entries?.[r.session_id]?.label];
+      const acc = accepted.has(r.session_id);
+      return d || acc ? <span>{d || ""}{acc && <span class="fp-tag">accepted</span>}</span> : <Dash />;
+    } },
   ];
 
   return (
     <div class="fp-grid split">
       <Card title={scope === "anomalies" ? `Anomalies (${fmtNum(rows.length)})` : `Sessions (${fmtNum(rows.length)})`}
-            sub="Sorted by heuristic risk. The verdict is a first-pass triage computed in your browser from the key signals; copy the LLM prompt from a session for a second opinion."
+            sub={SUB}
             actions={<>
               <button class="fp-btn sm" type="button" onClick={() => exportRun("csv")}>Export CSV</button>
               <button class="fp-btn sm" type="button" onClick={() => exportRun("json")}>Export JSON</button>
             </>}>
+        {status.future && <p class="fp-warntext fp-small" role="status" style={{ margin: "0 0 10px" }}>{status.future.text}</p>}
+        {legacy && <p class="fp-warntext fp-small" role="status" style={{ margin: "0 0 10px" }}>{LEGACY_RUN_BANNER}</p>}
         <div class="fp-row" style={{ marginBottom: "10px" }}>
           <Seg value={scope} options={[["anomalies", "Anomalies"], ["all", "All sessions"]]} onChange={setScope} />
           <Seg value={type} options={[["all", "Any type"], ["OUTLIER", "OUTLIER"], ["CLUSTER", "CLUSTER"]]} onChange={setType} />
-          <input class="fp-input" type="search" placeholder="Filter host, session or signal" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter" />
-          <label class="fp-check">risk ≥ <input class="fp-input" type="number" min="0" max="10" value={minRisk} style={{ width: "56px" }} onInput={(e) => setMinRisk(Number(e.target.value) || 0)} /></label>
+          <input class="fp-input" type="search" placeholder="Filter source IP, session or signal" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter" />
+          <select class="fp-input" value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Level">
+            {LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+          <label class="fp-check">score ≥ <input class="fp-input" type="number" min="0" max="10" value={minScore} style={{ width: "56px" }} onInput={(e) => setMinScore(Number(e.target.value) || 0)} /></label>
         </div>
         <DataTable rows={rows} columns={columns} selectedKey={selected} maxHeight={640}
                    onRowClick={(r) => setFocus((f) => ({ ...f, session: r.session_id }))} />
@@ -80,7 +120,8 @@ export function AnomaliesView() {
       {/* stuck below the 42 px tab bar; 112 = 52 + .fp-main's 60 px bottom padding, which the grid cannot pass */}
       <Card style={{ position: "sticky", top: "52px", maxHeight: "calc(100vh - 112px)", overflow: "auto" }}>
         {loading && !detail ? <div class="fp-muted">Loading…</div> : (
-          <SessionPanel detail={detail} env={env} toast={toast} engine={engine} onShowGraph={showGraph}
+          <SessionPanel detail={detail} env={env} toast={toast} engine={engine} onShowGraph={showGraph} cfg={status.cfg} legacy={legacy}
+                        dispositions={dispositions} actions={actions} future={futureText(status)}
                         onOpen={(sid) => setFocus((f) => ({ ...f, session: sid }))} />
         )}
       </Card>

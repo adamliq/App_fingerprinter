@@ -14,6 +14,8 @@
 // documents (fingerprint text, features, edges) live outside the store - see
 // db.js - and are fetched lazily.
 
+import { FORMAT_VERSION } from "../engine/version.js";
+
 const ALIVE = 1;
 
 function grow(arr, need) {
@@ -49,6 +51,8 @@ export class SparseVectorStore {
     if (dim > 65536) throw new Error("fpvdb stores dimension indices as uint16 (dim <= 65536)");
     this.name = name;
     this.dim = dim;
+    // the fingerprint format of the vectors (version.js); collections saved before it was recorded are 1
+    this.fingerprintFormat = FORMAT_VERSION;
     this.n = 0;        // rows, including soft-deleted ones
     this.nnz = 0;
     this.rowPtr = new Uint32Array(1025);
@@ -292,10 +296,11 @@ export class SparseVectorStore {
     return { best, bestCross };
   }
 
-  /** Remove soft-deleted rows (renumbers rows). */
+  /** Remove soft-deleted rows (renumbers rows). The fingerprint format is kept. */
   compact() {
     if (this.alive === this.n) return this;
     const fresh = new SparseVectorStore({ dim: this.dim, name: this.name });
+    fresh.fingerprintFormat = this.fingerprintFormat;
     for (let r = 0; r < this.n; r++) {
       if (!(this.flags[r] & ALIVE)) continue;
       const m = this.meta(r);
@@ -340,7 +345,7 @@ export class SparseVectorStore {
     const n = this.n, nnz = this.nnz;
     return {
       header: {
-        format: "fpvdb", version: 1, name: this.name, dim: this.dim, n, nnz, alive: this.alive,
+        format: "fpvdb", version: 1, fingerprint_format: this.fingerprintFormat, name: this.name, dim: this.dim, n, nnz, alive: this.alive,
         entities: this.entities.slice(), session_ids: this.sessionIds.slice(0, n), signals: this.signals.slice(0, n),
       },
       arrays: {
@@ -353,6 +358,7 @@ export class SparseVectorStore {
   static fromParts({ header, arrays }) {
     validateParts({ header, arrays });
     const s = new SparseVectorStore({ dim: header.dim, name: header.name });
+    s.fingerprintFormat = header.fingerprint_format ?? 1;
     s.n = header.n; s.nnz = header.nnz;
     s.rowPtr = new Uint32Array(arrays.rowPtr);
     s.cols = new Uint16Array(arrays.cols);
@@ -384,6 +390,7 @@ export function validateParts({ header: h, arrays: a }) {
   const bad = (m) => { throw new CorruptCollectionError(m); };
   if (!h || h.format !== "fpvdb" || h.version !== 1) bad("not an fpvdb v1 collection");
   const isInt = (x, lo, hi = Infinity) => Number.isInteger(x) && x >= lo && x <= hi;
+  if (h.fingerprint_format !== undefined && !isInt(h.fingerprint_format, 1)) bad(`invalid fingerprint format ${h.fingerprint_format}`);
   if (!isInt(h.dim, 1, 65536)) bad(`invalid dimension ${h.dim}`);
   if (!isInt(h.n, 0) || !isInt(h.nnz, 0)) bad("invalid row or non-zero count");
   const { n, nnz } = h;

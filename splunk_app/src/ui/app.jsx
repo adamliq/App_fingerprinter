@@ -3,6 +3,7 @@ import { createContext } from "preact";
 import { fmtNum, fmtWhen, fmtBytes } from "./format.js";
 import { OverviewView } from "./views/overview.jsx";
 import { AnomaliesView } from "./views/anomalies.jsx";
+import { DestinationsView } from "./views/destinations.jsx";
 import { GraphView } from "./views/graph.jsx";
 import { MapView } from "./views/map.jsx";
 import { VectorDbView } from "./views/vdb.jsx";
@@ -12,7 +13,7 @@ import { SettingsView } from "./views/settings.jsx";
 export const Ctx = createContext(null);
 
 const TABS = [
-  ["overview", "Overview"], ["anomalies", "Anomalies"], ["graph", "Network graph"], ["map", "Embedding map"],
+  ["overview", "Overview"], ["anomalies", "Anomalies"], ["destinations", "Destinations"], ["graph", "Network graph"], ["map", "Embedding map"],
   ["vdb", "Vector DB"], ["data", "Data & baseline"], ["settings", "Settings"],
 ];
 
@@ -20,11 +21,14 @@ const OP_LABEL = {
   loadSplunk: "Running Splunk search", loadFiles: "Reading files", buildBaseline: "Building baseline",
   detect: "Detecting anomalies", tune: "Tuning thresholds", graph: "Laying out graph", embeddingMap: "Projecting embeddings",
   importBundle: "Importing baseline", exportBundle: "Exporting baseline",
+  acceptAsNormal: "Adding the session to the baseline", undoAccept: "Removing the session from the baseline",
 };
 
 export function App({ engine, env }) {
   const [status, setStatus] = useState(null);
   const [run, setRun] = useState(null);
+  // analyst dispositions ({entries: {session_id: {label, ...}}, accepted: [session ids accepted as normal]})
+  const [dispositions, setDispositions] = useState({ entries: {}, accepted: [] });
   const [tab, setTab] = useState(() => (location.hash.slice(1) && TABS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : null));
   const [op, setOp] = useState(null); // {name, done, total, phase}
   const [toasts, setToasts] = useState([]);
@@ -56,10 +60,17 @@ export function App({ engine, env }) {
     }
   }), [engine]);
 
+  const refreshDispositions = useCallback(async () => {
+    const d = await engine.call("dispositions");
+    setDispositions(d);
+    return d;
+  }, [engine]);
+
   const refresh = useCallback(async () => {
     const st = await engine.call("status");
     setStatus(st);
     setRun(st.run ? await engine.call("getRun") : null);
+    await refreshDispositions();
     return st;
   }, [engine]);
 
@@ -89,7 +100,7 @@ export function App({ engine, env }) {
   const openSession = useCallback((sid) => { setFocus((f) => ({ ...f, session: sid })); setTab("anomalies"); }, []);
   const showGraph = useCallback((entity) => { setFocus((f) => ({ ...f, graphEntity: entity })); setTab("graph"); }, []);
 
-  const ctx = { engine, env, status, run, refresh, runOp, toast, openSession, showGraph, focus, setFocus, setTab, logs, theme };
+  const ctx = { engine, env, status, run, dispositions, refresh, refreshDispositions, runOp, toast, openSession, showGraph, focus, setFocus, setTab, logs, theme };
   const anomalies = run?.anomalies?.length || 0;
 
   return (
@@ -101,7 +112,7 @@ export function App({ engine, env }) {
             <span class={`fp-pill ${status.persistent ? "" : "warn"}`} title="Where the vector database lives">store <b>{status.persistent ? "IndexedDB" : "memory only"}</b></span>
             {!window.isSecureContext && <span class="fp-pill warn" title="Splunk Web is served over plain HTTP: the browser may evict IndexedDB data under storage pressure. Export the baseline (.fpvdb) as a backup.">HTTP · storage best-effort</span>}
             <span class="fp-pill" title="Engine thread">engine <b>{engine.mode === "worker" ? "Web Worker" : "page thread"}</b></span>
-            <span class="fp-pill">baseline <b>{fmtNum(status.baseline.sessions)}</b> sessions · <b>{fmtNum(status.baseline.hosts)}</b> hosts</span>
+            <span class="fp-pill">baseline <b>{fmtNum(status.baseline.sessions)}</b> sessions · <b>{fmtNum(status.baseline.hosts)}</b> source IPs</span>
             {status.run && <span class="fp-pill">last run <b>{fmtWhen(status.run.at)}</b></span>}
             {status.storage && <span class="fp-pill" title="Browser storage used by this origin">{fmtBytes(status.storage.usage)} used</span>}
           </>}
@@ -122,6 +133,7 @@ export function App({ engine, env }) {
           <>
             {tab === "overview" && <OverviewView />}
             {tab === "anomalies" && <AnomaliesView />}
+            {tab === "destinations" && <DestinationsView />}
             {tab === "graph" && <GraphView />}
             {tab === "map" && <MapView />}
             {tab === "vdb" && <VectorDbView />}

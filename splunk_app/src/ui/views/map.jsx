@@ -3,14 +3,15 @@
 // sessions are drawn on top by type.
 import { useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
-import { Card, Empty, Seg, DataTable, TypeBadges, SessionPanel } from "../components.jsx";
+import { Card, Empty, Seg, DataTable, TypeBadges, SessionPanel, analystActions } from "../components.jsx";
 import { Chart, mapOption } from "../charts.jsx";
 import { fmtNum, fmtScore, fmtTime } from "../format.js";
+import { futureText } from "../triage.js";
 
 let cache = null; // survives tab switches: {key, params, data}
 
 export function MapView() {
-  const { engine, env, status, run, runOp, toast, openSession, showGraph, setTab, theme } = useContext(Ctx);
+  const { engine, env, status, run, runOp, toast, openSession, showGraph, setTab, theme, dispositions, refreshDispositions } = useContext(Ctx);
   const key = `${status.baseline.sessions}|${status.baseline.built_at || status.baseline.imported_at || ""}|${run?.at || ""}`;
   const [method, setMethod] = useState(cache?.params.method || "pca");
   const [maxBaseline, setMaxBaseline] = useState(cache?.params.maxBaseline || 3000);
@@ -33,6 +34,8 @@ export function MapView() {
   const showDetail = async (sid) => {
     try { setDetail(await engine.call("sessionDetail", { sessionId: sid })); } catch (e) { toast(e.message, "error"); }
   };
+
+  const actions = analystActions({ engine, runOp, toast, refreshDispositions, onChanged: () => detail && showDetail(detail.doc.session_id) });
 
   if (status.baseline.sessions < 3) return <Empty title="Nothing to map yet">Build a baseline on <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button> first.</Empty>;
 
@@ -73,7 +76,8 @@ export function MapView() {
       </Card>
       {/* stuck below the 42 px tab bar; 112 = 52 + .fp-main's 60 px bottom padding, which the grid cannot pass */}
       <Card style={{ position: "sticky", top: "52px", maxHeight: "calc(100vh - 112px)", overflow: "auto" }}>
-        {detail ? <SessionPanel detail={detail} env={env} toast={toast} engine={engine} onOpen={showDetail} onShowGraph={showGraph} />
+        {detail ? <SessionPanel detail={detail} env={env} toast={toast} engine={engine} onOpen={showDetail} onShowGraph={showGraph} cfg={status.cfg} legacy={!!status.run?.legacy}
+                                   dispositions={dispositions} actions={actions} future={futureText(status)} />
           : <div class="fp-empty"><h2>Click a dot</h2>See its fingerprint and nearest baseline sessions here. Live sessions can be opened in the Anomalies view.</div>}
         {detail?.collection === "live" && <div class="fp-row" style={{ marginTop: "10px" }}><button class="fp-btn sm" type="button" onClick={() => openSession(detail.doc.session_id)}>Open in Anomalies</button></div>}
         {detail && <div class="fp-small fp-muted" style={{ marginTop: "8px" }}>Started {fmtTime(detail.doc.start)}</div>}
