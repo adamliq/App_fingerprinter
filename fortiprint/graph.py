@@ -27,10 +27,16 @@ def _edge_row(e, agg: SessionAgg, min_intervals: int) -> dict:
     }
 
 
+def _table_key(e, min_intervals: int) -> tuple:
+    """Edges with measurable timing first, then permitted ones by bytes, then fully blocked ones by flows; ties by
+    destination, then service. A scan's hundreds of one-flow blocked probes no longer push a large transfer or a
+    timed connection out of the table."""
+    return (e.flows - 1 < min_intervals, not e.ok, -(e.sent + e.rcvd) if e.ok else -e.flows, e.dst, e.service)
+
+
 def edge_table(agg: SessionAgg, limit: int = 40, min_intervals: int = 5) -> list[dict]:
-    """The most informative edges for an analyst: blocked/internal/high-volume first."""
-    edges = list(agg.edges)
-    edges.sort(key=lambda e: (-(e.blocked > 0), -e.internal, -(e.sent + e.rcvd)))
+    """The most telling edges for an analyst (_table_key order), at most `limit`, with a note of how many are left out."""
+    edges = sorted(agg.edges, key=lambda e: _table_key(e, min_intervals))
     out = [_edge_row(e, agg, min_intervals) for e in edges[:limit]]
     if len(edges) > limit:
         out.append({"note": f"{len(edges) - limit} more edges omitted"})

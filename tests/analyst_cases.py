@@ -42,6 +42,7 @@ PROBES = {
     "F1_approved": ("F1", {"approved_sources": [APPROVED], "asset_roles": [ROLE]}, []),
     "F1_expired": ("F1", {"approved_sources": [{**APPROVED, "expires": "2026-11-30"}]}, []),
     "F1_warnings": ("F1", {}, [MAJOR, MINOR]),
+    "scan_one_rdp": ("scan_one_rdp", {}, []),  # R11
 }
 PROBE_FLAGS = {"F5": {"nn_score": 0.86}, "F12": {"types": ["CLUSTER"], "cluster": C9}}
 

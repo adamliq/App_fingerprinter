@@ -1,0 +1,470 @@
+{
+ "what": "FortiPrint 0.4.0 (build 400, fix round 040b; deployed fortiprint.js sha256 44fdfdb7a00a...) in Splunk Web 10.6.2.5, headless Chromium (Playwright), 10-day demo from `fortiprint synth` (regenerated into <shm>/m3/demo; 471,211 + 47,521 lines = the 518,732 events of index=fortiprint_demo). Settings: base search index=fortiprint_demo, raw events, defaults otherwise. Baseline 1795996800..1796860800 (2026-11-30..2026-12-10), Auto-tune + Apply, live 1796860800..1796947200 (2026-12-10..2026-12-11), Analyse; then the same logs as files. Measured 2026-12-25 (M3) on the 4-vCPU machine that runs 1.2-1.5x slower than on 2026-12-20: compare timings only with runs made the same day.",
+ "scripts": "<work>/m3/demo.cjs (lib.cjs, words.cjs), cmp_runs.py (c3b's, extended: thresholds incl. cap_outlier, anomaly order, cap_boundary), cmp_csv.py, cmp_tol.mjs (c3b's), stress/compare_aggs.mjs, stress/spl_bench.mjs --rows",
+ "ui_splunk_run": {
+  "baseline_load_s": 12.079,
+  "baseline_dataset": "Loaded 825 sessions from 52 source IPs · 22,810 edges Span 2026-11-30 08:00:49Z → 2026-12-09 14:10:44Z Source Splunk raw events, 1795996800 → 1796860800 (3 time-sliced searches, 471,211 events → 22,810 rows) ",
+  "build_s": 0.843,
+  "suggested": "0.9313",
+  "cap_suggestion_text": "cap-boundary: none (too few) ",
+  "live_load_s": 3.659,
+  "live_dataset": "Loaded 90 sessions from 50 source IPs · 2,577 edges Span 2026-12-10 03:00:00Z → 2026-12-10 16:09:12Z Source Splunk raw events, 1796860800 → 1796947200 (2 time-sliced searches, 47,521 events → 2,577 rows) ",
+  "detect_s": 0.645,
+  "detect_toasts": [
+   "Loaded 90 sessions from Splunk",
+   "6 anomalies in 90 sessions"
+  ],
+  "outlier_tile": "OUTLIER 6 NN similarity < 0.9313",
+  "thresholds_line": "Thresholds for this run: OUTLIER < 0.9313, CLUSTER ≥ 0.97",
+  "cap_suggestion_tooltip": "Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold.",
+  "tune_result": {
+   "sampled": 825,
+   "outlier": 0.9313,
+   "cap_outlier": null,
+   "cap_outlier_note": "Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold.",
+   "groups": {
+    "other": {
+     "sessions": 825,
+     "sampled": 825,
+     "loo_nn": {
+      "1": 0.9606358818896358,
+      "5": 0.9932847836040918,
+      "50": 0.9965633064181755,
+      "0.5": 0.9513247387833252
+     }
+    },
+    "cap_boundary": {
+     "sessions": 0,
+     "sampled": 0,
+     "loo_nn": {}
+    }
+   }
+  },
+  "vector_db_tune_text": "Tuned 12/25/2026, 10:51:43 AM on 825 of 825 sessions. Suggested OUTLIER 0.9313 (current 0.9); CLUSTER stays at 0.97. Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold.",
+  "apply_sent_cfg": {
+   "outlier_threshold": 0.9313,
+   "cap_outlier_threshold": null
+  },
+  "thresholds_after_apply": "Outlier 0.9313 · Cluster 0.97",
+  "settings_cap_field_after_apply": "",
+  "settings_outlier_after_apply": "0.9313",
+  "table_heads": [
+   "Assessment",
+   "Score",
+   "Execution",
+   "Evidence",
+   "Type",
+   "Source IP",
+   "Start (UTC)",
+   "NN sim.",
+   "Top signal",
+   "Disposition"
+  ],
+  "table": [
+   [
+    "Likely (firewall-only) Suspected horizontal scanning, possible lateral movement, possible exfiltration and 1 more pattern",
+    "10",
+    "Likely scripted",
+    "Good",
+    "OUTLIER",
+    "10.10.1.23",
+    "2026-12-10 08:41:00Z",
+    "0.547",
+    "novel service +7",
+    "–"
+   ],
+   [
+    "Suspected Possible command-and-control and possible new management-service access",
+    "6",
+    "Likely scripted",
+    "Good",
+    "OUTLIER CLUSTER",
+    "10.10.1.40",
+    "2026-12-10 03:00:00Z",
+    "0.536",
+    "novel service +2",
+    "–"
+   ],
+   [
+    "Suspected Possible command-and-control and possible new management-service access",
+    "6",
+    "Likely scripted",
+    "Good",
+    "OUTLIER CLUSTER",
+    "10.10.1.41",
+    "2026-12-10 03:00:07Z",
+    "0.534",
+    "novel service +3",
+    "–"
+   ],
+   [
+    "Suspected Possible command-and-control and possible new management-service access",
+    "6",
+    "Likely scripted",
+    "Good",
+    "OUTLIER CLUSTER",
+    "10.10.1.42",
+    "2026-12-10 03:00:14Z",
+    "0.536",
+    "novel service +2",
+    "–"
+   ],
+   [
+    "Suspected Possible command-and-control and possible new management-service access",
+    "6",
+    "Likely scripted",
+    "Good",
+    "OUTLIER CLUSTER",
+    "10.10.1.43",
+    "2026-12-10 03:00:21Z",
+    "0.534",
+    "novel service +3",
+    "–"
+   ],
+   [
+    "Possible New management-service access",
+    "3",
+    "Interactive?",
+    "Good",
+    "OUTLIER",
+    "10.10.1.15",
+    "2026-12-10 16:05:00Z",
+    "0.814",
+    "novel service +1",
+    "–"
+   ]
+  ],
+  "panel23_result": "OUTLIER",
+  "panel23_connections_first5": [
+   [
+    "10.10.0.11",
+    "53/udp",
+    "internal",
+    "10",
+    "10",
+    "0",
+    "8.0 KB",
+    "77.8 KB",
+    "0.0",
+    "185.5",
+    "20.6",
+    "0.71",
+    "9"
+   ],
+   [
+    "185.220.101.47",
+    "443/tcp",
+    "external",
+    "4",
+    "4",
+    "0",
+    "760 MB",
+    "170 KB",
+    "366.4",
+    "591.8",
+    "–",
+    "–",
+    "3"
+   ],
+   [
+    "10.10.0.31",
+    "3389/tcp",
+    "internal",
+    "2",
+    "2",
+    "0",
+    "945 B",
+    "112 KB",
+    "202.0",
+    "235.9",
+    "–",
+    "–",
+    "1"
+   ],
+   [
+    "10.10.0.11",
+    "445/tcp",
+    "internal",
+    "2",
+    "2",
+    "0",
+    "5.5 KB",
+    "105 KB",
+    "0.9",
+    "200.6",
+    "–",
+    "–",
+    "1"
+   ],
+   [
+    "52.96.1.17",
+    "443/tcp",
+    "external",
+    "3",
+    "3",
+    "0",
+    "6.3 KB",
+    "102 KB",
+    "63.9",
+    "134.5",
+    "–",
+    "–",
+    "2"
+   ]
+  ],
+  "panel23_connections_heads": [
+   "Peer",
+   "Service",
+   "Scope",
+   "Flows",
+   "Allowed ?",
+   "Blocked ?",
+   "Sent",
+   "Rcvd",
+   "+s first",
+   "+s last",
+   "Every (s)",
+   "CV",
+   "n"
+  ],
+  "result_lines": {
+   "10.10.1.40": "OUTLIER CLUSTER",
+   "10.10.1.41": "OUTLIER CLUSTER",
+   "10.10.1.42": "OUTLIER CLUSTER",
+   "10.10.1.43": "OUTLIER CLUSTER",
+   "10.10.1.15": "OUTLIER",
+   "10.10.1.23": "OUTLIER"
+  },
+  "console_errors": [],
+  "failed_requests": [],
+  "engine_call_failures": []
+ },
+ "ui_same_logs_loaded_as_files": {
+  "suggested": "0.9313",
+  "cap_suggestion_text": "cap-boundary: none (too few) ",
+  "apply_sent_cfg": {
+   "outlier_threshold": 0.9313,
+   "cap_outlier_threshold": null
+  },
+  "detect_toasts": [
+   "Loaded 90 sessions",
+   "6 anomalies in 90 sessions"
+  ],
+  "outlier_tile": "OUTLIER 6 NN similarity < 0.9313",
+  "thresholds_line": "Thresholds for this run: OUTLIER < 0.9313, CLUSTER ≥ 0.97",
+  "table_equal_to_splunk_run": true,
+  "csv_vs_splunk_run": {
+   "a_rows": 90,
+   "b_rows": 90,
+   "only_a": [],
+   "only_b": [],
+   "exact_cols_differing": {
+    "end": 67,
+    "start": 5
+   },
+   "beyond_tol": [],
+   "max_time_diff_s": 7.152557373046875e-07
+  }
+ },
+ "python_cli": {
+  "baseline": "Sessionized baseline: 825 sessions from 52 source IPs",
+  "tune": {
+   "suggested_outlier_threshold": 0.9313,
+   "suggested_cap_outlier_threshold": null,
+   "cap_outlier_note": "Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold.",
+   "groups": {
+    "other": {
+     "sessions": 825,
+     "loo_nn": {
+      "0.5": 0.9513,
+      "1": 0.9606,
+      "5": 0.9933,
+      "50": 0.9966
+     }
+    },
+    "cap_boundary": {
+     "sessions": 0,
+     "loo_nn": {}
+    }
+   }
+  },
+  "detect_header": [
+   "--- Running Anomaly Detection and Classification ---",
+   "Searching for nearest neighbours for 90 new sessions against 825 baseline sessions...",
+   "Found 6 potential Outlier anomalies (score < 0.9313).",
+   "Found 4 potential Cluster anomalies (cross-host score > 0.97)."
+  ],
+  "report": "<shm>/m3/py_live.report.json (deleted after the comparison)"
+ },
+ "ui_splunk_run_vs_python_report": {
+  "ui_sessions": 90,
+  "py_sessions": 90,
+  "ui_thresholds": {
+   "outlier": 0.9313,
+   "cluster": 0.97,
+   "cap_outlier": null
+  },
+  "py_thresholds": {
+   "outlier": 0.9313,
+   "cluster": 0.97,
+   "cap_outlier": null
+  },
+  "anomalies_compared": 6,
+  "levels_scores_ui": {
+   "10.10.1.23@20261210T084100Z": [
+    "likely",
+    10,
+    0.5468
+   ],
+   "10.10.1.40@20261210T030000Z": [
+    "suspected",
+    6,
+    0.5363
+   ],
+   "10.10.1.41@20261210T030007Z": [
+    "suspected",
+    6,
+    0.5342
+   ],
+   "10.10.1.42@20261210T030014Z": [
+    "suspected",
+    6,
+    0.5363
+   ],
+   "10.10.1.43@20261210T030021Z": [
+    "suspected",
+    6,
+    0.5342
+   ],
+   "10.10.1.15@20261210T160500Z": [
+    "possible",
+    3,
+    0.8136
+   ]
+  },
+  "levels_scores_py": {
+   "10.10.1.23@20261210T084100Z": [
+    "likely",
+    10,
+    0.5468
+   ],
+   "10.10.1.40@20261210T030000Z": [
+    "suspected",
+    6,
+    0.5363
+   ],
+   "10.10.1.41@20261210T030007Z": [
+    "suspected",
+    6,
+    0.5342
+   ],
+   "10.10.1.42@20261210T030014Z": [
+    "suspected",
+    6,
+    0.5363
+   ],
+   "10.10.1.43@20261210T030021Z": [
+    "suspected",
+    6,
+    0.5342
+   ],
+   "10.10.1.15@20261210T160500Z": [
+    "possible",
+    3,
+    0.8136
+   ]
+  },
+  "cap_boundary_flags_ui": [],
+  "cap_boundary_flags_py": [],
+  "csv_anomalies": 6,
+  "diffs": [],
+  "anomaly_order_equal": true,
+  "fields_compared": "thresholds (outlier, cluster, cap_outlier), anomaly order, cap_boundary, entity, types, nn_session, cluster, fingerprint, annotations, nn/own-history/cluster scores (5e-5), start/end (1e-5 s), signals (kind, severity, text, details), the whole five-part analysis, features (1e-9 relative)"
+ },
+ "ui_files_run_vs_python_report": {
+  "diffs": [],
+  "anomaly_order_equal": true,
+  "anomalies_compared": 6
+ },
+ "session_aggregates_spl_rows_vs_python_export": {
+  "tool": "stress/spl_bench.mjs --rows (Splunk raw search, the app's SPL), then stress/compare_aggs.mjs (exact) and cmp_tol.mjs (times within 1e-6 s, iv_mean/iv_cv within 1e-6 relative)",
+  "live": {
+   "compare_aggs": {
+    "a": 90,
+    "b": 90,
+    "only_a": 0,
+    "only_b": 0,
+    "differing": 89
+   },
+   "tolerant": {
+    "a": 90,
+    "b": 90,
+    "only_a": 0,
+    "only_b": 0,
+    "flows_sum_a": 10577,
+    "flows_sum_b": 10577,
+    "sessions_identical_exact": 0,
+    "sessions_equal_within_tol": 90,
+    "max_time_diff_s": 7.152557373046875e-07,
+    "field_counts": {
+     "edge_last_exact_only": 1965,
+     "edge_iv_mean_exact_only": 1071,
+     "edge_iv_cv_exact_only": 1194,
+     "edge_first_exact_only": 1889,
+     "start_exact_only": 5
+    }
+   }
+  },
+  "baseline": {
+   "compare_aggs": {
+    "a": 825,
+    "b": 825,
+    "only_a": 0,
+    "only_b": 0,
+    "differing": 825
+   },
+   "tolerant": {
+    "a": 825,
+    "b": 825,
+    "only_a": 0,
+    "only_b": 0,
+    "flows_sum_a": 99215,
+    "flows_sum_b": 99215,
+    "sessions_identical_exact": 0,
+    "sessions_equal_within_tol": 825,
+    "max_time_diff_s": 7.152557373046875e-07,
+    "field_counts": {
+     "edge_last_exact_only": 17307,
+     "edge_iv_mean_exact_only": 10240,
+     "edge_iv_cv_exact_only": 11501,
+     "edge_first_exact_only": 16695,
+     "start_exact_only": 57
+    }
+   }
+  }
+ },
+ "spl_bench_node": {
+  "live": {
+   "events_scanned": 47521,
+   "run_s": 1.071,
+   "wall_s": 1.7,
+   "result_rows": 2577,
+   "sessions": 90,
+   "hosts": 50
+  },
+  "baseline": {
+   "events_scanned": 471211,
+   "run_s": 10.506,
+   "wall_s": 11,
+   "result_rows": 22810,
+   "sessions": 825,
+   "hosts": 52,
+   "peak": {
+    "mem_mb": 881.934,
+    "pct_cpu": 0
+   },
+   "disk_mb": 5.107712
+  }
+ },
+ "note_on_panel23_upload_bytes": "The .23 Connections row 2 is 185.220.101.47 443/tcp, 4 flows, Sent shown as 760 MB; the four live.log flows sum to sentbyte 796,819,824 (Python export edge sent 796819824), not the 823,449,032 quoted in the 040b fix notes (fix040b/r2.json)."
+}

@@ -7,7 +7,9 @@
 //
 // The package is reproducible: entries are sorted, owned by 0:0, mode 755 (folders)
 // or 644 (files), and stamped with one fixed time (SOURCE_DATE_EPOCH, else the time
-// of the last commit that touched fortiprint/). The same tree gives the same bytes.
+// of the last commit that touched fortiprint/). The same files and time give the same
+// bytes. Without SOURCE_DATE_EPOCH it refuses a fortiprint/ with uncommitted changes:
+// committing them changes that time, and so the bytes. It prints the time it used.
 // It leaves out what must never ship: local/, metadata/local.meta, hidden files and
 // editor or OS litter. It refuses symbolic links and executable files, and reads the
 // finished archive back to check it.
@@ -71,14 +73,19 @@ for (const need of ["default/app.conf", "metadata/default.meta", "README.md", "a
 
 // ---- one fixed time for every entry
 let mtime = Number(process.env.SOURCE_DATE_EPOCH);
-if (!Number.isInteger(mtime) || mtime <= 0) {
+const given = Number.isInteger(mtime) && mtime > 0;
+if (!given) {
   try { mtime = Number(execFileSync("git", ["log", "-1", "--format=%ct", "--", APP], { cwd: here, encoding: "utf8" }).trim()); } catch { mtime = NaN; }
 }
 if (!Number.isInteger(mtime) || mtime <= 0) fail("no SOURCE_DATE_EPOCH and no git history to date the package");
-try {
-  const dirty = execFileSync("git", ["status", "--porcelain", "--", APP], { cwd: here, encoding: "utf8" }).trim();
-  if (dirty) console.error(`warning: ${APP}/ has uncommitted changes; the package is dated by the last commit:\n${dirty}`);
-} catch { /* not a git checkout */ }
+let dirty = "";
+try { dirty = execFileSync("git", ["status", "--porcelain", "--", APP], { cwd: here, encoding: "utf8" }).trim(); } catch { /* not a git checkout */ }
+// dated by the last commit, a package of uncommitted files could not be made again once they are committed
+if (dirty && !given) {
+  fail(`${APP}/ has uncommitted changes: commit them first (the package is dated by the last commit that touched ${APP}/, so `
+    + `committing them would change its bytes), or set SOURCE_DATE_EPOCH for a test package:\n${dirty}`);
+}
+if (dirty) console.error(`warning: ${APP}/ has uncommitted changes; the package is dated by SOURCE_DATE_EPOCH=${mtime}:\n${dirty}`);
 
 // ---- ustar
 const enc = new TextEncoder();
@@ -147,4 +154,5 @@ const sha = createHash("sha256").update(spl).digest("hex");
 writeFileSync(`${file}.sha256`, `${sha}  ${APP}-${version}.spl\n`);
 const files = entries.filter((e) => !e.dir);
 console.log(`${relative(process.cwd(), file) || file}: ${files.length} files, ${(tar.length / 1024).toFixed(0)} KiB unpacked, `
-  + `${(spl.length / 1024).toFixed(0)} KiB packed, dated ${new Date(mtime * 1000).toISOString()}\nsha256 ${sha}`);
+  + `${(spl.length / 1024).toFixed(0)} KiB packed, dated ${new Date(mtime * 1000).toISOString()} (SOURCE_DATE_EPOCH=${mtime}`
+  + `${given ? "" : ", the last commit that touched fortiprint/"})\nsha256 ${sha}`);

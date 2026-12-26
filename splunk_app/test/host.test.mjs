@@ -1,20 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { EngineHost, parseCsvRows, runWarningsOf, destinationRows, destinationFilter, percentileStats, featurePercentiles } from "../src/worker/host.js";
 import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, validateSource, dataModelParts, dmFilterWarnings, parseHosts, hostPushdown, hostPushdownNote } from "../src/splunk/spl.js";
 import { SplunkClient } from "../src/splunk/rest.js";
 import { EdgeRowAssembler } from "../src/splunk/rows.js";
-import { makeConfig } from "../src/engine/config.js";
+import { makeConfig, appliedThresholds } from "../src/engine/config.js";
 import { sessionize, serviceOf, ProfileStore, edgeSequence, aggregate, fingerprintAgg, annotateAnomaly, heuristicAnalysis } from "../src/engine/index.js";
 import { VectorDB } from "../src/vdb/db.js";
 import { SparseVectorStore } from "../src/vdb/sparse.js";
 import { encodeBundle, decodeBundle, cleanBaselineInfo, cleanTune, cleanDispositions, mergeDispositions, PERCENTILE_FEATURES } from "../src/worker/formats.js";
 import { MemoryBackend } from "../src/vdb/storage.js";
-import { demoDir } from "./_demo.mjs";
+import { demoDir, capAggs } from "./_demo.mjs";
+import { EngineClient } from "../src/app/engine.js";
 
 const file = (p) => { const b = readFileSync(p); return { name: p.split("/").pop(), data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
 const EXPECTED = ["10.10.1.15", "10.10.1.23", "10.10.1.40", "10.10.1.41", "10.10.1.42", "10.10.1.43"];
@@ -519,6 +521,45 @@ test("loading files: sessions exported by an older version warn and load; a newe
     { message: "future.json: sessions written by a newer FortiPrint (format 3); upgrade the app to read them." });
 });
 
+test("loading files: a sessions file the CLI refuses is refused, naming the first problem; left-out fields get their defaults", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "jsonshape" });
+  const t = 1796983200;
+  const e0 = { dst: "10.10.0.10", service: "53/udp", internal: true, flows: 2, blocked: 0, sent: 80, rcvd: 200, first: t, last: t + 60, iv_mean: 60, iv_cv: null };
+  const s0 = { v: 2, session_id: "10.10.1.30@20261211T100000Z", entity: "10.10.1.30", start: t, end: t + 60, flows: 2, truncated: 0, burst: 1, edges: [e0] };
+  const load = (name, text) => host.call("loadFiles", { purpose: "live", files: [textFile(name, text)] });
+  const refused = async (text, why) => assert.rejects(load("x.json", text), { message: `x.json is not a fortiprint sessions file: ${why}.` });
+  await refused('{"sessions": [', "it is not valid JSON");
+  await refused('{"sessions": 3, "anomalies": []}', 'expected {"sessions": [...]}');
+  await refused("[]", 'expected {"sessions": [...]}');
+  await refused('{"sessions": [null]}', "session 1 is not an object");
+  await refused(JSON.stringify({ sessions: [s0, { ...s0, start: "yesterday" }] }), 'session 2: "start" is not a number');
+  await refused(JSON.stringify({ sessions: [{ ...s0, flows: true }] }), 'session 1: "flows" is not a number');
+  await refused(JSON.stringify({ sessions: [{ ...s0, session_id: undefined }] }), 'session 1: "session_id" is missing');
+  await refused(JSON.stringify({ sessions: [{ ...s0, edges: {} }] }), 'session 1: "edges" is not a list');
+  await refused(JSON.stringify({ sessions: [{ ...s0, edges: [e0, [1, 2]] }] }), "session 1, connection 2 is not an object");
+  await refused(JSON.stringify({ sessions: [{ ...s0, edges: [{ ...e0, internal: "yes" }] }] }), 'session 1, connection 1: "internal" is not true or false');
+  await refused(JSON.stringify({ sessions: [{ ...s0, edges: [{ ...e0, iv_cv: "0.1" }] }] }), 'session 1, connection 1: "iv_cv" is not a number or null');
+  await refused(JSON.stringify({ sessions: [{ ...s0, edges: [{ ...e0, port: 53 }] }] }), 'session 1, connection 1: unknown field "port"');
+  await refused(JSON.stringify({ sessions: [s0] }).replace('"flows":2,"truncated"', '"flows":1e400,"truncated"'), 'session 1: "flows" is not a number');
+  // a byte that is not UTF-8 in a session id (the page reads logs leniently, sessions files strictly, as Python does)
+  const text = JSON.stringify({ sessions: [{ ...s0, session_id: "#" }] }), at = text.indexOf("#");
+  const bad = Buffer.concat([Buffer.from(text.slice(0, at)), Buffer.from([0xff]), Buffer.from(text.slice(at + 1))]);
+  await assert.rejects(host.call("loadFiles", { purpose: "live", files: [{ name: "x.json", data: bad.buffer.slice(bad.byteOffset, bad.byteOffset + bad.length) }] }),
+    { message: "x.json is not a fortiprint sessions file: it is not UTF-8 text." });
+  assert.equal((await load("x.json", JSON.stringify({ sessions: [{ ...s0, session_id: "\uFFFD" }] }))).sessions, 1, "a real U+FFFD is text");
+  // the file's own format counts too; a float marker reads as its integer (2.0 is format 2)
+  await assert.rejects(load("x.json", JSON.stringify({ format_version: 3, sessions: [s0] })),
+    { message: "x.json: sessions written by a newer FortiPrint (format 3); upgrade the app to read them." });
+  const two = await load("x.json", JSON.stringify({ format_version: 2, sessions: [s0] }).replace('"v":2', '"v":2.0'));
+  assert.equal(two.source.legacy_sessions, undefined);
+  // optional fields left out get the aggregator's defaults; fields the engine does not read are dropped
+  const { truncated, burst, ...lean } = s0;
+  await load("x.json", JSON.stringify({ sessions: [{ ...lean, note: "x", edges: [{ dst: "10.10.0.10", service: "53/udp", internal: true }] }] }));
+  assert.deepEqual(host.datasets.live.aggs, [{ ...lean, truncated: 0, burst: 0, edges: [{ dst: "10.10.0.10", service: "53/udp", internal: true, flows: 0,
+    blocked: 0, sent: 0, rcvd: 0, first: 0, last: 0, iv_mean: 0, iv_cv: null }] }]);
+});
+
 test("imports keep this browser's approved sources and asset roles", async () => {
   const D = demoDir();
   const src = new EngineHost(() => {});
@@ -532,7 +573,7 @@ test("imports keep this browser's approved sources and asset roles", async () =>
   const logs = [];
   const host = new EngineHost((e) => e.type === "log" && logs.push(e));
   await host.call("init", { dbName: "lists" });
-  host.cfg = { ...host.cfg, approved_sources: mine };
+  await host.call("setConfig", { cfg: { approved_sources: mine } }); // saved: every call starts from the stored settings
   await host.call("importBundle", { data: encodeBundle(parts) });
   assert.deepEqual(host.cfg.approved_sources, mine);
   assert.deepEqual(host.cfg.asset_roles, []);
@@ -573,8 +614,8 @@ test("SPL builder follows the engine config", () => {
   const spl = buildEdgesSpl(makeConfig({ idle_gap: 600, window: 0, internal_nets: ["10.0.0.0/8"], burst_window: 5 }));
   assert.ok(spl.startsWith("search `fortiprint_traffic`"));
   assert.ok(spl.includes("t-prev_t>600"));
-  // with the session cap (on by default) the window test sits in the eval that sets s_start
-  assert.ok(spl.includes("| eval s_start=if(fp_b-fp_a>=0, fp_fm, fp_a), inw=1,".replace("fp_fm", "fp_m")) && !spl.includes("t-s_start<="));
+  // with the session cap (on by default) the window also decides where a cap bucket starts a session
+  assert.ok(spl.split("\n").includes("| eval s_start=if(s_start-prev_t>=0, e_prev, prev_t)") && spl.includes("| eval inw=1,") && !spl.includes("t-s_start<="));
   assert.ok(buildEdgesSpl(makeConfig({ window: 0, session_cap: 0 })).includes("| eval inw=1,"));
   assert.ok(buildEdgesSpl(makeConfig({ window: 900 })).includes("t-s_start<=900"));
   assert.ok(spl.includes('cidrmatch("10.0.0.0/8",src)') && !spl.includes("192.168"));
@@ -589,37 +630,93 @@ test("SPL builder follows the engine config", () => {
   const firstBuffer = lines.findIndex((l) => /^\| (sort|streamstats|eventstats|appendpipe)/.test(l));
   assert.ok(lines.findIndex((l) => l.includes("fields - _*")) < firstBuffer);
   assert.ok(lines.findIndex((l) => l.startsWith("| eventstats")) > lines.findIndex((l) => l.startsWith("| stats")));
-  // search-head cost: few per-flow evals; the service name is built on aggregated rows only
+  // search-head cost: few per-flow evals (five with the session cap, four without); the service name is
+  // built on aggregated rows only
   const firstStats = lines.findIndex((l) => l.startsWith("| stats"));
-  assert.ok(lines.slice(0, firstStats).filter((l) => l.startsWith("| eval")).length <= 4);
+  assert.ok(lines.slice(0, firstStats).filter((l) => l.startsWith("| eval")).length <= 5);
+  const offLines = buildEdgesSpl(makeConfig({ session_cap: 0 })).split("\n");
+  assert.ok(offLines.slice(0, offLines.findIndex((l) => l.startsWith("| stats"))).filter((l) => l.startsWith("| eval")).length <= 4);
   assert.ok(lines.findIndex((l) => l.includes("service=if(")) > firstStats);
   assert.equal(lines.filter((l) => l.startsWith("| rex")).length, 1);
   // time slices keep only the sessions that start inside the slice
   const sl = buildEdgesSpl(makeConfig({}), { starts: [1000, 4600] });
   assert.ok(sl.includes("AND s_start>=1000 AND s_start<4600"));
-  // a slice's job (tRange) also returns the session's last flow, in the window or after it; other searches do not
+  // a slice's job (tRange) also returns the session's last flow, in the window or after it, and with the session cap the
+  // start of the session's activity (prev_t holds it on every flow, so no field is added to the flow rows); other searches
+  // do not
   const sj = buildEdgesSpl(makeConfig({}), { starts: [1000, 4600], tRange: [-800, 5500] }).split("\n");
-  assert.ok(sj.includes("| eventstats sum(in_n) as s_flows sum(out_n) as truncated max(in_last) as s_end max(burst) as burst max(last) as s_last by src s_start"));
-  assert.equal(sj.at(-1), "| table src s_start s_end s_flows truncated burst dst service flows blocked sent rcvd first last iv_mean iv_cv s_last");
-  assert.ok(!sl.includes("s_last") && !spl.includes("s_last"));
+  assert.ok(sj.includes("| stats count as flows sum(blocked) as blocked sum(sent) as sent sum(rcvd) as rcvd min(t) as first max(t) as last avg(iv) as iv_mean "
+    + "stdevp(iv) as iv_sd max(burst) as burst min(prev_t) as s_act by src s_start dst dport proto"));
+  assert.ok(sj.includes("| eventstats sum(in_n) as s_flows sum(out_n) as truncated max(in_last) as s_end max(burst) as burst min(s_act) as s_act max(last) as s_last by src s_start"));
+  assert.equal(sj.at(-1), "| table src s_start s_end s_flows truncated burst dst service flows blocked sent rcvd first last iv_mean iv_cv s_act s_last");
+  const sj0 = buildEdgesSpl(makeConfig({ session_cap: 0 }), { starts: [1000, 4600], tRange: [-800, 5500] });
+  assert.ok(sj0.split("\n").includes("| eventstats sum(in_n) as s_flows sum(out_n) as truncated max(in_last) as s_end max(burst) as burst max(last) as s_last by src s_start"));
+  assert.equal(sj0.split("\n").at(-1), "| table src s_start s_end s_flows truncated burst dst service flows blocked sent rcvd first last iv_mean iv_cv s_last");
+  assert.ok(!sj0.includes("s_act"), "no cap: no activity start (the cap-off flow lines have no prev_t to read it from)");
+  assert.ok(!sl.includes("s_last") && !spl.includes("s_last") && !sl.includes("s_act") && !spl.includes("s_act"));
 
   // the session cap: cap off is the SPL of 0.3.0, line for line
   const fixture = (n) => readFileSync(resolve(import.meta.dirname, "fixtures", n), "utf8");
   assert.equal(buildEdgesSpl(makeConfig({ session_cap: 0 })) + "\n", fixture("edges_spl_cap0.txt"));
-  // cap on: the grid bucket, the first flow of each (activity, bucket) group, and the temporary fields
-  // dropped before anything buffers rows
+  // cap on: the cap bucket and the first flow of each (activity, bucket) group, in reused fields; the
+  // session lines end right before appendpipe, with no "fields -" line (see the next test)
   const capped = buildEdgesSpl(makeConfig());
   const cl = capped.split("\n");
-  assert.ok(capped.includes("fp_b=floor(t/86400)*86400"));
-  assert.ok(cl.includes("| streamstats min(t) as fp_m by src fp_a fp_b"));
-  assert.equal(cl[cl.findIndex((l) => l.startsWith("| appendpipe")) - 1], "| fields - prev_t s0 fp_a fp_b fp_m e_prev e_a e_b");
-  assert.ok(buildEdgesSpl(makeConfig({ session_cap: 21600 })).includes("fp_b=floor(t/21600)*21600"));
+  assert.ok(capped.includes(", s_start=floor(t/86400)*86400"));
+  assert.ok(cl.includes("| streamstats min(t) as e_prev by src prev_t s_start"));
+  assert.ok(cl[cl.findIndex((l) => l.startsWith("| appendpipe")) - 1].startsWith("| eval inw=if(t-s_start<=900, 1, 0), iv=if(inw==1 AND e_s==s_start, t-e_prev, null()), "));
+  assert.ok(buildEdgesSpl(makeConfig({ session_cap: 21600 })).includes(", s_start=floor(t/21600)*21600"));
   // snapshot of the whole cap-on search: a change to the emitted string must be deliberate (the emulator
   // test in engine.test.mjs checks a transcription of it, not the string)
   assert.equal(capped + "\n", fixture("edges_spl_cap86400.txt"));
   const cStats = cl.findIndex((l) => l.startsWith("| stats"));
-  assert.ok(cl.slice(0, cStats).filter((l) => l.startsWith("| eval")).length <= 4, "still four per-flow evals");
+  assert.ok(cl.slice(0, cStats).filter((l) => l.startsWith("| eval")).length <= 5, "five per-flow evals with the cap");
   assert.ok(cl.findIndex((l) => l.includes("fields - _*")) < cl.findIndex((l) => /^\| (sort|streamstats|eventstats|appendpipe)/.test(l)));
+});
+
+test("SPL builder: the session cap lines add only six fields after sort and drop none; the cap-off lines are 0.3.0's", () => {
+  // Splunk's memory peak, where appendpipe copies the flow rows, grows with the fields on each row, and a
+  // "fields -" there frees nothing: the session lines reuse field names instead
+  const NINE = ["t", "src", "dst", "dport", "proto", "blocked", "sent", "rcvd", "dst_int"];
+  const between = (spl) => { const l = spl.split("\n"); return l.slice(l.indexOf("| sort 0 t") + 1, l.findIndex((x) => x.startsWith("| appendpipe"))); };
+  // the fields a line sets: "as X" (streamstats) and "X=" assignments (eval; not ==, <=, >=, !=)
+  const sets = (line) => [...line.matchAll(/\bas (\w+)/g)].map((m) => m[1])
+    .concat(line.startsWith("| eval ") ? [...line.matchAll(/(?:^\| eval |, )(\w+)=(?!=)/g)].map((m) => m[1]) : []);
+  for (const over of [{}, { window: 0 }, { session_cap: 3600 }, { session_cap: 900, window: 900 }, { session_cap: 21600, idle_gap: 600 }, { sources: "all" }]) {
+    for (const opts of [{}, { starts: [1000, 4600], tRange: [-800, 5500] }, { source: "tstats", dmSummariesOnly: true }, { source: "datamodel" },
+                        { hosts: ["10.1.2.3", "10.1.5.0/24"], oneSearch: true }]) {
+      const label = JSON.stringify([over, opts]);
+      const lines = between(buildEdgesSpl(makeConfig(over), opts));
+      assert.equal(lines.length, 7, label);
+      assert.deepEqual([...new Set(lines.flatMap(sets).filter((f) => !NINE.includes(f)))].sort(), ["e_prev", "e_s", "inw", "iv", "prev_t", "s_start"], label);
+      assert.ok(!lines.some((l) => l.startsWith("| fields")), label);
+      assert.ok(!buildEdgesSpl(makeConfig(over), opts).split("\n").some((l) => /^\| fields - (?!_\*)/.test(l)), `${label}: no "fields -" but the one for _*`);
+    }
+  }
+  // the session lines, cap on (default settings, and window 0)
+  const capOn = [
+    "| streamstats current=f last(t) as prev_t by src",
+    "| eval prev_t=if(isnull(prev_t) OR t-prev_t>1800, t, null()), s_start=floor(t/86400)*86400",
+    "| streamstats last(prev_t) as prev_t by src",
+    "| streamstats min(t) as e_prev by src prev_t s_start",
+    "| eval s_start=if(s_start-prev_t>=900, e_prev, prev_t)",
+    "| streamstats current=f last(t) as e_prev last(s_start) as e_s by src dst dport proto",
+    '| eval inw=if(t-s_start<=900, 1, 0), iv=if(inw==1 AND e_s==s_start, t-e_prev, null()), dst=if(inw==1, dst, "~o"), dport=if(inw==1, dport, 0), proto=if(inw==1, proto, 0)',
+  ];
+  assert.deepEqual(between(buildEdgesSpl(makeConfig())), capOn);
+  assert.deepEqual(between(buildEdgesSpl(makeConfig({ window: 0, session_cap: 3600 }))),
+    capOn.map((l) => l.replace("86400)*86400", "3600)*3600").replace(">=900,", ">=0,").replace("inw=if(t-s_start<=900, 1, 0),", "inw=1,")));
+  // cap off: the 0.3.0 lines, byte for byte (the whole search is pinned by fixtures/edges_spl_cap0.txt)
+  const capOff = [
+    "| streamstats current=f last(t) as prev_t by src",
+    "| eval s0=if(isnull(prev_t) OR t-prev_t>1800, t, null())",
+    "| streamstats last(s0) as s_start by src",
+    "| streamstats current=f last(t) as e_prev last(s_start) as e_s by src dst dport proto",
+    '| eval inw=if(t-s_start<=900, 1, 0), iv=if(inw==1 AND e_s==s_start, t-e_prev, null()), dst=if(inw==1, dst, "~o"), dport=if(inw==1, dport, 0), proto=if(inw==1, proto, 0)',
+  ];
+  for (const opts of [{}, { starts: [1000, 4600], tRange: [-800, 5500] }, { source: "tstats" }]) assert.deepEqual(between(buildEdgesSpl(makeConfig({ session_cap: 0 }), opts)), capOff);
+  assert.deepEqual(between(buildEdgesSpl(makeConfig({ session_cap: 0, window: 0, idle_gap: 600 }))),
+    capOff.map((l) => l.replace(">1800,", ">600,").replace("inw=if(t-s_start<=900, 1, 0),", "inw=1,")));
 });
 
 test("row assembler: a sliced job's count of flows after the window is marked open when the session may go on", () => {
@@ -648,6 +745,18 @@ test("row assembler: a sliced job's count of flows after the window is marked op
   // a session from less than the window before midnight is not split there: it may go on
   assert.equal(one(cfg, row(G - 600, G - 5), { hi: G + 900, end: G + 3600 }).truncated_open, true, "under the window before midnight");
   assert.equal(one(cfg, row(G - 600, G + 880), { hi: G + 900, end: G + 3600 }).truncated_open, true);
+  // with idle_gap + window longer than the cap, a session the cap started late in an hour, inside an older activity
+  // (s_act, the activity's start), ends at the hour's end: cap 3600, window 2700, idle_gap 1800, a session from G+1100
+  // whose activity started at G-3000, its last flow at G+3500, a job that ends at G+4500
+  const c1h = makeConfig({ session_cap: 3600, window: 2700, idle_gap: 1800 }), late = { hi: G + 4500, end: G + 86400 };
+  const lateRow = (s_act) => ({ ...row(G + 1100, G + 3500), ...(s_act === undefined ? {} : { s_act }) });
+  assert.ok(!("truncated_open" in one(c1h, lateRow(G - 3000), late)), "the cap ended it at G+3600");
+  assert.ok(!("truncated_open" in one(c1h, lateRow(String(G - 3000)), late)), "Splunk's values are strings");
+  // a session that starts its activity there goes on to G+7200 (the first grid point the window after it); without s_act,
+  // or with one that is not a time at or before the session's start, the session's own start stands in: open
+  for (const s_act of [G + 1100, undefined, "", "x", G + 1200]) assert.equal(one(c1h, lateRow(s_act), late).truncated_open, true, `s_act ${s_act}`);
+  // the job ends before the hour does: open
+  assert.equal(one(c1h, lateRow(G - 3000), { hi: G + 3550, end: G + 86400 }).truncated_open, true);
   // the flag rides on the session, not on its edges, and survives more pages of the same job
   const asm = new EdgeRowAssembler(cfg);
   asm.addAll([row(s0, hi - 20)], { hi, end: hi + 3600 });
@@ -660,7 +769,8 @@ test("row assembler: a sliced job's count of flows after the window is marked op
 
 // The page of edge rows the edge SPL returns for a job: sessionize + aggregate cut sessions as the SPL does (the
 // transcription in engine.test.mjs checks that), over the flows the job reads (its time range, cut to tRange), for the
-// sessions of its slice; with s_last, the session's last flow in or after the window, when the SPL asks for it.
+// sessions of its slice; with s_last, the session's last flow in or after the window, and s_act, the start of the
+// session's activity in the flows the job reads, when the SPL asks for them.
 const EDGE_FIELDS = ["src", "s_start", "s_end", "s_flows", "truncated", "burst", "dst", "service", "flows", "blocked", "sent", "rcvd", "first",
   "last", "iv_mean", "iv_cv"];
 function edgePage(flows, cfg, spl) {
@@ -668,13 +778,21 @@ function edgePage(flows, cfg, spl) {
   const fl = c ? flows.filter((f) => f.ts >= Number(c[1]) && f.ts < Number(c[2])) : flows;
   const starts = new Map(); // each source's session starts, however few flows: a session ends where the next one starts
   for (const x of sessionize(fl, makeConfig({ ...cfg, min_flows: 1 }))) starts.set(x.entity, [...(starts.get(x.entity) || []), x.start]);
-  const withLast = / s_last$/.test(spl), fields = withLast ? [...EDGE_FIELDS, "s_last"] : EDGE_FIELDS, rows = [];
+  const withLast = / s_last$/.test(spl), withAct = / s_act s_last$/.test(spl), rows = [];
+  const fields = [...EDGE_FIELDS, ...(withAct ? ["s_act"] : []), ...(withLast ? ["s_last"] : [])];
+  const actOf = new Map(), lastOf = new Map(); // each flow's activity start (a flow more than idle_gap after the source's last starts one)
+  for (const f of [...fl].sort((p, q) => p.ts - q.ts)) {
+    const p = lastOf.get(f.srcip);
+    actOf.set(`${f.srcip}@${f.ts}`, p === undefined || f.ts - p > cfg.idle_gap ? f.ts : actOf.get(`${f.srcip}@${p}`));
+    lastOf.set(f.srcip, f.ts);
+  }
   for (const x of sessionize(fl, cfg)) {
     if (m && !(x.start >= Number(m[1]) && x.start < Number(m[2]))) continue;
     const next = starts.get(x.entity).find((t) => t > x.start) ?? Infinity;
     const s_last = fl.reduce((l, f) => (f.srcip === x.entity && f.ts >= x.start && f.ts < next ? Math.max(l, f.ts) : l), -Infinity);
     const a = aggregate(x, cfg);
-    for (const e of a.edges) rows.push({ ...e, src: a.entity, s_start: a.start, s_end: a.end, s_flows: a.flows, truncated: a.truncated, burst: a.burst, s_last });
+    const s_act = actOf.get(`${a.entity}@${a.start}`);
+    for (const e of a.edges) rows.push({ ...e, src: a.entity, s_start: a.start, s_end: a.end, s_flows: a.flows, truncated: a.truncated, burst: a.burst, s_act, s_last });
   }
   return { fields, columns: fields.map((k) => rows.map((r) => r[k])) };
 }
@@ -756,8 +874,11 @@ test("evidence quality: a time-sliced load's count of flows after the window is 
   const file = JSON.stringify({ sessions: sent });
   await host.call("loadFiles", { purpose: "live", files: [{ name: "sessions.json", data: new TextEncoder().encode(file).buffer }] });
   const back = new Map(host.datasets.live.aggs.map((a) => [a.session_id, a]));
-  assert.deepEqual(sent.map((a) => back.get(a.session_id).truncated_open), [true, undefined, "yes"]);
-  assert.deepEqual(sent.map((a) => JSON.parse(JSON.stringify(back.get(a.session_id)))), sent);
+  // only a true flag is kept, as Python's SessionAgg.from_dict reads it (formats.js readSessionsFile)
+  assert.deepEqual(sent.map((a) => back.get(a.session_id).truncated_open), [true, undefined, undefined]);
+  const { truncated_open: notTrue, ...p78read } = sent[2];
+  assert.equal(notTrue, "yes");
+  assert.deepEqual(sent.map((a) => JSON.parse(JSON.stringify(back.get(a.session_id)))), [sent[0], sent[1], p78read]);
   // only a true flag counts (as in Python's SessionAgg.from_dict)
   assert.deepEqual(sent.map((a) => fingerprintAgg(back.get(a.session_id), profiles, cfg).features.flows_after_window_partial), [true, undefined, undefined]);
   assert.deepEqual(quality(back.get(p77.session_id)), quality(p77));
@@ -845,6 +966,29 @@ test("SPL builder: the CIM data-model sources", () => {
   // a single quote is an ordinary character in SPL: what follows it is still checked
   assert.ok(warn("index=fw host=o'brien type=traffic dvc='x'")[0].includes("type, dvc"));
   assert.deepEqual(dmFilterWarnings({ source: "datamodel", dmFilter: 'type="traffic"' }), []); // events keep every field
+});
+
+test("internal networks the engine cannot read are refused at the save, and a stored one falls back with a note", async () => {
+  const D = demoDir();
+  const file = (p) => { const b = readFileSync(p); return { name: p.split("/").pop(), data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
+  const logs = [], backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  const host = new EngineHost((e) => e.type === "log" && logs.push(e), { openDb });
+  await host.call("init", { dbName: "t_nets" });
+  // the release review's case: the save used to be stored, and every load then failed with "bad CIDR 192.168.1.256/24"
+  for (const n of ["192.168.1.256/24", "10.0.0.0/33", "10.0.0.0/999"]) {
+    await assert.rejects(host.call("setConfig", { cfg: { internal_nets: ["10.0.0.0/8", "172.16.0.0/12", n] } }),
+      { message: "Invalid settings: internal_nets must be a list of CIDR strings" }, n);
+  }
+  assert.deepEqual(host.cfg.internal_nets, makeConfig().internal_nets);
+  const loaded = await host.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  assert.ok(loaded.sessions > 0);
+  // a store written before this check: init says so and uses the default networks
+  await host.db.setValue("config", { cfg: { ...makeConfig(), internal_nets: ["10.0.0.0/8", "192.168.1.256/24"] }, settings: { learn: false } });
+  const again = new EngineHost((e) => e.type === "log" && logs.push(e), { openDb });
+  await again.call("init", { dbName: "t_nets" });
+  assert.deepEqual(again.cfg.internal_nets, makeConfig().internal_nets);
+  assert.ok(logs.some((l) => l.level === "warn" && l.message.startsWith("internal_nets: the stored internal networks include one that is not a CIDR range")));
+  assert.ok((await again.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] })).sessions > 0);
 });
 
 test("data-model sources: settings are validated, tstats skips the skew probe, and mixing readers warns", async () => {
@@ -1589,7 +1733,7 @@ test("source IP filter: loads record it, baselines keep it, and a filtered basel
   assert.deepEqual(r.summary.sourceIps, ["10.1.1.3"]);
   assert.equal(typeof r.summary.hosts, "number", "still the anomalous-host count");
   assert.equal(r.summary.warnings.length, 1);
-  assert.match(r.summary.warnings[0], /^The baseline holds sessions from only 10\.1\.1\.1, 10\.1\.1\.2 \(2 hosts\)\. .* external peers look rare/);
+  assert.match(r.summary.warnings[0], /^The baseline holds sessions from only 10\.1\.1\.1, 10\.1\.1\.2 \(2 source IPs\)\. FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history/);
   assert.ok(warned.some((w) => w.startsWith("The baseline holds sessions from only")));
   assert.deepEqual((await host.call("status")).run.sourceIps, ["10.1.1.3"]);
   r = await host.call("detect", { rescore: true });
@@ -1801,10 +1945,10 @@ test("run warnings: Splunk's own warnings are major; load notes, detect warnings
   const TSTATS = "Flows came from accelerated summaries (tstats): ip-conn counts as allowed, UTM blocks count as blocked, and "
     + "timing is in whole seconds, so blocked shares and timing are less exact.";
   assert.deepEqual(runWarningsOf({ kind: "splunk", mode: "tstats", warnings: ["peer idx2 did not answer"], notes: ["12 rows skipped"] },
-    ["The baseline holds sessions from only 10.10.1.5 (1 host)."]), [
+    ["The baseline holds sessions from only 10.10.1.5 (1 source IP)."]), [
     { severity: "major", text: "The Splunk search may be incomplete: peer idx2 did not answer" },
     { severity: "minor", text: "12 rows skipped" },
-    { severity: "minor", text: "The baseline holds sessions from only 10.10.1.5 (1 host)." },
+    { severity: "minor", text: "The baseline holds sessions from only 10.10.1.5 (1 source IP)." },
     { severity: "minor", text: TSTATS }]);
   assert.deepEqual(runWarningsOf({ kind: "splunk", mode: "raw" }, []), []);
   assert.deepEqual(runWarningsOf({ kind: "files", flows: 10, notes: "not a list", warnings: [3, "x"] }, []),
@@ -1828,8 +1972,8 @@ test("triage: detect keeps the run's data warnings; the LLM prompt carries them,
   assert.deepEqual(a23.annotations, { approved_source: null, approved_list_in_use: false, asset_role: null, run_warnings: [] });
 
   const evidenceOf = (prompt) => JSON.parse(prompt.split("SESSION EVIDENCE (JSON):\n")[1].split("\n\n")[0]);
-  host.cfg = { ...host.cfg, approved_sources: [{ cidr: "10.10.1.23/32", purpose: "red team", owner: "SecOps", expires: "" }],
-               asset_roles: [{ cidr: "10.10.1.0/24", role: "workstation" }] };
+  await host.call("setConfig", { cfg: { approved_sources: [{ cidr: "10.10.1.23/32", purpose: "red team", owner: "SecOps", expires: "" }],
+                                       asset_roles: [{ cidr: "10.10.1.0/24", role: "workstation" }] } });
   let { prompt } = await host.call("prompt", { sessionId: a23.session_id });
   let ev = evidenceOf(prompt);
   assert.deepEqual(ev.edges_in_time_order, edgeSequence(host.runAggs.get(a23.session_id), 40, host.cfg.min_timing_intervals));
@@ -2229,7 +2373,9 @@ test("run exports (§6.7, D8): the CSV's triage and disposition columns; JSON an
   assert.equal(json.format_version, 2);
   assert.deepEqual(Object.keys(json.dispositions), [s23]);
   assert.equal(json.results, undefined);
-  host.dispositions["10.9.9.9@20261201T000000Z"] = { label: "unknown", note: "", at: 1, entity: "10.9.9.9", start: 0, level: null, exec_class: null, patterns: [], types: [] };
+  // (the stored map: exports read it, labels saved in another tab included)
+  await host.db.setValue("dispositions", { ...(await host.db.getValue("dispositions")),
+    "10.9.9.9@20261201T000000Z": { label: "unknown", note: "", at: 1, entity: "10.9.9.9", start: 0, level: null, exec_class: null, patterns: [], types: [] } });
   assert.deepEqual(Object.keys(JSON.parse((await host.call("exportRun", { format: "json" })).text).dispositions), [s23], "other runs' sessions are left out");
 
   // bundles carry every disposition; an import merges them, the newer entry winning for a session in both
@@ -2239,10 +2385,10 @@ test("run exports (§6.7, D8): the CSV's triage and disposition columns; JSON an
   const logs = [];
   const other = new EngineHost((e) => e.type === "log" && logs.push(e));
   await other.call("init", { dbName: "export-other" });
-  other.dispositions = {
+  await other.db.setValue("dispositions", {
     [s23]: { ...meta.dispositions[s23], label: "false_positive", at: meta.dispositions[s23].at + 1000 }, // newer here: kept
     "10.9.9.9@20261201T000000Z": { ...meta.dispositions["10.9.9.9@20261201T000000Z"], label: "expected", at: 0 }, // older here: replaced
-  };
+  });
   const tampered = encodeBundle({
     meta: { ...meta, dispositions: { ...meta.dispositions, bad: { label: "malicious", at: 5 }, [s40]: { label: "expected", at: 7, note: "z".repeat(501) } } },
     collections: { baseline: host.baseline }, docs: { baseline: await host.db.allDocs("baseline") },
@@ -2692,4 +2838,1027 @@ test("dispositions (§6.7): a time more than a day ahead becomes now, so a bundl
   assert.equal(mergeDispositions(mine, cleanDispositions({ c: e(8.64e15) }, now)), 0);
   assert.equal(mine.c.label, "false_positive");
   assert.ok(cleanDispositions({ x: e(8.64e15) }).x.at <= Date.now(), "now by default");
+});
+
+// ---- cap-boundary sessions: their own OUTLIER threshold (DESIGN.md, section 4 "Detection", "Cap-boundary sessions") ----
+
+test("cap-boundary threshold: auto-tune by the baseline's own cut, Apply sets both, detect and re-score by the sessions' cut", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "cap-thr" });
+  assert.equal((await host.call("status")).cfg.cap_outlier_threshold, null);
+  const all = capAggs({ days: 4 }), split = Date.UTC(2026, 11, 4) / 1000, params = paramsOf(makeConfig());
+  const json = (aggs) => textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: params, sessions: aggs }));
+  await host.call("loadFiles", { purpose: "baseline", files: [json(all.filter((a) => a.start < split))] });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("loadFiles", { purpose: "live", files: [json(all.filter((a) => a.start >= split))] });
+  // the current settings turn the cap off: the baseline's and the loaded sessions' own cut still decide
+  await host.call("setConfig", { cfg: { session_cap: 0, cap_outlier_threshold: 0.5 } });
+  const t = await host.call("tune", { apply: true });
+  assert.deepEqual([t.groups.other.sessions, t.groups.cap_boundary.sessions, t.groups.cap_boundary.sampled], [180, 180, 180]);
+  assert.ok(t.suggested_cap_outlier_threshold < t.suggested_outlier_threshold);
+  assert.equal(t.cap_outlier_note, undefined);
+  let st = await host.call("status");
+  assert.deepEqual([st.cfg.outlier_threshold, st.cfg.cap_outlier_threshold], [t.suggested_outlier_threshold, t.suggested_cap_outlier_threshold]);
+  assert.deepEqual(st.tune.groups, t.groups);
+
+  const { run } = await host.call("detect", { learn: false });
+  assert.deepEqual(run.thresholds, { outlier: t.suggested_outlier_threshold, cluster: 0.97, cap_outlier: t.suggested_cap_outlier_threshold });
+  const edge = run.results.filter((r) => r.cap_boundary);
+  assert.equal(edge.length, 60);
+  assert.ok(edge.every((r) => r.start % 86400 === 30) && run.results.every((r) => r.cap_boundary || !("cap_boundary" in r)));
+  for (const r of run.results) assert.equal(r.types.includes("OUTLIER"), r.nn_score < (r.cap_boundary ? t.suggested_cap_outlier_threshold : t.suggested_outlier_threshold));
+  assert.ok(run.anomalies.every((a) => (a.cap_boundary === true) === edge.some((r) => r.session_id === a.session_id)));
+  // the session panel's Result line: the run's thresholds and whether the session is a cap-boundary one
+  const det = await host.call("sessionDetail", { sessionId: edge[0].session_id });
+  assert.deepEqual([det.doc.cap_boundary, det.thresholds], [true, run.thresholds]);
+  const plain = await host.call("sessionDetail", { sessionId: run.results.find((r) => !r.cap_boundary).session_id });
+  assert.equal(plain.doc.cap_boundary, undefined);
+  assert.equal((await host.call("sessionDetail", { sessionId: host.baseline.meta(0).session_id })).thresholds, null, "baseline sessions have none");
+
+  // re-score with the cap-boundary threshold cleared: the run's own cut marks the same sessions, now against outlier_threshold
+  await host.call("setConfig", { cfg: { cap_outlier_threshold: null, outlier_threshold: 0.95 } });
+  const { run: re } = await host.call("detect", { rescore: true, learn: false });
+  assert.deepEqual(re.results.filter((r) => r.cap_boundary).map((r) => r.session_id), edge.map((r) => r.session_id));
+  assert.deepEqual(re.thresholds, { outlier: 0.95, cluster: 0.97, cap_outlier: null });
+  for (const r of re.results) assert.equal(r.types.includes("OUTLIER"), r.nn_score < 0.95);
+  // a stored tune result with both suggestions survives a bundle (cleanTune)
+  const other = new EngineHost(() => {});
+  await other.call("init", { dbName: "cap-thr-bundle" });
+  await other.call("importBundle", { data: (await host.call("exportBundle", {})).data });
+  assert.deepEqual([other.tuneResult.suggested_cap_outlier_threshold, other.tuneResult.groups], [t.suggested_cap_outlier_threshold, t.groups]);
+});
+
+test("cap-boundary threshold: too few such sessions clear it on Apply; settings and tune results from before it read it as empty", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "cap-thr-few" });
+  const json = (aggs) => textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: paramsOf(makeConfig()), sessions: aggs }));
+  await host.call("loadFiles", { purpose: "baseline", files: [json(capAggs({ servers: 16, days: 3 }))] });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("setConfig", { cfg: { cap_outlier_threshold: 0.5 } });
+  const t = await host.call("tune", { apply: true });
+  assert.deepEqual([t.suggested_cap_outlier_threshold, t.groups.cap_boundary.sessions], [null, 48]);
+  assert.match(t.cap_outlier_note, /^Not enough cap-boundary sessions in the baseline for a threshold of their own \(48 of the 50 needed\)/);
+  assert.equal((await host.call("status")).cfg.cap_outlier_threshold, null);
+  // a baseline cut without the cap: one group, as before
+  const off = new EngineHost(() => {});
+  await off.call("init", { dbName: "cap-thr-off" });
+  await off.call("loadFiles", { purpose: "baseline", files: [textFile("s.json", JSON.stringify({ format_version: 2, session_params: { ...paramsOf(makeConfig()), session_cap: 0 }, sessions: capAggs({ days: 3 }) }))] });
+  await off.call("buildBaseline", { mode: "replace" });
+  const t0 = await off.call("tune", {});
+  assert.deepEqual([t0.suggested_cap_outlier_threshold, t0.groups, t0.cap_outlier_note], [null, undefined, undefined]);
+
+  // stored by an older 0.4.0: settings, a tune result and a run without the new keys
+  const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  await new VectorDB(backend).setValue("config", { cfg: { outlier_threshold: 0.91 }, settings: {} });
+  const old = cleanTune({ ...t, suggested_cap_outlier_threshold: undefined, groups: undefined, cap_outlier_note: undefined });
+  assert.deepEqual([old.suggested_cap_outlier_threshold, "groups" in old, "cap_outlier_note" in old], [null, false, false]);
+  const st = await new EngineHost(() => {}, { openDb }).call("init", { dbName: "cap-thr-old" });
+  assert.deepEqual([st.cfg.outlier_threshold, st.cfg.cap_outlier_threshold], [0.91, null]);
+});
+
+test("worker texts the page shows say source IP: bundle errors and the outdated-baseline warning", async () => {
+  const src = new EngineHost(() => {});
+  await src.call("init", { dbName: "words-src" });
+  const json = (aggs) => textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: paramsOf(makeConfig()), sessions: aggs }));
+  await src.call("loadFiles", { purpose: "baseline", files: [json(capAggs({ servers: 6, days: 2 }))] });
+  await src.call("buildBaseline", { mode: "replace" });
+  const { meta, collections, docs } = decodeBundle((await src.call("exportBundle", {})).data);
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "words" });
+  await assert.rejects(host.call("importBundle", { data: encodeBundle({ meta: { ...meta, profiles: undefined }, collections, docs }) }),
+    { message: "bundle has no source IP profiles" });
+  await assert.rejects(host.call("importBundle", { data: encodeBundle({ meta: { ...meta, profiles: { hosts: { "10.0.0.1": { peers: 5 } } } }, collections, docs }) }),
+    { message: /^bundle source IP profiles are unreadable: / });
+  // a baseline fingerprinted the old way (against each source IP's final history)
+  const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  const seed = new EngineHost(() => {}, { openDb });
+  await seed.call("init", { dbName: "words-old" });
+  await seed.call("importBundle", { data: encodeBundle({ meta, collections, docs }) });
+  const kv = backend.maps.kv, info = structuredClone(kv.get("value:baseline_info"));
+  delete info.fingerprints;
+  kv.set("value:baseline_info", info);
+  const logs = [];
+  await new EngineHost((e) => e.type === "log" && logs.push(e), { openDb }).call("init", { dbName: "words-old" });
+  assert.ok(logs.some((l) => l.level === "warn" && l.message.startsWith("The stored baseline was built by an older version, which fingerprinted "
+    + "each session against its source IP's final history.")), JSON.stringify(logs));
+});
+
+test("cap-boundary threshold: an imported bundle or Python state from before it clears this browser's, tuned for the replaced baseline", async () => {
+  const src = new EngineHost(() => {});
+  await src.call("init", { dbName: "cap-imp-src" });
+  const json = (aggs) => textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: paramsOf(makeConfig()), sessions: aggs }));
+  await src.call("loadFiles", { purpose: "baseline", files: [json(capAggs({ days: 3 }))] });
+  await src.call("buildBaseline", { mode: "replace" });
+  const { meta, collections, docs } = decodeBundle((await src.call("exportBundle", {})).data);
+  delete meta.cfg.cap_outlier_threshold; // as a bundle from before the key
+  meta.cfg.outlier_threshold = 0.93;
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "cap-imp" });
+  await host.call("setConfig", { cfg: { cap_outlier_threshold: 0.5 } });
+  await host.call("importBundle", { data: encodeBundle({ meta, collections, docs }) });
+  let st = await host.call("status");
+  assert.deepEqual([st.cfg.outlier_threshold, st.cfg.cap_outlier_threshold], [0.93, null]);
+  // a bundle that has one brings its own
+  await host.call("importBundle", { data: encodeBundle({ meta: { ...meta, cfg: { ...meta.cfg, cap_outlier_threshold: 0.8561 } }, collections, docs }) });
+  st = await host.call("status");
+  assert.deepEqual([st.cfg.outlier_threshold, st.cfg.cap_outlier_threshold], [0.93, 0.8561]);
+  // a Python state from before the key, as Python's Config.from_dict reads it
+  await host.call("setConfig", { cfg: { cap_outlier_threshold: 0.5 } });
+  const files = pythonState(2048).map((f) => (f.name === "config.json"
+    ? textFile("config.json", JSON.stringify({ format_version: 2, embedder: "hashing", config: { outlier_threshold: 0.91 } })) : f));
+  await host.call("loadFiles", { purpose: "baseline", files });
+  st = await host.call("status");
+  assert.deepEqual([st.cfg.outlier_threshold, st.cfg.cap_outlier_threshold], [0.91, null]);
+});
+
+test("cap-boundary sessions: with files cut in different ways, each session's own file's cut decides, in detection and re-score", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "cap-mixed" });
+  const all = capAggs({ days: 4 }), split = Date.UTC(2026, 11, 4) / 1000, params = paramsOf(makeConfig());
+  const json = (name, aggs, extra = {}) => textFile(name, JSON.stringify({ format_version: 2, session_params: params, sessions: aggs, ...extra }));
+  await host.call("loadFiles", { purpose: "baseline", files: [json("base.json", all.filter((a) => a.start < split))] });
+  await host.call("buildBaseline", { mode: "replace" });
+  // a 0.3.0 file (no format, no session settings: cut without the cap) with a genuine start at 00:10 UTC, and one cut
+  // with the 24-hour cap; whichever is loaded with which, the 0.3.0 session is no cap-boundary session
+  const odd = capAggs({ servers: 1, days: 1, at: 600, from: split }).filter((a) => a.start === split + 600)
+    .map((a) => ({ ...a, session_id: a.session_id.replace("10.30.0.1", "10.99.0.1"), entity: "10.99.0.1" }));
+  assert.equal(odd.length, 1);
+  const legacy = textFile("old.json", JSON.stringify({ sessions: odd.map(({ v, ...a }) => a) }));
+  const capped = json("new.json", all.filter((a) => a.start >= split));
+  await host.call("setConfig", { cfg: { outlier_threshold: 1, cap_outlier_threshold: -1 } });
+  const flags = (run) => Object.fromEntries(run.results.map((r) => [r.session_id, [r.cap_boundary === true, r.types.includes("OUTLIER")]]));
+  await host.call("loadFiles", { purpose: "live", files: [legacy] });
+  const alone = flags((await host.call("detect", { learn: false })).run);
+  assert.deepEqual(alone[odd[0].session_id], [false, true]);
+  await host.call("loadFiles", { purpose: "live", files: [legacy, capped] });
+  const { run } = await host.call("detect", { learn: false });
+  assert.equal(run.session_cuts.length, 2);
+  const both = flags(run);
+  assert.deepEqual(both[odd[0].session_id], [false, true], "judged by its own cut, not the other file's");
+  const edgeIds = all.filter((a) => a.start >= split && a.start % 86400 === 30).map((a) => a.session_id);
+  assert.equal(edgeIds.length, 60);
+  assert.ok(edgeIds.every((id) => both[id][0] && !both[id][1]), "the capped file's cap-boundary sessions against -1");
+  assert.ok(run.results.every((r) => run.session_cuts[r.session_cut].session_cap === (r.session_id === odd[0].session_id ? 0 : 86400)));
+  // a re-score judges each session by its recorded cut again
+  const { run: re } = await host.call("detect", { rescore: true, learn: false });
+  assert.deepEqual(flags(re), both);
+  assert.deepEqual(re.results.map((r) => r.session_cut), run.results.map((r) => r.session_cut));
+  // files that differ in other settings only (here min_flows) keep the cap they share
+  await host.call("loadFiles", { purpose: "live", files: [capped, json("other.json", odd, { session_params: { ...params, min_flows: 3 } })] });
+  const { run: same } = await host.call("detect", { learn: false });
+  assert.equal(same.session_cuts.length, 2);
+  assert.deepEqual(flags(same)[odd[0].session_id], [true, false], "10.99.0.1 at 00:10 UTC is a cap-boundary session of a capped file");
+});
+
+test("the page's engine client: log events from before the UI listens reach its first listener, in order", async (t) => {
+  // main.jsx starts the engine and runs init before it renders the UI, whose listener toasts warnings: start()'s worker
+  // fallback and init's warnings on the stored data (here a baseline from 0.3.0) must not be lost
+  const dir = mkdtempSync(join(tmpdir(), "fp-client-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const src = (p) => pathToFileURL(resolve(import.meta.dirname, "..", p)).href;
+  // the page-thread fallback imports engine.host.mjs from the static folder: here the host over one in-memory store
+  writeFileSync(join(dir, "engine.host.mjs"), [
+    `import { EngineHost as Host } from ${JSON.stringify(src("src/worker/host.js"))};`,
+    `import { VectorDB } from ${JSON.stringify(src("src/vdb/db.js"))};`,
+    `import { MemoryBackend } from ${JSON.stringify(src("src/vdb/storage.js"))};`,
+    "export const backend = new MemoryBackend();",
+    "export class EngineHost extends Host { constructor(emit) { super(emit, { openDb: async () => new VectorDB(backend) }); } }",
+  ].join("\n"));
+  const base = `${pathToFileURL(dir).href}/`;
+  const { backend } = await import(`${base}engine.host.mjs`);
+  const seed = new EngineHost(() => {}, { openDb: async () => new VectorDB(backend) });
+  await seed.call("init", { dbName: "client" });
+  const json = (aggs) => textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: paramsOf(makeConfig()), sessions: aggs }));
+  await seed.call("loadFiles", { purpose: "baseline", files: [json(capAggs({ servers: 6, days: 2 }))] });
+  await seed.call("buildBaseline", { mode: "replace" });
+  const kv = backend.maps.kv, edit = (k, f) => { const v = structuredClone(kv.get(k)); f(v); kv.set(k, v); };
+  edit("value:baseline_info", (v) => { delete v.format_version; delete v.session_params; });
+  edit("collection:baseline", (v) => { delete v.header.fingerprint_format; });
+
+  const had = Object.hasOwn(globalThis, "Worker"), was = globalThis.Worker;
+  globalThis.Worker = class { constructor() { throw new Error("blocked by the page's CSP"); } };
+  const client = new EngineClient(base);
+  try { await client.start(); } finally { if (had) globalThis.Worker = was; else delete globalThis.Worker; }
+  assert.equal(client.mode, "main-thread");
+  await client.call("init", { dbName: "client" });
+  client.host.progress("buildBaseline", 1, 2); // progress is not kept: nothing runs any more when the UI listens
+  const seen = [];
+  client.on((e) => seen.push(e));
+  assert.deepEqual(seen.map((e) => [e.type, e.level, e.message]), [
+    ["log", "warn", "Engine worker unavailable (blocked by the page's CSP); running on the page thread"],
+    ["log", "warn", "The stored baseline was built by an older version (fingerprint format 1). This version cuts sessions at the session cap "
+      + "and uses new signals, so old and new fingerprints cannot be compared. Rebuild the baseline (Data & baseline → Build baseline) before running detection."],
+  ]);
+  // only the first listener gets them; later events go to every listener as they happen
+  const later = [];
+  const off = client.on((e) => later.push(e));
+  assert.deepEqual(later, []);
+  client.host.log("after", "warn");
+  assert.deepEqual([seen.at(-1).message, later.map((e) => e.message)], ["after", ["after"]]);
+  off();
+  // Auto-tune on such a baseline is refused with this text, which the Data tab's button shows (runOp toasts the error)
+  await assert.rejects(client.call("tune", {}), { message: "Auto-tune needs a baseline built by this version: rebuild the baseline first." });
+  // a newer version's data: init's warning is kept too
+  edit("value:baseline_info", (v) => { v.format_version = 3; });
+  const c2 = new EngineClient(base);
+  await c2.start();
+  await c2.call("init", { dbName: "client" });
+  const seen2 = [];
+  c2.on((e) => seen2.push(e));
+  assert.deepEqual(seen2.map((e) => [e.level, e.message]),
+    [["warn", "This browser's data was written by a newer FortiPrint (format 3). Update the app, or replace it with a new baseline."]]);
+});
+
+// ---- fix round 040c ----
+
+test("learning: clean sessions folded into the baseline widen the range it covers (Data tab Covers), as an append does", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "learn-covers" });
+  const all = capAggs({ days: 4 }), params = paramsOf(makeConfig());
+  const day = (d) => Date.UTC(2026, 11, 1 + d) / 1000;
+  const json = (aggs) => textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: params, sessions: aggs }));
+  // the baseline holds days 1 and 2; the run days 0 and 3, so learned sessions lie before and after its range
+  const base = all.filter((a) => a.start >= day(1) && a.start < day(3)), live = all.filter((a) => a.start < day(1) || a.start >= day(3));
+  await host.call("loadFiles", { purpose: "baseline", files: [json(base)] });
+  let st = await host.call("buildBaseline", { mode: "replace" });
+  const from = Math.min(...base.map((a) => a.start)), to = Math.max(...base.map((a) => a.end));
+  assert.deepEqual([st.baseline.from, st.baseline.to], [from, to]);
+  await host.call("loadFiles", { purpose: "live", files: [json(live)] });
+  const { run } = await host.call("detect", { learn: true });
+  const learned = live.filter((a) => host.baseline.rowOf(a.session_id) !== undefined);
+  assert.ok(run.learned > 0 && learned.length === run.learned, `${run.learned} learned`);
+  assert.ok(learned.some((a) => a.start < day(1)) && learned.some((a) => a.start >= day(3)), "learned on both sides of the range");
+  st = await host.call("status");
+  const want = [Math.min(from, ...learned.map((a) => a.start)), Math.max(to, ...learned.map((a) => a.end))];
+  assert.deepEqual([st.baseline.from, st.baseline.to], want);
+  assert.ok(st.baseline.from < from && st.baseline.to > to);
+  assert.ok(st.baseline.learned_at > 0 && st.baseline.sessions === base.length + learned.length);
+  // stored with the baseline: a reload reads the same range
+  const again = new EngineHost(() => {}, { openDb: async () => host.db });
+  const re = await again.call("init", { dbName: "learn-covers" });
+  assert.deepEqual([re.baseline.from, re.baseline.to], want);
+  // a run whose sessions all lie inside the range leaves it as it is
+  const inside = capAggs({ servers: 60, days: 1, at: 30, from: day(2) }).map((a) => ({ ...a, session_id: `${a.session_id}-in` }));
+  await host.call("loadFiles", { purpose: "live", files: [json(inside)] });
+  const { run: r2 } = await host.call("detect", { learn: true });
+  assert.ok(r2.learned > 0);
+  st = await host.call("status");
+  assert.deepEqual([st.baseline.from, st.baseline.to], want);
+});
+
+test("thresholds set for the baseline (settings.thresholdsSet): a Replace build, an import and a reset clear it; Apply or a change by hand sets it", async () => {
+  const host = new EngineHost(() => {});
+  let st = await host.call("init", { dbName: "thr-set" });
+  assert.equal(st.settings.thresholdsSet, false, "a new store");
+  const all = capAggs({ servers: 30, days: 3 }), params = paramsOf(makeConfig());
+  const json = (aggs) => textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: params, sessions: aggs }));
+  const pairOf = (c) => [c.outlier_threshold, c.cap_outlier_threshold];
+  const build = async (mode = "replace", aggs = all) => {
+    await host.call("loadFiles", { purpose: "baseline", files: [json(aggs)] });
+    return host.call("buildBaseline", { mode });
+  };
+  st = await build();
+  assert.equal(st.settings.thresholdsSet, false, "a new baseline: its thresholds are the defaults");
+  // a save of other settings (the Settings page sends every field) does not count; nor does Auto-tune without Apply
+  st = await host.call("setConfig", { cfg: { ...st.cfg, cluster_min_hosts: 4, cluster_threshold: 0.96 } });
+  assert.equal(st.settings.thresholdsSet, false);
+  const t = await host.call("tune", {});
+  assert.equal((await host.call("status")).settings.thresholdsSet, false);
+  // Apply sets it, and it is stored
+  st = await host.call("setConfig", { cfg: appliedThresholds(t) });
+  assert.equal(st.settings.thresholdsSet, true);
+  const reopen = async () => new EngineHost(() => {}, { openDb: async () => host.db }).call("init", { dbName: "thr-set" });
+  assert.equal((await reopen()).settings.thresholdsSet, true);
+  // an append adds to the same baseline: kept
+  st = await build("append", all.map((a) => ({ ...a, session_id: `${a.session_id}-b` })));
+  assert.equal(st.settings.thresholdsSet, true);
+  // a Replace build clears it in the same save as the new baseline
+  st = await build();
+  assert.equal(st.settings.thresholdsSet, false);
+  assert.equal((await host.db.getValue("config")).settings.thresholdsSet, false);
+  assert.equal((await reopen()).settings.thresholdsSet, false);
+  // the same data again: the tune result equals the thresholds in use, and Apply (which changes nothing) still sets it
+  const t2 = await host.call("tune", {});
+  assert.deepEqual(pairOf(appliedThresholds(t2)), pairOf(st.cfg));
+  st = await host.call("setConfig", { cfg: appliedThresholds(t2) });
+  assert.equal(st.settings.thresholdsSet, true);
+  // by hand: a changed OUTLIER or cap-boundary threshold
+  st = await build();
+  st = await host.call("setConfig", { cfg: { ...st.cfg, cap_outlier_threshold: 0.8 } });
+  assert.equal(st.settings.thresholdsSet, true);
+  st = await build();
+  st = await host.call("setConfig", { cfg: { outlier_threshold: 0.85 } });
+  assert.equal(st.settings.thresholdsSet, true);
+  // Reset to defaults: the thresholds are the defaults again
+  st = await host.call("resetConfig");
+  assert.equal(st.settings.thresholdsSet, false);
+  // tune({ apply: true }) sets it as Apply does
+  await host.call("tune", { apply: true });
+  st = await host.call("status");
+  assert.equal(st.settings.thresholdsSet, true);
+
+  // a bundle carries it
+  const bundle = (await host.call("exportBundle", {})).data;
+  assert.equal(decodeBundle(bundle).meta.thresholds_set, true);
+  const other = new EngineHost(() => {});
+  await other.call("init", { dbName: "thr-set-import" });
+  assert.equal((await other.call("importBundle", { data: bundle })).sessions > 0, true);
+  assert.equal((await other.call("status")).settings.thresholdsSet, true);
+  // a bundle from before the flag: thresholds that are not the defaults were set by someone; the defaults were not
+  const old = (cfg) => { const b = decodeBundle(bundle); delete b.meta.thresholds_set; b.meta.cfg = cfg; return encodeBundle(b); };
+  await other.call("importBundle", { data: old(st.cfg) });
+  assert.equal((await other.call("status")).settings.thresholdsSet, true);
+  await other.call("importBundle", { data: old(makeConfig()) });
+  assert.equal((await other.call("status")).settings.thresholdsSet, false);
+  // a Python state without a config brings no thresholds
+  await other.call("setConfig", { cfg: { outlier_threshold: 0.8 } });
+  await other.call("loadFiles", { purpose: "baseline", files: pythonState(other.embedder.dim) });
+  assert.equal((await other.call("status")).settings.thresholdsSet, false);
+
+  // a store from before the flag: thresholds that are not the defaults count as set
+  await host.db.setValue("config", { cfg: st.cfg, settings: { learn: false } });
+  assert.equal((await reopen()).settings.thresholdsSet, true);
+  await host.db.setValue("config", { cfg: makeConfig(), settings: { learn: false } });
+  assert.equal((await reopen()).settings.thresholdsSet, false);
+});
+
+// ---- fix round 040c review ----
+
+test("Covers: a baseline that recorded no range (a Python state, a bundle without one) keeps its own sessions' starts when sessions are learned, accepted or appended", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "covers-norange" });
+  const params = paramsOf(makeConfig());
+  const json = (name, aggs) => textFile(name, JSON.stringify({ format_version: 2, session_params: params, sessions: aggs }));
+  const endOf = (aggs) => Math.max(...aggs.map((a) => a.end));
+  // the state's three sessions start 2026-12-01 00:00:00, :01 and :02 UTC (pythonState); it records no range
+  await host.call("loadFiles", { purpose: "baseline", files: pythonState(host.embedder.dim) });
+  let st = await host.call("status");
+  assert.deepEqual([st.baseline.source.kind, st.baseline.from, st.baseline.to], ["python-state", undefined, undefined]);
+  const first = Date.UTC(2026, 11, 1) / 1000;
+  // every session of the run is clean (no OUTLIER below -1, no CLUSTER of 1000 source IPs), so all are learned
+  await host.call("setConfig", { cfg: { outlier_threshold: -1, cap_outlier_threshold: null, cluster_min_hosts: 1000 } });
+  const later = capAggs({ servers: 5, days: 2, from: Date.UTC(2026, 11, 5) / 1000 });
+  await host.call("loadFiles", { purpose: "live", files: [json("live.json", later)] });
+  const { run } = await host.call("detect", { learn: true });
+  assert.equal(run.learned, later.length);
+  st = await host.call("status");
+  // before: the learned sessions' span alone (2026-12-05 on), as if the baseline held only them
+  assert.deepEqual([st.baseline.from, st.baseline.to], [first, endOf(later)], "from the state's first start");
+  // accept as normal widens it too, and an undo leaves it (the session's history stays)
+  const more = capAggs({ servers: 2, days: 1, from: Date.UTC(2026, 11, 9) / 1000 });
+  await host.call("loadFiles", { purpose: "live", files: [json("more.json", more)] });
+  const { run: r2 } = await host.call("detect", { learn: false });
+  const last = more.reduce((x, a) => (a.end > x.end ? a : x));
+  assert.ok(r2.results.some((r) => r.session_id === last.session_id));
+  await host.call("acceptAsNormal", { sessionId: last.session_id });
+  st = await host.call("status");
+  assert.deepEqual([st.baseline.from, st.baseline.to], [first, last.end]);
+  assert.ok(last.end > endOf(later));
+  await host.call("undoAccept", { sessionId: last.session_id });
+  assert.deepEqual([(await host.call("status")).baseline.from, (await host.call("status")).baseline.to], [first, last.end]);
+  // a bundle whose baseline info has no range: an append takes in the bundle's own sessions, not the appended data alone
+  const b = decodeBundle((await host.call("exportBundle", {})).data);
+  delete b.meta.baseline_info.from;
+  delete b.meta.baseline_info.to;
+  const other = new EngineHost(() => {});
+  await other.call("init", { dbName: "covers-norange-bundle" });
+  await other.call("importBundle", { data: encodeBundle(b) });
+  st = await other.call("status");
+  assert.deepEqual([st.baseline.from, st.baseline.to], [undefined, undefined]);
+  const appended = capAggs({ servers: 3, days: 1, from: Date.UTC(2026, 11, 20) / 1000 });
+  await other.call("loadFiles", { purpose: "baseline", files: [json("append.json", appended)] });
+  st = await other.call("buildBaseline", { mode: "append" });
+  assert.deepEqual([st.baseline.from, st.baseline.to], [first, endOf(appended)]);
+});
+
+test("accept as normal widens Covers of a baseline with a range, as learning and Append do", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "covers-accept" });
+  const params = paramsOf(makeConfig());
+  const json = (aggs) => textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: params, sessions: aggs }));
+  const day = (d) => Date.UTC(2026, 11, 1 + d) / 1000;
+  const all = capAggs({ servers: 20, days: 3 });
+  const base = all.filter((a) => a.start < day(2)), live = all.filter((a) => a.start >= day(2));
+  await host.call("loadFiles", { purpose: "baseline", files: [json(base)] });
+  let st = await host.call("buildBaseline", { mode: "replace" });
+  const range = [st.baseline.from, st.baseline.to];
+  await host.call("loadFiles", { purpose: "live", files: [json(live)] });
+  await host.call("detect", { learn: false });
+  const pick = live.reduce((x, a) => (a.end > x.end ? a : x));
+  await host.call("acceptAsNormal", { sessionId: pick.session_id });
+  st = await host.call("status");
+  assert.deepEqual([st.baseline.from, st.baseline.to], [range[0], pick.end]);
+  assert.equal(st.baseline.sessions, base.length + 1);
+  // stored with the baseline
+  const re = await new EngineHost(() => {}, { openDb: async () => host.db }).call("init", { dbName: "covers-accept" });
+  assert.deepEqual([re.baseline.from, re.baseline.to], [range[0], pick.end]);
+});
+
+test("a Replace build changes only thresholdsSet in the stored config record: a Settings save made in another tab is kept", async () => {
+  const D = demoDir();
+  // two tabs on one store: A opened first, then B saves settings, then A builds a new baseline from files
+  const backend = new MemoryBackend();
+  const openDb = async () => new VectorDB(backend);
+  const A = new EngineHost(() => {}, { openDb }), B = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "two-tabs" });
+  await B.call("init", { dbName: "two-tabs" });
+  await B.call("setConfig", { cfg: { outlier_threshold: 0.85, cluster_threshold: 0.95 }, settings: { baseSearch: "index=fw sourcetype=fgt_traffic" } });
+  const reopen = async () => new EngineHost(() => {}, { openDb }).call("init", { dbName: "two-tabs" });
+  let re = await reopen();
+  assert.deepEqual([re.cfg.cluster_threshold, re.settings.baseSearch, re.settings.thresholdsSet], [0.95, "index=fw sourcetype=fgt_traffic", true]);
+  await A.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  const st = await A.call("buildBaseline", { mode: "replace" });
+  assert.equal(st.settings.thresholdsSet, false);
+  // before: tab A's copy (0.97, 0.9, the default base search) replaced tab B's save
+  re = await reopen();
+  assert.deepEqual([re.cfg.outlier_threshold, re.cfg.cluster_threshold, re.settings.baseSearch, re.settings.thresholdsSet],
+    [0.85, 0.95, "index=fw sourcetype=fgt_traffic", false]);
+  assert.equal(re.baseline.sessions, st.baseline.sessions);
+  // an append writes no config at all; with no stored record, a Replace build writes this tab's
+  const solo = new EngineHost(() => {});
+  await solo.call("init", { dbName: "one-tab" });
+  await solo.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  await solo.call("buildBaseline", { mode: "replace" });
+  assert.deepEqual(await solo.db.getValue("config"), { cfg: solo.cfg, settings: { ...solo.settings, thresholdsSet: false } });
+});
+
+test("re-score never adds sessions to the baseline, also with learning on (settings.learn, as Analyse stores the box); Analyse does", async () => {
+  const D = demoDir();
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "rescore-nolearn" });
+  await host.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("setConfig", { settings: { learn: true } });
+  await host.call("loadFiles", { purpose: "live", files: [file(`${D}/live.log`)] });
+  const { run } = await host.call("detect", {});
+  assert.ok(run.learned > 0, "Analyse learns as stored");
+  const size = host.baseline.size, info = (await host.call("status")).baseline;
+  // a lower OUTLIER threshold: sessions flagged by the run are clean now, and would have been learned before
+  await host.call("setConfig", { cfg: { outlier_threshold: 0.3 } });
+  const { run: re } = await host.call("detect", { rescore: true });
+  assert.ok(re.anomalies.length < run.anomalies.length, `${run.anomalies.length} -> ${re.anomalies.length} anomalies`);
+  assert.equal(re.learned, 0);
+  assert.equal(host.baseline.size, size);
+  const after = (await host.call("status")).baseline;
+  assert.deepEqual([after.sessions, after.from, after.to, after.learned_at], [info.sessions, info.from, info.to, info.learned_at]);
+  // not even when asked
+  const { run: re2 } = await host.call("detect", { rescore: true, learn: true });
+  assert.equal(re2.learned, 0);
+  assert.equal(host.baseline.size, size);
+});
+
+test("thresholdsSet: a Python state whose config holds tuned thresholds counts as set; the defaults or none do not; Keep sets it", async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "thr-py" });
+  const withConfig = (config) => pythonState(host.embedder.dim).map((f) => (f.name === "config.json"
+    ? textFile("config.json", JSON.stringify({ format_version: 2, embedder: "hashing", ...(config ? { config } : {}) })) : f));
+  const imported = async (config) => {
+    await host.call("loadFiles", { purpose: "baseline", files: withConfig(config) });
+    return (await host.call("status")).settings.thresholdsSet;
+  };
+  assert.equal(await imported({ outlier_threshold: 0.9313 }), true, "fortiprint tune --apply");
+  assert.equal((await host.db.getValue("config")).settings.thresholdsSet, true, "stored with the baseline");
+  assert.equal(await imported({ outlier_threshold: 0.9, cap_outlier_threshold: 0.85 }), true, "a cap-boundary threshold");
+  assert.equal(await imported({ outlier_threshold: 0.9 }), false, "the defaults");
+  assert.equal(await imported({ cluster_threshold: 0.95 }), false, "no OUTLIER threshold in it");
+  assert.equal(await imported(null), false, "no config");
+  // a Settings save that sends the thresholds unchanged does not set it; Keep current thresholds does, and it is stored
+  let st = await host.call("setConfig", { cfg: { ...(await host.call("status")).cfg } });
+  assert.equal(st.settings.thresholdsSet, false);
+  st = await host.call("setConfig", { settings: { thresholdsSet: true } });
+  assert.equal(st.settings.thresholdsSet, true);
+  const re = await new EngineHost(() => {}, { openDb: async () => host.db }).call("init", { dbName: "thr-py" });
+  assert.equal(re.settings.thresholdsSet, true);
+});
+
+// ---- fix round 040d ----
+
+test("two tabs on one store: B's saved settings survive A's Replace build and Analyse, and A detects with B's thresholds", async () => {
+  const D = demoDir();
+  const backend = new MemoryBackend();
+  const openDb = async () => new VectorDB(backend);
+  const logs = [];
+  const A = new EngineHost((e) => e.type === "log" && logs.push(e), { openDb }), B = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "two-tabs-040d" });
+  await B.call("init", { dbName: "two-tabs-040d" });
+  const stored = async () => { const v = await backend.get("kv", "value:config"); return [v.cfg.outlier_threshold, v.cfg.cluster_threshold, v.settings.baseSearch, v.settings.learn]; };
+  const same = async (host) => assert.deepEqual(await backend.get("kv", "value:config"), { cfg: host.cfg, settings: host.settings }, "memory is the stored record");
+  // B saves (its Settings page); A, opened before, still holds the defaults in memory
+  await B.call("setConfig", { cfg: { outlier_threshold: 0.6, cluster_threshold: 0.95 }, settings: { baseSearch: "index=fw" } });
+  assert.deepEqual(await stored(), [0.6, 0.95, "index=fw", false]);
+  // A builds a baseline (Replace): it now builds with B's settings, and only thresholdsSet changes in the record
+  await A.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  let st = await A.call("buildBaseline", { mode: "replace" });
+  assert.deepEqual([st.cfg.outlier_threshold, st.cfg.cluster_threshold, st.settings.baseSearch, st.settings.thresholdsSet], [0.6, 0.95, "index=fw", false]);
+  assert.deepEqual(await stored(), [0.6, 0.95, "index=fw", false]);
+  await same(A);
+  assert.equal(logs.filter((l) => l.level === "warn" && l.message === "Settings were changed in another browser tab: this tab now uses them.").length, 1);
+  // Analyse: setConfig({settings: {learn}}) first (data.jsx), then detect. Before, that setConfig wrote A's whole stale record
+  await A.call("loadFiles", { purpose: "live", files: [file(`${D}/live.log`)] });
+  st = await A.call("setConfig", { settings: { learn: true } });
+  assert.deepEqual(await stored(), [0.6, 0.95, "index=fw", true], "only learn changed");
+  await same(A);
+  let { run } = await A.call("detect", { learn: true });
+  assert.deepEqual([run.thresholds.outlier, run.thresholds.cluster], [0.6, 0.95], "A detects with B's thresholds");
+  assert.deepEqual(await stored(), [0.6, 0.95, "index=fw", true]);
+  // B saves again while A has data loaded: A's next call uses it, and A's status (what the page shows) says so. B reloads
+  // first: A's build and learning changed the baseline since B loaded, and a tab may set the OUTLIER thresholds only for
+  // the baseline it holds (see "a tab whose baseline another tab changed")
+  await B.call("init", { dbName: "two-tabs-040d" });
+  await B.call("setConfig", { cfg: { outlier_threshold: 0.55 } });
+  st = await A.call("status");
+  assert.deepEqual([st.cfg.outlier_threshold, st.cfg.cluster_threshold, st.settings.learn], [0.55, 0.95, true]);
+  await B.call("setConfig", { cfg: { outlier_threshold: 0.5 } });
+  ({ run } = await A.call("detect", { rescore: true }));
+  assert.deepEqual([run.thresholds.outlier, run.thresholds.cluster], [0.5, 0.95]);
+  assert.equal((await A.call("status")).cfg.outlier_threshold, 0.5, "the thresholds the run used");
+  await same(A);
+  // what the Data tab remembers (ranges, source IP lists, the learn box) is taken over without a message
+  logs.length = 0;
+  await B.call("setConfig", { settings: { detectEarliest: "-4h@m", detectSourceIps: ["10.1.2.3"], learn: false } });
+  st = await A.call("status");
+  assert.deepEqual([st.settings.detectEarliest, st.settings.detectSourceIps, st.settings.learn], ["-4h@m", ["10.1.2.3"], false]);
+  assert.deepEqual(logs.filter((l) => l.level === "warn"), []);
+  await B.call("setConfig", { settings: { learn: true } });
+  // B's other keys survive a save from A of other keys; an invalid save writes nothing
+  await A.call("setConfig", { cfg: { cluster_min_hosts: 4 } });
+  const v = await backend.get("kv", "value:config");
+  assert.deepEqual([v.cfg.outlier_threshold, v.cfg.cluster_threshold, v.cfg.cluster_min_hosts, v.settings.baseSearch], [0.5, 0.95, 4, "index=fw"]);
+  await assert.rejects(B.call("setConfig", { cfg: { cluster_threshold: 2 } }), /Invalid settings: cluster_threshold/);
+  assert.deepEqual(await backend.get("kv", "value:config"), v);
+  assert.equal(B.cfg.cluster_threshold, 0.95);
+  // a reopened tab reads the same
+  const re = await new EngineHost(() => {}, { openDb }).call("init", { dbName: "two-tabs-040d" });
+  assert.deepEqual([re.cfg.outlier_threshold, re.cfg.cluster_threshold, re.cfg.cluster_min_hosts, re.settings.baseSearch, re.settings.learn],
+    [0.5, 0.95, 4, "index=fw", true]);
+  // a save that lands after this tab last read the record (during its operation): the rpc_ method is called here without
+  // the read each call starts with. setConfig still changes only its own keys, and the tab then uses the record written
+  await B.call("setConfig", { cfg: { cluster_threshold: 0.93 }, settings: { baseSearch: "index=fw3" } });
+  await A.rpc_setConfig({ settings: { learn: false } });
+  assert.deepEqual([...(await stored()), A.cfg.cluster_threshold], [0.5, 0.93, "index=fw3", false, 0.93]);
+  await same(A);
+  // ...and a Replace build changes only thresholdsSet, and the tab uses the record
+  await B.call("setConfig", { cfg: { cluster_threshold: 0.92 } });
+  await A.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  await B.call("setConfig", { cfg: { cluster_threshold: 0.91 }, settings: { baseSearch: "index=fw4" } });
+  A.busy = "buildBaseline";
+  st = await A.rpc_buildBaseline({ mode: "replace" }).finally(() => { A.busy = null; });
+  assert.deepEqual([st.cfg.cluster_threshold, st.settings.baseSearch, st.settings.thresholdsSet], [0.91, "index=fw4", false]);
+  await same(A);
+});
+
+test("two tabs on one store: an import changes only its own config keys and thresholdsSet over another tab's save", async () => {
+  const backend = new MemoryBackend();
+  const openDb = async () => new VectorDB(backend);
+  const A = new EngineHost(() => {}, { openDb }), B = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "two-tabs-import" });
+  await B.call("init", { dbName: "two-tabs-import" });
+  await B.call("setConfig", { cfg: { cluster_threshold: 0.95 }, settings: { baseSearch: "index=fw" } });
+  // a Python state whose config sets only the OUTLIER threshold
+  const files = pythonState(A.embedder.dim).map((f) => (f.name === "config.json"
+    ? textFile("config.json", JSON.stringify({ format_version: 2, embedder: "hashing", config: { outlier_threshold: 0.9313 } })) : f));
+  // B's save lands after A's import started (the rpc_ method without the read each call starts with): the import's save
+  // goes over the stored record, not over A's copy, and A uses the record written
+  await A.rpc_loadFiles({ purpose: "baseline", files });
+  assert.deepEqual([A.cfg.outlier_threshold, A.cfg.cluster_threshold, A.settings.baseSearch, A.settings.thresholdsSet], [0.9313, 0.95, "index=fw", true]);
+  assert.deepEqual(await backend.get("kv", "value:config"), { cfg: A.cfg, settings: A.settings });
+  // a bundle likewise: its thresholds and flag, B's base search and cluster threshold
+  const b = decodeBundle((await A.call("exportBundle", {})).data);
+  await B.call("setConfig", { cfg: { cluster_threshold: 0.96 }, settings: { baseSearch: "index=fw2" } });
+  b.meta.cfg = { outlier_threshold: 0.88 };
+  b.meta.thresholds_set = false;
+  await A.rpc_importBundle({ data: encodeBundle(b) });
+  const v = await backend.get("kv", "value:config");
+  assert.deepEqual([v.cfg.outlier_threshold, v.cfg.cluster_threshold, v.settings.baseSearch, v.settings.thresholdsSet], [0.88, 0.96, "index=fw2", false]);
+  assert.deepEqual(v, { cfg: A.cfg, settings: A.settings });
+});
+
+test("accept as normal adds the session's source IP to a baseline of only some source IPs; undo restores the list", async () => {
+  const params = paramsOf(makeConfig());
+  const json = (name, aggs) => textFile(name, JSON.stringify({ format_version: 2, session_params: params, sessions: aggs }));
+  const day = (d) => Date.UTC(2026, 11, 1 + d) / 1000;
+  const all = capAggs({ servers: 6, days: 3 });
+  const base = all.filter((a) => a.start < day(2) && ["10.30.0.1", "10.30.0.2", "10.30.0.3"].includes(a.entity));
+  const live = all.filter((a) => a.start >= day(2));
+  // a baseline of only 10.30.0.0/30, as a Splunk load with that filter records it (here through a bundle)
+  const maker = new EngineHost(() => {});
+  await maker.call("init", { dbName: "accept-ips-src" });
+  await maker.call("loadFiles", { purpose: "baseline", files: [json("base.json", base)] });
+  await maker.call("buildBaseline", { mode: "replace" });
+  const bundle = decodeBundle((await maker.call("exportBundle", {})).data);
+  bundle.meta.baseline_info.sourceIps = ["10.30.0.0/30"];
+  const backend = new MemoryBackend();
+  const openDb = async () => new VectorDB(backend);
+  const host = new EngineHost(() => {}, { openDb });
+  await host.call("init", { dbName: "accept-ips" });
+  await host.call("importBundle", { data: encodeBundle(bundle) });
+  const info = async () => { const b = (await host.call("status")).baseline; return [b.sourceIps, b.accepted_source_ips]; };
+  assert.deepEqual(await info(), [["10.30.0.0/30"], undefined]);
+  await host.call("loadFiles", { purpose: "live", files: [json("live.json", live)] });
+  const { run } = await host.call("detect", { learn: false });
+  const of = (ip) => run.results.filter((r) => r.entity === ip).map((r) => r.session_id).sort();
+  const [s1] = of("10.30.0.1"), [s4] = of("10.30.0.4"), [s5a, s5b] = of("10.30.0.5");
+  assert.ok(s1 && s4 && s5a && s5b);
+  // a source IP the list covers: no change
+  await host.call("acceptAsNormal", { sessionId: s1 });
+  assert.deepEqual(await info(), [["10.30.0.0/30"], undefined]);
+  // one it does not: added (before: "only 10.30.0.0/30" next to a session of 10.30.0.4)
+  await host.call("acceptAsNormal", { sessionId: s4 });
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4"], ["10.30.0.4"]]);
+  // two sessions of one source IP: added once, and kept while either is in the baseline
+  await host.call("acceptAsNormal", { sessionId: s5a });
+  await host.call("acceptAsNormal", { sessionId: s5b });
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4", "10.30.0.5"], ["10.30.0.4", "10.30.0.5"]]);
+  // stored with the baseline, and carried by a bundle
+  const re = await new EngineHost(() => {}, { openDb }).call("init", { dbName: "accept-ips" });
+  assert.deepEqual([re.baseline.sourceIps, re.baseline.accepted_source_ips], [["10.30.0.0/30", "10.30.0.4", "10.30.0.5"], ["10.30.0.4", "10.30.0.5"]]);
+  const exported = (await host.call("exportBundle", {})).data;
+  assert.deepEqual(cleanBaselineInfo(decodeBundle(exported).meta.baseline_info).accepted_source_ips, ["10.30.0.4", "10.30.0.5"]);
+  // undo
+  await host.call("undoAccept", { sessionId: s5a });
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4", "10.30.0.5"], ["10.30.0.4", "10.30.0.5"]], "10.30.0.5 still has a session");
+  await host.call("undoAccept", { sessionId: s5b });
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4"], ["10.30.0.4"]]);
+  await host.call("undoAccept", { sessionId: s1 });
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4"], ["10.30.0.4"]], "a covered source IP was never added");
+  await host.call("undoAccept", { sessionId: s4 });
+  assert.deepEqual(await info(), [["10.30.0.0/30"], undefined], "the list before the accepts");
+  // the same undo in a browser that imported the bundle
+  const other = new EngineHost(() => {});
+  await other.call("init", { dbName: "accept-ips-import" });
+  await other.call("importBundle", { data: exported });
+  await other.call("undoAccept", { sessionId: s4 });
+  let b = (await other.call("status")).baseline;
+  assert.deepEqual([b.sourceIps, b.accepted_source_ips], [["10.30.0.0/30", "10.30.0.5"], ["10.30.0.5"]]);
+  // learning from data loaded without a source IP filter: the baseline holds every source IP, no list is left
+  await other.call("setConfig", { cfg: { outlier_threshold: -1, cap_outlier_threshold: null, cluster_min_hosts: 1000 } });
+  await other.call("loadFiles", { purpose: "live", files: [json("later.json", capAggs({ servers: 2, days: 1, from: day(5) }))] });
+  assert.ok((await other.call("detect", { learn: true })).run.learned > 0);
+  b = (await other.call("status")).baseline;
+  assert.deepEqual([b.sourceIps, b.accepted_source_ips], [undefined, undefined]);
+  // a baseline without a list gets none
+  await maker.call("loadFiles", { purpose: "live", files: [json("live.json", live)] });
+  await maker.call("detect", { learn: false });
+  await maker.call("acceptAsNormal", { sessionId: s4 });
+  b = (await maker.call("status")).baseline;
+  assert.deepEqual([b.sourceIps, b.accepted_source_ips], [undefined, undefined]);
+});
+
+// ---- fix round 040d, second review ----
+
+const CONFLICT = { name: "ConflictError", message: "The baseline data was changed in another browser tab since this page loaded. Reload the page and try again." };
+const SETTINGS_CHANGED = "Settings were changed in another browser tab: this tab now uses them.";
+
+test("a tab whose baseline another tab changed: Keep, Apply, an OUTLIER threshold set by hand and auto-tune are refused and store nothing; other saves work", async () => {
+  const D = demoDir();
+  const backend = new MemoryBackend();
+  const openDb = async () => new VectorDB(backend);
+  const A = new EngineHost(() => {}, { openDb }), B = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "stale-thr" });
+  await A.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  await A.call("buildBaseline", { mode: "replace" });
+  const tA = await A.call("tune", {});
+  assert.equal((await A.call("status")).baselineChanged, false);
+  // B, opened after, replaces the baseline with a smaller one; A still holds the old one and its tune result
+  await B.call("init", { dbName: "stale-thr" });
+  await B.call("loadFiles", { purpose: "baseline", files: [file(`${D}/live.log`)] });
+  const sB = await B.call("buildBaseline", { mode: "replace" });
+  assert.ok(sB.baseline.sessions < tA.baseline_sessions);
+  const stored = async () => {
+    const c = await backend.get("kv", "value:config"), t = await backend.get("kv", "value:tune");
+    return [c.settings.thresholdsSet, c.cfg.outlier_threshold, t?.baseline_sessions ?? null];
+  };
+  const before = await stored();
+  assert.deepEqual(before, [false, makeConfig().outlier_threshold, null]);
+  let st = await A.call("status");
+  assert.deepEqual([st.baselineChanged, st.baseline.sessions, st.tune.baseline_sessions], [true, tA.baseline_sessions, tA.baseline_sessions],
+    "the page disables Auto-tune, Apply and Keep");
+  // before: each of these was stored, next to B's baseline (thresholdsSet true, A's 825-session suggestion, A's tune result)
+  await assert.rejects(A.call("setConfig", { settings: { thresholdsSet: true } }), CONFLICT, "Keep current thresholds");
+  await assert.rejects(A.call("setConfig", { cfg: appliedThresholds(tA) }), CONFLICT, "Apply");
+  await assert.rejects(A.call("setConfig", { cfg: { outlier_threshold: 0.8 }, settings: { baseSearch: "index=fw" } }), CONFLICT, "set by hand");
+  await assert.rejects(A.call("tune", {}), CONFLICT, "Auto-tune");
+  await assert.rejects(A.call("tune", { apply: true }), CONFLICT);
+  assert.deepEqual(await stored(), before, "nothing stored");
+  assert.notEqual((await backend.get("kv", "value:config")).settings.baseSearch, "index=fw", "a refused save writes none of its keys");
+  // other saves still work: the learn box, a CLUSTER threshold, the flag cleared
+  st = await A.call("setConfig", { cfg: { cluster_threshold: 0.95 }, settings: { learn: true, thresholdsSet: false } });
+  assert.deepEqual([st.cfg.cluster_threshold, st.settings.learn, st.settings.thresholdsSet], [0.95, true, false]);
+  // B, whose baseline is the stored one, may set them
+  assert.equal((await B.call("setConfig", { settings: { thresholdsSet: true } })).settings.thresholdsSet, true);
+  await B.call("setConfig", { settings: { thresholdsSet: false } });
+  // after a reload A holds B's baseline: Keep works
+  st = await A.call("init", { dbName: "stale-thr" });
+  assert.deepEqual([st.baselineChanged, st.baseline.sessions, st.tune], [false, sB.baseline.sessions, null]);
+  assert.equal((await A.call("setConfig", { settings: { thresholdsSet: true } })).settings.thresholdsSet, true);
+  // a change that lands while A tunes, after the check at its start: the result is refused in its own save
+  await B.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  const getDocs = A.db.getDocs;
+  A.db.getDocs = async (...args) => { A.db.getDocs = getDocs; await B.call("buildBaseline", { mode: "replace" }); return getDocs.apply(A.db, args); };
+  await assert.rejects(A.call("tune", {}), CONFLICT);
+  assert.equal(A.db.getDocs, getDocs, "the change landed during the tune");
+  assert.equal(await backend.get("kv", "value:tune"), undefined);
+  st = await A.call("status");
+  assert.deepEqual([st.tune, st.baselineChanged], [null, true]);
+});
+
+test("dispositions saved in two tabs are both kept: each save changes only its own entry in the stored map; a bundle's merge too", async () => {
+  const backend = new CopyingBackend();
+  const openDb = async () => new VectorDB(backend);
+  const { host: A, of } = await demoRun("disp-tabs", openDb);
+  const B = new EngineHost(() => {}, { openDb });
+  await B.call("init", { dbName: "disp-tabs" }); // opened after the run, before any label
+  const [s23, s40, s15] = [of("10.10.1.23"), of("10.10.1.40"), of("10.10.1.15")];
+  const fresh = async () => {
+    const C = new EngineHost(() => {}, { openDb });
+    await C.call("init", { dbName: "disp-tabs" });
+    return (await C.call("dispositions")).entries;
+  };
+  await A.call("setDisposition", { sessionId: s23, label: "true_positive", note: "from A" });
+  assert.equal((await B.call("setDisposition", { sessionId: s40, label: "expected", note: "from B" })).entry.note, "from B");
+  let seen = await fresh();
+  assert.deepEqual(Object.keys(seen).sort(), [s23, s40].sort(), "before: only B's label was left");
+  assert.deepEqual([seen[s23].note, seen[s40].note], ["from A", "from B"]);
+  assert.deepEqual(Object.keys(B.dispositions).sort(), [s23, s40].sort(), "B uses the map it wrote");
+  // a new label without a note keeps the note saved in the other tab; then A's page sees both tabs' labels
+  const { entry } = await A.call("setDisposition", { sessionId: s40, label: "false_positive" });
+  assert.deepEqual([entry.label, entry.note], ["false_positive", "from B"]);
+  assert.deepEqual(Object.keys((await A.call("dispositions")).entries).sort(), [s23, s40].sort());
+  // a clear in one tab leaves the other tab's labels; B labels another session meanwhile
+  await B.call("setDisposition", { sessionId: s23, label: null });
+  await B.call("setDisposition", { sessionId: s15, label: "unknown", note: "b15" });
+  seen = await fresh();
+  assert.deepEqual(Object.keys(seen).sort(), [s15, s40].sort());
+  assert.equal(seen[s40].label, "false_positive");
+  // exports carry the stored map, the other tab's labels included
+  assert.deepEqual(Object.keys(JSON.parse((await A.call("exportRun", { format: "json" })).text).dispositions).sort(), [s15, s40].sort());
+  // A imports a bundle with a label of its own: B's labels, which A has not read, stay
+  const b = decodeBundle((await A.call("exportBundle", {})).data);
+  await B.call("setDisposition", { sessionId: s23, label: "expected", note: "b23" });
+  const x = "10.9.9.9@20261201T000000Z";
+  b.meta.dispositions = { [x]: { label: "unknown", note: "", at: 1, entity: "10.9.9.9", start: 0, level: null, exec_class: null, patterns: [], types: [] } };
+  A.dispositions = { [s40]: A.dispositions[s40] }; // as if A read the map before B's labels
+  await A.call("importBundle", { data: encodeBundle(b) });
+  seen = await fresh();
+  assert.deepEqual(Object.keys(seen).sort(), [s15, s23, s40, x].sort());
+  assert.deepEqual([seen[s23].note, seen[s15].note], ["b23", "b15"]);
+});
+
+test("a status call during an operation keeps the settings the operation started with; one that read the record before this tab's own save adopts nothing", async () => {
+  const D = demoDir();
+  const backend = new MemoryBackend();
+  const openDb = async () => new VectorDB(backend);
+  let mid = null, during = null;
+  const A = new EngineHost((e) => { if (e.type === "progress" && e.op === "detect" && mid && !during) during = mid(); }, { openDb });
+  const B = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "busy-guard" });
+  await A.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  await A.call("buildBaseline", { mode: "replace" });
+  await A.call("loadFiles", { purpose: "live", files: [file(`${D}/live.log`)] });
+  await A.call("setConfig", { cfg: { outlier_threshold: 0.7 } });
+  await B.call("init", { dbName: "busy-guard" });
+  // inside A's detect: B saves another OUTLIER threshold, and A's page asks for A's status (a quick call)
+  mid = async () => {
+    await B.call("setConfig", { cfg: { outlier_threshold: 0.2 } });
+    const busy = A.busy, st = await A.call("status");
+    return { busy, status: st.cfg.outlier_threshold, engine: A.cfg.outlier_threshold };
+  };
+  const { run } = await A.call("detect", { learn: false });
+  // before (without the guard): the status said 0.2, and A's engine had already swapped to it while the run used 0.7
+  assert.deepEqual(await during, { busy: "detect", status: 0.7, engine: 0.7 });
+  assert.equal(run.thresholds.outlier, 0.7);
+  assert.equal((await A.call("status")).cfg.outlier_threshold, 0.2, "taken over once the detect is done");
+
+  // a quick call whose read of the stored record is answered after this tab's own save: the older record is not adopted
+  class Gated extends MemoryBackend {
+    get(store, key) {
+      const v = this.maps[store].get(key), g = key === "value:config" ? this.gate : null;
+      if (!g) return Promise.resolve(v);
+      this.gate = null; // only the next read waits
+      return g.then(() => v);
+    }
+  }
+  const gated = new Gated(), logs = [];
+  const T = new EngineHost((e) => e.type === "log" && logs.push(e.message), { openDb: async () => new VectorDB(gated) });
+  await T.call("init", { dbName: "seq-guard" });
+  let open;
+  gated.gate = new Promise((r) => { open = r; });
+  const q = T.call("status"); // reads the record (the defaults), answered once the gate opens
+  await T.call("setConfig", { cfg: { cluster_threshold: 0.95 } });
+  open();
+  const st = await q;
+  // before (without the check): T went back to the defaults it read and said another tab had changed them
+  assert.deepEqual([st.cfg.cluster_threshold, T.cfg.cluster_threshold], [0.95, 0.95]);
+  assert.deepEqual(logs.filter((m) => m === SETTINGS_CHANGED), []);
+});
+
+test("accepted source IPs: an Append or learning whose load's filter covered one makes it the load's own (an undo keeps it); a bundle's outside the list are dropped", async () => {
+  const params = paramsOf(makeConfig());
+  const json = (name, aggs) => textFile(name, JSON.stringify({ format_version: 2, session_params: params, sessions: aggs }));
+  const day = (d) => Date.UTC(2026, 11, 1 + d) / 1000;
+  const all = capAggs({ servers: 6, days: 5 });
+  const base = all.filter((a) => a.start < day(2) && ["10.30.0.1", "10.30.0.2", "10.30.0.3"].includes(a.entity));
+  const live = all.filter((a) => a.start >= day(2) && a.start < day(3));
+  const maker = new EngineHost(() => {});
+  await maker.call("init", { dbName: "acc-ips2-src" });
+  await maker.call("loadFiles", { purpose: "baseline", files: [json("base.json", base)] });
+  await maker.call("buildBaseline", { mode: "replace" });
+  const bundle = decodeBundle((await maker.call("exportBundle", {})).data);
+  bundle.meta.baseline_info.sourceIps = ["10.30.0.0/30"];
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "acc-ips2" });
+  await host.call("importBundle", { data: encodeBundle(bundle) });
+  const info = async () => { const b = (await host.call("status")).baseline; return [b.sourceIps, b.accepted_source_ips]; };
+  await host.call("loadFiles", { purpose: "live", files: [json("live.json", live)] });
+  const { run } = await host.call("detect", { learn: false });
+  const of = (ip) => run.results.filter((r) => r.entity === ip).map((r) => r.session_id).sort();
+  const [s4] = of("10.30.0.4"), [s5] = of("10.30.0.5");
+  await host.call("acceptAsNormal", { sessionId: s4 });
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4"], ["10.30.0.4"]]);
+  // Append data whose load searched 10.30.0.1 and 10.30.0.4 (as a Splunk load with that filter records it) and found
+  // sessions of 10.30.0.1 only: 10.30.0.4 is now in the list because that load searched it
+  await host.call("loadFiles", { purpose: "baseline", files: [json("more.json", all.filter((a) => a.start >= day(3) && a.start < day(4) && a.entity === "10.30.0.1"))] });
+  host.datasets.baseline.summary.source = { ...host.datasets.baseline.summary.source, sourceIps: ["10.30.0.1", "10.30.0.4"] };
+  await host.call("buildBaseline", { mode: "append" });
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4", "10.30.0.1"], undefined]);
+  await host.call("undoAccept", { sessionId: s4 });
+  // before: the undo took 10.30.0.4 out, though the appended load searched it
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4", "10.30.0.1"], undefined]);
+  // learning likewise: accept a session of 10.30.0.5, then learn from data whose load searched 10.30.0.1 and 10.30.0.5
+  await host.call("acceptAsNormal", { sessionId: s5 });
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4", "10.30.0.1", "10.30.0.5"], ["10.30.0.5"]]);
+  await host.call("setConfig", { cfg: { outlier_threshold: -1, cap_outlier_threshold: null, cluster_min_hosts: 1000 } });
+  await host.call("loadFiles", { purpose: "live", files: [json("later.json", all.filter((a) => a.start >= day(4) && a.entity === "10.30.0.1"))] });
+  host.datasets.live.summary.source = { ...host.datasets.live.summary.source, sourceIps: ["10.30.0.1", "10.30.0.5"] };
+  assert.ok((await host.call("detect", { learn: true })).run.learned > 0);
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4", "10.30.0.1", "10.30.0.5"], undefined]);
+  await host.call("undoAccept", { sessionId: s5 });
+  assert.deepEqual(await info(), [["10.30.0.0/30", "10.30.0.4", "10.30.0.1", "10.30.0.5"], undefined]);
+  // a bundle whose accepted_source_ips holds an address its list does not: only those in the list are kept
+  assert.deepEqual(cleanBaselineInfo({ sourceIps: ["10.30.0.0/30", "10.30.0.4"], accepted_source_ips: ["10.30.0.4", "10.30.0.9"] }).accepted_source_ips,
+    ["10.30.0.4"]);
+  bundle.meta.baseline_info = { ...bundle.meta.baseline_info, sourceIps: ["10.30.0.0/30", "10.30.0.4"], accepted_source_ips: ["10.30.0.4", "10.30.0.9"] };
+  const other = new EngineHost(() => {});
+  await other.call("init", { dbName: "acc-ips2-import" });
+  await other.call("importBundle", { data: encodeBundle(bundle) });
+  const b = (await other.call("status")).baseline;
+  assert.deepEqual([b.sourceIps, b.accepted_source_ips], [["10.30.0.0/30", "10.30.0.4"], ["10.30.0.4"]]);
+});
+
+test("another tab's settings: taken over quietly when only the thresholds' flag changed; the page is sent the record it now uses, after any call", async () => {
+  const D = demoDir();
+  const backend = new MemoryBackend();
+  const openDb = async () => new VectorDB(backend);
+  const events = [];
+  const A = new EngineHost((e) => events.push(e), { openDb }), B = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "quiet-flag" });
+  await A.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  await A.call("buildBaseline", { mode: "replace" });
+  await B.call("init", { dbName: "quiet-flag" });
+  const warned = () => events.filter((e) => e.type === "log" && e.message === SETTINGS_CHANGED).length;
+  const patches = () => events.filter((e) => e.type === "status");
+  events.length = 0;
+  // B presses Keep current thresholds: no value on the Settings page changed
+  await B.call("setConfig", { settings: { thresholdsSet: true } });
+  let st = await A.call("status");
+  assert.equal(st.settings.thresholdsSet, true, "the notice follows");
+  assert.equal(warned(), 0, "before: 'Settings were changed in another browser tab'");
+  assert.deepEqual(patches().map((e) => e.patch), [{ cfg: st.cfg, settings: st.settings }]);
+  // B's Replace build clears the flag: quiet too
+  await B.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  await B.call("buildBaseline", { mode: "replace" });
+  assert.equal((await A.call("status")).settings.thresholdsSet, false);
+  assert.equal(warned(), 0);
+  // a value on the Settings page: the message, and the record is sent to the page during a call it does not follow with a
+  // refresh (the SPL card's, on window focus)
+  events.length = 0;
+  await B.call("setConfig", { cfg: { cluster_threshold: 0.95 }, settings: { baseSearch: "index=fw" } });
+  const spl = await A.call("getSpl", {});
+  assert.ok(spl.edges.startsWith("search index=fw"), spl.edges.slice(0, 40));
+  assert.equal(warned(), 1);
+  const [p] = patches();
+  assert.deepEqual([p.patch.cfg.cluster_threshold, p.patch.settings.baseSearch], [0.95, "index=fw"]);
+  assert.deepEqual(p.patch, { cfg: A.cfg, settings: A.settings });
+  // none when nothing changed, nor after this tab's own save (the page refreshes after it)
+  events.length = 0;
+  await A.call("getSpl", {});
+  await A.call("setConfig", { cfg: { cluster_threshold: 0.94 } });
+  await A.call("status");
+  assert.deepEqual(patches(), []);
+});
+
+// fix round 040i: a cancel during the last step of a Splunk load, a baseline build and detection. The engine lets a cancel in
+// between their steps, and looks for one a last time as one enters its last step (src/worker/host.js lastStep: the
+// assembly of the sessions the searches returned; the save of the new baseline; detection's triage and its two saves, the
+// learned sessions and the run). From there it runs to its end: what is stored is whole, the old data or the new, never half
+// of a save. It says so to the page (a progress event, final), which then offers no Cancel (forms.test.mjs "...last step...").
+test("EngineHost: a cancel sent as a Splunk load, a baseline build or detection enters its last step, or during its saves, is too late: each ends and stores the whole new data; one sent just before stops it and keeps the old", async () => {
+  const { aggAt } = await import("./_demo.mjs");
+  const cfg = makeConfig();
+  const params = { idle_gap: cfg.idle_gap, window: cfg.window, min_flows: cfg.min_flows, session_cap: cfg.session_cap, sources: cfg.sources, internal_nets: cfg.internal_nets };
+  const sessions = (aggs) => textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: params, sessions: aggs }));
+  const day = Date.UTC(2026, 11, 4) / 1000;
+  const live = [...Array.from({ length: 16 }, (_, s) => aggAt(`10.30.0.${s + 1}`, day + 9 * 3600 + s, [[`10.40.${s}.1`, "445/tcp"], [`10.40.${s}.2`, "389/tcp"]])),
+    ...[1, 2, 3].map((s) => aggAt(`10.30.0.${s}`, day + 14 * 3600, Array.from({ length: 12 }, (_, i) => [`198.51.100.${i + 10 * s}`, "22/tcp"])))];
+  const fields = ["src", "s_start", "s_end", "s_flows", "truncated", "burst", "dst", "service", "flows", "blocked", "sent", "rcvd", "first", "last", "iv_mean", "iv_cv"];
+  const rows = Array.from({ length: 12 }, (_, i) => [`10.1.1.${i + 1}`, 1_800_000_000 + i * 60, 1_800_000_004 + i * 60, 5, 0, 1, "10.0.0.1", "53/udp", 5, 0, 100, 200, 1_800_000_000 + i * 60, 1_800_000_004 + i * 60, 1, 0]);
+  // a tab with a baseline of 96 sessions, 19 live sessions loaded and a run of them; on progress(event, host) is called
+  // for each progress event; hold(name) holds the store's switch to the new data of the collection `name` (src/vdb/db.js commit)
+  const world = async () => {
+    const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+    const w = { phases: [], onProgress: null, holding: null, gates: [], held: 0 };
+    const host = new EngineHost((e) => { if (e.type === "progress") { w.phases.push(`${e.op}: ${e.phase}${e.final ? " (final)" : ""}`); w.onProgress?.(e, host); } }, { openDb });
+    const cas = backend.cas.bind(backend);
+    backend.cas = async (key, ...rest) => {
+      if (w.holding && key === `collection:${w.holding}`) { w.held++; await new Promise((r) => w.gates.push(r)); }
+      return cas(key, ...rest);
+    };
+    w.release = () => { w.holding = null; for (const r of w.gates.splice(0)) r(); };
+    await host.call("init", { dbName: "t_late" });
+    await host.call("loadFiles", { purpose: "baseline", files: [sessions(capAggs({ servers: 16, days: 3 }))] });
+    await host.call("buildBaseline", { mode: "replace" });
+    await host.call("loadFiles", { purpose: "live", files: [sessions(live)] });
+    await host.call("detect", {});
+    host.splunk = { parseTimes: async () => [0, 0], run: async (spl, { onPage }) => {
+      onPage({ fields, columns: fields.map((_, j) => rows.map((r) => r[j])) });
+      w.afterSearch?.(host);
+      return { sid: "S1", results: rows.length, warnings: [], status: { scanCount: 1000 } };
+    } };
+    // what a tab opened now reads from the store
+    w.stored = async () => {
+      const C = new EngineHost(() => {}, { openDb });
+      await C.call("init", { dbName: "t_late" });
+      const ids = [...C.baseline.rowOfSession.keys()];
+      const docs = ids.length ? (await C.db.getDocs("baseline", ids)).filter(Boolean).length : 0;
+      return { baseline: C.baseline.size, docs, counted: C.baselineInfo?.sessions, learned: !!C.baselineInfo?.learned_at,
+        run: { at: C.run.at, sessions: C.run.sessions, learned: C.run.learned, vectors: C.live.size } };
+    };
+    w.host = host;
+    return w;
+  };
+  const ended = (p) => p.then(() => "ended", (e) => e.name);
+  const send = (w, op, args) => { w.phases.length = 0; return ended(w.host.call(op, args)); };
+
+  // a cancel as the engine says each enters its last step
+  for (const [op, args, phase] of [["loadSplunk", { purpose: "live" }, "assembling sessions"], ["buildBaseline", { mode: "replace" }, "saving to IndexedDB"],
+    ["detect", { learn: true }, "triage and saving the run"]]) {
+    const w = await world();
+    if (op === "buildBaseline") await w.host.call("loadFiles", { purpose: "baseline", files: [sessions(capAggs({ servers: 20, days: 2 }))] });
+    const old = await w.stored();
+    w.onProgress = (e, host) => { if (e.final) host.cancel(); };
+    assert.equal(await send(w, op, args), "ended", `${op}: a cancel in its last step is too late`);
+    assert.equal(w.phases.filter((p) => p.endsWith("(final)")).join(), `${op}: ${phase} (final)`, `${op}: its last step said once`);
+    assert.ok(w.phases.at(-1) === `${op}: ${phase} (final)`, `${op}: no progress after it`);
+    const now = await w.stored();
+    if (op === "loadSplunk") assert.deepEqual([now, w.host.datasets.live.aggs.length], [old, 12], "the search's 12 sessions loaded; the store as it was");
+    if (op === "buildBaseline") assert.deepEqual(now, { ...old, baseline: 80, docs: 80, counted: 80 }, "the new baseline, whole");
+    if (op === "detect") {
+      assert.deepEqual({ ...now, run: { ...now.run, at: 0 } }, { baseline: 112, docs: 112, counted: 112, learned: true, run: { at: 0, sessions: 19, learned: 16, vectors: 19 } },
+        "both saves: the learned sessions and the run that says so");
+      assert.ok(now.run.at > old.run.at);
+    }
+  }
+
+  // a cancel while detection's first save (the learned sessions) is under way, and while its second (the run) is: both stored
+  for (const name of ["baseline", "live"]) {
+    const w = await world();
+    const old = await w.stored();
+    w.holding = name;
+    const p = send(w, "detect", { learn: true });
+    while (!w.held) await new Promise((r) => setTimeout(r, 1));
+    w.host.cancel();
+    w.release();
+    assert.equal(await p, "ended", `a cancel during the save of ${name}`);
+    const now = await w.stored();
+    assert.deepEqual([now.baseline, now.docs, now.counted, now.learned, now.run.learned, now.run.sessions], [112, 112, 112, true, 16, 19], name);
+    assert.ok(now.run.at > old.run.at);
+  }
+  // and during a build's save
+  {
+    const w = await world();
+    await w.host.call("loadFiles", { purpose: "baseline", files: [sessions(capAggs({ servers: 20, days: 2 }))] });
+    w.holding = "baseline";
+    const p = send(w, "buildBaseline", { mode: "replace" });
+    while (!w.held) await new Promise((r) => setTimeout(r, 1));
+    w.host.cancel();
+    w.release();
+    assert.equal(await p, "ended");
+    assert.deepEqual([(await w.stored()).baseline, (await w.stored()).docs, (await w.stored()).counted], [80, 80, 80]);
+  }
+
+  // in time: a cancel that came as the last search returned (while its job was removed) stops the load before its last step;
+  // the sessions loaded before are kept, and nothing says the load is finishing
+  {
+    const w = await world();
+    w.afterSearch = (host) => host.cancel();
+    assert.equal(await send(w, "loadSplunk", { purpose: "live" }), "AbortError");
+    assert.deepEqual([w.host.datasets.live.aggs.length, w.phases.filter((p) => p.endsWith("(final)"))], [19, []]);
+    // a cancel after a build's last batch: stopped, the baseline as it was
+    w.afterSearch = null;
+    await w.host.call("loadFiles", { purpose: "baseline", files: [sessions(capAggs({ servers: 20, days: 2 }))] });
+    const old = await w.stored();
+    w.onProgress = (e, host) => { if (e.phase === "fingerprint + embed" && e.done === e.total) host.cancel(); };
+    assert.equal(await send(w, "buildBaseline", { mode: "replace" }), "AbortError");
+    assert.deepEqual(await w.stored(), old);
+  }
 });

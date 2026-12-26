@@ -3,8 +3,10 @@
 // in Node; components.jsx and the views render it.
 import { PATTERNS, EXECUTION_LABEL, LEVEL_RANK, IMPACT_SENTENCE } from "../engine/analyst.js";
 import { FORMAT_VERSION, formatOf } from "../engine/version.js";
+import { CAP_TUNE_MIN } from "../engine/detect.js";
 import { pyFixed } from "../engine/pyfmt.js";
 import { fmtNum, fmtBytes } from "./format.js";
+import { parseHosts, hostPushdownNote } from "../splunk/spl.js";
 
 /** Attack-assessment levels: label, colour and icon (status is never colour alone). */
 export const LEVEL = {
@@ -44,14 +46,26 @@ export const isLegacyRun = (run) => !!run && formatOf(run) < FORMAT_VERSION;
 /** An analysis in the 0.3.0 shape (verdict, risk_score) rather than the five parts. */
 export const isLegacyAnalysis = (a) => !!a && typeof a === "object" && !a.attack_assessment;
 
-export const capitalise = (s) => (typeof s === "string" && s ? s[0].toUpperCase() + s.slice(1) : s ?? "");
+export const capitalise = (s) => (typeof s === "string" && s ? s[0].toUpperCase() + s.slice(1) : "");
 
+/**
+ * A value as the panel shows it: a string as it is, a finite number as a numeral, "" for anything else. Preact renders a
+ * plain object child as if it were an element and leaves the previous session's DOM in its place, so nothing read from a
+ * document reaches the page without this (or numberOf, textsOf, objectsOf).
+ */
+export const textOf = (v) => (typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : "");
+/** A finite number, else null. */
+export const numberOf = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+/** A plain object, else null. */
+export const objectOf = (v) => (v !== null && typeof v === "object" && !Array.isArray(v) ? v : null);
 /** The plain objects of a list (an imported bundle's documents can hold anything); [] for anything but an array. */
-export const objectsOf = (xs) => (Array.isArray(xs) ? xs.filter((x) => x !== null && typeof x === "object" && !Array.isArray(x)) : []);
+export const objectsOf = (xs) => (Array.isArray(xs) ? xs.filter((x) => objectOf(x) !== null) : []);
 /** The strings of a list (a session's types, an analysis's texts); [] for anything but an array. */
 export const textsOf = (xs) => (Array.isArray(xs) ? xs.filter((x) => typeof x === "string") : []);
 /** A session's analysis when it is a plain object the panel can read, else null. */
-export const analysisOf = (raw) => (raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : null);
+export const analysisOf = objectOf;
+/** A label from one of the maps below (LEVEL, QUALITY, ...) for a key read from a document, else undefined. */
+export const labelIn = (map, k) => (typeof k === "string" && Object.hasOwn(map, k) ? map[k] : undefined);
 
 /**
  * The text for this browser's data when a newer version wrote it (status.future), else null. The engine then refuses every
@@ -76,6 +90,21 @@ export function assessmentOf(r) {
   const aa = r?.analysis?.attack_assessment;
   if (aa) return aa;
   return r && typeof r.level === "string" ? { level: r.level, score: r.score ?? 0, label: r.label ?? null } : null;
+}
+
+/**
+ * The assessment label without what the level badge beside it already says, for the narrow table cell:
+ * "likely (firewall-only): a, b" -> "a, b", "suspected horizontal scanning" -> "horizontal scanning", and nothing for
+ * "no indication ..." and "unknown: ..." (the badge says it all). Any other label is kept whole.
+ */
+export function labelAfterLevel(aa) {
+  const label = typeof aa?.label === "string" ? aa.label.trim() : "", lv = typeof aa?.level === "string" ? aa.level : "";
+  if (!label || lv === "no_indication" || lv === "unknown") return "";
+  const low = label.toLowerCase(), badge = String(LEVEL[lv]?.label || "").toLowerCase();
+  for (const pre of [badge && `${badge}: `, `${lv}: `, `${lv} `]) {
+    if (pre && low.startsWith(pre) && label.length > pre.length) return capitalise(label.slice(pre.length));
+  }
+  return capitalise(label);
 }
 
 /** Table order of the Score column: level rank × 100 + score; −1 without a five-part assessment (older runs, normal sessions). */
@@ -110,15 +139,15 @@ export function markPhrase(cfg) {
 export const runMarkPhrase = (run, cfg) => markPhrase({ ...cfg, ...(run?.session_params || {}), ...(isLegacyRun(run) ? { session_cap: 0 } : {}) });
 
 const pl = (n, one, many = `${one}s`) => `${fmtNum(n)} ${n === 1 ? one : many}`;
-const num = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(Number(x)) ? "–"
-  : Number(x).toLocaleString(undefined, { maximumFractionDigits: d }));
-const pct = (x, d = 1) => (x === null || x === undefined ? "–" : `${num(100 * x, d)}%`);
+// numbers only: a document's "12" or [3] is not a measure (Number() would read both as one)
+const num = (x, d = 3) => (numberOf(x) === null ? "–" : x.toLocaleString(undefined, { maximumFractionDigits: d }));
+const pct = (x, d = 1) => (numberOf(x) === null ? "–" : `${num(100 * x, d)}%`);
 
 /** One subnet_coverage row as text (D4). */
 export function coverageLine(c) {
   const ipv6 = typeof c.subnet === "string" && c.subnet.includes(":");
-  const head = `${c.subnet}: ${pl(c.dsts, "address", "addresses")} targeted${ipv6 || c.of_254 === null || c.of_254 === undefined ? "" : ` (${fmtNum(c.of_254 * 100, 1)}% of .1–.254)`}`;
-  if (!c.known) return `${head}; no addresses with permitted traffic in the baseline`;
+  const head = `${textOf(c.subnet) || "–"}: ${pl(c.dsts, "address", "addresses")} targeted${ipv6 || numberOf(c.of_254) === null ? "" : ` (${fmtNum(c.of_254 * 100, 1)}% of .1–.254)`}`;
+  if (!(numberOf(c.known) > 0)) return `${head}; no addresses with permitted traffic in the baseline`;
   return `${head}; ${fmtNum(c.known_targeted)} of the ${pl(c.known, "address", "addresses")} with permitted traffic in the baseline, `
     + `${fmtNum(c.unknown_targeted)} never seen`;
 }
@@ -128,13 +157,14 @@ export const PROTOCOLS = [["tcp", "tcp"], ["udp", "udp"], ["icmp", "icmp"], ["ot
 
 /** The rows of a "By direction" / "By protocol" mini table: non-empty splits only, the ratio cell as text (D9, D12). */
 export function splitRows(split, names) {
-  if (!split || typeof split !== "object") return [];
-  return names.filter(([k]) => split[k]?.flows > 0).map(([k, label]) => {
+  if (!objectOf(split)) return [];
+  return names.filter(([k]) => numberOf(objectOf(split[k])?.flows) > 0).map(([k, label]) => {
     const s = split[k];
     const ratio = s.sent_rcvd_ratio !== null && s.sent_rcvd_ratio !== undefined ? num(s.sent_rcvd_ratio)
       : s.sent > 0 ? "nothing received" : "–";
-    const zero = s.zero_rcvd_edges > 0 ? ` (${pl(s.zero_rcvd_edges, "connection")} received nothing)` : "";
-    return { key: k, label, flows: s.flows, peers: s.peers, blocked: s.blocked, ratio: ratio + zero };
+    const zero = numberOf(s.zero_rcvd_edges) > 0 ? `${pl(s.zero_rcvd_edges, "connection")} received nothing` : "";
+    // ratio: the cell's text; value and note: its two parts, which the panel shows on two lines
+    return { key: k, label, flows: s.flows, peers: s.peers, blocked: s.blocked, ratio: zero ? `${ratio} (${zero})` : ratio, value: ratio, note: zero };
   });
 }
 
@@ -162,7 +192,7 @@ export function sessionMeasures(f, minIntervals = 5) {
   // the share from the counts, rounded as the triage's context line rounds it, so the two never differ
   row("Blocked share", ["blocked_flows", "flows"], () => `${num(f.blocked_flows)} of ${num(f.flows)} (${blockedPct(f.blocked_flows, f.flows)})`,
     { title: BLOCKED_HELP, help: true });
-  row("Mean gap between flows", ["mean_delta_s"], () => (f.mean_delta_s === null ? "–" : `${num(f.mean_delta_s)} s`));
+  row("Mean gap between flows", ["mean_delta_s"], () => (numberOf(f.mean_delta_s) === null ? "–" : `${num(f.mean_delta_s)} s`));
   row("Earlier sessions of this source IP", ["host_history_sessions"], () => num(f.host_history_sessions));
   row("Destinations", ["distinct_peers"], () => num(f.distinct_peers)
     + (has("internal_peers", "external_peers") ? ` (${num(f.internal_peers)} internal / ${num(f.external_peers)} external)` : ""));
@@ -180,7 +210,7 @@ export function sessionMeasures(f, minIntervals = 5) {
     () => `${pct(f.top_service_flow_share)} of flows, ${pct(f.top_service_byte_share)} of bytes`);
   if (has("by_direction")) out.push({ label: "By direction", head: "Direction", table: splitRows(f.by_direction, DIRECTIONS) });
   if (has("by_protocol")) out.push({ label: "By protocol", head: "Protocol", table: splitRows(f.by_protocol, PROTOCOLS) });
-  row("Sequential destinations", ["seq_dst_share"], () => (f.seq_dst_share === null ? "–" : pct(f.seq_dst_share))
+  row("Sequential destinations", ["seq_dst_share"], () => pct(f.seq_dst_share)
     + (f.first_contact_ties > 0 ? ` (${pl(f.first_contact_ties, "same-second tie")})` : ""));
   if (has("subnet_coverage")) {
     const cov = objectsOf(f.subnet_coverage);
@@ -191,11 +221,11 @@ export function sessionMeasures(f, minIntervals = 5) {
   row("Timing", ["regular_edges", "irregular_edges"],
     () => `${num(f.regular_edges)} regular, ${pl(f.irregular_edges, "irregular connection")} (≥ ${minIntervals} intervals)`);
   if (has("after_block")) {
-    const b = f.after_block;
-    out.push(b ? {
+    const b = objectOf(f.after_block);
+    out.push(b && numberOf(b.first_block_s) !== null ? {
       label: "First contacts after the first fully blocked connection",
       text: `first fully blocked connection at +${num(b.first_block_s)}s; ${pl(b.new_services_after, "service")} first contacted later`
-        + (b.first_change_s === null || b.first_change_s === undefined ? "" : `, the first ${num(b.first_change_s)}s later`),
+        + (numberOf(b.first_change_s) === null ? "" : `, the first ${num(b.first_change_s)}s later`),
       note: AFTER_BLOCK_NOTE,
     } : { label: "First contacts after the first fully blocked connection", text: "–" });
   }
@@ -214,6 +244,71 @@ export function timingCells(e, minIntervals = 5) {
     return { every, cv: "–", cvTitle: e.every_s === 0 && e.cv === null ? "mean interval 0 s: CV undefined" : undefined };
   }
   return { every, cv: num(e.cv, 2) };
+}
+
+// ---- what the session panel shows of a document, its analysis and its neighbours: strings, numbers, null and booleans
+// only (an imported bundle's documents can hold anything; see textOf for why an object must never reach the page)
+const EDGE_NUMBERS = ["flows", "allowed", "blocked", "sent", "rcvd", "offset_s", "last_s", "every_s", "cv", "n_iv"];
+// null stays null (it means something for the timing cells), other non-numbers become undefined (not recorded)
+const edgeNumber = (v) => (v === null ? null : numberOf(v) ?? undefined);
+
+/** A Key signals row: pillar, severity, text, and the details the text does not already show. */
+function signalView(s) {
+  const text = textOf(s.text) || textOf(s.kind) || "–";
+  const details = Array.isArray(s.details) ? s.details.map(textOf).filter(Boolean) : [];
+  return { pillar: textOf(s.pillar) || "signal", severity: textOf(s.severity) || "?", text, details,
+           more: details.some((d) => !text.includes(d)) };
+}
+
+/**
+ * The parts of a session document the panel shows as they are: {sid, entity, start, end, text, signals, edges, edgeNote}.
+ * Lists keep their objects only; a Connections row keeps dst, service, internal and its numbers.
+ */
+export function panelDoc(doc) {
+  const d = objectOf(doc) || {};
+  const rows = objectsOf(d.edges);
+  return {
+    sid: textOf(d.session_id), entity: textOf(d.entity), start: numberOf(d.start), end: numberOf(d.end), text: textOf(d.text),
+    signals: objectsOf(d.signals).map(signalView),
+    edges: rows.filter((e) => !e.note).map((e) => ({
+      dst: textOf(e.dst), service: textOf(e.service), internal: e.internal === true,
+      ...Object.fromEntries(EDGE_NUMBERS.map((k) => [k, edgeNumber(e[k])])),
+    })),
+    edgeNote: textOf(rows.find((e) => e.note)?.note),
+  };
+}
+
+/** Vector-DB hits (the panel's neighbour lists, Query by example): [{sid, score, start, text}], hits without a session id left out. */
+export function neighbourView(hits) {
+  return objectsOf(hits).map((h) => {
+    const m = objectOf(h.meta) || {};
+    return { sid: textOf(m.session_id), score: numberOf(h.score), start: numberOf(m.start), text: textOf(h.text) };
+  }).filter((h) => h.sid);
+}
+
+/** The five-part triage of an analysis (analysisOf) as the panel shows it. */
+export function triageView(a) {
+  const aa = objectOf(a.attack_assessment) || {}, ex = objectOf(a.execution) || {}, q = objectOf(a.evidence_quality) || {};
+  const level = textOf(aa.level), none = level === "no_indication" || level === "unknown";
+  return {
+    backend: a.backend === "heuristic" ? "heuristic" : "LLM", level, label: capitalise(aa.label), score: numberOf(aa.score), none,
+    notable: none ? notableText(a.summary) : "",
+    patterns: none ? [] : objectsOf(aa.patterns).map((p) => ({ key: textOf(p.key), name: textOf(p.name), evidence: textsOf(p.evidence),
+                                                               validate: textOf(p.validate) })),
+    execution: { label: textOf(ex.label), reasons: textsOf(ex.reasons), note: textOf(ex.adaptive_note) },
+    quality: { text: labelIn(QUALITY, q.rating) || textOf(q.rating) || "–", reasons: textsOf(q.reasons), notChecked: textOf(q.not_checked) },
+    impact: textOf(a.impact), ai: textOf(a.ai_involvement),
+    context: textsOf(a.context), techniques: textsOf(a.attack_techniques), actions: textsOf(a.recommended_actions),
+  };
+}
+
+/** The 0.3.0 triage of a run made by an older version (verdict, risk score) as the panel shows it. */
+export function legacyTriageView(a) {
+  return {
+    verdict: textOf(a.verdict), risk: numberOf(a.risk_score), summary: textOf(a.summary),
+    factors: objectsOf(a.risk_factors).map((f) => ({ modifier: textOf(f.score_modifier), text: textOf(f.explanation) })),
+    techniques: textsOf(a.attack_techniques), actions: textsOf(a.recommended_actions),
+  };
 }
 
 const COUNTS = ["true_positive", "false_positive", "expected", "unknown", "not_reviewed"];
@@ -273,7 +368,7 @@ export const NOTE_PLACEHOLDER = "Why? (optional; kept in this browser and in bun
 /** The session panel's Key signals when the session has none. */
 export const NO_SIGNALS = "None - the session matched this source IP's history.";
 /** The Vector DB view's Maintenance card: what a bundle carries, and what importing one does with dispositions. */
-export const BUNDLE_SUB = "Bundles (.fpvdb) carry the baseline vectors, fingerprints, host profiles and thresholds, and your dispositions "
+export const BUNDLE_SUB = "Bundles (.fpvdb) carry the baseline vectors, fingerprints, source IP profiles and thresholds, and your dispositions "
   + "with their notes - share one with a colleague, or move a baseline between browsers. Importing a bundle adds its dispositions to "
   + "yours: for a session in both, the newer one is kept.";
 export const ACCEPT_HELP = "Adds this session to the baseline as normal behaviour: its fingerprint becomes a neighbour for future sessions, "
@@ -371,8 +466,257 @@ export function p99Help(tune, key) {
 export const SESSION_CAP_HELP = "Activity that began at least the window before a multiple of this period (UTC) gets a new session there "
   + "(24 hours: just after midnight), so always-on source IPs are fingerprinted too. Off = only silence starts a session. Shorter caps "
   + "give always-on source IPs more looks a day but cost more: 6 hours makes about 1.8× the sessions and 3–4× the detection time on "
-  + "large estates.";
+  + "large estates (estimated, not measured).";
 export const RARE_PEER_HELP = "An external peer is rare when this source IP had no permitted traffic to it in the baseline and fewer than "
   + "this many other baseline source IPs had. 1: no other source IP. 0 turns the signal off.";
 export const AUTH_REPEAT_HELP = "Permitted flows to an authentication port (SSH, RDP, SMB, Kerberos, LDAP, WinRM ports) on a destination "
   + "this source IP had no permitted traffic to on that port before.";
+/** The session cap's choices in Settings (§2.3), as [seconds, label]. */
+export const SESSION_CAP_OPTIONS = [[0, "off"], [14400, "4 hours"], [21600, "6 hours"], [28800, "8 hours"], [43200, "12 hours"], [86400, "24 hours"]];
+
+/**
+ * A select's options, plus the current value as "{value} s" when it is not one of them (e.g. a session cap set with the
+ * Python CLI and imported), so the page shows what is in use.
+ */
+export function optionsWith(options, value) {
+  return options.some(([v]) => String(v) === String(value)) ? options : [...options, [value, `${value} s`]];
+}
+
+// ---- signal names in the Overview heatmap, the Anomalies "Top signal" column and the graph's node info (§6.12) ----
+export const SIGNAL_LABEL = {
+  new_host: "new source IP", novel_service: "novel service", novel_internal_peer: "novel internal peer",
+  novel_internal_subnet: "novel subnet", rare_external_peer: "rare external peer", machine_speed_fanout: "machine-speed fan-out",
+  periodic_beacon: "periodic beacon", horizontal_sweep: "horizontal sweep", vertical_scan: "vertical scan",
+  lateral_admin_fanout: "permitted admin-port fan-out", high_deny_ratio: "high blocked share", large_upload: "large upload",
+  persistent_retry: "repeated blocked attempts", blocked_admin_fanout: "blocked admin-port attempts",
+  broad_discovery: "broad discovery", auth_service_repeat: "repeated auth-port connections",
+};
+/** A signal kind's label; a kind without one reads as its words (a run from a newer version may have more kinds). */
+export const sigLabel = (k) => (Object.hasOwn(SIGNAL_LABEL, k) ? SIGNAL_LABEL[k] : typeof k === "string" ? k.replace(/_/g, " ") : "–");
+
+// ---- cap-boundary sessions: their own OUTLIER threshold (cap_outlier_threshold) ----
+export const CAP_OUTLIER_HELP = "For sessions that start less than the idle gap after a multiple of the session cap (UTC): 00:00–00:30 UTC "
+  + "with the 24-hour cap and the default idle gap. Most are an always-on source IP's activity cut at the boundary, usually a server's, "
+  + "and look less like other sessions than a real start does. Auto-tune suggests it from the baseline's own such sessions and Apply "
+  + "sets it; empty: they use the OUTLIER threshold.";
+// the cap chosen in Settings is off: sessions cut with a cap (a stored run, a file) still have cap-boundary sessions
+export const CAP_OUTLIER_OFF = " With the session cap off, it applies only to sessions cut with one: a re-score of a run made with the "
+  + "cap, or files exported with it.";
+
+const thr = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+/**
+ * Whether a run's sessions were cut with a session cap, so some can be cap-boundary sessions (never in an older version's
+ * run): its session settings, or any of the ways its files were cut (session_cuts).
+ */
+export const runCapOn = (run) => !!run && !isLegacyRun(run)
+  && [run.session_params, ...(Array.isArray(run.session_cuts) ? run.session_cuts : [])].some((p) => Number(p?.session_cap) > 0);
+/** The cap-boundary threshold a run used, or null: none was set, or the run had no session cap. */
+export const runCapThreshold = (run) => (runCapOn(run) ? thr(run?.thresholds?.cap_outlier) : null);
+
+/** The Anomalies tab's "Thresholds for this run": the cap-boundary threshold only when the run had a cap and one was set. */
+export function runThresholdsText(run) {
+  const t = run?.thresholds || {};
+  const capThr = runCapThreshold(run);
+  const cap = capThr !== null ? `, cap-boundary sessions < ${capThr}` : "";
+  return `OUTLIER < ${t.outlier}${cap}, CLUSTER ≥ ${t.cluster}`;
+}
+
+/** The Overview's OUTLIER tile note: the threshold, and the cap-boundary one when the run used it (as runThresholdsText). */
+export function outlierTileNote(run) {
+  const capThr = runCapThreshold(run);
+  return `NN similarity < ${run?.thresholds?.outlier}${capThr !== null ? `; cap-boundary < ${capThr}` : ""}`;
+}
+
+/**
+ * The log events the engine sent before the page listened (start()'s worker fallback, init's warnings on the stored
+ * data), given to the first listener at once: its warnings and errors as one toast, a line each, or null. Toasted one
+ * by one they would push each other off the stack, which keeps two.
+ */
+export function startupToast(events) {
+  const shown = (Array.isArray(events) ? events : []).filter((e) => e?.type === "log" && (e.level === "warn" || e.level === "error"));
+  if (!shown.length) return null;
+  return { message: shown.map((e) => String(e.message)).join("\n"), level: shown.some((e) => e.level === "error") ? "error" : "warn",
+           lines: shown.length };
+}
+
+/** Whether the configured thresholds differ from those a run used (then re-scoring changes it). */
+export function thresholdsChanged(run, cfg) {
+  const t = run?.thresholds || {};
+  return t.outlier !== cfg.outlier_threshold || t.cluster !== cfg.cluster_threshold
+    || (runCapOn(run) && thr(t.cap_outlier) !== thr(cfg.cap_outlier_threshold));
+}
+
+/** The session panel's note under Result for a cap-boundary session of a run: which OUTLIER threshold it was compared with. */
+export function capBoundaryLine(doc, thresholds) {
+  if (doc?.cap_boundary !== true || !thresholds || typeof thresholds !== "object") return "";
+  return thr(thresholds.cap_outlier) !== null
+    ? `Starts just after a session-cap boundary: compared with the cap-boundary threshold (OUTLIER below ${thresholds.cap_outlier}).`
+    : `Starts just after a session-cap boundary; no cap-boundary threshold was set, so the OUTLIER threshold applied (below ${thresholds.outlier}).`;
+}
+
+/**
+ * An auto-tune result's cap-boundary part: {value, note, sessions, sampled} (value null with the reason in note when
+ * there were too few such sessions), or null when the baseline had no session cap or the result is from an older version.
+ */
+export function capSuggestion(tune) {
+  const g = tune?.groups?.cap_boundary;
+  if (!g || typeof g !== "object") return null;
+  const value = thr(tune.suggested_cap_outlier_threshold);
+  return { value, note: value === null && typeof tune.cap_outlier_note === "string" ? tune.cap_outlier_note : null,
+           sessions: thr(g.sessions), sampled: thr(g.sampled) };
+}
+
+/** The Vector DB tab's sentence on the cap-boundary suggestion ("" when there is none to show). */
+export function capTuneText(tune, cfg) {
+  const cs = capSuggestion(tune);
+  if (!cs) return "";
+  if (cs.value === null) return cs.note || "";
+  const cur = thr(cfg?.cap_outlier_threshold);
+  return `Cap-boundary sessions (${cs.sessions === null ? "–" : fmtNum(cs.sessions)} in the baseline): suggested ${cs.value} `
+    + `(current ${cur === null ? "the OUTLIER threshold" : cur}).`;
+}
+
+// ---- Data & baseline: why a button is disabled, the thresholds notice, the source IP hint ----
+
+/** Auto-tune (Data) and Run tuning (Vector DB) need at least this many baseline sessions (the engine's leave-one-out). */
+export const MIN_TUNE_SESSIONS = 10;
+/** The title and note of Build baseline and Append while no baseline data is loaded (one text, so the note says it once). */
+export const NO_BASELINE_DATA = "Build baseline and Append need baseline data: search Splunk or choose files above.";
+/** Append's title and note for a baseline from an older version (the engine refuses to add to it). */
+export const LEGACY_APPEND = "Append needs a baseline built by this version: use Build baseline to replace it.";
+
+/**
+ * Auto-tune, Run tuning, Apply and Keep current thresholds while the stored baseline is not the one this page holds (another
+ * tab built, appended, learned, imported or cleared since it loaded): the engine refuses them (status.baselineChanged).
+ */
+export const BASELINE_CHANGED = "The baseline was changed in another browser tab: reload this page before tuning or setting thresholds.";
+/** Why Apply (Data) and Apply suggestion (Vector DB) are disabled, or null. */
+export const applyBlock = (status) => (status?.baselineChanged === true ? BASELINE_CHANGED : null);
+
+/** Why auto-tuning is disabled, or null: name is the button's ("Auto-tune" on the Data tab, "Run tuning" on Vector DB). */
+export function tuneBlock(status, name = "Auto-tune") {
+  const b = status?.baseline || {}, n = Number(b.sessions) || 0;
+  return futureText(status) || applyBlock(status) || (b.format === "legacy" ? `${name} needs a baseline built by this version: rebuild the baseline first.`
+    : !n ? `${name} needs a baseline of at least ${MIN_TUNE_SESSIONS} sessions: build or import one first.`
+    : n < MIN_TUNE_SESSIONS ? `${name} needs at least ${MIN_TUNE_SESSIONS} baseline sessions; this baseline has ${fmtNum(n)}.` : null);
+}
+
+/** The Vector DB tuning fields' ranges (their inputs' min and max). */
+export const TUNE_RANGES = Object.freeze({ outlierPct: ["Outlier percentile", 0, 50], margin: ["Margin", 0, 0.5] });
+
+/**
+ * The Vector DB Run tuning parameters from its two fields as typed (text, each keystroke: the fields keep "0." and "2."
+ * while they are typed): {params: {outlierPct, margin}} as numbers, or {error} naming each field that is empty or not a
+ * number in its range, so a value the fields' range refuses never reaches the engine.
+ */
+export function tuneParams(text) {
+  const params = {}, errors = [];
+  for (const [k, [label, lo, hi]] of Object.entries(TUNE_RANGES)) {
+    const t = String(text?.[k] ?? "").trim(), v = t === "" ? NaN : Number(t);
+    if (Number.isFinite(v) && v >= lo && v <= hi) params[k] = v;
+    else errors.push(`${label} must be a number from ${lo} to ${hi}${t === "" ? "" : ` (got ${t})`}`);
+  }
+  return errors.length ? { error: `Not tuned: ${errors.join("; ")}` } : { params };
+}
+
+/**
+ * Why each Data & baseline action is disabled (null: it is not), for the button's title and the note beside its row
+ * (blockedNote). The engine refuses the same cases.
+ */
+export function dataBlocks(status) {
+  const b = status?.baseline || {}, n = Number(b.sessions) || 0, legacy = b.format === "legacy";
+  const loadedB = Number(status?.datasets?.baseline?.sessions) > 0, loadedL = Number(status?.datasets?.live?.sessions) > 0;
+  const future = futureText(status);
+  return {
+    build: loadedB ? null : NO_BASELINE_DATA,
+    append: future || (!loadedB ? NO_BASELINE_DATA : !n ? "Append needs a baseline to add to: use Build baseline." : legacy ? LEGACY_APPEND : null),
+    export: n ? null : "Export needs a baseline: build or import one first.",
+    tune: tuneBlock(status),
+    analyse: future || (!n ? "Analyse needs a baseline: build or import one first." : legacy ? LEGACY_BASELINE
+      : !loadedL ? "Analyse needs data: search Splunk or choose files above." : null),
+    rescore: future || (status?.run?.legacy ? LEGACY_RESCORE : legacy ? LEGACY_BASELINE : null),
+  };
+}
+
+/** Re-score last run's title while it is enabled: it judges the run again and adds nothing to the baseline. */
+export const RESCORE_HELP = "Judge the last run again with the current thresholds. It adds no sessions to the baseline, even with "
+  + "\"fold clean sessions into the baseline\" ticked: only Analyse does that.";
+
+/** The Vector DB tab's Maintenance buttons: why Export and Clear last run are disabled, or null. */
+export const maintenanceBlocks = (status, run) => ({
+  export: Number(status?.baseline?.sessions) > 0 ? null : "Export needs a baseline: build or import one first.",
+  clearRun: run ? null : "There is no detection run to clear.",
+});
+
+/** The note beside a row of buttons: each disabled button's reason, once. "" when none is disabled. */
+export const blockedNote = (...reasons) => [...new Set(reasons.filter((r) => typeof r === "string" && r))].join(" ");
+
+/** The Data tab's Thresholds card while the thresholds were not set for this baseline (engine settings.thresholdsSet). */
+export const THRESHOLDS_NOT_TUNED = "Thresholds not tuned for this baseline: run Auto-tune and Apply, or keep the current ones.";
+/** The button beside the notice, and its title: it marks the thresholds in use as set for this baseline. */
+export const KEEP_THRESHOLDS = "Keep current thresholds";
+export const KEEP_THRESHOLDS_HELP = "Use the thresholds shown here for this baseline without tuning. The notice goes away.";
+/** A session cap as Settings names it ("6 hours"), or "{seconds} s" for another value. */
+export const capName = (cap) => SESSION_CAP_OPTIONS.find(([v]) => v === Number(cap))?.[1] ?? `${cap} s`;
+/**
+ * The notice's sentences on cap-boundary sessions when the baseline was cut with a session cap (its recorded session settings;
+ * the current ones for a baseline that recorded none): which threshold they use now, and how they get their own (Apply sets
+ * one only when the baseline holds at least CAP_TUNE_MIN of them, and clears it otherwise).
+ */
+export function capNotice(cfg, baseline = null) {
+  const cut = baseline?.session_params;
+  const cap = Number(cut && typeof cut === "object" && Object.hasOwn(cut, "session_cap") ? cut.session_cap : cfg?.session_cap);
+  if (!(cap > 0)) return "";
+  const when = `With the session cap on, sessions that start just after a cap boundary (every ${capName(cap)} from 00:00 UTC)`;
+  const own = thr(cfg?.cap_outlier_threshold);
+  return own === null
+    ? ` ${when} use the OUTLIER threshold. Apply gives them their own when the baseline holds at least ${CAP_TUNE_MIN} of them. You can also set one in Settings → Detection.`
+    : ` ${when} use the cap-boundary threshold ${own}. Apply replaces it, or clears it when the baseline holds fewer than ${CAP_TUNE_MIN} of them.`;
+}
+/**
+ * The notice while a usable baseline's OUTLIER thresholds were neither applied from its auto-tune result, set by hand nor
+ * kept (KEEP_THRESHOLDS) since it was built or imported, and Auto-tune can run (so not while another tab changed the
+ * baseline: Keep would be refused, and the Auto-tune note says why); else null. THRESHOLDS_NOT_TUNED, then capNotice for the
+ * session cap the baseline was cut with.
+ */
+export const thresholdsNotice = (status) => (Number(status?.baseline?.sessions) > 0 && status?.settings?.thresholdsSet === false
+  && !tuneBlock(status) ? THRESHOLDS_NOT_TUNED + capNotice(status?.cfg, status?.baseline) : null);
+
+/** The header's storage pill: navigator.storage.estimate() counts the whole site (origin), every user's data in this browser. */
+export const STORAGE_HELP = "Browser storage used by this Splunk site, all users of this browser: everything the site stores in this "
+  + "browser profile counts, including every Splunk user's FortiPrint data, not only yours.";
+export const storagePill = (usage) => `${fmtBytes(usage)} browser storage (all users)`;
+
+// What Splunk reads when the search is narrowed to the list (spl.js hostPushdown). Measured on Splunk 10.6 with raw events: on one
+// day of 5,805,922 events, one address read 2.6% of them, a /24 9% or 29%, and a list of 36 single addresses 84% (4,865,016);
+// over five days of 28,879,709 the same list read 82% (23,676,008). The four addresses 10.20.1.85-88 read 81,647 events of that
+// day, and the /24 that holds them 1,705,833, about 21 times more. The index scan finds the events that hold an entry's numbers
+// anywhere in the event, not only in the source IP field, and a range fixes fewer numbers than an address in it: it reads at least
+// the events of every address it holds.
+export const NARROWED = {
+  raw: "Splunk then reads only the events that hold an entry's numbers anywhere (for a range, the numbers it fixes; for IPv6, at most "
+    + "its first 96 bits). One or a few addresses usually read far fewer events than a full search. A range reads at least the events "
+    + "of every address in it, and often many more. Each entry adds its own events, so a long list can read most events in the time range.",
+  tstats: "Splunk then reads only these addresses' summary rows (a range widened to its whole octets), usually far fewer than a full search.",
+};
+
+/**
+ * The hint under a Data tab source IP field: what an empty list means, what a list changes, and what Splunk reads with this
+ * source. hint: { source, clusterMin, oneSearch } (oneSearch: whether the base search is one search command, undefined until
+ * the engine has checked).
+ */
+export function hostHint(purpose, value, { source, clusterMin, oneSearch }) {
+  const { hosts, errors } = parseHosts(value);
+  const head = hosts.length || errors.length ? "Replaces Settings → Sources for this search."
+    : "Empty: the sources picked in Settings → Sources (internal only by default). A list replaces that setting for this search.";
+  const what = purpose === "baseline"
+    ? " Leave it empty for a baseline: FortiPrint judges an external peer by how many baseline source IPs reached it, so a baseline of a few "
+      + "source IPs makes most external peers look rare, and other source IPs have no history."
+    : ` Listed source IPs get the same sessions and scores as in a full search, except that CLUSTER (alike sessions from ${clusterMin} or more `
+      + "source IPs) sees only the listed source IPs. A filtered search is cut into fewer time slices. A session's flows after the window "
+      + "are counted only to the end of its slice's search, so the count can differ from a full search. When the session's last flow "
+      + "comes no more than the idle gap before that end, it may still be running, and its evidence quality is rated limited."
+      + (source === "tstats" ? " A long connection crossing a slice boundary can also count as one flow or two, which can change scores slightly." : "");
+  if (!hosts.length || errors.length || (source === "raw" && oneSearch === undefined)) return head + what;
+  return `${head}${what} ${hostPushdownNote(source, hosts, { oneSearch }) || NARROWED[source] || ""}`;
+}

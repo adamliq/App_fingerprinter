@@ -2,8 +2,9 @@ import { useContext, useMemo, useState, useEffect } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, Empty, DataTable, Seg, TypeBadges, Verdict, Level, Score, SessionPanel, EXEC_SHORT, QUALITY, analystActions } from "../components.jsx";
 import { fmtScore, fmtTime, fmtNum, download } from "../format.js";
-import { sigLabel } from "./overview.jsx";
-import { LEGACY_RUN_BANNER, QUALITY_SHORT, DISPOSITION_SHORT, isLegacyRun, isLegacyAnalysis, assessmentOf, rankKey, capitalise, futureText } from "../triage.js";
+import { sigLabel } from "../triage.js";
+import { LEGACY_RUN_BANNER, QUALITY_SHORT, DISPOSITION_SHORT, isLegacyRun, isLegacyAnalysis, assessmentOf, labelAfterLevel, rankKey, capitalise, futureText,
+         runThresholdsText, thresholdsChanged } from "../triage.js";
 
 const LEVELS = [["any", "any level"], ["likely", "likely"], ["suspected", "suspected"], ["possible", "possible"], ["no_indication", "no indication"], ["unknown", "unknown"]];
 const SUB = "Only sessions flagged OUTLIER or CLUSTER are triaged. Sorted by attack assessment, then score. The triage is a first-pass, "
@@ -12,17 +13,24 @@ const SUB = "Only sessions flagged OUTLIER or CLUSTER are triaged. Sorted by att
 const Dash = () => <span class="fp-muted">–</span>;
 
 export function AnomaliesView() {
-  const { engine, env, run, status, dispositions, refreshDispositions, runOp, focus, setFocus, toast, showGraph, setTab } = useContext(Ctx);
+  const { engine, env, run, status, dispositions, refreshDispositions, runOp, refuseBusy, focus, setFocus, toast, showGraph, setTab } = useContext(Ctx);
   const [scope, setScope] = useState("anomalies");
   const [type, setType] = useState("all");
   const [q, setQ] = useState("");
-  const [minScore, setMinScore] = useState(0);
+  // the score field as typed, each keystroke (text: a number kept here was written back into the focused field at the next
+  // render, so "2." became "2" and a 5 typed next made 52); read as a number for the filter, and shown so when the field is left
+  const [minScoreText, setMinScoreText] = useState("0");
+  const minScore = Number(minScoreText) || 0;
   const [level, setLevel] = useState("any");
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0); // the session was added to or removed from the baseline
   const selected = focus.session;
 
+  // the stored labels and notes, those another browser tab saved included, are read when the table is shown and when a
+  // session is opened: a label chosen in a tab that had not read them showed none, and its empty note box erased the stored
+  // note (a failed read leaves the labels this page has)
+  useEffect(() => { refreshDispositions().catch(() => {}); }, [selected]);
   useEffect(() => {
     if (!selected) { setDetail(null); return; }
     let alive = true;
@@ -48,26 +56,31 @@ export function AnomaliesView() {
   if (!run) return <Empty title="No detection run yet">Analyse recent traffic on <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button>.</Empty>;
 
   const exportRun = async (format) => {
-    const r = await engine.call("exportRun", { format });
+    if (refuseBusy()) return; // another operation runs: the engine would refuse the export
+    let r;
+    try { r = await engine.call("exportRun", { format }); } catch (e) { toast(e.message, "error"); return; }
     download(`fortiprint-run-${new Date(run.at).toISOString().slice(0, 16).replace(/[:T]/g, "")}.${format}`, r.text, r.mime);
   };
 
   const legacy = isLegacyRun(run);
   const accepted = new Set(dispositions?.accepted || []);
-  const actions = analystActions({ engine, runOp, toast, refreshDispositions, onChanged: () => setReload((n) => n + 1) });
+  const actions = analystActions({ engine, runOp, refuseBusy, toast, refreshDispositions, onChanged: () => setReload((n) => n + 1) });
   const columns = [
     { key: "assessment", label: "Assessment", sort: rankKey, render: (r) => {
       if (isLegacyAnalysis(r.analysis)) return <Verdict verdict={r.analysis.verdict} muted />;
       const aa = assessmentOf(r);
-      return aa ? <span class="fp-row" style={{ gap: "6px" }}><Level level={aa.level} />{aa.label && <span>{capitalise(aa.label)}</span>}</span> : <Dash />;
+      if (!aa) return <Dash />;
+      // the badge, then the patterns (two lines at most; the whole label on hover and in the session panel)
+      const rest = labelAfterLevel(aa);
+      return <span class="fp-assess" title={aa.label ? capitalise(aa.label) : undefined}><Level level={aa.level} />{rest && <span class="fp-assess-rest">{rest}</span>}</span>;
     } },
     { key: "score", label: "Score", num: true, sort: rankKey, render: (r) => {
       const aa = isLegacyAnalysis(r.analysis) ? null : assessmentOf(r);
       return aa ? <Score score={aa.score} /> : <Dash />;
     } },
-    { key: "execution", label: "Execution", sort: (r) => r.analysis?.execution?.class ?? r.exec_class ?? null,
+    { key: "execution", label: "Execution", nowrap: true, sort: (r) => r.analysis?.execution?.class ?? r.exec_class ?? null,
       render: (r) => EXEC_SHORT[r.analysis?.execution?.class ?? r.exec_class] || <Dash /> },
-    { key: "evidence", label: "Evidence", sort: (r) => r.analysis?.evidence_quality?.rating ?? r.quality ?? null, render: (r) => {
+    { key: "evidence", label: "Evidence", nowrap: true, sort: (r) => r.analysis?.evidence_quality?.rating ?? r.quality ?? null, render: (r) => {
       const q = r.analysis?.evidence_quality?.rating ?? r.quality;
       return QUALITY_SHORT[q] ? <span title={QUALITY[q]}>{QUALITY_SHORT[q]}</span> : <Dash />;
     } },
@@ -76,14 +89,14 @@ export function AnomaliesView() {
       const ap = r.annotations?.approved_source;
       return <span class="fp-mono">{r.entity}{ap && !ap.expired && <span class="fp-tag" title={`Approved source: ${ap.purpose}, owner ${ap.owner}. Still scored.`}>approved (still scored)</span>}</span>;
     } },
-    { key: "start", label: "Start (UTC)", render: (r) => fmtTime(r.start) },
+    { key: "start", label: "Start (UTC)", nowrap: true, render: (r) => fmtTime(r.start) },
     { key: "nn_score", label: "NN sim.", num: true, render: (r) => fmtScore(r.nn_score) },
-    { key: "signals", label: "Top signal", sort: (r) => (r.signals || []).length, render: (r) => {
+    { key: "signals", label: "Top signal", nowrap: true, sort: (r) => (r.signals || []).length, render: (r) => {
       const sg = (r.signals || []).map((x) => (typeof x === "string" ? { kind: x } : x)).filter((x) => x.kind !== "new_host")
         .sort((a, b) => (b.severity || 0) - (a.severity || 0));
       return sg.length ? <span title={sg.map((x) => x.text || sigLabel(x.kind)).join("\n")}>{sigLabel(sg[0].kind)}{sg.length > 1 ? <span class="fp-muted"> +{sg.length - 1}</span> : ""}</span> : <span class="fp-muted">–</span>;
     } },
-    { key: "disposition", label: "Disposition", sort: (r) => (legacy ? null : dispositions?.entries?.[r.session_id]?.label ?? null), render: (r) => {
+    { key: "disposition", label: "Disposition", nowrap: true, sort: (r) => (legacy ? null : dispositions?.entries?.[r.session_id]?.label ?? null), render: (r) => {
       if (legacy) return <Dash />;
       const d = DISPOSITION_SHORT[dispositions?.entries?.[r.session_id]?.label];
       const acc = accepted.has(r.session_id);
@@ -92,7 +105,7 @@ export function AnomaliesView() {
   ];
 
   return (
-    <div class="fp-grid split">
+    <div class="fp-grid split fp-split-table">
       <Card title={scope === "anomalies" ? `Anomalies (${fmtNum(rows.length)})` : `Sessions (${fmtNum(rows.length)})`}
             sub={SUB}
             actions={<>
@@ -108,13 +121,14 @@ export function AnomaliesView() {
           <select class="fp-input" value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Level">
             {LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
-          <label class="fp-check">score ≥ <input class="fp-input" type="number" min="0" max="10" value={minScore} style={{ width: "56px" }} onInput={(e) => setMinScore(Number(e.target.value) || 0)} /></label>
+          <label class="fp-check">score ≥ <input class="fp-input" type="number" min="0" max="10" value={minScoreText} style={{ width: "56px" }}
+                                                          onInput={(e) => setMinScoreText(e.target.value)} onBlur={() => setMinScoreText(String(minScore))} /></label>
         </div>
         <DataTable rows={rows} columns={columns} selectedKey={selected} maxHeight={640}
                    onRowClick={(r) => setFocus((f) => ({ ...f, session: r.session_id }))} />
         <p class="fp-small fp-muted" style={{ marginTop: "8px" }}>
-          Thresholds for this run: OUTLIER &lt; {run.thresholds.outlier}, CLUSTER ≥ {run.thresholds.cluster}
-          {(run.thresholds.outlier !== status.cfg.outlier_threshold || run.thresholds.cluster !== status.cfg.cluster_threshold) && " - the configured thresholds have changed since; re-score the run on Data & baseline."}
+          Thresholds for this run: {runThresholdsText(run)}
+          {thresholdsChanged(run, status.cfg) && " - the configured thresholds have changed since; re-score the run on Data & baseline."}
         </p>
       </Card>
       {/* stuck below the 42 px tab bar; 112 = 52 + .fp-main's 60 px bottom padding, which the grid cannot pass */}

@@ -1,0 +1,653 @@
+{
+ "note": "FortiPrint 0.4.0 fix round 040b (cap-boundary OUTLIER threshold), default settings (session_cap 86400, idle_gap 1800), 20,000-host engine run of stress README section 4, no Splunk: live day 2026-11-07, baseline 2026-11-02..06, regenerated 2026-12-25 with gen.mjs --hosts 20000 --events 10000000 and sessionize_logs.mjs (counts equal T4's 2026-12-20 run). 'tuned' = engine_bench --tune (applied: outlier and cap_outlier thresholds); 'default' = no tune (outlier 0.90, cap_outlier null, so cap-boundary sessions use 0.90). midnight_120s = live sessions starting within 120 s after 00:00Z (T4's analyze.mjs, as T4). cap_boundary_cohort_1800s = the product's cohort: start - floor(start/86400)*86400 < 1800 (00:00:00-00:29:59Z); checks.results_cap_boundary_equals_formula confirms the engine's own cap_boundary flag marks exactly these sessions. 'benign' excludes the 7 planted attack hosts (truth_20k_hosts_2026-11-07.json). Acceptance (R3 / spec 8.2 item 5): capped sessions flagged at <= 1 %. Inputs: engine_20k_hosts_040b.json, engine_20k_hosts_default_040b.json, anomalies_20k_hosts_040b.jsonl, anomalies_20k_hosts_default_040b.jsonl, per-session results (engine_bench --results, not kept: 10.9 MB per run).",
+ "tuned": {
+  "thresholds": {
+   "outlier": 0.9378,
+   "cluster": 0.97,
+   "cap_outlier": 0.9033
+  },
+  "tune": {
+   "outlier": 0.9378,
+   "cap_outlier": 0.9033,
+   "sampled": 3030,
+   "cap_boundary_sessions": 15951,
+   "groups": {
+    "other": {
+     "sessions": 196112,
+     "sampled": 3018,
+     "loo_nn": {
+      "1": 0.9676062984170767,
+      "5": 0.9947219215041971,
+      "50": 0.9980089838959378,
+      "0.5": 0.9577912254682805
+     }
+    },
+    "cap_boundary": {
+     "sessions": 15951,
+     "sampled": 3191,
+     "loo_nn": {
+      "1": 0.9346430743454089,
+      "5": 0.9685716369020969,
+      "50": 0.9999999623966058,
+      "0.5": 0.9232600443128186
+     }
+    }
+   }
+  },
+  "detection": {
+   "anomalies": 100,
+   "outliers": 100,
+   "clusters": 0,
+   "hosts": 100,
+   "rate": 0.0024
+  },
+  "midnight_120s_t4_analyze": {
+   "all": {
+    "sessions": 3091,
+    "flagged": 2,
+    "rate_pct": 0.065,
+    "benign_sessions": 3091,
+    "benign_flagged": 2,
+    "benign_rate_pct": 0.065
+   },
+   "servers": {
+    "sessions": 3000,
+    "flagged": 2,
+    "rate_pct": 0.067,
+    "benign_sessions": 3000,
+    "benign_flagged": 2,
+    "benign_rate_pct": 0.067
+   },
+   "other": {
+    "sessions": 39458,
+    "flagged": 98,
+    "rate_pct": 0.248,
+    "benign_sessions": 39443,
+    "benign_flagged": 91,
+    "benign_rate_pct": 0.231
+   },
+   "all_sessions": {
+    "sessions": 42549,
+    "flagged": 100,
+    "rate_pct": 0.235,
+    "benign_sessions": 42534,
+    "benign_flagged": 93,
+    "benign_rate_pct": 0.219
+   },
+   "by_group": {
+    "midnight_srv": {
+     "sessions": 3000,
+     "flagged": 2,
+     "flagged_benign": 2
+    },
+    "midnight_iot": {
+     "sessions": 91,
+     "flagged": 0,
+     "flagged_benign": 0
+    },
+    "other_iot": {
+     "sessions": 100,
+     "flagged": 0,
+     "flagged_benign": 0
+    },
+    "other_ws": {
+     "sessions": 39358,
+     "flagged": 98,
+     "flagged_benign": 91
+    }
+   }
+  },
+  "cap_boundary_cohort_1800s": {
+   "all": {
+    "sessions": 3191,
+    "flagged": 2,
+    "rate_pct": 0.063,
+    "benign_sessions": 3191,
+    "benign_flagged": 2,
+    "benign_rate_pct": 0.063
+   },
+   "servers": {
+    "sessions": 3000,
+    "flagged": 2,
+    "rate_pct": 0.067,
+    "benign_sessions": 3000,
+    "benign_flagged": 2,
+    "benign_rate_pct": 0.067
+   },
+   "workstations": {
+    "sessions": 0,
+    "flagged": 0,
+    "rate_pct": null,
+    "benign_sessions": 0,
+    "benign_flagged": 0,
+    "benign_rate_pct": null
+   },
+   "iot": {
+    "sessions": 191,
+    "flagged": 0,
+    "rate_pct": 0,
+    "benign_sessions": 191,
+    "benign_flagged": 0,
+    "benign_rate_pct": 0
+   },
+   "non_servers": {
+    "sessions": 191,
+    "flagged": 0,
+    "rate_pct": 0,
+    "benign_sessions": 191,
+    "benign_flagged": 0,
+    "benign_rate_pct": 0
+   }
+  },
+  "cohort_120_to_1800s": {
+   "all": {
+    "sessions": 100,
+    "flagged": 0,
+    "rate_pct": 0,
+    "benign_sessions": 100,
+    "benign_flagged": 0,
+    "benign_rate_pct": 0
+   },
+   "servers": {
+    "sessions": 0,
+    "flagged": 0,
+    "rate_pct": null,
+    "benign_sessions": 0,
+    "benign_flagged": 0,
+    "benign_rate_pct": null
+   },
+   "workstations": {
+    "sessions": 0,
+    "flagged": 0,
+    "rate_pct": null,
+    "benign_sessions": 0,
+    "benign_flagged": 0,
+    "benign_rate_pct": null
+   },
+   "iot": {
+    "sessions": 100,
+    "flagged": 0,
+    "rate_pct": 0,
+    "benign_sessions": 100,
+    "benign_flagged": 0,
+    "benign_rate_pct": 0
+   },
+   "non_servers": {
+    "sessions": 100,
+    "flagged": 0,
+    "rate_pct": 0,
+    "benign_sessions": 100,
+    "benign_flagged": 0,
+    "benign_rate_pct": 0
+   }
+  },
+  "other_than_cohort": {
+   "all": {
+    "sessions": 39358,
+    "flagged": 98,
+    "rate_pct": 0.249,
+    "benign_sessions": 39343,
+    "benign_flagged": 91,
+    "benign_rate_pct": 0.231
+   },
+   "servers": {
+    "sessions": 0,
+    "flagged": 0,
+    "rate_pct": null,
+    "benign_sessions": 0,
+    "benign_flagged": 0,
+    "benign_rate_pct": null
+   },
+   "workstations": {
+    "sessions": 39358,
+    "flagged": 98,
+    "rate_pct": 0.249,
+    "benign_sessions": 39343,
+    "benign_flagged": 91,
+    "benign_rate_pct": 0.231
+   },
+   "iot": {
+    "sessions": 0,
+    "flagged": 0,
+    "rate_pct": null,
+    "benign_sessions": 0,
+    "benign_flagged": 0,
+    "benign_rate_pct": null
+   },
+   "non_servers": {
+    "sessions": 39358,
+    "flagged": 98,
+    "rate_pct": 0.249,
+    "benign_sessions": 39343,
+    "benign_flagged": 91,
+    "benign_rate_pct": 0.231
+   }
+  },
+  "checks": {
+   "results_cap_boundary_true": 3191,
+   "results_cap_boundary_equals_formula": true,
+   "results_flagged": 100,
+   "results_outlier": 100,
+   "anomalies_cap_boundary_true": 2,
+   "anomalies_by_threshold_kind": {
+    "outlier@0.9378": 98,
+    "cap_outlier@0.9033": 2
+   },
+   "results_by_threshold_kind": {
+    "cap_outlier@0.9033": 3191,
+    "outlier@0.9378": 39358
+   },
+   "anomalies_not_in_live": 0,
+   "outlier_rule_holds": true
+  },
+  "nn_ranges": {
+   "attack_flags": [
+    0.6012,
+    0.8158
+   ],
+   "benign_flags": [
+    0.8257,
+    0.937
+   ],
+   "benign_cohort_flags": [
+    0.862,
+    0.8963
+   ],
+   "benign_non_cohort_flags": [
+    0.8257,
+    0.937
+   ]
+  },
+  "cohort_nn_percentiles": {
+   "p001": 0.9085,
+   "p005": 0.9244,
+   "p01": 0.9341,
+   "p05": 0.9616,
+   "p50": 1,
+   "threshold_for_1pct": 0.9341
+  },
+  "other_nn_percentiles": {
+   "p001": 0.9116,
+   "p005": 0.9558,
+   "p01": 0.9695,
+   "p50": 0.998
+  },
+  "attack_flags": [
+   "10.20.0.19@02:41:24 OUTLIER nn=0.6012 thr=outlier",
+   "10.20.1.86@03:00:03 OUTLIER nn=0.8154 thr=outlier",
+   "10.20.1.87@03:00:03 OUTLIER nn=0.791 thr=outlier",
+   "10.20.1.85@03:00:13 OUTLIER nn=0.7755 thr=outlier",
+   "10.20.1.88@03:00:16 OUTLIER nn=0.8153 thr=outlier",
+   "10.20.3.163@14:00:56 OUTLIER nn=0.7598 thr=outlier",
+   "10.20.4.202@09:03:21 OUTLIER nn=0.8158 thr=outlier"
+  ],
+  "benign_flags_by_role_hour": {
+   "srv cohort<120s": 2,
+   "ws h07": 3,
+   "ws h08": 1,
+   "ws h09": 6,
+   "ws h10": 9,
+   "ws h11": 15,
+   "ws h12": 11,
+   "ws h13": 7,
+   "ws h14": 15,
+   "ws h15": 11,
+   "ws h16": 6,
+   "ws h17": 1,
+   "ws h18": 2,
+   "ws h19": 3,
+   "ws h20": 1
+  },
+  "benign_signal_kinds": {
+   "novel_internal_peer": 34,
+   "novel_service": 15,
+   "novel_internal_subnet": 4,
+   "rare_external_peer": 1
+  }
+ },
+ "default": {
+  "thresholds": {
+   "outlier": 0.9,
+   "cluster": 0.97,
+   "cap_outlier": null
+  },
+  "tune": null,
+  "detection": {
+   "anomalies": 32,
+   "outliers": 32,
+   "clusters": 0,
+   "hosts": 32,
+   "rate": 0.0008
+  },
+  "midnight_120s_t4_analyze": {
+   "all": {
+    "sessions": 3091,
+    "flagged": 2,
+    "rate_pct": 0.065,
+    "benign_sessions": 3091,
+    "benign_flagged": 2,
+    "benign_rate_pct": 0.065
+   },
+   "servers": {
+    "sessions": 3000,
+    "flagged": 2,
+    "rate_pct": 0.067,
+    "benign_sessions": 3000,
+    "benign_flagged": 2,
+    "benign_rate_pct": 0.067
+   },
+   "other": {
+    "sessions": 39458,
+    "flagged": 30,
+    "rate_pct": 0.076,
+    "benign_sessions": 39443,
+    "benign_flagged": 23,
+    "benign_rate_pct": 0.058
+   },
+   "all_sessions": {
+    "sessions": 42549,
+    "flagged": 32,
+    "rate_pct": 0.075,
+    "benign_sessions": 42534,
+    "benign_flagged": 25,
+    "benign_rate_pct": 0.059
+   },
+   "by_group": {
+    "midnight_srv": {
+     "sessions": 3000,
+     "flagged": 2,
+     "flagged_benign": 2
+    },
+    "midnight_iot": {
+     "sessions": 91,
+     "flagged": 0,
+     "flagged_benign": 0
+    },
+    "other_iot": {
+     "sessions": 100,
+     "flagged": 0,
+     "flagged_benign": 0
+    },
+    "other_ws": {
+     "sessions": 39358,
+     "flagged": 30,
+     "flagged_benign": 23
+    }
+   }
+  },
+  "cap_boundary_cohort_1800s": {
+   "all": {
+    "sessions": 3191,
+    "flagged": 2,
+    "rate_pct": 0.063,
+    "benign_sessions": 3191,
+    "benign_flagged": 2,
+    "benign_rate_pct": 0.063
+   },
+   "servers": {
+    "sessions": 3000,
+    "flagged": 2,
+    "rate_pct": 0.067,
+    "benign_sessions": 3000,
+    "benign_flagged": 2,
+    "benign_rate_pct": 0.067
+   },
+   "workstations": {
+    "sessions": 0,
+    "flagged": 0,
+    "rate_pct": null,
+    "benign_sessions": 0,
+    "benign_flagged": 0,
+    "benign_rate_pct": null
+   },
+   "iot": {
+    "sessions": 191,
+    "flagged": 0,
+    "rate_pct": 0,
+    "benign_sessions": 191,
+    "benign_flagged": 0,
+    "benign_rate_pct": 0
+   },
+   "non_servers": {
+    "sessions": 191,
+    "flagged": 0,
+    "rate_pct": 0,
+    "benign_sessions": 191,
+    "benign_flagged": 0,
+    "benign_rate_pct": 0
+   }
+  },
+  "cohort_120_to_1800s": {
+   "all": {
+    "sessions": 100,
+    "flagged": 0,
+    "rate_pct": 0,
+    "benign_sessions": 100,
+    "benign_flagged": 0,
+    "benign_rate_pct": 0
+   },
+   "servers": {
+    "sessions": 0,
+    "flagged": 0,
+    "rate_pct": null,
+    "benign_sessions": 0,
+    "benign_flagged": 0,
+    "benign_rate_pct": null
+   },
+   "workstations": {
+    "sessions": 0,
+    "flagged": 0,
+    "rate_pct": null,
+    "benign_sessions": 0,
+    "benign_flagged": 0,
+    "benign_rate_pct": null
+   },
+   "iot": {
+    "sessions": 100,
+    "flagged": 0,
+    "rate_pct": 0,
+    "benign_sessions": 100,
+    "benign_flagged": 0,
+    "benign_rate_pct": 0
+   },
+   "non_servers": {
+    "sessions": 100,
+    "flagged": 0,
+    "rate_pct": 0,
+    "benign_sessions": 100,
+    "benign_flagged": 0,
+    "benign_rate_pct": 0
+   }
+  },
+  "other_than_cohort": {
+   "all": {
+    "sessions": 39358,
+    "flagged": 30,
+    "rate_pct": 0.076,
+    "benign_sessions": 39343,
+    "benign_flagged": 23,
+    "benign_rate_pct": 0.058
+   },
+   "servers": {
+    "sessions": 0,
+    "flagged": 0,
+    "rate_pct": null,
+    "benign_sessions": 0,
+    "benign_flagged": 0,
+    "benign_rate_pct": null
+   },
+   "workstations": {
+    "sessions": 39358,
+    "flagged": 30,
+    "rate_pct": 0.076,
+    "benign_sessions": 39343,
+    "benign_flagged": 23,
+    "benign_rate_pct": 0.058
+   },
+   "iot": {
+    "sessions": 0,
+    "flagged": 0,
+    "rate_pct": null,
+    "benign_sessions": 0,
+    "benign_flagged": 0,
+    "benign_rate_pct": null
+   },
+   "non_servers": {
+    "sessions": 39358,
+    "flagged": 30,
+    "rate_pct": 0.076,
+    "benign_sessions": 39343,
+    "benign_flagged": 23,
+    "benign_rate_pct": 0.058
+   }
+  },
+  "checks": {
+   "results_cap_boundary_true": 3191,
+   "results_cap_boundary_equals_formula": true,
+   "results_flagged": 32,
+   "results_outlier": 32,
+   "anomalies_cap_boundary_true": 2,
+   "anomalies_by_threshold_kind": {
+    "outlier@0.9": 32
+   },
+   "results_by_threshold_kind": {
+    "outlier@0.9": 42549
+   },
+   "anomalies_not_in_live": 0,
+   "outlier_rule_holds": true
+  },
+  "nn_ranges": {
+   "attack_flags": [
+    0.6012,
+    0.8158
+   ],
+   "benign_flags": [
+    0.8257,
+    0.898
+   ],
+   "benign_cohort_flags": [
+    0.862,
+    0.8963
+   ],
+   "benign_non_cohort_flags": [
+    0.8257,
+    0.898
+   ]
+  },
+  "cohort_nn_percentiles": {
+   "p001": 0.9085,
+   "p005": 0.9244,
+   "p01": 0.9341,
+   "p05": 0.9616,
+   "p50": 1,
+   "threshold_for_1pct": 0.9341
+  },
+  "other_nn_percentiles": {
+   "p001": 0.9116,
+   "p005": 0.9558,
+   "p01": 0.9695,
+   "p50": 0.998
+  },
+  "attack_flags": [
+   "10.20.0.19@02:41:24 OUTLIER nn=0.6012 thr=outlier",
+   "10.20.1.86@03:00:03 OUTLIER nn=0.8154 thr=outlier",
+   "10.20.1.87@03:00:03 OUTLIER nn=0.791 thr=outlier",
+   "10.20.1.85@03:00:13 OUTLIER nn=0.7755 thr=outlier",
+   "10.20.1.88@03:00:16 OUTLIER nn=0.8153 thr=outlier",
+   "10.20.3.163@14:00:56 OUTLIER nn=0.7598 thr=outlier",
+   "10.20.4.202@09:03:21 OUTLIER nn=0.8158 thr=outlier"
+  ],
+  "benign_flags_by_role_hour": {
+   "srv cohort<120s": 2,
+   "ws h07": 1,
+   "ws h10": 2,
+   "ws h11": 5,
+   "ws h12": 2,
+   "ws h13": 1,
+   "ws h14": 3,
+   "ws h15": 5,
+   "ws h16": 3,
+   "ws h18": 1
+  },
+  "benign_signal_kinds": {
+   "novel_internal_peer": 6,
+   "novel_service": 3,
+   "novel_internal_subnet": 1
+  }
+ },
+ "vs_t4_040_tuned": {
+  "t4_source": "results/midnight_20k_hosts_040.json, results/anomalies_20k_hosts_040.jsonl (2026-12-20, tuned outlier 0.9371, no cap-boundary threshold)",
+  "t4_midnight_120s": {
+   "sessions": 3091,
+   "flagged": 43,
+   "rate_pct": 1.391,
+   "benign_sessions": 3091,
+   "benign_flagged": 43,
+   "benign_rate_pct": 1.391
+  },
+  "t4_midnight_120s_servers": {
+   "sessions": 3000,
+   "flagged": 43,
+   "rate_pct": 1.433,
+   "benign_sessions": 3000,
+   "benign_flagged": 43,
+   "benign_rate_pct": 1.433
+  },
+  "t4_other": {
+   "sessions": 39458,
+   "flagged": 98,
+   "rate_pct": 0.248,
+   "benign_sessions": 39443,
+   "benign_flagged": 91,
+   "benign_rate_pct": 0.231
+  },
+  "flagged_session_comparison": {
+   "t4_flags_with_same_nn_now_rounded4": 141,
+   "t4": 141,
+   "m2": 100,
+   "both": 100,
+   "both_cohort": 2,
+   "both_nn_differs": 0,
+   "only_t4": 41,
+   "only_t4_cohort": 41,
+   "only_t4_nn_same_now_rounded4": 41,
+   "only_t4_nn_range": [
+    0.905,
+    0.937
+   ],
+   "only_t4_thresholds_now": [
+    0.9033
+   ],
+   "only_m2": 0,
+   "only_m2_list": []
+  }
+ },
+ "tune_queries": {
+  "baseline_sessions": 212063,
+  "other": 196112,
+  "cap_boundary": 15951,
+  "even_sample": 3030,
+  "other_sample": 3018,
+  "cap_boundary_sample": 3191,
+  "distinct_rows_searched": 9102,
+  "vs_even_only": 3.004
+ },
+ "acceptance": {
+  "tuned_midnight_120s": {
+   "rate_pct": 0.065,
+   "pass_le_1pct": true
+  },
+  "tuned_cohort_1800s": {
+   "rate_pct": 0.063,
+   "pass_le_1pct": true
+  },
+  "default_midnight_120s": {
+   "rate_pct": 0.065,
+   "pass_le_1pct": true
+  },
+  "default_cohort_1800s": {
+   "rate_pct": 0.063,
+   "pass_le_1pct": true
+  }
+ }
+}

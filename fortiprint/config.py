@@ -58,6 +58,10 @@ class Config:
     # (0.93) and on the 2,500-host stress set (0.91) with time-ordered baselines.
     outlier_threshold: float = 0.90
     cluster_threshold: float = 0.97   # cross-host similarity above this => CLUSTER member
+    # OUTLIER threshold for cap-boundary sessions (engine.cap_boundary): with a session cap, those that start
+    # less than idle_gap after a multiple of it (UTC). Most are an always-on source IP's activity cut at the
+    # boundary, which resembles other sessions less than a real start does. None: they use outlier_threshold.
+    cap_outlier_threshold: float | None = None
     cluster_min_hosts: int = 3        # distinct source IPs needed to call a cluster
     cluster_require_signals: bool = True  # identical *benign* fleets are not interesting
     # A cluster member's best baseline match must be below this: hosts that all do
@@ -82,12 +86,15 @@ class Config:
             if not (_is_num(v) and lo <= v <= hi and (not whole or v == int(v))):
                 errs.append(f"{k} must be {'a whole number' if whole else 'a number'} between {js_text(lo)} and "
                             f"{'∞' if hi == math.inf else js_text(hi)} (got {js_text(v)})")
-        if not isinstance(self.internal_nets, list) or not all(isinstance(n, str) and _is_cidr(n) for n in self.internal_nets):
+        if not isinstance(self.internal_nets, list) or not all(internal_network(n) is not None for n in self.internal_nets):
             errs.append("internal_nets must be a list of CIDR strings")
         if self.sources not in ("internal", "all"):
             errs.append('sources must be "internal" or "all"')
         if not isinstance(self.cluster_require_signals, bool):
             errs.append("cluster_require_signals must be true or false")
+        co = self.cap_outlier_threshold  # empty (None) or a threshold like outlier_threshold
+        if co is not None and not (_is_num(co) and -1 <= co <= 1):
+            errs.append(f"cap_outlier_threshold must be empty or a number between -1 and 1 (got {js_text(co)})")
         for k in _LIST_RULES:
             errs.extend(_list_problems(k, getattr(self, k)))
         cap, win = self.session_cap, self.window
@@ -258,12 +265,11 @@ def _list_problems(k: str, v) -> list[str]:
     return errs
 
 
-def _is_cidr(n: str) -> bool:
-    try:
-        ipaddress.ip_network(n, strict=False)
-        return True
-    except ValueError:
-        return False
+def internal_network(n):
+    """An internal network (Config.internal_nets) as an ip_network, else None: a CIDR as entry_network reads it, with
+    nothing around it (net.js internalNet). Netmask forms ("10.0.0.0/255.0.0.0") and zone ids, which ip_network
+    alone accepts, are refused, so both engines read the same ranges."""
+    return entry_network(n) if isinstance(n, str) and n == n.strip(SPACE) else None
 
 
 class NetClassifier:

@@ -6,14 +6,17 @@ import { subnetOf, NetClassifier, parseLine, pyFixed, pyRound, tokenHash, makeCo
          buildBaseline, detect, HashingEmbedder, FlatIndex, analyseAll, tune,
          sanitizeConfigWithNotes, sanitizeConfig, validateConfig, validateKeys, validateCross, serviceOf,
          ProfileStore, ipv4Int, edgeTable, edgeSequence, fingerprintAgg, AUTH_SERVICES, DEFAULT_CONFIG,
-         annotateAnomaly, heuristicAnalysis, buildPrompt, cidrEntry, parseIP, SYSTEM_PROMPT, CONTEXT, LEVEL_RANK,
-         parseApprovedSources, parseAssetRoles, formatApprovedSources, formatAssetRoles, LIST_LIMITS } from "../src/engine/index.js";
+         annotateAnomaly, heuristicAnalysis, buildPrompt, cidrEntry, internalNet, parseIP, SYSTEM_PROMPT, CONTEXT, LEVEL_RANK,
+         parseApprovedSources, parseAssetRoles, formatApprovedSources, formatAssetRoles, LIST_LIMITS,
+         capBoundary, capTuneNote, appliedThresholds } from "../src/engine/index.js";
 import { SparseVectorStore } from "../src/vdb/sparse.js";
 import { rowsToAggs, EdgeRowAssembler } from "../src/splunk/rows.js";
-import { demoDir } from "./_demo.mjs";
+import { demoDir, capAggs } from "./_demo.mjs";
 
 test("subnetOf matches Python ipaddress formatting", () => {
-  const cases = ["10.1.2.3", "2001:db8:0:0:1::5", "fe80::1", "2001:0db8:85a3:0000:0000:8a2e:0370:7334", "::1", "::ffff:10.1.2.3", "not-an-ip"];
+  // with spaces around it an address is none (Python's ip_address refuses it): not internal, its own neighbourhood
+  const cases = ["10.1.2.3", "2001:db8:0:0:1::5", "fe80::1", "2001:0db8:85a3:0000:0000:8a2e:0370:7334", "::1", "::ffff:10.1.2.3", "not-an-ip",
+                 " 10.1.2.3", "10.1.2.3 ", "\t10.1.2.3", " fe80::1", "10.1.2.3\n"];
   const py = JSON.parse(execFileSync("python3", ["-c", `
 import json,sys
 sys.path.insert(0, "..")
@@ -23,6 +26,36 @@ nc = NetClassifier(DEFAULT_INTERNAL)
 print(json.dumps([[subnet_of(c), nc.is_internal(c)] for c in cs]))`]).toString());
   const nc = new NetClassifier(makeConfig().internal_nets);
   assert.deepEqual(cases.map((c) => [subnetOf(c), nc.isInternal(c)]), py);
+  // so a padded source IP (a quoted log field) gets no session while sources is "internal"
+  const flows = parseText('eventtime=1796983200 srcip=" 10.1.2.3" dstip=10.10.0.20 dstport=445 proto=6 action=accept\n');
+  assert.equal(flows[0].srcip, " 10.1.2.3");
+  assert.deepEqual(sessionize(flows, makeConfig({ min_flows: 1 })), []);
+  assert.deepEqual(sessionize(flows, makeConfig({ min_flows: 1, sources: "all" })).map((x) => x.entity), [" 10.1.2.3"]);
+});
+
+test("internal networks: one CIDR rule for the config check and the classifier; a range it refuses is never misread", () => {
+  // the release review's cases: an octet over 255, prefix lengths past 32 (the classifier used to read /33 as one address
+  // and /999 as none), and the padding, netmask and zone-id forms only Python's ip_network reads
+  const bad = ["192.168.1.256/24", "10.0.0.0/33", "10.0.0.0/999", "fd00::/129", " 10.0.0.0/8", "10.0.0.0/8\n", "10.0.0.0/255.0.0.0",
+    "fe80::1%eth0/64", "10.0.0.0/", "10.0.0.0/+8", "lan", "", 7, null];
+  for (const n of bad) {
+    assert.equal(internalNet(n), null, JSON.stringify(n));
+    assert.deepEqual(validateKeys(makeConfig({ internal_nets: ["10.0.0.0/8", n] })), ["internal_nets must be a list of CIDR strings"], JSON.stringify(n));
+    if (typeof n === "string") assert.throws(() => new NetClassifier([n]), { message: `bad CIDR ${n}` });
+  }
+  assert.deepEqual(validateKeys(makeConfig({ internal_nets: "10.0.0.0/8" })), ["internal_nets must be a list of CIDR strings"]);
+  // accepted: ranges, single addresses, odd but valid lengths; the classifier reads them as Python does (tests/test_js_parity.py)
+  for (const n of ["10.0.0.0/8", "10.1.2.3", "10.0.0.0/32", "10.0.0.0/0", "::/0", "fd00::/128", "fd00::1", "10.0.0.0/08"]) {
+    assert.ok(internalNet(n), n);
+    assert.deepEqual(validateKeys(makeConfig({ internal_nets: [n] })), [], n);
+  }
+  const nc = new NetClassifier(["10.0.0.0/32", "fd00::/127"]);
+  assert.deepEqual(["10.0.0.0", "10.0.0.1", "fd00::", "fd00::1", "fd00::2"].map((ip) => nc.isInternal(ip)), [true, false, true, true, false]);
+  // a stored config with one says so and falls back to the default networks (never silently)
+  const { cfg, notes } = sanitizeConfigWithNotes({ internal_nets: ["10.0.0.0/8", "10.0.0.0/33"], window: 600 });
+  assert.deepEqual([cfg.internal_nets, cfg.window], [DEFAULT_CONFIG.internal_nets, 600]);
+  assert.deepEqual(notes, ["internal_nets: the stored internal networks include one that is not a CIDR range, so the default ones are used (Settings → Internal networks)."]);
+  assert.deepEqual(sanitizeConfigWithNotes({ internal_nets: ["10.0.0.0/8"] }), { cfg: makeConfig({ internal_nets: ["10.0.0.0/8"] }), notes: [] });
 });
 
 test("python-compatible rounding", () => {
@@ -271,7 +304,8 @@ test("session cap: the grid rule's sessions on the fixtures (as in Python)", () 
  * (with and without the session cap), the burst appendpipe, stats, eventstats and the final evals.
  * Its rows go through the app's own row assembler, so the result can be compared with
  * sessionize + aggregate without Splunk. With cut = {hi, end}, a sliced job: only flows before hi
- * (tRange), the session's last flow as s_last, and the assembler told where the job stopped.
+ * (tRange), the session's last flow as s_last (and with the session cap its activity's start as s_act),
+ * and the assembler told where the job stopped.
  */
 function emulateEdgesSpl(flows, cfg, cut = null) {
   const nets = new NetClassifier(cfg.internal_nets);
@@ -291,14 +325,19 @@ function emulateEdgesSpl(flows, cfg, cut = null) {
     if (s0 !== null) lastS0.set(r.src, s0); // last() skips nulls
     const ek = `${r.src}\u0000${r.dst}\u0000${r.dport}\u0000${r.proto}`, e = edgePrev.get(ek);
     if (C > 0) {
-      const fp_b = Math.floor(r.t / C) * C, fp_a = lastS0.get(r.src);
-      const gk = `${r.src}\u0000${fp_a}\u0000${fp_b}`; // streamstats min(t) as fp_m by src fp_a fp_b
-      const fp_m = Math.min(minT.get(gk) ?? Infinity, r.t);
-      minT.set(gk, fp_m);
-      edgePrev.set(ek, { t: r.t, a: fp_a, b: fp_b });
-      r.s_start = fp_b - fp_a >= WIN ? fp_m : fp_a;
+      // the same few fields, reused line by line as in the SPL
+      r.s_start = Math.floor(r.t / C) * C; // eval prev_t=(s0 above), s_start=floor(t/C)*C
+      r.prev_t = lastS0.get(r.src); // streamstats last(prev_t) as prev_t by src
+      const gk = `${r.src}\u0000${r.prev_t}\u0000${r.s_start}`; // streamstats min(t) as e_prev by src prev_t s_start
+      r.e_prev = Math.min(minT.get(gk) ?? Infinity, r.t);
+      minT.set(gk, r.e_prev);
+      r.s_start = r.s_start - r.prev_t >= WIN ? r.e_prev : r.prev_t; // eval s_start=if(s_start-prev_t>=WIN, e_prev, prev_t)
+      // streamstats current=f last(t) as e_prev last(s_start) as e_s by src dst dport proto: an edge's
+      // first flow gets no e_s and keeps the e_prev above
+      if (e) { r.e_prev = e.t; r.e_s = e.s; } else r.e_s = null;
+      edgePrev.set(ek, { t: r.t, s: r.s_start });
       r.inw = !cfg.window || r.t - r.s_start <= WIN ? 1 : 0;
-      r.iv = r.inw === 1 && e && e.a === fp_a && (e.b === fp_b || fp_b - fp_a < WIN) ? r.t - e.t : null;
+      r.iv = r.inw === 1 && r.e_s !== null && r.e_s === r.s_start ? r.t - r.e_prev : null; // e_s==s_start (null never equal)
     } else {
       r.s_start = lastS0.get(r.src);
       edgePrev.set(ek, { t: r.t, s: r.s_start });
@@ -337,24 +376,26 @@ function emulateEdgesSpl(flows, cfg, cut = null) {
     const k = `${r.src}\u0000${r.s_start}\u0000${r.dst}\u0000${r.dport}\u0000${r.proto}`;
     let g = groups.get(k);
     if (!g) groups.set(k, (g = { src: r.src, s_start: r.s_start, dst: r.dst, dport: r.dport, proto: r.proto, flows: 0, blocked: 0, sent: 0, rcvd: 0,
-                                  first: Infinity, last: -Infinity, ivs: [], burst: null }));
+                                  first: Infinity, last: -Infinity, ivs: [], burst: null, s_act: Infinity }));
     g.flows++;
     if (r.burst !== undefined) { g.burst = Math.max(g.burst ?? -Infinity, r.burst); continue; }
+    if (C > 0) g.s_act = Math.min(g.s_act, r.prev_t); // with a cut and the cap, min(prev_t) as s_act (the burst rows have none)
     g.blocked += r.blocked; g.sent += r.sent; g.rcvd += r.rcvd;
     g.first = Math.min(g.first, r.t); g.last = Math.max(g.last, r.t);
     if (r.iv !== null) g.ivs.push(r.iv);
   }
   // eventstats by src s_start: in-window flows, flows after the window, end and burst of the session
-  // (and with a cut, max(last) as s_last: the burst rows have no last)
+  // (and with a cut, max(last) as s_last: the burst rows have no last; with the cap too, min(s_act) as s_act)
   const sess = new Map();
   for (const g of groups.values()) {
     const k = `${g.src}\u0000${g.s_start}`;
-    if (!sess.has(k)) sess.set(k, { s_flows: 0, truncated: 0, s_end: -Infinity, burst: null, s_last: -Infinity });
+    if (!sess.has(k)) sess.set(k, { s_flows: 0, truncated: 0, s_end: -Infinity, burst: null, s_last: -Infinity, s_act: Infinity });
     const s = sess.get(k), edge = g.dst !== "~o" && g.dst !== "~b";
     if (edge) { s.s_flows += g.flows; s.s_end = Math.max(s.s_end, g.last); }
     if (g.dst === "~o") s.truncated += g.flows;
     if (g.burst !== null) s.burst = Math.max(s.burst ?? -Infinity, g.burst);
     if (g.dst !== "~b") s.s_last = Math.max(s.s_last, g.last);
+    s.s_act = Math.min(s.s_act, g.s_act);
   }
   const PROTO = { 1: "icmp", 6: "tcp", 17: "udp", 47: "gre", 50: "esp", 58: "icmp6", 132: "sctp" };
   const out = [];
@@ -368,7 +409,7 @@ function emulateEdgesSpl(flows, cfg, cut = null) {
     out.push({ src: g.src, s_start: g.s_start, s_end: s.s_end, s_flows: s.s_flows, truncated: s.truncated, burst: s.burst ?? 0,
                dst: g.dst, service: g.proto === 1 || g.proto === 58 ? pname : `${g.dport}/${pname}`, flows: g.flows, blocked: g.blocked,
                sent: g.sent, rcvd: g.rcvd, first: g.first, last: g.last, iv_mean: ivMean, iv_cv: ivMean > 0 ? sd / ivMean : null,
-               ...(cut ? { s_last: s.s_last } : {}) });
+               ...(cut && C > 0 ? { s_act: s.s_act } : {}), ...(cut ? { s_last: s.s_last } : {}) });
   }
   return cut ? new EdgeRowAssembler(cfg).addAll(out, cut).aggs() : rowsToAggs(out, cfg);
 }
@@ -408,15 +449,38 @@ test("the edge SPL's session cap chain gives the sessions and edges of sessioniz
 test("a sliced job marks the sessions it may not have counted to the end; the others are complete (emulated, no Splunk)", () => {
   const live = parseText(readFileSync(`${demoDir()}/live.log`, "utf8"));
   const dsts = [["10.10.0.20", 445], ["10.10.0.10", 53], ["52.96.1.10", 443], ["10.10.0.31", 8443], ["10.10.0.21", 389]];
+  // plus two sources whose flows come far apart but within idle_gap of each other (one every 1,700 s; and gaps of 18 to
+  // 49 minutes around 02:00-03:00): with a one-hour cap and idle_gap + window longer than the cap, the cap starts some of
+  // their sessions late in an hour, inside an older activity (10.10.1.63's session from 02:47 ends at 03:00)
   const flows = [...live, ...every("10.10.0.99", "2026-12-09T20:00:00", "2026-12-11T01:00:00", 41, { dsts, jitter: 11 }),
-    ...every("10.10.1.60", "2026-12-09T23:40:00", "2026-12-10T00:30:00", 30), ...every("10.10.1.61", "2026-12-09T23:50:00", "2026-12-10T00:30:00", 30)];
+    ...every("10.10.1.60", "2026-12-09T23:40:00", "2026-12-10T00:30:00", 30), ...every("10.10.1.61", "2026-12-09T23:50:00", "2026-12-10T00:30:00", 30),
+    ...every("10.10.1.62", "2026-12-09T22:00:00", "2026-12-10T18:00:00", 1700),
+    ...["01:00", "01:40", "01:58", "02:47", "02:55", "03:10", "03:40", "04:20"].flatMap((t) => every("10.10.1.63", `2026-12-10T${t}:00`, `2026-12-10T${t}:00`, 1))];
+  flows.sort((a, b) => a.ts - b.ts);
   // job ends (tRange hi): 15 minutes after midnight (a slice nudged to end on the grid point), and through the day
   const cuts = ["2026-12-10T00:15:00", "2026-12-10T03:30:00", "2026-12-10T07:20:00", "2026-12-10T08:50:00", "2026-12-10T09:35:00",
     "2026-12-10T11:05:00", "2026-12-10T13:20:00", "2026-12-10T14:45:00", "2026-12-10T16:00:00", "2026-12-11T00:15:00"].map(utc);
-  for (const over of [{}, { session_cap: 21600 }, { session_cap: 0 }]) {
-    const cfg = makeConfig(over), label = JSON.stringify(over);
+  const CLOSED_LATE = [{ session_cap: 3600, idle_gap: 1800, window: 2700, min_flows: 1 }, { session_cap: 3600, idle_gap: 3000, window: 900, min_flows: 1 }];
+  for (const over of [{}, { session_cap: 21600 }, { session_cap: 0 }, ...CLOSED_LATE]) {
+    const cfg = makeConfig(over), label = JSON.stringify(over), C = cfg.session_cap, idle = cfg.idle_gap, win = cfg.window;
     const full = new Map(emulateEdgesSpl(flows, cfg).map((a) => [a.session_id, a]));
-    let open = 0, short = 0;
+    // worked out here from the flows, flow by flow: the start of each flow's activity, and where the cap ends a session (its
+    // first grid point after its start that is at least the window after its activity's start)
+    const actOf = new Map(), lastT = new Map(), flowsOf = new Map();
+    for (const f of flows) {
+      const p = lastT.get(f.srcip);
+      actOf.set(`${f.srcip}@${f.ts}`, p === undefined || f.ts - p > idle ? f.ts : actOf.get(`${f.srcip}@${p}`));
+      lastT.set(f.srcip, f.ts);
+      if (!flowsOf.has(f.srcip)) flowsOf.set(f.srcip, []);
+      flowsOf.get(f.srcip).push(f.ts);
+    }
+    const capEnd = (a) => {
+      const act = actOf.get(`${a.entity}@${a.start}`);
+      let e = Math.floor(a.start / C) * C + C;
+      while (e - act < win) e += C;
+      return { act, e };
+    };
+    let open = 0, short = 0, closedLate = 0;
     for (const hi of cuts) {
       // a slice's sessions start at least the window before its job's end
       const job = emulateEdgesSpl(flows, cfg, { hi, end: hi + 3600 }).filter((a) => a.start < hi - cfg.window);
@@ -429,11 +493,20 @@ test("a sliced job marks the sessions it may not have counted to the end; the ot
           assert.equal(a.truncated, r.truncated, `${at}: a count not marked open is complete`);
           assert.ok(!("truncated_open" in a), at);
         }
+        if (!C) continue;
+        // and a session the cap ended by the job's end is never marked open, however late in its hour it started
+        const { act, e } = capEnd(a);
+        if (e <= hi) assert.ok(!a.truncated_open, `${at}: the cap ended it at ${e}, before the job's end`);
+        // the case of a session the cap started late in an hour inside an older activity, its last flow less than
+        // idle_gap before the job's end: it ends one cap after its grid point, not one cap later
+        const last = Math.max(...flowsOf.get(a.entity).filter((t) => t >= a.start && t < e));
+        if (act < a.start && a.start + win > e && e <= hi && hi - last <= idle) closedLate++;
       }
       // a job that ends with the range counts as far as one search over the range does: never open
       assert.ok(emulateEdgesSpl(flows, cfg, { hi, end: hi }).every((a) => !("truncated_open" in a)), label);
     }
     assert.ok(open > 0 && short > 0 && open >= short, `${label}: ${open} open, ${short} cut short`);
+    if (CLOSED_LATE.includes(over)) assert.ok(closedLate > 0, `${label}: ${closedLate} sessions the cap started late in an hour and ended before a job's end`);
   }
   // at 00:15, 15 minutes after a grid point: 10.10.1.60 (from 23:40) and the always-on server (from 20:00) were split at
   // midnight by the 24-hour cap, so their counts are complete although their last flows came just before it;
@@ -443,6 +516,41 @@ test("a sliced job marks the sessions it may not have counted to the end; the ot
   assert.deepEqual(["10.10.1.60@20261209T234000Z", "10.10.0.99@20261209T200000Z", "10.10.1.61@20261209T235000Z"]
     .map((id) => [capped.get(id).truncated, capped.get(id).truncated_open ?? false]), [[9, false], [294, false], [19, true]]);
   assert.equal(uncapped.get("10.10.1.60@20261209T234000Z").truncated_open, true, "without the cap the activity goes on past 00:15");
+});
+
+test("a sliced job does not mark open a session the cap started late in an hour and ended before the job's end (emulated, no Splunk)", () => {
+  // cap 3600, window 2700, idle_gap 1800 (idle_gap + window longer than the cap); one source, flows 300-1,500 s apart. The
+  // activity starts at G-3000; the cap starts a session at G+1100 (the activity began more than the window before G) and
+  // the next grid point, G+3600, ends it: the next session starts at G+3700. A job reads flows before hi = G+4500, a slice
+  // end well before the load's end.
+  const cfg = makeConfig({ session_cap: 3600, window: 2700, idle_gap: 1800, min_flows: 1 });
+  const G = 1796947200; // 2026-12-11 00:00 UTC, a multiple of 3600
+  const flows = [-3000, -1500, -300, 1100, 2500, 3500, 3700, 4400, 5000].map((d) => ({ ts: G + d, srcip: "10.10.1.11", dstip: "10.20.0.1",
+    dstport: 445, proto: 6, service: "445/tcp", blocked: false, sentbyte: 100, rcvdbyte: 200 }));
+  const hi = G + 4500, cut = { hi, end: G + 86400 }, id = "10.10.1.11@20261211T001820Z";
+  const truth = sessionize(flows.map((f) => ({ ...f })), cfg).map((x) => aggregate(x, cfg));
+  assert.deepEqual(truth.map((a) => a.start - G), [-3000, 1100, 3700]);
+  const t = truth[1], g = emulateEdgesSpl(flows.filter((f) => f.ts < hi), cfg, cut).find((a) => a.session_id === id);
+  assert.deepEqual([g.flows, g.end - G, g.truncated], [3, 3500, 0]);
+  assert.deepEqual([t.flows, t.end - G, t.truncated], [g.flows, g.end - G, g.truncated]);
+  assert.ok(!("truncated_open" in g), "the cap ended the session at G+3600, before the job's end");
+  const quality = (agg) => {
+    const fp = fingerprintAgg(agg, new ProfileStore(), cfg);
+    const an = { session_id: agg.session_id, entity: agg.entity, start: agg.start, types: ["OUTLIER"], signals: fp.signals, features: fp.features };
+    annotateAnomaly(an, cfg, []);
+    return heuristicAnalysis(an, cfg).evidence_quality;
+  };
+  assert.deepEqual(quality(g), quality(t));
+  assert.ok(!quality(g).reasons.some((r) => /search slice/.test(r)));
+  // the job's rows give the start of the session's activity (s_act); a job that did not return it leaves the session
+  // marked open, as before: the session's own start then stands in for it, and from G+1100 the cap would end it at G+7200
+  const rows = [];
+  for (const e of g.edges) rows.push({ src: g.entity, s_start: g.start, s_end: g.end, s_flows: g.flows, truncated: g.truncated, burst: g.burst, ...e,
+    s_last: G + 3500 });
+  assert.equal(new EdgeRowAssembler(cfg).addAll(rows.map((r) => ({ ...r, s_act: G - 3000 })), cut).aggs()[0].truncated_open, undefined);
+  assert.equal(new EdgeRowAssembler(cfg).addAll(rows, cut).aggs()[0].truncated_open, true);
+  // a job that ends before that grid point (hi = G+3550) may not have seen the session to its end: open with s_act too
+  assert.equal(new EdgeRowAssembler(cfg).addAll(rows.map((r) => ({ ...r, s_act: G - 3000 })), { hi: G + 3550, end: G + 86400 }).aggs()[0].truncated_open, true);
 });
 
 test("fingerprint v2 config keys: defaults, per-key rules and sanitizing", () => {
@@ -658,6 +766,29 @@ test("fingerprint: only real admin and authentication ports count, not the names
   assert.equal(real.features.max_auth_allowed_flows, 25);
 });
 
+test("R11: a sweep with one permitted RDP flow per host stays scanning; the Connections table puts timed and permitted edges first", () => {
+  const cfg = makeConfig();
+  const edge = (dst, service, flows, blocked, sent, first) => ({ dst, service, internal: dst.startsWith("10."), flows, blocked, sent, rcvd: 0,
+    first, last: first + 30 * (flows - 1), iv_mean: flows > 1 ? 30 : 0, iv_cv: flows > 1 ? 0 : null });
+  // 20 hosts on 3389/tcp, one permitted flow each; the last 10 also one blocked retry
+  const sweep = Array.from({ length: 20 }, (_, i) => edge(`10.20.0.${i + 1}`, "3389/tcp", i < 10 ? 1 : 2, i < 10 ? 0 : 1, 100, T0 + i / 2));
+  const agg = { session_id: "10.10.1.30@x", entity: "10.10.1.30", start: T0, end: T0 + 40, flows: 30, truncated: 0, burst: 20, edges: sweep };
+  const kinds = fingerprintAgg(agg, new ProfileStore(), cfg).signals.map((s) => s.kind);
+  assert.ok(kinds.includes("horizontal_sweep") && !kinds.includes("lateral_admin_fanout") && !kinds.includes("blocked_admin_fanout"), kinds.join());
+  // a second permitted flow to 5 of the hosts is admin-port use
+  const twice = { ...agg, edges: sweep.map((e, i) => (i < 5 ? { ...e, flows: 2 } : e)) };
+  assert.equal(fingerprintAgg(twice, new ProfileStore(), cfg).signals.find((s) => s.kind === "lateral_admin_fanout")?.text,
+               "Permitted admin-port fan-out (RDP ports) to 5 internal hosts");
+  const more = [edge("10.20.1.1", "445/tcp", 3, 3, 60, T0 + 1), edge("203.0.113.9", "443/tcp", 1, 0, 760e6, T0 + 2), edge("10.10.0.10", "53/udp", 6, 0, 80, T0 + 3)];
+  assert.deepEqual(edgeTable({ ...agg, edges: [...more, ...sweep] }, 4, 5).map((r) => r.dst ?? r.note),
+                   ["10.10.0.10", "203.0.113.9", "10.20.0.1", "10.20.0.10", "19 more edges omitted"]);
+  // equal bytes: by destination, then service (service first would put 10.10.0.21 139/tcp second)
+  const tied = [edge("10.10.0.21", "139/tcp", 1, 0, 1400, T0 + 4), edge("10.10.0.20", "445/tcp", 1, 0, 1400, T0 + 5),
+                edge("10.10.0.20", "139/tcp", 1, 0, 1400, T0 + 6)];
+  assert.deepEqual(edgeTable({ ...agg, edges: [...tied, ...sweep] }, 3, 5).map((r) => r.note ?? `${r.dst} ${r.service}`),
+                   ["10.10.0.20 139/tcp", "10.10.0.20 445/tcp", "10.10.0.21 139/tcp", "20 more edges omitted"]);
+});
+
 test("triage: sorting by level, then score; annotations never change the assessment", () => {
   const anomaly = (entity, kinds, flows = 50) => ({ session_id: `${entity}@x`, entity, start: T0, types: ["OUTLIER"], nn_score: 0.5,
     cluster: null, features: { flows, distinct_peers: 1, distinct_services: 1 },
@@ -677,4 +808,172 @@ test("triage: sorting by level, then score; annotations never change the assessm
   const listed = heuristicAnalysis(a);
   assert.deepEqual(listed.attack_assessment, plain.attack_assessment);
   assert.deepEqual(listed.execution, plain.execution);
+});
+
+// ---- cap-boundary sessions: their own OUTLIER threshold (DESIGN.md, section 4 "Detection", "Cap-boundary sessions") ----
+
+test("cap-boundary sessions: start less than the idle gap after a multiple of the cap (as engine.cap_boundary)", () => {
+  const G = Date.UTC(2026, 11, 10) / 1000; // 00:00 UTC, a multiple of every cap
+  const cases = [
+    [G, 86400, 1800, true], [G + 30, 86400, 1800, true], [G + 1799.999, 86400, 1800, true], [G + 1800, 86400, 1800, false],
+    [G - 0.001, 86400, 1800, false], [G + 900, 86400, 600, false], [G + 599, 86400, 600, true],
+    [G + 6 * 3600 + 5, 21600, 1800, true], [G + 6 * 3600 + 5, 86400, 1800, false], [G + 6 * 3600 - 1, 21600, 1800, false],
+    [G, 0, 1800, false], [G + 30, 0, 1800, false], // no cap: no cap-boundary sessions
+  ];
+  for (const [t, cap, idle, want] of cases) assert.equal(capBoundary(t, cap, idle), want, `${t - G} s, cap ${cap}, idle ${idle}`);
+  // the cap's own continuations: the fixtures' always-on source IP (C1) at each grid point it splits
+  const flows = [];
+  for (let t = G - 2 * 3600; t <= G + 86400 + 2 * 3600; t += 60) flows.push({ ts: t, srcip: "10.0.5.11", dstip: "10.10.0.20", dstport: 445, proto: 6, action: "close", sentbyte: 1, rcvdbyte: 1 });
+  for (const cap of [86400, 21600]) {
+    const cfg = makeConfig({ session_cap: cap });
+    const starts = sessionize(flows, cfg).map((x) => x.start);
+    assert.deepEqual(starts.map((t) => capBoundary(t, cap, cfg.idle_gap)), starts.map((t, i) => i > 0), String(cap));
+  }
+});
+
+test("cap_outlier_threshold: empty by default, a threshold like outlier_threshold when set; older settings read it as empty", () => {
+  assert.equal(DEFAULT_CONFIG.cap_outlier_threshold, null);
+  assert.equal(makeConfig({ outlier_threshold: 0.91 }).cap_outlier_threshold, null, "settings saved before the key existed");
+  for (const ok of [null, -1, 0, 0.8561, 1]) assert.deepEqual(validateConfig(makeConfig({ cap_outlier_threshold: ok })), [], String(ok));
+  for (const [bad, got] of [[1.5, "1.5"], [-1.01, "-1.01"], [NaN, "NaN"], [Infinity, "Infinity"], ["0.9", "0.9"], [true, "true"], [undefined, "undefined"]]) {
+    assert.deepEqual(validateKeys(makeConfig({ cap_outlier_threshold: bad })), [`cap_outlier_threshold must be empty or a number between -1 and 1 (got ${got})`], String(bad));
+  }
+  assert.equal(sanitizeConfig({ cap_outlier_threshold: 2 }).cap_outlier_threshold, null, "an invalid stored value falls back to empty");
+  assert.equal(sanitizeConfig({ cap_outlier_threshold: 0.85 }).cap_outlier_threshold, 0.85);
+  // applying an auto-tune result sets both; no cap-boundary suggestion (or an older result) clears it
+  assert.deepEqual(appliedThresholds({ suggested_outlier_threshold: 0.9, suggested_cap_outlier_threshold: 0.85 }), { outlier_threshold: 0.9, cap_outlier_threshold: 0.85 });
+  assert.deepEqual(appliedThresholds({ suggested_outlier_threshold: 0.9, suggested_cap_outlier_threshold: null }), { outlier_threshold: 0.9, cap_outlier_threshold: null });
+  assert.deepEqual(appliedThresholds({ suggested_outlier_threshold: 0.9 }), { outlier_threshold: 0.9, cap_outlier_threshold: null });
+});
+
+// a baseline of capAggs's first three days, and its fourth day as live sessions
+async function capSetup(opts = {}) {
+  const all = capAggs({ days: 4, ...opts }), split = Date.UTC(2026, 11, 4) / 1000;
+  const emb = new HashingEmbedder(), store = new SparseVectorStore({ dim: emb.dim });
+  const profiles = await buildBaseline(all.filter((a) => a.start < split), makeConfig(), emb, store);
+  return { emb, store, profiles, live: all.filter((a) => a.start >= split) };
+}
+
+test("detect: a cap-boundary session is OUTLIER below cap_outlier_threshold when set, else below outlier_threshold; nothing is left out", async () => {
+  const { emb, store, profiles, live } = await capSetup();
+  const run = (over, cut) => detect(live, { cfg: makeConfig(over), profiles, embedder: emb, store, cut });
+  const edgeIds = live.filter((a) => a.start % 86400 === 30).map((a) => a.session_id);
+  assert.equal(edgeIds.length, 60);
+  const flagged = (r) => r.results.filter((x) => x.types.includes("OUTLIER")).map((x) => x.session_id);
+  // without the key: every session against outlier_threshold, the cap-boundary ones marked
+  const plain = await run({});
+  assert.deepEqual(plain.thresholds, { outlier: 0.9, cluster: 0.97, cap_outlier: null });
+  assert.deepEqual(plain.results.filter((x) => x.cap_boundary).map((x) => x.session_id), edgeIds);
+  assert.ok(plain.results.every((x) => x.cap_boundary === true || !("cap_boundary" in x)));
+  for (const x of plain.results) assert.equal(x.types.includes("OUTLIER"), x.nn_score < 0.9);
+  assert.ok(plain.anomalies.every((a) => (a.cap_boundary === true) === edgeIds.includes(a.session_id)));
+  // with it: the cap-boundary sessions against it, the others against outlier_threshold
+  const both = await run({ outlier_threshold: 1, cap_outlier_threshold: -1 });
+  assert.deepEqual(both.thresholds, { outlier: 1, cluster: 0.97, cap_outlier: -1 });
+  assert.deepEqual(flagged(both), both.results.filter((x) => !x.cap_boundary && x.nn_score < 1).map((x) => x.session_id));
+  const strict = await run({ outlier_threshold: -1, cap_outlier_threshold: 0.95 });
+  assert.deepEqual(flagged(strict), plain.results.filter((x) => x.cap_boundary && x.nn_score < 0.95).map((x) => x.session_id));
+  assert.ok(flagged(strict).length > 0);
+  assert.equal(strict.anomalies.length, flagged(strict).length, "flagged cap-boundary sessions are reported like any other");
+  // the settings the sessions were cut with decide, not cfg's: cut without a cap (or with a shorter idle gap) there are none
+  for (const cut of [{ session_cap: 0, idle_gap: 1800 }, { session_cap: 86400, idle_gap: 30 }]) {
+    const r = await run({ outlier_threshold: -1, cap_outlier_threshold: 0.95 }, cut);
+    assert.deepEqual([r.results.filter((x) => x.cap_boundary).length, flagged(r).length], [0, 0], JSON.stringify(cut));
+  }
+  const capOff = await run({ session_cap: 0, outlier_threshold: -1, cap_outlier_threshold: 0.95 }, { session_cap: 86400, idle_gap: 1800 });
+  assert.deepEqual(flagged(capOff), flagged(strict));
+  // one cut per session (files cut in different ways loaded together): each session's own decides
+  const mixed = live.map((_, i) => (i % 2 ? { session_cap: 0, idle_gap: 1800 } : { session_cap: 86400, idle_gap: 1800 }));
+  const per = await run({ outlier_threshold: -1, cap_outlier_threshold: 0.95 }, mixed);
+  const evenEdge = live.filter((a, i) => i % 2 === 0 && a.start % 86400 === 30).map((a) => a.session_id);
+  assert.ok(evenEdge.length > 0 && evenEdge.length < edgeIds.length);
+  assert.deepEqual(per.results.filter((x) => x.cap_boundary).map((x) => x.session_id), evenEdge);
+  assert.deepEqual(flagged(per), flagged(strict).filter((id) => evenEdge.includes(id)));
+  await assert.rejects(run({}, mixed.slice(1)), /one cut per session/);
+  // and the scores never change
+  assert.deepEqual(strict.results.map((x) => x.nn_score), plain.results.map((x) => x.nn_score));
+});
+
+// numpy's "linear" percentile, and tune's suggestion from scores
+const pctl = (xs, p) => { const s = [...xs].sort((a, b) => a - b), k = ((s.length - 1) * p) / 100, f = Math.floor(k), c = Math.ceil(k);
+  return f === c ? s[f] : s[f] + (s[c] - s[f]) * (k - f); };
+const suggestOf = (xs) => Math.round((pctl(xs, 0.5) - 0.02) * 1e4) / 1e4;
+
+test("tune: with a session cap, the outlier threshold from the other sessions and the cap-boundary one from theirs", async () => {
+  const { store } = await capSetup();
+  const rows = [...store.rows()], edge = (r) => store.meta(r).start % 86400 === 30;
+  const loo = new Map(rows.map((r) => [r, store.looStats(r).best])); // against the whole baseline
+  const looOf = (want) => rows.filter((r) => edge(r) === want).map((r) => loo.get(r));
+  // no cap (or no cut given): one group, as before
+  const off = tune(store, { cut: { session_cap: 0, idle_gap: 1800 } });
+  assert.equal(off.suggested_outlier_threshold, suggestOf([...loo.values()]));
+  assert.deepEqual([off.sampled, off.suggested_cap_outlier_threshold, "groups" in off, "cap_outlier_note" in off], [360, null, false, false]);
+  const { loo: l1, ...r1 } = off, { loo: l2, ...r2 } = tune(store);
+  assert.deepEqual(r1, r2);
+  // with the cap: split by the cut's own cap and idle gap
+  const on = tune(store, { cut: makeConfig() });
+  assert.equal(on.suggested_outlier_threshold, suggestOf(looOf(false)));
+  assert.equal(on.suggested_cap_outlier_threshold, suggestOf(looOf(true)));
+  assert.ok(on.suggested_cap_outlier_threshold < off.suggested_outlier_threshold && off.suggested_outlier_threshold < on.suggested_outlier_threshold,
+    "the cap-boundary sessions no longer drag the others' threshold down");
+  assert.deepEqual([on.groups.other.sessions, on.groups.other.sampled, on.groups.cap_boundary.sessions, on.groups.cap_boundary.sampled], [180, 180, 180, 180]);
+  assert.equal(on.groups.cap_boundary.loo_nn[0.5], pctl(looOf(true), 0.5));
+  assert.equal(on.groups.other.loo_nn[50], pctl(looOf(false), 50));
+  assert.equal(on.loo_nn[1], pctl([...loo.values()], 1), "loo_nn stays over the even sample (here every session)");
+  assert.ok(!("cap_outlier_note" in on));
+  // each group sampled on its own: every step-th of its rows, step = floor(n / maxQueries), each against the whole baseline;
+  // the overall figures from the even sample of all rows (every floor(360 / 50) = 7th), as without the cap
+  const few = tune(store, { cut: makeConfig(), maxQueries: 50 });
+  assert.deepEqual([few.groups.other.sampled, few.groups.cap_boundary.sampled, few.sampled], [60, 60, 52]);
+  const every3 = (want) => rows.filter((r) => edge(r) === want).filter((_, k) => k % 3 === 0).map((r) => loo.get(r));
+  assert.equal(few.suggested_cap_outlier_threshold, suggestOf(every3(true)));
+  assert.equal(few.suggested_outlier_threshold, suggestOf(every3(false)));
+  const every7 = rows.filter((_, k) => k % 7 === 0).map((r) => loo.get(r));
+  assert.deepEqual(few.loo, every7);
+  assert.equal(few.loo_nn[50], pctl(every7, 50));
+  const off50 = tune(store, { maxQueries: 50 });
+  assert.deepEqual([few.loo, few.cross, few.loo_nn, few.cross_host_nn, few.sampled], [off50.loo, off50.cross, off50.loo_nn, off50.cross_host_nn, off50.sampled],
+    "the cap changes only the groups and the suggestions");
+  // the dense reference index agrees
+  const flat = new FlatIndex(store.dim);
+  flat.add(rows.map((r) => store.vector(r)), rows.map((r) => store.meta(r)));
+  const ref = tune(flat, { cut: makeConfig() });
+  assert.ok(Math.abs(ref.suggested_cap_outlier_threshold - on.suggested_cap_outlier_threshold) < 1e-4);
+  assert.ok(Math.abs(ref.suggested_outlier_threshold - on.suggested_outlier_threshold) < 1e-4);
+});
+
+test("tune: with the cap on, the overall figures are the even sample's, not the two groups' samples pooled", () => {
+  // 9,000 ordinary sessions (leave-one-out 0.95) after 3,000 cap-boundary ones (0.80): each group gets a sample of 3,000,
+  // but sampled, loo_nn and the histograms' scores describe the baseline as it is, a quarter cap-boundary sessions
+  const day0 = 1796083200, n = 12000, isEdge = (i) => i < 3000, calls = [];
+  const index = {
+    size: n, rows: () => Array.from({ length: n }, (_, i) => i).values(),
+    meta: (i) => ({ entity: `10.0.${i % 200}.1`, start: day0 + i * 86400 + (isEdge(i) ? 30 : 9 * 3600) }),
+    looStats: (i) => { calls.push(i); const v = isEdge(i) ? 0.8 : 0.95; return { best: v, bestCross: v }; },
+  };
+  const on = tune(index, { cut: makeConfig() });
+  assert.equal(new Set(calls).size, calls.length, "each sampled row is searched once");
+  assert.deepEqual([on.sampled, on.groups.other.sampled, on.groups.cap_boundary.sampled], [3000, 3000, 3000]);
+  assert.equal(on.loo.filter((v) => v === 0.8).length / on.loo.length, 0.25);
+  assert.deepEqual([on.loo_nn[50], on.cross_host_nn[50]], [0.95, 0.95]);
+  assert.deepEqual([on.suggested_outlier_threshold, on.suggested_cap_outlier_threshold], [0.93, 0.78]);
+  calls.length = 0;
+  const off = tune(index, { cut: { session_cap: 0, idle_gap: 1800 } });
+  assert.equal(calls.length, 3000);
+  assert.deepEqual([off.loo, off.cross, off.loo_nn, off.sampled], [on.loo, on.cross, on.loo_nn, on.sampled]);
+});
+
+test("tune: too few cap-boundary sessions give no cap-boundary suggestion, with the reason; a baseline of nothing else uses all", async () => {
+  const { store } = await capSetup({ servers: 16 }); // 48 cap-boundary sessions in the baseline
+  const t = tune(store, { cut: makeConfig() });
+  assert.deepEqual([t.suggested_cap_outlier_threshold, t.groups.cap_boundary.sessions, t.cap_outlier_note], [null, 48, capTuneNote(48)]);
+  assert.equal(capTuneNote(48), "Not enough cap-boundary sessions in the baseline for a threshold of their own (48 of the 50 needed): "
+    + "applying this result clears the cap-boundary threshold, so they use the outlier threshold.");
+  // fewer than 10 other sessions: the outlier threshold comes from every session
+  const only = new SparseVectorStore({ dim: store.dim });
+  const keep = [...store.rows()].filter((r) => store.meta(r).start % 86400 === 30 || store.meta(r).entity === "10.30.0.1");
+  only.add(keep.map((r) => store.vector(r)), keep.map((r) => store.meta(r)));
+  const o = tune(only, { cut: makeConfig() });
+  assert.equal(o.groups.other.sessions, 3);
+  assert.equal(o.suggested_outlier_threshold, suggestOf([...only.rows()].map((r) => only.looStats(r).best)));
 });

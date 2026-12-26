@@ -60,9 +60,10 @@ Splunk search head                       Browser tab (Splunk Web page)
    * **Embedding map:** PCA or UMAP of the vector space.
    * **Vector DB:** storage statistics, query-by-example and threshold tuning.
 
-On the bundled synthetic data, the Splunk path gave exactly the same results as the Python tool
-when this was checked in Splunk with 0.3.0 (not yet re-checked in Splunk with 0.4.0, whose
-Python results are the same figures):
+On the bundled synthetic data, the Splunk path and the Python tool gave the same anomalies, in
+the same order, with the same levels and scores, and auto-tune suggested 0.9313 in both. Session
+times differ only within Splunk's microsecond rounding (at most 7.15e-07 s). This was checked in
+Splunk Web with 0.4.0 (`stress/results/demo_splunk_parity_040d.json`):
 
 * **Baseline:** 825 sessions from 52 source IPs.
 * **Live day:** 90 sessions with 6 anomalies, on 10.10.1.15, .23 and .40–.43. One cluster spans
@@ -137,7 +138,9 @@ Open **Apps → FortiPrint**.
 
 1. **Data & baseline.** Pick a baseline range, for example the previous 7 days, and press
    **Search Splunk**, then **Build baseline**. Optionally press **Auto-tune** to set thresholds
-   from the baseline's own similarity distribution.
+   from the baseline's own similarity distribution: the OUTLIER threshold from the sessions
+   that do not start just after a session-cap boundary, and with the session cap on a separate
+   cap-boundary threshold from those that do (see *Settings added in 0.4.0*).
 2. **Detect.** In the same tab, pick a recent range, press **Search Splunk**, then **Analyse**.
    To look at a few source IPs only, list them or their CIDR ranges under the range first; for
    the baseline, leave that field empty (see *Searching only some source IPs* below).
@@ -156,6 +159,7 @@ Files work as well as Splunk searches:
 | Setting (key) | Default | Notes |
 |---|---|---|
 | Session cap (`session_cap`) | 86400 | 0 = off; UTC multiples. The UI offers off, 4, 6, 8, 12 and 24 hours; the CLI takes any whole divisor of 86400 s of at least 900 s and the window. A session setting: rebuild the baseline after changing it. |
+| Cap-boundary OUTLIER threshold (`cap_outlier_threshold`) | empty | For cap-boundary sessions: those that start less than the idle gap after a multiple of the session cap (UTC), 00:00–00:30 UTC with the defaults; a session that really begins then is one too. Empty: they use the OUTLIER threshold. Auto-tune suggests it from the baseline's own cap-boundary sessions (at least 50) and computes the OUTLIER threshold from the other sessions; Apply sets both. It stays editable while the session cap is off, because sessions cut with a cap (a re-score of a run made with it, files exported with it) still use it. Settings, bundles and Python states from before it read as empty; importing one clears this browser's. The browser's auto-tune samples each group (every `max(1, floor(n / 3000))`-th row of it); the Python tool's takes every row, so the two suggestions can differ slightly (0.9062 and 0.9074 for the ordinary threshold on the 2,500-host stress baseline, with the same detection result for 10.20.0.19). The defaults give these sessions no threshold of their own: on that stress set's live day, 10 of 395 sessions starting in the 120 s after midnight UTC were flagged with the defaults, and 2 after Auto-tune and Apply. |
 | Retry flows (`retry_min_flows`) | 6 | Fully blocked flows on one destination and service that make `persistent_retry`. |
 | Authentication repeats (`auth_repeat_flows`) | 20 | Permitted flows that make `auth_service_repeat`: to one authentication port, on a destination this source IP had no permitted traffic to on that port before. |
 | Broad discovery hosts (`broad_hosts`) | 10 | Internal destinations for `broad_discovery`. |
@@ -172,12 +176,21 @@ Files work as well as Splunk searches:
   **Vector DB** tab. Bundles and run exports (CSV and JSON) include your dispositions and
   their notes, and importing a bundle merges its dispositions into yours: for a session both
   have, the newer entry replaces yours.
+* **Several tabs of one user share that database.** Baseline and run saves are all-or-nothing,
+  and a tab that loaded an older baseline cannot overwrite a newer one (`ConflictError`). A
+  settings save changes only the values changed on the page, and a disposition only its own
+  entry, over what is stored, so saves from two tabs are both kept. A tab takes over another
+  tab's settings at its next call and sends them to its page (a `status` event). While the
+  stored baseline is not the one a tab holds (`status.baselineChanged`), that tab refuses
+  auto-tune and any save that sets the thresholds for the baseline, checked in the same
+  IndexedDB transaction as the save, until the page is reloaded.
 * **Plain-HTTP Splunk Web.** Splunk Enterprise serves plain HTTP by default. On HTTP, browsers
   treat IndexedDB as best-effort storage and may evict it under storage pressure. The header
   then shows *HTTP · storage best-effort*. Keep an exported bundle as a backup, or enable HTTPS
   on Splunk Web. On HTTPS the app asks for persistent storage after a baseline is built.
 * **IndexedDB is per origin, not per app.** Other Splunk apps' JavaScript on the same Splunk
-  Web origin could read it, and so could anyone using the same browser profile. Use a personal
+  Web origin could read it, and so could anyone using the same browser profile. The user name
+  in the database name keeps Splunk users apart; it is not access control. Use a personal
   browser profile on shared analyst workstations.
 * **What leaves the browser.** The only network traffic is the Splunk searches, which run as the
   signed-in user through Splunk Web's own REST proxy with the user's CSRF token. The
@@ -192,6 +205,14 @@ Files work as well as Splunk searches:
   features, edges or signals have the wrong type, are left out. CSV exports prefix cells
   starting with `= + - @`, tab or CR with `'`, so entity names from log data cannot run as
   spreadsheet formulas.
+* **Sessions files are checked as the CLI checks them.** A file whose name ends in `.json` (in
+  any case) or whose text starts with `{` or `[` is a sessions file in both engines
+  (`isSessionsFile`, `is_sessions_file`). It must be UTF-8 JSON of the form `{"sessions": [...]}`,
+  every session and connection field the engine reads must have its type, and a connection may
+  have no other field (`readSessionsFile` in `src/worker/formats.js`, `_read_sessions` in
+  `fortiprint/cli.py`). Both engines refuse the same files, an empty `.json` file included; the
+  page names the first problem it found. Counts written as `250.0` read as `250`, and format
+  markers are read as JavaScript reads numbers, in both.
 
 ## Development
 
@@ -201,20 +222,29 @@ npm ci --ignore-scripts      # pinned, exact versions
 npm test                     # node --test: engine parity, vector DB, worker host (generates demo data with python3 -m fortiprint synth)
 npm run build                # esbuild -> fortiprint/appserver/static/pages/*, fortiprint/THIRD-PARTY-NOTICES.txt
 npm run build -- --dev       # unminified with inline source maps
-npm run package              # build, then dist/fortiprint-<version>.spl (reproducible: same tree, same bytes)
-npm run check                # heuristic AppInspect-style checks of the newest dist/*.spl
+npm run package              # build, then dist/fortiprint-<version>.spl (reproducible: see Releasing below)
+npm run check                # heuristic AppInspect-style checks of dist/fortiprint-<version>.spl (app.conf's version)
+npm run check:ui             # the Settings tab's dot and name in headless Chromium, on the built page (needs Playwright)
 ```
+
+At 0.4.0, `npm test` runs 233 tests in 9 files and `python3 -m pytest -q` in the repository root
+runs 141; all pass. Some test comments and section headers name the internal review round or
+audit item a test came from (for example "fix round 040d", "the 040h review's F3", "040g audit
+A3"); those reviews are not part of this repository, and each test's name and comments say what
+it checks.
 
 | Path | What it is |
 |---|---|
 | `src/engine/` | JavaScript port of the Python engine: parse, sessionise, aggregate, profiles, fingerprint, hashing embedder, detect, tune, triage (`analyst.js`). `tests/test_js_parity.py` in the repository root keeps it identical to Python. |
 | `src/vdb/` | The vector database. `sparse.js` holds the CSR store, inverted index, exact cosine search with filters, upsert, soft delete, compact and leave-one-out stats. `storage.js` is the IndexedDB/memory backend. `db.js` handles collections and generation-based chunked saves. |
 | `src/splunk/` | `spl.js` generates the SPL from the engine config. `rest.js` is the REST v2 job client. `rows.js` turns json_cols rows into SessionAggs. |
-| `src/worker/` | `host.js` (EngineHost: every operation the UI calls), `graph.js` (graph data plus ForceAtlas2), `project.js` (PCA, and UMAP seeded with exact kNN from the vector DB), `formats.js` (.fpvdb bundles, .npy), `entry.js` (worker shell). |
-| `src/ui/` | Preact UI: `main.jsx` entry, `app.jsx` shell, `charts.jsx` (ECharts builders), `presshold.js` (holds an answer back while a press is under way; tested in `test/presshold.test.mjs`), `views/*`. |
+| `src/worker/` | `host.js` (EngineHost: every operation the UI calls), `graph.js` (graph data plus ForceAtlas2), `project.js` (PCA, and UMAP seeded with exact kNN from the vector DB), `formats.js` (.fpvdb bundles, .npy, sessions JSON), `entry.js` (worker shell). |
+| `src/ui/` | Preact UI: `main.jsx` entry, `app.jsx` shell, `charts.jsx` (ECharts builders), `presshold.js` (holds an answer back while a press is under way; tested in `test/presshold.test.mjs`), `busy.js` (one long engine operation at a time: the engine's quick calls, and what the page says while one runs; `app.jsx` knows each long call while the engine runs it, runOp's and those made outside it, refuses another asked for meanwhile, and the Network graph and Embedding map wait with `components.jsx` useViewOp; once the engine says a Splunk search, a baseline build or detection has reached its last step, which Cancel does not stop (`host.js` lastStep: the sessions' assembly, the saves), the progress box shows "Finishing: too late to cancel" in place of Cancel, and a Cancel pressed too late is answered), `views/*`. |
 | `fortiprint/` | The Splunk app: config, views and nav, the `fortiprint_traffic` and `fortiprint_dm_filter` macros, and the built bundles. |
-| `package.mjs` | Packages `fortiprint/` as `dist/fortiprint-<version>.spl`. It checks that `[install] build` follows the version (major × 10000 + minor × 100 + patch), so every release changes Splunk Web's static-file cache key. |
-| `tools/check_package.mjs` | `npm run check`: heuristic, AppInspect-style checks of the packaged `.spl` (layout, permissions, `app.conf` and `default.meta` rules, XML, icons, risky JavaScript patterns). It does not replace AppInspect. |
+| `package.mjs` | Packages `fortiprint/` as `dist/fortiprint-<version>.spl`. It checks that `[install] build` follows the version (major × 10000 + minor × 100 + patch), so every release changes Splunk Web's static-file cache key. Every entry is dated by `SOURCE_DATE_EPOCH`, else by the last commit that touched `fortiprint/`; without `SOURCE_DATE_EPOCH` it refuses a `fortiprint/` with uncommitted changes, and it prints the time it used. |
+| `tools/check_package.mjs` | `npm run check`: heuristic, AppInspect-style checks of the packaged `.spl` (layout, permissions, `app.conf` and `default.meta` rules, XML, icons, risky JavaScript patterns). It does not replace AppInspect, which has not been run on this package. |
+| `tools/ui_dot_check.cjs` | `npm run check:ui [pages folder]`: the Settings tab's "unsaved changes" dot as headless Chromium draws it, which the rendered tests cannot see (they read the style sheet's rules, not paint). It builds nothing: it serves the built page (default `fortiprint/appserver/static/pages`, after `npm run build`) on 127.0.0.1, edits *Minimum flows* without saving, opens *Overview*, and checks in the light and dark themes at 1480 and 760 px that the dot has a box, sits beside the word, is what the browser finds at its centre, has at least 20 pixels and its centre pixel in the theme's accent colour, and that the tab's accessible name is "Settings (unsaved changes)" ("Settings" with nothing edited). Exit 0 when all pass, 1 when one fails, 2 when it cannot run; `--json <file>` and `--shots <folder>` keep the results and screenshots. It needs Playwright and its Chromium (`npm i -g playwright && npx playwright install chromium`), so it is not part of `npm test`, which needs node only; run it after changing the tab bar's styles or markup. |
+| `test/_watchdog.mjs` | Used by `test/forms.test.mjs`, whose tests each have a time limit, and tested in `test/watchdog.test.mjs`; it also registers the hooks that name each test to it. node:test's own timer does not keep the event loop alive, so a test that awaits a promise that never settles, with nothing else pending, would be cancelled together with every test after it, none failing by name: while a test or the file's before hooks run, the watchdog's heartbeat keeps the loop alive, so the limit fires, the test fails by name ("test timed out after 30000ms") and the next one runs. A test stuck in a loop of promises never lets a timer run, so neither its limit nor the file's end can stop it. A worker thread watches the file's heartbeat; after 10 s without one it names the test and, through the inspector, unmounts the pages the test rendered (`test/_dom.mjs` closePages), which ends a page's loop and fails the test; if the file still does not answer, or runs on 30 s after its last test, it ends the file's process. A hang therefore usually fails the named tests in about 75 s; sometimes the watchdog ends the file instead, naming the stuck test on stderr. Either way no process is left behind. |
 | `licenses/` | `<name>.LICENSE.txt`: upstream licence texts for bundled packages whose npm package ships none (sigma). `<name>.NOTICE.txt`: attributions only the upstream sources carry (umap-js's Apache-2.0 and BSD-3-Clause headers). `build.mjs` adds them, every package NOTICE file and every licence comment esbuild finds in the bundled code to `THIRD-PARTY-NOTICES.txt`. |
 
 The build writes three files and the notices:
@@ -226,8 +256,21 @@ The build writes three files and the notices:
 | `.../pages/engine.worker.mjs` | Module-worker shell | Imports `engine.host.mjs` as a sibling module. If a module worker cannot start, the page imports `engine.host.mjs` and runs the engine on the page thread. |
 | `fortiprint/THIRD-PARTY-NOTICES.txt` | Text | Generated from the packages that actually end up in the bundles. |
 
-**Splunk caches static files** server-side under `/static/@<build>:<n>/`. After rebuilding
-against a running Splunk, bump the cache by visiting `/<locale>/_bump` or restart Splunk Web.
+**Releasing.** The package is dated by the last commit that touched `fortiprint/`, so the same
+files give the same bytes only with the same date. Run `npm run build` and commit the release,
+built page files included. Then run `npm run package` (it builds again, and refuses if that
+leaves `fortiprint/` different from the commit) and `npm run check`, and commit
+`dist/fortiprint-<version>.spl` and its `.sha256` in a second commit that changes nothing in
+`fortiprint/`. `npm run package` at either commit then gives the same bytes. To rebuild a
+published package, check out its release commit and run `npm run package`; the output names
+the date it used (`SOURCE_DATE_EPOCH=<n>`). The 0.3.0 package was dated by an earlier commit:
+at its release commit, `SOURCE_DATE_EPOCH=1797627981 node package.mjs` gives its bytes. A test
+package from a checkout with uncommitted changes needs `SOURCE_DATE_EPOCH` set.
+
+**Splunk caches static files** server-side under `/static/@<hash>.<n>:<build>/`, where `<n>`
+goes up with each visit to `/<locale>/_bump` and `<build>` is `app.conf`'s `[install] build`.
+After rebuilding against a running Splunk, bump the cache by visiting `/<locale>/_bump` or
+restart Splunk Web.
 
 ## Choices and the options considered
 
@@ -334,9 +377,13 @@ and baseline weeks run to millions of events. The SPL therefore does the session
 * the edge fields: flows, blocked, bytes, first and last seen, inter-arrival mean and coefficient
   of variation
 
-`rows.js` rebuilds exactly the `SessionAgg` objects that the local log parser produces. On the
-demo data the two paths agreed on all 90 live sessions with zero field mismatches (checked in
-Splunk with 0.3.0; not yet re-checked with 0.4.0).
+`rows.js` rebuilds the `SessionAgg` objects that the local log parser produces. Checked in Splunk
+with 0.4.0 on the demo data, the SPL rows and `fortiprint export` gave the same 90 live and 825
+baseline sessions with the same flows, identical within Splunk's microsecond rounding: Splunk
+rounds times to 6 decimals and the Python parser keeps the float of `eventtime`, so times differ
+by at most 7.15e-07 s and the inter-arrival statistics in their last digits
+(`stress/results/demo_splunk_parity_040d.json`). An exact `stress/compare_aggs.mjs` therefore
+reports nearly every session as differing; compare with a time tolerance.
 
 ### Reading the CIM data model (settings.source)
 
@@ -392,6 +439,11 @@ the same search-head sort and `streamstats`. Section 7 of
 [stress/README.md](stress/README.md#7-reading-through-the-cim-network_traffic-data-model) has the
 stress-day numbers and the earlier offline study of what the model changes.
 
+Neither data-model source was run in Splunk with 0.4.0: the test stand-in for the model was
+removed before 0.4.0 was measured. The 0.4.0 session lines are the same text for every source;
+they were checked in Splunk on raw events, and against a model of the SPL commands' semantics
+(1,620 flow sets, 772,420 rows, 0 differences).
+
 ### Searching only some source IPs (sourceIps)
 
 Each *Search Splunk* panel takes an optional list of source IPs and CIDR ranges (`parseHosts`:
@@ -404,7 +456,8 @@ that compares live sessions with each other, and slice boundaries: a filtered lo
 events, so `sliceRange` cuts it into fewer slices. `truncated` (flows after the window, shown in
 the session's details but not part of the fingerprint vector) is counted only up to the end of
 a slice's search; a session that may go on past it gets `truncated_open` (from the SPL's
-`s_last`, the session's last flow), which rates its evidence quality limited. And `tstats`
+`s_last`, the session's last flow, and with the session cap `s_act`, the start of its activity,
+which tells where the cap ends it), which rates its evidence quality limited. And `tstats`
 merges a FortiOS session only within a job's range plus its margin.
 
 Splunk must be told about the list early to read less (`hostPushdown`):
@@ -468,49 +521,108 @@ Edges, flow counts and bursts were identical to the full load from the same sour
 differed on 36 of the raw /24's sessions and 135 of the `tstats` /24's, all higher (more
 complete) in the filtered load: up to 2.6 times.
 
+Measured with 0.4.0 in Splunk Web on the same stress day, raw events only
+(`stress/results/single_ip_040b.json`, on a day the machine ran 1.2–1.5 times slower): one
+source IP loaded in 3.65–5.16 s over 7 loads (149,072 events read, 2 slices); 10.20.3.0/24 in
+12.1 s (540,345 events) and 10.20.1.0/24 in 20.4 s (1,705,833 events); the full load in 175.7 s
+(5,805,922 events read; `spl_bench.mjs` took 159.2 s for it the same day). The 917 listed
+sessions compared had the same flows, nearest-neighbour similarities and scores as in the full
+load (largest difference 0), except that each /24 lost one anomaly that was only a CLUSTER (3
+anomalies to 2, and 5 to 4), its other members being outside the list. `truncated` was higher
+in the filtered load for 35 of 459 and 36 of 444 sessions, and `truncated_open` was set on 5
+and 2 of them against 66 and 59 in the full load. A user with only the `user` role got the
+same 2 slices for the one-source-IP load in about the same time (3.66–3.68 s). A list of 36
+single addresses read 84% as many events as the full live-day load (4,865,016 against
+5,805,922) and 82% as many as the full 5-day baseline load (23,676,008 against 28,879,709).
+
 ## Limitations
 
 * **Scale.** The app was stress-tested with 5.4 million events a day from 2,500 hosts: a 5-day
   baseline of 27 million events plus a live day. The measurements, the method and how to rerun
-  them are in [stress/README.md](stress/README.md). The figures below were measured with 0.3.0,
-  before the session cap, except those marked as computed for 0.4.0, which were not yet
-  measured in Splunk. On the generator's data the cap adds about 12 % more sessions (one a day
-  per always-on source IP; computed for 0.4.0) and, near midnight UTC, longer slice
-  look-backs. In short:
-  * **The Splunk search sets the pace.** It costs about 20 µs per event on one search-head
-    core, so a 5.4M-event day takes about 2 minutes. Extrapolated, a 50M-event day would take
-    about 17 minutes as one job, or 23–30 minutes once slicing overlap (below) is added.
-    Search-head memory was 1.0–1.35 GB for jobs up to 16M events and 1.6 GB at 32.7M.
+  them are in [stress/README.md](stress/README.md). The figures below were measured with 0.4.0
+  unless marked 0.3.0 or computed. The Splunk timings, disk and quota figures come from an
+  earlier 0.4.0 build; the released search returns the same rows in about the same time, with
+  an exact memory peak 20–39% lower (about the same, about 100 MiB, for jobs limited to a few
+  source IPs: one address and a /24). A MiB is 1,048,576 bytes. Splunk's memory samples are in
+  MB as Splunk reports them, and the engine's heap figures in GB mean 1,000 MiB.
+  On the generator's data the session cap adds about 12% more sessions for each day after the
+  first (+410 and +408 sessions a day, about one per always-on source IP): one job over 1, 2 and
+  3 days returned +0, +5.72% and +7.80% sessions, and the 5-day baseline +9.4%. Near midnight
+  UTC it also lengthens slice look-backs. In short:
+  * **The Splunk search sets the pace.** It cost 18.0–20.5 µs per event on one search-head
+    core in one-job runs, so a 5.4M-event day takes about 2 minutes. Extrapolated, a 50M-event
+    day would take about 17 minutes as one job, or 23–30 minutes once slicing overlap (below)
+    is added. With the cap, run time was about 4–19% longer than without it in same-session
+    runs (one interleaved one-job pair was 10% faster), on a test machine whose load varied.
+    Search-head memory, sampled about every 10 seconds (a lower bound), was
+    1.0–1.35 GB for jobs up to 16M events and 1.6 GB at 32.7M with 0.3.0. Measured exactly
+    with 0.4.0 (the search process's own peak), it peaked at 1,311–1,466 MiB on 5.4–5.5M-event
+    days, where the samples read 871–1,078 MB. With the cap off, the same day peaked at
+    1,427–1,429 MiB against 1,464–1,466 MiB. In time-sliced loads the largest job peaked at
+    1,397 MiB (live day) and 1,445 MiB (5-day baseline) as admin, and at 1,263 MiB as a `user`-role
+    account (`stress/results/spl_memory_040d.json`).
+    `stress/spl_bench.mjs` reports the largest `_introspection` sample of the job (about one
+    every 10 s): a sampled lower bound, null when no sample was indexed yet, and always null
+    for a user who cannot read `_introspection`. For an exact peak, read `VmHWM` from
+    `/proc/<pid>/status` of the job's search process while it runs (every 50 ms in
+    `spl_memory_040d.json`), after writing 5 to `/proc/<pid>/clear_refs` while that pre-forked
+    process is idle, so that the high-water mark is the job's own.
     Several hundred million events a day need precomputed edge rows; see
-    [stress/README.md section 6](stress/README.md#6-hundreds-of-millions-of-events).
+    [stress/README.md section 6](stress/README.md#6-hundreds-of-millions-of-events) (0.3.0
+    extrapolations).
   * **Long ranges are time-sliced.** Each slice runs as its own search job, sized to
     *Settings → Events per Splunk search job* (default 4 million).
   * **The search disk quota limits slice size.** Slices are capped by the user's role quota
-    (`srchDiskQuota`; a job peaks at about 45 MB per million events). A slice that Splunk still
-    cuts short is retried smaller, never read as partial data. Each slice also searches 45
-    extra minutes (30 before, 15 after), so short slices cost more. With the session cap, a
-    slice that contains midnight UTC or starts within 30 minutes after it reads up to 75
-    minutes before it (`lookFrom`), so the cap's splits match one search. Slices are sized with
-    that look-back and end on midnight when it falls in their last 30 minutes (0.4.0 behaviour,
-    not yet measured in Splunk). Computed for 0.4.0 (not yet measured in Splunk): near midnight
-    UTC the 100 MB quota therefore allows about 411 events/s (raw) or 390 (tstats), against 617
-    and 570 elsewhere, and the required quota is about 0.25 MB per event per second at midnight
-    UTC. Under the default 100 MB `user` role, loading stays complete up to about 30M events a
-    day, but it scans 1.5× the events at 5M a day, 2× at 20M and 4× at 30M (simulated without
-    the session cap). Beyond that, some 15-minute slices cannot fit; they are accepted with
+    (`srchDiskQuota`): each job aims at half the quota, at `DISK_MB_PER_M_EVENTS` = 45 MB of
+    peak dispatch disk per million events (`src/worker/host.js`). The constant stays 45. With
+    0.4.0, one-job runs peaked at 33.4–46.4 MB per million events, and sliced jobs of 500,000
+    events or more at up to 46.8 (some as low as 16.9); all are lower bounds, because splunkd
+    refreshes a job's disk use only about every 10 s. A slice that Splunk still cuts short is
+    retried smaller, never read as partial data. Each slice also searches 45 extra minutes (30
+    before, 15 after), so short slices cost more. With the session cap, a slice that contains
+    midnight UTC or starts within the idle gap after it reads up to 75 minutes before it
+    (`lookFrom`), so the cap's splits match one search; test loads read 30 to 74 minutes. Slices
+    are sized with that look-back, and a slice whose end falls less than the idle gap after
+    midnight is ended on midnight, if that leaves it at least 15 minutes. As a `user`-role
+    account (100 MB), a 2-day load of 10.9M events ran as 29 jobs that scanned 15.8M events
+    (1.45×), completed, and peaked at no less than 69.7 MB of dispatch disk in one job; it took
+    471.6 s with the cap and 437.0 s without it, in the same session. One job over the same range was finalized at 7.2–7.8M events.
+    Computed, not measured: near midnight UTC the 100 MB quota allows about 411 events/s (raw)
+    or 390 (tstats), against 617 and 570 elsewhere, and the required quota is about 0.25 MB
+    per event per second at midnight UTC. In Splunk this was checked only at about 40 events/s
+    around midnight, where no slice was finalized and the slices matched one search. Simulated
+    with the 0.4.0 planner and the cap, the default 100 MB `user` role keeps loading complete
+    up to about 30M events a day, but it scans 1.49× the events at 5.4M a day, 2.04× at 20M and
+    3.97× at 30M. Beyond that, some 15-minute slices cannot fit; they are accepted with
     Splunk's warning, which the app shows.
   * **Sizing for high volumes:** set *Events per Splunk search job* to about a quarter of a
     day's events, and give the analysts' role about 90 MB of quota per million of it. That is
-    about 225 MB per 10M events a day, and it keeps slices at about 2 hours (1.4× scanned).
-  * **The browser side is fast.** On that 5-day baseline (17,000 sessions, 242,000 edge rows),
-    the in-browser engine builds the baseline in 2 s and scores a day in under 2 s.
-  * **20,000 hosts (engine only).** A 5-day baseline of 212,000 sessions builds in 22 s, and the
-    heap peaks at 1.7 GB. Detection compares every live session with every baseline session, so
-    a 42,500-session day takes about 3 minutes; it runs in the background with a progress bar.
-    Detect over a few hours at a time, or shorten the baseline, to keep runs short. The
-    embedding map and the graph sample large sets.
+    about 225 MB per 10M events a day, and it keeps slices at about 2 hours (1.36× scanned,
+    simulated).
+  * **The browser side is fast.** On the 5-day baseline (18,856 sessions, 257,100 edge rows),
+    the engine builds the baseline in 4.2–4.3 s, tunes in 2.9–3.3 s and scores the live day
+    (3,770 sessions) in 2.3–2.4 s in Node. In Splunk Web, build and save took 5.2 s, auto-tune
+    5.0 s and detect and save 4.1 s; IndexedDB held 42 MiB after the build and 60 MiB after the
+    run, and the exported bundle is 37.6 MiB (`engine_final_040b*.json`, `ui_bench_040b.json`,
+    on a day the machine ran 1.2–1.5 times slower). Auto-tune samples the cap-boundary and the
+    other sessions separately, so it makes up to three times as many comparisons: 1.4 s before
+    that change and 3.1 s after it on the same day, with detection unchanged.
+  * **20,000 hosts (engine only).** A 5-day baseline of 212,063 sessions builds in about 29 s,
+    and the heap peaks at about 2.2 GB (2.4 GB with a second engine host for a bundle import);
+    the bundle is 367.4 MiB. Detection compares every live session with every baseline session,
+    so a 42,549-session day takes about 3 minutes (167–170 s; 225–228 s with the cap-boundary
+    threshold, on a day the machine ran slower, when tune took 45.5–48.9 s); it runs in the
+    background with a progress bar. Detect over a few hours at a time, or shorten the baseline,
+    to keep runs short. The embedding map and the graph sample large sets.
   * **Beyond that,** narrow the macro to the networks you care about or shorten the baseline
     window.
+* **Not in 0.4.0.** The planned time-of-day token in the fingerprint was not done, nor the
+  plan's later phases: new fields from the SPL (connection outcomes, duration, packets,
+  device and VDOM scope, interfaces, NAT) and data beyond FortiGate traffic logs (IPS,
+  identity, assets). Baselines, bundles and Python states from 0.3.0 must be rebuilt
+  (fingerprint format 2). Signal texts shared with the Python tool still say *host*. A run
+  loaded from files cut in different ways refuses *accept as normal* for all its sessions when
+  any cut differs from the baseline's, as learning does.
 * **Edge-heavy sessions.** A wide scan produces one row per peer and service. Very large sweeps
   inflate the result set, although their structure signals stay exact.
 * **Per browser.** The baseline lives in one browser profile. There is no shared server copy;

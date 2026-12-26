@@ -6,8 +6,13 @@
 //       --earliest 2026-11-02 --latest 2026-11-03 [--user admin] [--mgmt https://localhost:8089] [--rows out.json]
 //
 // One job (default): prints one JSON line with the events scanned, job run
-// time, result rows, sessions, peak search-process memory (from
-// _introspection), warnings and transfer time.
+// time, result rows, sessions, the search process's memory (peak.mem_mb: the
+// largest of _introspection's samples, about one per 10 s, so a lower bound
+// that can miss a short spike; peak.mem_samples says how many samples there
+// were, and with none mem_mb is null), warnings, transfer time (from the poll
+// that saw the job done to the last page assembled), the final dispatch size (disk_mb) and the
+// largest dispatch size seen while polling (peak_disk_mb; splunkd refreshes it
+// only about every 10 s, so a lower bound).
 // --source raw|datamodel|tstats [--dm-filter F] [--data-model M.D] [--summaries-only]:
 // read through the CIM data model instead of the base search (spl.js).
 // --sliced [--slice-events N]: loads the range the way the app does, through
@@ -82,10 +87,15 @@ async function oneshot(search) {
   return rows;
 }
 
+const MEM_NOTE = "largest of about-10-second samples; a lower bound";
+/** The job's search-process memory from _introspection: a sampled lower bound, not the exact peak. */
 async function peakOf(sid) {
   try {
-    const r = await oneshot(`search index=_introspection sourcetype=splunk_resource_usage component=PerProcess data.search_props.sid="${sid}" | stats max(data.mem_used) as mem_mb max(data.pct_cpu) as cpu`);
-    return r?.[0] ? { mem_mb: Number(r[0].mem_mb), pct_cpu: Number(r[0].cpu) } : null;
+    const r = await oneshot(`search index=_introspection sourcetype=splunk_resource_usage component=PerProcess data.search_props.sid="${sid}" `
+      + `| stats count as n max(data.mem_used) as mem_mb max(data.pct_cpu) as cpu`);
+    const n = Number(r?.[0]?.n) || 0;
+    if (!n) return { mem_mb: null, pct_cpu: null, mem_samples: 0, mem_note: "no introspection sample of this job (none taken, or not indexed yet): no memory figure" };
+    return { mem_mb: Number(r[0].mem_mb), pct_cpu: Number(r[0].cpu), mem_samples: n, mem_note: MEM_NOTE };
   } catch (e) { return { error: e.message }; }
 }
 
@@ -127,9 +137,12 @@ if (o.sliced) {
   if (o.rows) writeFileSync(o.rows, JSON.stringify(host.datasets.baseline.aggs));
   console.error("slices done; reading peak memory");
   for (const j of jobs) j.peak = await peakOf(j.sid);
+  const memJobs = jobs.filter((j) => j.peak?.mem_samples > 0);
   console.log(JSON.stringify({ mode: "sliced", source: o.source, base: o.base, source_ips: sourceIps, session_cap: cfg.session_cap, earliest: o.earliest, latest: o.latest, wall_s: Number(wall.toFixed(1)),
     jobs: jobs.length, events: jobs.reduce((a, j) => a + j.events, 0), sessions: ds.sessions, hosts: ds.hosts, rows: ds.source.rows,
-    max_job_mem_mb: Math.max(...jobs.map((j) => j.peak?.mem_mb || 0)), max_job_disk_mb: Math.max(...jobs.map((j) => j.peak_disk_mb || 0)),
+    max_job_mem_mb: memJobs.length ? Math.max(...memJobs.map((j) => j.peak.mem_mb)) : null,
+    mem_note: memJobs.length ? MEM_NOTE : "no introspection sample of any job: no memory figure",
+    jobs_without_mem_samples: jobs.length - memJobs.length, max_job_disk_mb: Math.max(...jobs.map((j) => j.peak_disk_mb || 0)),
     retried: attempts.filter((j) => j.retried).length, warnings: ds.source.warnings, per_job: jobs, retries: attempts.filter((j) => j.retried),
     probes }));
   process.exit(0);
@@ -137,10 +150,13 @@ if (o.sliced) {
 
 const t0 = performance.now();
 const asm = new EdgeRowAssembler(cfg);
-let pages = 0, rowsIn = 0, fetchMs = 0, lastPage = performance.now();
+let pages = 0, rowsIn = 0, fetchMs = 0, lastPage = performance.now(), diskPeak = 0;
 const keep = o.rows ? [] : null;
 const res = await client.run(spl, {
   earliest: String(epoch(o.earliest)), latest: String(epoch(o.latest)),
+  // job polls (every 750 ms): the largest dispatch size seen; the transfer is timed from the last
+  // poll, the one that saw the job done
+  onProgress: (p) => { if (p.state !== "FETCHING") { diskPeak = Math.max(diskPeak, Number(p.disk) || 0); lastPage = performance.now(); } },
   onPage: (page) => {
     const now = performance.now(); fetchMs += now - lastPage;
     const rows = [...colsToRows(page)]; pages++; rowsIn += rows.length;
@@ -151,14 +167,14 @@ const res = await client.run(spl, {
 const wall = (performance.now() - t0) / 1000;
 const job = res.status || {};
 const aggs = asm.aggs();
-// peak memory of the search process, sampled by the introspection add-on every ~10 s
+// the search process's memory, sampled by the introspection add-on about every 10 s (a lower bound)
 const memPeak = await peakOf(res.sid);
 const out = {
   source: o.source, base: o.base, source_ips: sourceIps, session_cap: cfg.session_cap, earliest: o.earliest, latest: o.latest, sid: res.sid,
   events_scanned: Number(job.scanCount ?? job.eventCount ?? NaN), run_s: Number(job.runDuration), wall_s: Number(wall.toFixed(1)),
   result_rows: rowsIn, pages, fetch_and_assemble_s: Number((fetchMs / 1000).toFixed(1)), sessions: aggs.length,
   hosts: new Set(aggs.map((a) => a.entity)).size, warnings: res.warnings, peak: memPeak,
-  disk_mb: Number(job.diskUsage ?? 0) / 1e6,
+  disk_mb: Number(job.diskUsage ?? 0) / 1e6, peak_disk_mb: Number((Math.max(diskPeak, Number(job.diskUsage) || 0) / 1e6).toFixed(1)),
 };
 console.log(JSON.stringify(out));
 if (keep) writeFileSync(o.rows, JSON.stringify(keep));

@@ -67,9 +67,20 @@ class SessionAgg:
 
     @classmethod
     def from_dict(cls, d: dict) -> "SessionAgg":
-        edges = [Edge(**e) for e in d["edges"]]
-        return cls(d["session_id"], d["entity"], d["start"], d["end"], d["flows"],
-                   d.get("truncated", 0), d.get("burst", 0), edges, d.get("truncated_open") is True)
+        # counts read as the browser reads them: JSON.parse makes 250.0 the integer 250, so "250 flows" in both
+        edges = [Edge(**{k: _count(v) if k in _EDGE_COUNTS else v for k, v in e.items()}) for e in d["edges"]]
+        return cls(d["session_id"], d["entity"], d["start"], d["end"], _count(d["flows"]),
+                   _count(d.get("truncated", 0)), _count(d.get("burst", 0)), edges, d.get("truncated_open") is True)
+
+
+# The edge fields that count flows or bytes (whole numbers); the others are times and may have fractions.
+_EDGE_COUNTS = ("flows", "blocked", "sent", "rcvd")
+
+
+def _count(v):
+    """A count from a file: a float with an integral value as that integer (a hand-made or converted file may write
+    250.0), so the texts say 250 flows, as in the browser, where JSON.parse has only one kind of number."""
+    return int(v) if isinstance(v, float) and v.is_integer() else v
 
 
 def max_distinct_in_window(times_dsts: list[tuple[float, str]], window: float) -> int:

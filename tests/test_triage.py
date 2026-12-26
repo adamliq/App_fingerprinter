@@ -254,6 +254,14 @@ def test_probe_triage(probes, name):
         assert an["execution"]["adaptive_note"] == ""
 
 
+def test_scan_with_one_permitted_rdp_flow_per_host_is_scanning(probes):
+    """R11: one permitted RDP flow per swept host is the scan's probe, not lateral movement."""
+    an = probes["scan_one_rdp"]["analysis"]
+    aa = an["attack_assessment"]
+    assert (aa["label"], aa["level"], aa["score"]) == ("suspected horizontal scanning", "suspected", 5)
+    assert [p["key"] for p in aa["patterns"]] == ["horizontal_scanning"] and an["attack_techniques"] == [T1046]
+
+
 def test_probe_scores_before_the_caps(probes):
     """F8: the access family is 3 + 1 + 1; F10 has 4 points (rare external beacon) but one "possible" pattern caps
     it at 3; F11 has 6 points (lateral movement) capped at 3."""

@@ -1,0 +1,274 @@
+{
+ "what": "FortiPrint 0.4.0 (build 400) in Splunk Web 10.6.2.5, headless Chromium, 10-day demo from `python3 -m fortiprint.cli synth` indexed in index=fortiprint_demo (518,732 events). Settings: base search index=fortiprint_demo, raw events, defaults otherwise. Baseline 1795996800..1796860800 (2026-11-30..2026-12-10), Auto-tune + Apply, live 1796860800..1796947200 (2026-12-10..2026-12-11), Analyse. Measured 2026-12-25 on a 4-vCPU machine that runs Splunk about 1.4-1.6x slower than on 2026-12-20: compare timings only with runs made the same day.",
+ "ui_runs": [
+  {
+   "baseline_load_s": 11.954,
+   "baseline_dataset": "Loaded 825 sessions from 52 source IPs · 22,810 edges Span 2026-11-30 08:00:49Z → 2026-12-09 14:10:44Z Source Splunk raw events, 1795996800 → 1796860800 (3 time-sliced searches, 471,211 events → 22,810 rows) ",
+   "build_s": 0.327,
+   "suggested": "0.9313",
+   "live_load_s": 3.395,
+   "live_dataset": "Loaded 90 sessions from 50 source IPs · 2,577 edges Span 2026-12-10 03:00:00Z → 2026-12-10 16:09:12Z Source Splunk raw events, 1796860800 → 1796947200 (2 time-sliced searches, 47,521 events → 2,577 rows) ",
+   "detect_s": 0.27,
+   "detect_toasts": [
+    "Loaded 90 sessions from Splunk",
+    "6 anomalies in 90 sessions"
+   ],
+   "table": [
+    [
+     "Likely (firewall-only) Suspected horizontal scanning, possible lateral movement, possible exfiltration and 1 more pattern",
+     "10",
+     "Likely scripted",
+     "Good",
+     "OUTLIER",
+     "10.10.1.23",
+     "2026-12-10 08:41:00Z",
+     "0.547",
+     "novel service +7",
+     "–"
+    ],
+    [
+     "Suspected Possible command-and-control and possible new management-service access",
+     "6",
+     "Likely scripted",
+     "Good",
+     "OUTLIER CLUSTER",
+     "10.10.1.40",
+     "2026-12-10 03:00:00Z",
+     "0.536",
+     "novel service +2",
+     "–"
+    ],
+    [
+     "Suspected Possible command-and-control and possible new management-service access",
+     "6",
+     "Likely scripted",
+     "Good",
+     "OUTLIER CLUSTER",
+     "10.10.1.41",
+     "2026-12-10 03:00:07Z",
+     "0.534",
+     "novel service +3",
+     "–"
+    ],
+    [
+     "Suspected Possible command-and-control and possible new management-service access",
+     "6",
+     "Likely scripted",
+     "Good",
+     "OUTLIER CLUSTER",
+     "10.10.1.42",
+     "2026-12-10 03:00:14Z",
+     "0.536",
+     "novel service +2",
+     "–"
+    ],
+    [
+     "Suspected Possible command-and-control and possible new management-service access",
+     "6",
+     "Likely scripted",
+     "Good",
+     "OUTLIER CLUSTER",
+     "10.10.1.43",
+     "2026-12-10 03:00:21Z",
+     "0.534",
+     "novel service +3",
+     "–"
+    ],
+    [
+     "Possible New management-service access",
+     "3",
+     "Interactive?",
+     "Good",
+     "OUTLIER",
+     "10.10.1.15",
+     "2026-12-10 16:05:00Z",
+     "0.814",
+     "novel service +1",
+     "–"
+    ]
+   ],
+   "console_errors": [],
+   "failed_requests": []
+  },
+  {
+   "baseline_load_s": 11.957,
+   "baseline_dataset": "Loaded 825 sessions from 52 source IPs · 22,810 edges Span 2026-11-30 08:00:49Z → 2026-12-09 14:10:44Z Source Splunk raw events, 1795996800 → 1796860800 (3 time-sliced searches, 471,211 events → 22,810 rows) ",
+   "build_s": 0.333,
+   "suggested": "0.9313",
+   "live_load_s": 3.381,
+   "live_dataset": "Loaded 90 sessions from 50 source IPs · 2,577 edges Span 2026-12-10 03:00:00Z → 2026-12-10 16:09:12Z Source Splunk raw events, 1796860800 → 1796947200 (2 time-sliced searches, 47,521 events → 2,577 rows) ",
+   "detect_s": 0.273,
+   "detect_toasts": [
+    "Loaded 90 sessions from Splunk",
+    "6 anomalies in 90 sessions"
+   ],
+   "table": [
+    [
+     "Likely (firewall-only) Suspected horizontal scanning, possible lateral movement, possible exfiltration and 1 more pattern",
+     "10",
+     "Likely scripted",
+     "Good",
+     "OUTLIER",
+     "10.10.1.23",
+     "2026-12-10 08:41:00Z",
+     "0.547",
+     "novel service +7",
+     "–"
+    ],
+    [
+     "Suspected Possible command-and-control and possible new management-service access",
+     "6",
+     "Likely scripted",
+     "Good",
+     "OUTLIER CLUSTER",
+     "10.10.1.40",
+     "2026-12-10 03:00:00Z",
+     "0.536",
+     "novel service +2",
+     "–"
+    ],
+    [
+     "Suspected Possible command-and-control and possible new management-service access",
+     "6",
+     "Likely scripted",
+     "Good",
+     "OUTLIER CLUSTER",
+     "10.10.1.41",
+     "2026-12-10 03:00:07Z",
+     "0.534",
+     "novel service +3",
+     "–"
+    ],
+    [
+     "Suspected Possible command-and-control and possible new management-service access",
+     "6",
+     "Likely scripted",
+     "Good",
+     "OUTLIER CLUSTER",
+     "10.10.1.42",
+     "2026-12-10 03:00:14Z",
+     "0.536",
+     "novel service +2",
+     "–"
+    ],
+    [
+     "Suspected Possible command-and-control and possible new management-service access",
+     "6",
+     "Likely scripted",
+     "Good",
+     "OUTLIER CLUSTER",
+     "10.10.1.43",
+     "2026-12-10 03:00:21Z",
+     "0.534",
+     "novel service +3",
+     "–"
+    ],
+    [
+     "Possible New management-service access",
+     "3",
+     "Interactive?",
+     "Good",
+     "OUTLIER",
+     "10.10.1.15",
+     "2026-12-10 16:05:00Z",
+     "0.814",
+     "novel service +1",
+     "–"
+    ]
+   ],
+   "console_errors": [],
+   "failed_requests": []
+  }
+ ],
+ "ui_same_logs_loaded_as_files": {
+  "suggested": "0.9313",
+  "detect_toasts": [
+   "Loaded 90 sessions",
+   "6 anomalies in 90 sessions"
+  ],
+  "csv_vs_splunk_run": "90 = 90 sessions; every CSV column equal except end (67 sessions) and start (5) within 1e-6 s"
+ },
+ "python_cli": {
+  "baseline": "825 sessions from 52 source IPs",
+  "tune": "suggested 0.9313 (applied)",
+  "detect": "6 anomalies: .23 nn 0.5468 likely 10; .40 0.5363, .41 0.5342, .42 0.5363, .43 0.5342 suspected 6 (cluster C1, 4 source IPs); .15 0.8136 possible 3",
+  "score_distribution": {
+   "p1": 0.5342,
+   "p50": 0.9967
+  }
+ },
+ "ui_splunk_run_vs_python_report": {
+  "sessions": [
+   90,
+   90
+  ],
+  "thresholds": [
+   {
+    "outlier": 0.9313,
+    "cluster": 0.97
+   },
+   {
+    "outlier": 0.9313,
+    "cluster": 0.97
+   }
+  ],
+  "anomaly_order_equal": true,
+  "anomalies_compared": 6,
+  "fields_compared": "entity, types, nn_session, cluster, fingerprint, annotations, nn/own-history/cluster scores (5e-5), start/end (1e-5 s), signals (kind, severity, text, details), the whole five-part analysis, features (1e-9 relative)",
+  "differences": 0
+ },
+ "session_aggregates_spl_rows_vs_python_export": {
+  "tool": "stress/spl_bench.mjs --rows, then stress/compare_aggs.mjs (exact) and a tolerant compare (times within 1e-6 s, iv_mean/iv_cv within 1e-6 relative)",
+  "live": {
+   "sessions": [
+    90,
+    90
+   ],
+   "only_a": 0,
+   "only_b": 0,
+   "flows": [
+    10577,
+    10577
+   ],
+   "compare_aggs_differing": 89,
+   "identical_exact": 0,
+   "equal_within_tol": 90,
+   "max_time_diff_s": 7.152557373046875e-07,
+   "field_counts": {
+    "edge_last_exact_only": 1965,
+    "edge_iv_mean_exact_only": 1071,
+    "edge_iv_cv_exact_only": 1194,
+    "edge_first_exact_only": 1889,
+    "start_exact_only": 5
+   }
+  },
+  "baseline": {
+   "sessions": [
+    825,
+    825
+   ],
+   "only_a": 0,
+   "only_b": 0,
+   "flows": [
+    99215,
+    99215
+   ],
+   "compare_aggs_differing": 825,
+   "identical_exact": 0,
+   "equal_within_tol": 825,
+   "max_time_diff_s": 7.152557373046875e-07,
+   "field_counts": {
+    "edge_last_exact_only": 17307,
+    "edge_iv_mean_exact_only": 10240,
+    "edge_iv_cv_exact_only": 11501,
+    "edge_first_exact_only": 16695,
+    "start_exact_only": 57
+   }
+  },
+  "note": "Every difference is a first/last/start time below 1 microsecond (Splunk keeps 6 decimals) or an iv_mean/iv_cv differing at about 1e-9 relative (compare_aggs's own iv tolerance is 1e-9). flows, burst, blocked, sent, rcvd and the edge lists agree exactly. The engine's log parser and the Python export agree exactly (compare_aggs differing 0 on the live day)."
+ },
+ "spl_bench_node": {
+  "live": "47,521 events, run_s 1.159, wall 1.6 s, 2,577 rows, 90 sessions, 50 hosts",
+  "baseline": "471,211 events, run_s 9.959, wall 10.5 s, 22,810 rows, 825 sessions, 52 hosts, peak search memory 152.727 MB, disk 5.107712 MB"
+ }
+}

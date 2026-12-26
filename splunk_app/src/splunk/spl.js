@@ -192,10 +192,13 @@ const listShort = (xs, n = 3) => (xs.length > n ? `${xs.slice(0, n).join(", ")} 
  */
 export function hostPushdownNote(source, hosts, { oneSearch = null } = {}) {
   if (!hosts?.length || hostPushdown(source, hosts, { oneSearch })) return null;
-  const tail = `Splunk reads every ${source === "tstats" ? "summary row" : "event"} in the range and FortiPrint keeps the listed hosts `
-    + "afterwards, which is much slower than a narrowed search, though faster than a full one.";
+  // a narrowed search of a long list of addresses, or of a range, can also read most events (the index scan matches an
+  // entry's numbers anywhere in an event; a range fixes fewer of them): "slower than a narrowed search" holds for one or a few
+  // addresses (triage.js NARROWED has the measurements)
+  const tail = `Splunk reads every ${source === "tstats" ? "summary row" : "event"} in the range and FortiPrint keeps the listed source `
+    + "IPs afterwards: slower than a narrowed search of one or a few addresses, though faster than a full one.";
   if (source === "datamodel") {
-    return `The data model source cannot narrow its search to source IPs: ${tail} For a much faster filtered search, choose raw `
+    return `The data model source cannot narrow its search to source IPs: ${tail} To narrow a filtered search, choose raw `
       + "events or the accelerated data model (tstats) in Settings → Data source.";
   }
   if (source === "raw" && oneSearch === false) {
@@ -418,7 +421,8 @@ function flowLines(cfg, src, { hosts = null, tRange = null, oneSearch = null } =
  * disagree, and this cuts it back exactly. Such a job also returns s_last, the
  * session's last flow (in the window or after it): its flows after the window
  * are counted only up to hi, and s_last tells whether the session may go on
- * past hi (EdgeRowAssembler).
+ * past hi (EdgeRowAssembler). With the session cap it also returns s_act, the
+ * start of the session's activity, which tells where the cap ends the session.
  * opts.hosts: only these source IPs and CIDR ranges (parseHosts entries); they
  * replace cfg.sources. opts.oneSearch: whether the base search is one search
  * command once its macros are expanded (see hostPushdown); the raw source is
@@ -430,33 +434,46 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, hosts = n
   const C = Number(cfg.session_cap) || 0, WIN = Number(cfg.window) || 0;
   const inWindow = cfg.window ? `if(t-s_start<=${Number(cfg.window)}, 1, 0)` : "1";
   const slice = starts ? ` AND s_start>=${Number(starts[0])} AND s_start<${Number(starts[1])}` : "";
-  // a sliced job (tRange) also returns the session's last flow, in the window or after it (rows.js)
+  // a sliced job (tRange) also returns the session's last flow, in the window or after it (rows.js), and with
+  // the session cap the start of the session's activity (prev_t holds it on every flow): a session the cap
+  // started inside an older activity ends at its cap bucket's next grid point (EdgeRowAssembler.open)
   const sLast = tRange ? [" max(last) as s_last", " s_last"] : ["", ""];
+  const sAct = tRange && C > 0 ? [" min(prev_t) as s_act", " min(s_act) as s_act", " s_act"] : ["", "", ""];
   // Cost: every command below `sort` runs on the search head over every flow,
-  // so per-flow work is kept to four evals (several assignments each) and the
-  // service name is only built on the aggregated rows. Memory: the buffering
-  // commands (sort, streamstats state, appendpipe) see only the nine fields
-  // kept - _raw and the other internal fields are dropped first - and
-  // eventstats only ever runs on edge rows. Session totals ride along as
-  // sentinel edges: dst "~o" counts the flows after the window, "~b" carries the burst.
+  // so per-flow work is kept to a few evals (several assignments each) and the
+  // service name is only built on the aggregated rows. Memory: _raw and the
+  // other internal fields are dropped before anything buffers rows, and
+  // eventstats only ever runs on edge rows. Measured in Splunk: the search's
+  // memory peaks where appendpipe copies the flow rows, and fewer fields per
+  // row keep that peak lower; a "fields -" before appendpipe frees nothing.
+  // So the session lines reuse field names instead of adding temporary ones.
+  // Session totals ride along as sentinel edges: dst "~o" counts the flows
+  // after the window, "~b" carries the burst.
   return [
     ...flowLines(cfg, src, { hosts, tRange, oneSearch }),
     `| sort 0 t`,
     ...(C > 0 ? [
-      // sessions: an activity (fp_a: its first flow) starts after idle_gap seconds of silence from the
-      // source; with the session cap a new session also starts at the first flow on or after each
-      // multiple of the cap (fp_b) that is at least the window into the activity (fortiprint/sessionize.py)
+      // Sessions (fortiprint/sessionize.py): an activity starts after idle_gap seconds of silence from
+      // the source; with the session cap a new session also starts at the first flow on or after each
+      // multiple of the cap that is at least the window into the activity. Field names are reused (see
+      // Memory above): prev_t ends up holding the activity start; s_start holds the flow's cap bucket,
+      // then the session start; e_prev holds the first flow of the (activity, bucket) group (rows are
+      // in time order, so min is the first), then the edge's previous flow (state keyed by edge, not
+      // session; on an edge's first flow e_s is missing, so iv never reads a left-over e_prev).
+      // e_s==s_start, the session identity that stats groups by (src s_start), tells whether that
+      // previous flow is in the same session: flows of two activities never share a start (each start
+      // is a flow of its own activity), nor do flows of one activity in two buckets when the later
+      // bucket starts a session (its start is on or after the boundary, the earlier one before it).
+      // This holds for window 0, a window as long as the cap, a session starting exactly on a boundary
+      // (the activity's and the bucket's first flow are then one flow) and same-second flows (same
+      // activity and bucket).
       `| streamstats current=f last(t) as prev_t by src`,
-      `| eval s0=if(isnull(prev_t) OR t-prev_t>${IDLE}, t, null()), fp_b=floor(t/${C})*${C}`,
-      `| streamstats last(s0) as fp_a by src`,
-      // the first flow of the (activity, grid point) group: rows are in time order, so min is the first
-      `| streamstats min(t) as fp_m by src fp_a fp_b`,
-      // inter-arrival per edge within one session: same activity and, when the session began at a grid
-      // point, the same grid bucket (state keyed by edge, not session)
-      `| streamstats current=f last(t) as e_prev last(fp_a) as e_a last(fp_b) as e_b by src dst dport proto`,
-      `| eval s_start=if(fp_b-fp_a>=${WIN}, fp_m, fp_a), inw=${inWindow}, iv=if(inw==1 AND e_a==fp_a AND (e_b==fp_b OR fp_b-fp_a<${WIN}), t-e_prev, null()), dst=if(inw==1, dst, "~o"), dport=if(inw==1, dport, 0), proto=if(inw==1, proto, 0)`,
-      // the buffering commands below need none of these
-      `| fields - prev_t s0 fp_a fp_b fp_m e_prev e_a e_b`,
+      `| eval prev_t=if(isnull(prev_t) OR t-prev_t>${IDLE}, t, null()), s_start=floor(t/${C})*${C}`,
+      `| streamstats last(prev_t) as prev_t by src`,
+      `| streamstats min(t) as e_prev by src prev_t s_start`,
+      `| eval s_start=if(s_start-prev_t>=${WIN}, e_prev, prev_t)`,
+      `| streamstats current=f last(t) as e_prev last(s_start) as e_s by src dst dport proto`,
+      `| eval inw=${inWindow}, iv=if(inw==1 AND e_s==s_start, t-e_prev, null()), dst=if(inw==1, dst, "~o"), dport=if(inw==1, dport, 0), proto=if(inw==1, proto, 0)`,
     ] : [
       // sessions: a new one starts after idle_gap seconds of silence from the source
       `| streamstats current=f last(t) as prev_t by src`,
@@ -482,13 +499,13 @@ export function buildEdgesSpl(cfg, { baseSearch = DEFAULT_BASE_SEARCH, hosts = n
       + ` | sort 0 src s_start b_t b_end`
       + ` | streamstats sum(b_d) as b_open by src s_start`
       + ` | stats max(b_open) as burst by src s_start | eval dst="~b", dport=0, proto=0, inw=1 ]`,
-    `| stats count as flows sum(blocked) as blocked sum(sent) as sent sum(rcvd) as rcvd min(t) as first max(t) as last avg(iv) as iv_mean stdevp(iv) as iv_sd max(burst) as burst by src s_start dst dport proto`,
+    `| stats count as flows sum(blocked) as blocked sum(sent) as sent sum(rcvd) as rcvd min(t) as first max(t) as last avg(iv) as iv_mean stdevp(iv) as iv_sd max(burst) as burst${sAct[0]} by src s_start dst dport proto`,
     `| eval fp_edge=if(dst=="~o" OR dst=="~b", 0, 1), in_n=if(fp_edge==1, flows, 0), out_n=if(dst=="~o", flows, 0), in_last=if(fp_edge==1, last, null())`,
-    `| eventstats sum(in_n) as s_flows sum(out_n) as truncated max(in_last) as s_end max(burst) as burst${sLast[0]} by src s_start`,
+    `| eventstats sum(in_n) as s_flows sum(out_n) as truncated max(in_last) as s_end max(burst) as burst${sAct[1]}${sLast[0]} by src s_start`,
     `| where fp_edge==1 AND s_flows>=${MIN}${slice}`,
     `| eval pname=${PROTO_NAME}, service=if(proto==1 OR proto==58, pname, dport."/".pname), `
       + `burst=coalesce(burst, 0), iv_mean=coalesce(iv_mean, 0), iv_cv=if(iv_mean>0, iv_sd/iv_mean, null())`,
-    `| table src s_start s_end s_flows truncated burst dst service flows blocked sent rcvd first last iv_mean iv_cv${sLast[1]}`,
+    `| table src s_start s_end s_flows truncated burst dst service flows blocked sent rcvd first last iv_mean iv_cv${sAct[2]}${sLast[1]}`,
   ].join("\n");
 }
 

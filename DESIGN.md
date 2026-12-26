@@ -16,9 +16,9 @@ FortiGate syslog / FAZ CSV
         │  parser.py         key=value or CSV → Flow(ts, srcip, dstip, dstport, proto, action, bytes…)
         ▼
   sessionize.py              per source IP: a new session starts after idle_gap (30 min) of silence,
-        │                    or at the first flow after each multiple of session_cap (24 h, UTC) once
-        │                    the activity is past its window; analyse only the first `window` seconds
-        │                    (15 min)
+        │                    or at the first flow at or after each multiple of session_cap (24 h, UTC)
+        │                    that is at least `window` into the activity; analyse only the first
+        │                    `window` seconds (15 min)
         ▼
   graph.py                   Host ─STARTED→ Session ─CONNECTED{service, flows, bytes, blocked}→ Peer
         │                    (in memory; exported to Neo4j as Cypher)
@@ -40,6 +40,40 @@ FortiGate syslog / FAZ CSV
                              heuristic offline | Claude (JSON-schema output)
 ```
 
+### Sessions and the session cap
+
+An *activity* is a run of one source IP's flows with no gap longer than `idle_gap`. A session
+starts at an activity's first flow. With `session_cap` C > 0, a new session also starts at the
+first flow at or after each multiple G of C (UTC) for which G − A ≥ `window`, where A is the
+activity's start. `session_cap = 0` gives the sessions of 0.3.0.
+
+* **Why.** Before 0.4.0 a source IP that was never 30 minutes quiet had one endless session,
+  of which only the first 15 minutes were fingerprinted, and none at all in a time-sliced
+  Splunk load, which leaves out sessions that started before its range.
+* **Why a fixed UTC grid**, and not "split a session once it is longer than the cap". A split
+  point that depends on where the activity began can lie any distance back, so a time slice
+  could only find it by reading back a whole cap. With fixed clock times a slice needs extra
+  look-back only near a grid point, the SPL needs no recursion, and the sessions of every
+  always-on source IP start just after 00:00 UTC, so they can be compared across days.
+* **Why the window condition** (G − A ≥ `window`). An activity that starts shortly before a
+  grid point, such as a morning logon just before midnight UTC east of UTC, keeps its first
+  window in one session. The price is a longer look-back next to a grid point: a slice reads
+  from `window` + `idle_gap` before it (45 minutes at the defaults), so up to 75 minutes back
+  for a slice that starts less than `idle_gap` after it (`lookFrom` in `host.js`). In Splunk a
+  two-day load cut into slices (2026-11-03 to 11-05) gave the same sessions as one search that
+  started a day earlier (2026-11-02 to 11-05), compared over the two sliced days (7,546
+  sessions, 0 differing, also with 500,000-event slices; `sliced_vs_single_cap_040.json`).
+* **Cost.** On the 2,500-host stress set the cap adds about one session per always-on source
+  IP per day: about 12 % more sessions on each day after the first. A range's first day gets no
+  split, so the 5-day baseline has 9.4 % more (18,856 sessions, against 17,232 with 0.3.0).
+  The memory of the search is in section 7.
+* **Cap-boundary sessions.** A session the cap starts is a window into activity already
+  running, not its start. Such sessions resemble each other less, so they can have their own
+  OUTLIER threshold (section 4).
+* **Format version 2.** The cap and the new signals change sessions and fingerprints, so
+  0.4.0 writes format version 2 into states, baselines, bundles and runs, and refuses an
+  older state, baseline or bundle for detection: a baseline from 0.3.0 must be rebuilt.
+
 ## 2. How PLoB concepts map to network data
 
 | PLoB (Windows)                     | fortiprint (FortiGate)                                              |
@@ -54,7 +88,7 @@ FortiGate syslog / FAZ CSV
 | text-embedding-3-large + Milvus   | Pluggable embedder and store; the default runs fully offline         |
 | Outlier < 0.92 / Cluster > 0.99   | Same two rules; thresholds depend on the embedder (`fortiprint tune`) |
 | Context-specific analyst prompt   | Triage (heuristic, optional LLM): the prompt changes with the anomaly type; five-part JSON output |
-| (no PLoB equivalent)              | `session_cap`: one session per cap period (UTC grid) for source IPs that never go quiet |
+| (no PLoB equivalent)              | `session_cap`: a new session at each multiple of the cap (UTC) for activity that began at least `window` before it, so a source IP that never pauses for `idle_gap` still gets one session per cap period |
 
 ## 3. The fingerprint: signals first
 
@@ -129,6 +163,36 @@ or `openai`), as in the original post. Thresholds are embedder-specific, so re-r
   session has been seen before. Fortiprint also reports `own_history_score` (the best match
   within the source IP's own past), so the analyst can tell "new for everyone" apart from "new
   for this source IP".
+
+  **Cap-boundary sessions.** With a session cap C > 0, a session is a cap-boundary session when
+  `start − floor(start / C) · C < idle_gap` (`cap_boundary` in `engine.py`, `capBoundary` in
+  `detect.js`), with the cap and idle gap the sessions were *cut* with: each session's own
+  input file's session settings (a run's for a re-score), and the baseline's own for its
+  sessions. Inputs cut in different ways keep their own: a session from a 0.3.0 file (cut
+  without the cap) is never a cap-boundary session, whatever is loaded with it. A session the cap started
+  always starts there, because its activity's previous flow was before the boundary and at most
+  `idle_gap` earlier; a session that really begins in that interval is one too. Such a window
+  is a snapshot of activity already running, not its start, so these sessions resemble each
+  other less. When `cap_outlier_threshold` is set, a cap-boundary session is an OUTLIER below
+  it instead of below `outlier_threshold`; when it is empty (the default) nothing changes.
+  Nothing is suppressed, clusters are unchanged, and with the cap off there are no
+  cap-boundary sessions. Reports carry `thresholds.cap_outlier` and mark each cap-boundary
+  finding with `cap_boundary: true`. With the 24 h cap and the default idle gap the interval is
+  00:00:00–00:29:59 UTC; with a 4, 6, 8 or 12 h cap it follows each multiple of the cap
+  (00:00, 04:00, 08:00 and so on for 4 h).
+
+  Measured with the browser engine (engine_bench) on one live day of each stress set, with the
+  thresholds its tune suggested applied ([stress README](splunk_app/stress/README.md)): sessions
+  that start in the first 120 s after midnight were flagged 2 of 395 times on the 2,500-host
+  set (5 of 395 before this threshold existed) and 2 of 3,091 times on the 20,000-host set (43
+  of 3,091 before). One day is little
+  evidence: the two 2,500-host rates overlap statistically (95 % intervals of about 0.06–1.8 %
+  and 0.4–2.9 %), so the 20,000-host result is the stronger one. Without tuned thresholds
+  nothing changes (10 of 395 flagged at the default 0.90): the threshold needs `tune --apply`,
+  or Auto-tune and Apply in the app. Known cost: the cap-boundary threshold is more lenient
+  (0.8565 against 0.9062 on the 2,500-host set, 0.9033 against 0.9378 on the 20,000-host set),
+  and in both sets only servers and IoT devices start sessions in that interval and no planted
+  attack does. So it was never tested on an attack that starts just after midnight.
 * **Cluster hunt.** PLoB flags sessions with similarity > 0.99. On a network, a single machine
   repeating itself is normal (NTP, backups, monitoring), and so is a fleet of identically
   imaged desktops. Fortiprint therefore calls a **cluster** only when:
@@ -150,17 +214,36 @@ or `openai`), as in the original post. Thresholds are embedder-specific, so re-r
 * **Auto-tuning (`fortiprint tune`).** Computes leave-one-out nearest-neighbour similarities
   over the baseline. The outlier threshold is the 0.5th percentile minus a 0.02 margin. This is
   the "auto-tuning thresholds" item from the blog's roadmap. The cluster threshold is *not*
-  tuned. Every real fleet has near-identical cross-host sessions (NTP, updates, logons), so any
-  high percentile of cross-host similarity sits at about 1.0. The earlier rule (99.5th
-  percentile + 0.01, capped at 0.995) always hit the cap, and then missed the planted botnet on
-  both the demo and the stress set. Cross-host similarities are still reported for reference.
-  The default outlier threshold is 0.90, which is close to what `tune` picks on the demo (0.93)
-  and on the stress set (0.91, measured with 0.3.0's fingerprints).
+  tuned. Every real fleet has near-identical sessions from different source IPs (NTP, updates,
+  logons), so any high percentile of a session's best match from another source IP sits at
+  about 1.0. The earlier rule (99.5th percentile + 0.01, capped at 0.995) always hit the cap,
+  and then missed the planted botnet on both the demo and the stress set. These similarities
+  between source IPs (`cross_host_nn`) are still reported for reference. The default outlier
+  threshold is 0.90, which is close to what `tune` picks with 0.4.0 on the demo (0.9313) and on
+  the 2,500-host stress set (0.9062 in the browser and 0.9074 in Python; see below).
+
+  With a session cap, `tune` splits the baseline by its own cut into cap-boundary sessions and
+  the rest. The outlier threshold comes from the rest only (from every session when the rest
+  has fewer than 10), so the cap-boundary sessions no longer pull it down for every session.
+  `cap_outlier_threshold` is suggested the same way from the cap-boundary sessions when there
+  are at least 50 of them (else none, with `cap_outlier_note`), and `groups` gives each part's
+  count and leave-one-out percentiles. Each session is still compared with the whole baseline.
+  Python computes the full leave-one-out. The browser samples: its overall figures (sampled,
+  `loo_nn`, `cross_host_nn` and the Vector DB histograms) come from an even sample of the
+  baseline (every `max(1, floor(n / 3000))`-th row), as before, and each part is also sampled on
+  its own (every `max(1, floor(n_part / 3000))`-th row) for its suggestion and `groups`, so a
+  small cap-boundary part is neither thinned out nor over-represented. With the cap off there is
+  one part and the result is as before. Sampling can move a suggestion slightly: on
+  the 2,500-host stress baseline (18,856 sessions) Python suggests 0.9074 for the other sessions
+  and the browser 0.9062, and both suggest 0.8565 for the cap-boundary ones. Sampling each part
+  as well as the whole baseline makes the browser's tune do more searches than one even sample.
 * **Learning (`detect --learn`).** Sessions that weren't flagged are added to the baseline and
   to the source IP profiles, in time order like the baseline itself, so the baseline follows drift. Flagged sessions are never learned
   automatically, which leaves room for analyst feedback. Sessions the baseline already holds are
   not added again. If any input was cut with other session settings than the baseline's (a JSON
-  export), no session of that run is added, in the browser too.
+  export), no session of that run is added, in the browser too. The browser's re-score of the
+  last run never learns: its clean sessions were offered when the run was made, and a session
+  flagged then may be clean only under the new thresholds.
 
 ## 5. Triage (heuristic, optional LLM)
 
@@ -298,8 +381,13 @@ identifying the device and user behind the source IP at the session's start.
   `spl.js`), `aggregate.js` and `rows.js`.
 * **Always-on source IPs.** Before 0.4.0 a source IP that never went 30 minutes quiet had one
   endless session, and none at all in a time-sliced Splunk load. `session_cap` (default 24 h)
-  gives it one session per UTC day; smaller caps give more looks at a higher cost (Settings
-  help).
+  gives it one session per UTC day; smaller caps give more looks at a higher cost (section 1
+  has the rule and the measured cost of the 24 h cap; the Settings help's figures for 6 hours
+  are estimates, not measurements). Those sessions are windows into activity already
+  running, so they can get their own outlier threshold (cap-boundary sessions, section 4). A
+  session that really begins within `idle_gap` after a multiple of the cap (before 00:30 UTC by
+  default) is judged by that threshold too, and the threshold was never tested on an attack
+  that starts there.
 * **Beacon ceiling.** With the 15-minute window and 6 flows, `periodic_beacon` sees periods up
   to 180 s.
 * **Window.** Like PLoB, fortiprint focuses on the first 15 minutes after activity resumes. An
@@ -312,6 +400,11 @@ identifying the device and user behind the source IP at the session's start.
   comfortable there, and about 100k is the practical ceiling.
 * **Data handling.** The default embedder and analyst never send data off-box. Choosing
   `openai` or `claude` sends fingerprints, which contain internal IPs, to that provider.
+* **Not in this version.** A time-of-day token in the fingerprint was planned with the new
+  signals and not done. Nor is anything that needs fields the search does not read today, or
+  data other than traffic logs: connection outcome classes (timeout, reset, no reply), session
+  duration and packet counts, device and VDOM scope, interfaces, NAT, and correlation with IPS,
+  identity, asset or threat-intelligence data.
 
 ## 7. Browser-only Splunk app
 
@@ -364,6 +457,33 @@ Third-party browser vector databases were evaluated and rejected:
 * **DuckDB-WASM vss:** experimental, and it loads extensions from a CDN.
 * **OPFS-based stores:** need HTTPS.
 
+### Several browser tabs and Splunk users
+
+Each browser tab runs its own engine with its own copy of the data in memory. IndexedDB holds
+the shared copy, and these rules keep the tabs from undoing each other's work:
+
+* **One database per Splunk user** (`fortiprint:<user>`). The databases of one Splunk site
+  share an origin and are kept apart by name only, so a shared browser profile is not access
+  control.
+* **Baseline.** A save (build, append, clean sessions folded in after detection, *accept as
+  normal*, import) checks, in the same IndexedDB transaction, that the stored baseline is the
+  one this tab loaded. If another tab saved one since, the save is refused and nothing is
+  written. Other tabs hear of every save over a `BroadcastChannel` and ask for a reload.
+* **Detection run.** The newest run replaces the stored one, whichever tab made it.
+* **Settings.** One stored record, read and changed in one step. A save writes only the
+  values changed on the page, so a save from another tab is kept. Each engine call first takes
+  over the stored record, with a message unless only what the *Data & baseline* tab remembers
+  (time ranges, source IP lists, the learn box) or the thresholds' flag changed.
+* **Thresholds and tune results** belong to one baseline. After another tab changed the
+  baseline, tuning (Auto-tune, Run tuning), *Keep current thresholds*, the Apply buttons and an
+  OUTLIER or cap-boundary OUTLIER threshold set by hand are refused until the page is reloaded.
+  Other settings can still be saved.
+* **Labels and notes.** A save changes only its own session's entry, read and written in one
+  step. A label chosen without an edited note keeps the note that is stored.
+
+What is typed but not saved lives only in the page. It is kept while the page's other tabs
+are shown and lost on reload.
+
 ### Hosting in Splunk Web
 
 The main view is `<view template="pages/splunk_ui_app.html" type="html">`. Splunk's own
@@ -377,8 +497,9 @@ If a worker cannot start, the page imports the engine onto its own thread. A Sim
 view mounts the same bundle for versions without the template.
 
 The page uses no CDN, `eval`, `blob:` workers, iframes or Splunk-internal JavaScript modules.
-That keeps it compatible with a strict `script-src 'self'` CSP and with AppInspect's hotlinking
-and static-file checks.
+That keeps it compatible with a strict `script-src 'self'` CSP and is meant to pass
+AppInspect's hotlinking and static-file checks. Splunk AppInspect itself has not been run on
+the package; `npm run check` is a heuristic check in its style and does not replace it.
 
 Other options were considered:
 
@@ -431,17 +552,48 @@ This was measured on Splunk 10.6 with 50,000 flows from 7 sources over 10 second
 
 The SPL instead merges each peer's flows into covered intervals `[first, last + W]` and takes
 the maximum overlap with a cumulative `streamstats sum()` sweep inside `appendpipe`. That
-sweep has no window cap. It matched the Python reference exactly on the same data, and on the
-demo data it matched with zero field mismatches (checked in Splunk with 0.3.0; not yet
-re-checked with 0.4.0).
+sweep has no window cap. It matched the Python reference exactly on the same data. On the demo
+data with 0.4.0, every session the search returned matched `fortiprint export` (90 live and
+825 baseline sessions, bursts included). The times differ only by Splunk's rounding to
+microseconds (at most 7.15e-7 s), and the interval statistics computed from them in the last
+digits.
 
 Every other `streamstats` in the search is cumulative per group (`last()`, `sum()`, `min()`), so
-none is affected by the cap.
+none is affected by the `max_stream_window` limit.
+
+### Memory of the search, and the session-cap lines
+
+The search's memory peaks where `appendpipe` copies the flow rows for the burst sweep. Fewer
+fields per row keep that peak lower, and a `fields -` before `appendpipe` frees nothing. So
+`_raw` and the other internal fields are dropped first, nine fields per flow are kept, and the
+session lines reuse field names (`prev_t`, `s_start`, `e_prev`) instead of adding temporary
+ones. A comment in `buildEdgesSpl` explains why the reused names give the same sessions.
+
+The first 0.4.0 form of the session-cap lines added five temporary fields per flow and raised
+that peak. The present form returned the same rows in Splunk in every case compared: the demo
+baseline and live day, the stress live day and a day that crosses midnight, a 4 h cap, window
+0 and 7,200 s, idle gap 600 s, one source IP, one /24, and sliced loads of 3, 10 and 14 jobs,
+as admin and as a user-role account. Its peak is close to the cap-off search's. Peak memory of
+the search process (VmHWM, MiB; lowest–highest of 2 or 3 runs):
+
+| Job | First form | Present form | Cap off |
+|---|---|---|---|
+| Stress live day, one job (5,443,667 events) | 1,840.1–1,847.1 | 1,464.2–1,465.6 | 1,427.0–1,428.6 |
+| Stress day across midnight, one job (5,460,561 events) | 1,694.8–1,696.7 | 1,311.1–1,315.3 | 1,271.4–1,272.5 |
+| Demo baseline, one job (471,211 events) | 1,581.2–1,594.4 | 974.0–983.2 | 949.3–955.8 |
+
+Jobs filtered to one source IP or one /24 peaked at 102.1–103.2 MiB in both forms. Run time was
+about the same, within the noise of other load (`splunk_app/stress/results/spl_memory_040d.json`).
+The data model and `tstats` sources were not run in Splunk with the present lines, because the
+test CIM app had been removed. The session lines are the same text for every source, and a
+check of both forms against a model of the SPL commands found no difference (1,620 flow sets,
+772,420 rows).
 
 ### Known gaps
 
 * **Wide sweeps.** One scanning session produces one row per peer and service, so very wide
   sweeps inflate the SPL result set. The engine is unaffected, and the graph view caps sessions
   and peers.
-* **One baseline per browser profile.** There is no central copy; analysts exchange bundles.
+* **One baseline per Splunk user and browser profile.** There is no central copy; analysts
+  exchange bundles.
 

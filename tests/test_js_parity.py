@@ -16,18 +16,19 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from fortiprint import analyst
+from fortiprint import analyst, cli
 from fortiprint.aggregate import Edge, SessionAgg
 from fortiprint.baseline import ProfileStore
-from fortiprint.config import Config, entry_network
+from fortiprint.config import Config, NetClassifier, entry_network, internal_network
 from fortiprint.embed import HashingEmbedder
-from fortiprint.engine import build_baseline, to_aggs
+from fortiprint.engine import build_baseline, cap_boundary, detect, to_aggs, tune
 from fortiprint.fingerprint import fingerprint_agg
 from fortiprint.graph import edge_sequence, edge_table
 from fortiprint.parser import Flow, read_flows
 from fortiprint.sessionize import sessionize
 from fortiprint.synth import flow_line, generate
 from analyst_cases import build_cases, run_case
+from cap_cases import DAY0, agg_at, cap_aggs
 from signal_fixtures import FIXTURES, fixture_agg, fixture_cfg
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -202,6 +203,47 @@ def test_list_rules_identical(tmp_path):
         assert j == ([n.version, n.prefixlen] if n else None), repr(c)
 
 
+# internal networks (Settings → Internal networks): the three of the release review, a prefix length past the address's,
+# padding, netmask and zone-id forms (Python's ip_network alone reads those), single addresses, odd lengths
+_ODD_NETS = ["192.168.1.256/24", "10.0.0.0/33", "10.0.0.0/999", "fd00::/129", "fd00::/128", "10.0.0.0/32", "10.0.0.0/0", "::/0",
+             " 10.0.0.0/8", "10.0.0.0/8 ", "10.0.0.0/8\n", "10.0.0.0/255.0.0.0", "10.0.0.0/0.255.255.255", "fe80::1%eth0/64",
+             "10.1.2.3", "fd00::1", "10.0.0.0/08", "10.0.0.0/", "10.0.0.0/+8", "10.0.0.0/8/8", "", "/8", "lan", "010.0.0.0/8",
+             "::ffff:10.0.0.0/104", "\u0661\u0660.0.0.0/8", "10.0.0.0/\u0668"]
+
+
+def test_internal_nets_rule_identical(tmp_path):
+    """Config.validate and validateKeys judge internal_nets alike (one CIDR rule: internal_network / internalNet, as
+    the annotation lists read a CIDR but with nothing around it), and both classifiers read the ranges they accept
+    alike; NetClassifier in the browser refuses what the rule refuses instead of misreading it."""
+    lists = [{"internal_nets": [n]} for n in _ODD_NETS]
+    lists += [{"internal_nets": ["10.0.0.0/8", "172.16.0.0/12", "192.168.1.256/24"]}, {"internal_nets": "10.0.0.0/8"},
+              {"internal_nets": [1]}, {"internal_nets": None}, {"internal_nets": []}]
+    ips = ["10.0.0.0", "10.0.0.1", "10.255.255.255", "11.0.0.0", "10.1.2.3", "fd00::", "fd00::1", "fe80::1", "::1", "1.2.3.4"]
+    probes = [[[n], ips] for n in _ODD_NETS]
+    (tmp_path / "cases.json").write_text(json.dumps({"lists": lists, "cidrs": _ODD_NETS, "probes": probes}))
+    subprocess.run([NODE, str(ROOT / "splunk_app/tools/parity_dump.mjs"), "--lists", str(tmp_path / "cases.json"),
+                    str(tmp_path / "out.json")], check=True, cwd=ROOT / "splunk_app")
+    js = json.loads((tmp_path / "out.json").read_text())
+    py = [Config(**c).validate() for c in lists]
+    for c, p, j in zip(lists, py, js["problems"]):
+        assert j == p, c
+    refused = {n for n, p in zip(_ODD_NETS, py) if p}
+    assert {"192.168.1.256/24", "10.0.0.0/33", "10.0.0.0/999", " 10.0.0.0/8", "10.0.0.0/255.0.0.0", "fe80::1%eth0/64"} <= refused
+    assert {"10.1.2.3", "10.0.0.0/32", "::/0", "fd00::/128", "10.0.0.0/08"}.isdisjoint(refused)
+    assert py[len(_ODD_NETS)] == ["internal_nets must be a list of CIDR strings"]
+    for n, j, p in zip(_ODD_NETS, js["internal"], py):
+        net = internal_network(n)
+        assert j == ([net.version, net.prefixlen] if net else None), repr(n)
+        assert (net is None) == bool(p), repr(n)
+    # what is accepted is read alike; the browser's classifier refuses the rest (Python's reads some of them its own way)
+    for n, j in zip(_ODD_NETS, js["classified"]):
+        if internal_network(n) is None:
+            assert j == f"bad CIDR {n}", repr(n)
+        else:
+            nc = NetClassifier([n])
+            assert j == [nc.is_internal(ip) for ip in ips], repr(n)
+
+
 def _js_dump(tmp_path, cfg: Config, profiles_json: Path, aggs) -> dict:
     """Run parity_dump.mjs on aggs with this config and these profiles."""
     state = tmp_path / "state"
@@ -319,3 +361,220 @@ def test_capped_sessionizer_matches(tmp_path, cap):
     per = {e: sum(a.entity == e for a in py) for e in ("10.0.5.11", "10.10.1.52", "10.10.1.60")}
     assert per == ({"10.0.5.11": 6, "10.10.1.52": 2, "10.10.1.60": 2} if cap == 21600 else {"10.0.5.11": 3, "10.10.1.52": 1, "10.10.1.60": 2})
     _assert_aggs_match(py, json.loads(out.read_text())["aggs_from_raw"])
+
+
+def test_padded_ip_is_no_address(tmp_path):
+    """An IP with spaces around it (a quoted log field) is no address in either engine, as ipaddress.ip_address reads
+    it: with sources "internal" a padded source IP gets no session, and a padded destination is external."""
+    flows = (_flows("10.10.1.70", "2026-12-10T09:00:00", "2026-12-10T09:20:00", 30)
+             + _flows("10.10.1.71", "2026-12-10T09:00:00", "2026-12-10T09:20:00", 30))
+    lines = [flow_line(f).replace("srcip=10.10.1.70 ", 'srcip=" 10.10.1.70" ').replace("dstip=10.10.0.20 ", 'dstip="10.10.0.20 " ')
+             for f in sorted(flows, key=lambda f: f.ts)]
+    log = tmp_path / "padded.log"
+    log.write_text("\n".join(lines) + "\n")
+    cfg = Config()
+    assert cfg.sources == "internal"
+    py = to_aggs(sessionize(read_flows([log]), cfg), cfg)
+    assert {a.entity for a in py} == {"10.10.1.71"}
+    padded = [e for a in py for e in a.edges if e.dst == "10.10.0.20 "]
+    assert padded and not any(e.internal for e in padded)
+    # the same without the filter: the padded source IP is a session of its own
+    assert " 10.10.1.70" in {a.entity for a in to_aggs(sessionize(read_flows([log]), replace(cfg, sources="all")), cfg)}
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "config.json").write_text(json.dumps({"format_version": 2, "config": cfg.to_dict(), "embedder": "hashing",
+                                                   "fingerprints": "in-order"}))
+    profiles = ProfileStore()
+    for a in py:
+        profiles.update(a)
+    profiles.save(state / "profiles.json")
+    (tmp_path / "aggs.json").write_text(json.dumps({"sessions": [a.to_dict() for a in py]}))
+    out = tmp_path / "js.json"
+    subprocess.run([NODE, str(ROOT / "splunk_app/tools/parity_dump.mjs"), str(state), str(tmp_path / "aggs.json"), str(out), str(log)],
+                   check=True, cwd=ROOT / "splunk_app")
+    js = json.loads(out.read_text())
+    _assert_aggs_match(py, js["aggs_from_raw"])
+    # the padded destination is its own /24 neighbourhood in the profiles, as Python's subnet_of returns it
+    saved = json.loads((state / "profiles.json").read_text())
+    assert "10.10.0.20 " in saved["hosts"]["10.10.1.71"]["subnets"]
+    assert js["profiles_from_raw"] == saved
+    for p, j in zip([fingerprint_agg(a, profiles, cfg) for a in py], js["fingerprints"]):
+        assert (j["text"], j["features"]) == (p.text, json.loads(json.dumps(p.features)))
+
+
+def _between(values: list[float], lo: float, hi: float) -> float:
+    """A threshold halfway between two neighbouring distinct values in [lo, hi], at least 1e-3 from both, so float
+    differences between the engines cannot move a session across it."""
+    v = sorted(set(values))
+    gaps = [(b - a, (a + b) / 2) for a, b in zip(v, v[1:]) if lo <= a and b <= hi and b - a >= 2e-3]
+    assert gaps, values
+    return round(max(gaps)[1], 6)
+
+
+def test_cap_boundary_threshold_identical(tmp_path):
+    """With cap_outlier_threshold set and sessions on both sides of a session-cap boundary, both engines mark the same
+    cap-boundary sessions, flag the same ones and suggest the same thresholds (tune split by the baseline's own cut)."""
+    g = DAY0 + 3 * 86400  # the live day's 00:00 UTC
+    aggs = cap_aggs(days=4)
+    base = [a for a in aggs if a.start < g]
+    # midnight-like sessions just before the boundary, at it, at the last moment inside the idle gap and just after it
+    odd = lambda e, t, k: agg_at(e, t, [(f"10.40.{k}.1", "445/tcp"), (f"10.41.{k % 7}.9", "1435/tcp"), (f"52.1.{k % 11}.7", "443/tcp")])
+    live = sorted([a for a in aggs if a.start >= g] + [odd("10.30.0.5", g - 60, 4), odd("10.30.0.6", g, 5),
+                                                       odd("10.30.0.7", g + 1799.5, 6), odd("10.30.0.8", g + 1800, 7)],
+                  key=lambda a: (a.start, a.entity))
+    cut = {"session_cap": 86400, "idle_gap": 1800}
+    state = build_baseline(base, Config())
+    V = state.embedder.embed([fingerprint_agg(a, state.profiles, state.cfg) for a in live])
+    nn = {a.session_id: h[0][0] for a, h in zip(live, state.store.search(V, k=1))}
+    edge = {a.session_id for a in live if cap_boundary(a.start, 86400, 1800)}
+    assert {s.split("@")[1] for s in edge} == {"20261204T000030Z", "20261204T000000Z", "20261204T002959Z"}
+    # the cap-boundary threshold splits the cap-boundary sessions; the outlier threshold flags the boundary's neighbours
+    cap_thr = _between([nn[s] for s in edge], 0.5, 0.999)
+    out_thr = _between(list(nn.values()), max(nn[a.session_id] for a in live if a.start in (g - 60, g + 1800)), 1.001)
+    assert any(nn[s] < cap_thr for s in edge) and any(cap_thr <= nn[s] < out_thr for s in edge)
+    # one cut, or one per session (inputs cut in different ways: every other session cut without the cap)
+    mixed = [cut if i % 2 == 0 else {"session_cap": 0, "idle_gap": 1800} for i in range(len(live))]
+    for case_cut in (cut, {"session_cap": 0, "idle_gap": 1800}, mixed):
+        per = case_cut if isinstance(case_cut, list) else [case_cut] * len(live)
+        edge_here = {a.session_id for a, c in zip(live, per) if c["session_cap"] and a.session_id in edge}
+        cfg = Config(outlier_threshold=out_thr, cap_outlier_threshold=cap_thr)
+        state = build_baseline(base, cfg)
+        py_t, py = tune(state), detect(live, state, cut=case_cut)
+        (tmp_path / "case.json").write_text(json.dumps({"config": cfg.to_dict(), "cut": case_cut, "baseline": [a.to_dict() for a in base],
+                                                        "live": [a.to_dict() for a in live]}))
+        subprocess.run([NODE, str(ROOT / "splunk_app/tools/parity_dump.mjs"), "--cap", str(tmp_path / "case.json"), str(tmp_path / "js.json")],
+                       check=True, cwd=ROOT / "splunk_app")
+        js = json.loads((tmp_path / "js.json").read_text())
+        assert js["thresholds"] == py["thresholds"] == {"outlier": out_thr, "cluster": 0.97, "cap_outlier": cap_thr}
+        flagged = [(s, b, t) for s, b, t, _ in js["results"] if t]
+        assert flagged == [(a["session_id"], a.get("cap_boundary", False), a["types"]) for a in py["anomalies"]]
+        assert {s for s, b, _, _ in js["results"] if b} == edge_here
+        for s, _, _, score in js["results"]:
+            assert math.isclose(score, nn[s], abs_tol=1e-5), s
+        outliers = {s for s, _, t in flagged if "OUTLIER" in t}
+        want = {s for s, v in nn.items() if v < (cap_thr if s in edge_here else out_thr)}
+        assert outliers == want
+        # tune: both suggestions, the reason and the groups (Python rounds the percentiles to 4 places)
+        for k in ("suggested_outlier_threshold", "suggested_cap_outlier_threshold", "suggested_cluster_threshold"):
+            assert js["tune"][k] == py_t[k], k
+        assert py_t["suggested_cap_outlier_threshold"] < py_t["suggested_outlier_threshold"]
+        assert js["tune"].get("cap_outlier_note") == py_t.get("cap_outlier_note")
+        for grp in ("other", "cap_boundary"):
+            assert js["tune"]["groups"][grp]["sessions"] == py_t["groups"][grp]["sessions"]
+            for p, v in py_t["groups"][grp]["loo_nn"].items():
+                assert math.isclose(js["tune"]["groups"][grp]["loo_nn"][str(p)], v, abs_tol=1e-4), (grp, p)
+    assert 0 < len(edge_here) < len(edge), "the mixed case has cap-boundary sessions of both cuts"
+    # too few cap-boundary sessions: the same reason in both engines
+    few = cap_aggs(servers=16, days=3)
+    (tmp_path / "case.json").write_text(json.dumps({"config": Config().to_dict(), "cut": cut, "baseline": [a.to_dict() for a in few], "live": []}))
+    subprocess.run([NODE, str(ROOT / "splunk_app/tools/parity_dump.mjs"), "--cap", str(tmp_path / "case.json"), str(tmp_path / "js.json")],
+                   check=True, cwd=ROOT / "splunk_app")
+    js_t, py_t = json.loads((tmp_path / "js.json").read_text())["tune"], tune(build_baseline(few, Config()))
+    assert (js_t["suggested_cap_outlier_threshold"], js_t["cap_outlier_note"]) == (None, py_t["cap_outlier_note"])
+    assert js_t["suggested_outlier_threshold"] == py_t["suggested_outlier_threshold"]
+
+
+def _sessions_files(live_aggs) -> dict[str, bytes]:
+    """Sessions files the CLI refuses (name starts with "bad" or "newer") and ones it reads, as bytes."""
+    data = {"format_version": 2, "sessions": [a.to_dict() for a in live_aggs[:4]]}
+    s0, e0, rest = data["sessions"][0], data["sessions"][0]["edges"][0], data["sessions"][1:]
+    one = lambda s: {**data, "sessions": [s, *rest]}
+    edge = lambda e: one({**s0, "edges": [e, *s0["edges"][1:]]})
+    lean = {k: v for k, v in s0.items() if k not in ("truncated", "burst")}
+    cases = {
+        "bad_report": {"format_version": 2, "sessions": 0, "anomalies": []}, "bad_list": [data], "bad_sessions_object": {"sessions": {}},
+        "bad_rows": {"sessions": [1, 2]}, "bad_null": {"sessions": [None, *rest]}, "bad_fields": {"sessions": [{"session_id": "x"}]},
+        "bad_start": one({**s0, "start": "yesterday"}), "bad_id": one({**s0, "session_id": 7}), "bad_flows": one({**s0, "flows": None}),
+        "bad_burst": one({**s0, "burst": True}), "bad_edges": one({**s0, "edges": {"a": 1}}), "bad_huge": one({**s0, "flows": 10 ** 400}),
+        "bad_edge_flows": edge({**e0, "flows": "many"}), "bad_edge_dst": edge({**e0, "dst": None}),
+        "bad_edge_internal": edge({**e0, "internal": "yes"}), "bad_edge_cv": edge({**e0, "iv_cv": "0.1"}), "bad_edge_row": edge([1, 2]),
+        "bad_edge_missing": edge({"dst": "10.0.0.1", "service": "53/udp"}), "bad_edge_extra": edge({**e0, "port": 53}),
+        "bad_edge_proto": edge({**e0, "__proto__": {"internal": True}}),
+        "newer_session": one({**s0, "v": 3.0}), "newer_file": {**data, "format_version": 3},
+        "ok": data, "ok_empty": {"sessions": []}, "ok_float_marker": {**data, "format_version": 2.0, "sessions": [{**s, "v": 2.0} for s in data["sessions"]]},
+        "ok_half_marker": one({**s0, "v": 2.5}), "ok_text_marker": one({**s0, "v": "2"}), "ok_extra_field": one({**s0, "note": "x"}),
+        "ok_lean": one({**lean, "edges": [{"dst": "10.0.0.1", "service": "53/udp", "internal": True, "iv_cv": None}]}),
+        "ok_open": {**data, "sessions": [{**s0, "truncated_open": True}, {**rest[0], "truncated_open": "yes"}]},
+        # counts written as floats (250.0): read as integers, as JSON.parse does
+        "ok_float_counts": {**data, "sessions": [{**s, **{k: float(s[k]) for k in ("flows", "truncated", "burst")},
+                                                  "edges": [{**e, **{k: float(e[k]) for k in ("flows", "blocked", "sent", "rcvd")}}
+                                                            for e in s["edges"]]} for s in data["sessions"]]},
+        # JSON that is no sessions object, in a .json file: refused by both (not read as a log)
+        "bad_json_null": None, "bad_json_text": "x", "bad_json_number": 5,
+        # format markers as JavaScript reads them: beyond a double's range is Infinity there (no integer: format 1),
+        # a large integer is rounded to a double, and the message writes the number as JavaScript does
+        "ok_overflow_marker": one({**s0, "v": "OVERFLOW"}), "ok_overflow_file": {**data, "format_version": "OVERFLOW"},
+        "newer_1e+21": {**data, "format_version": 10 ** 21}, "newer_9007199254740992": {**data, "format_version": 2 ** 53 + 1},
+    }
+    out = {k: json.dumps(v).encode() for k, v in cases.items()}
+    for k in ("ok_overflow_marker", "ok_overflow_file"):
+        out[k] = out[k].replace(b'"OVERFLOW"', b"1" + b"0" * 400)
+    out["bad_empty"] = b""
+    out["bad_blank"] = b" \n\t"
+    # by name in any case, or by a first character of { or [: the same files are sessions files in both engines
+    out["ok_upper.JSON"] = out["ok"]
+    out["ok_named_txt.txt"] = b"\n  " + out["ok"]
+    out["bad_empty_upper.JSON"] = b""
+    out["bad_garbled"] = b'{"sessions": ['
+    out["bad_infinite"] = json.dumps(one({**s0, "start": "INF"})).replace('"INF"', "1e400").encode()
+    out["bad_not_utf8"] = json.dumps(one({**s0, "session_id": "BYTE"})).encode().replace(b"BYTE", b"\xff")
+    out["bad_deep"] = b'{"sessions": ' + b"[" * 100000 + b"]" * 100000 + b"}"
+    out["ok_bom"] = b"\xef\xbb\xbf" + out["ok"]
+    return out
+
+
+def test_sessions_files_are_refused_and_read_alike(parity, tmp_path, capsys):
+    """The browser refuses the sessions files the CLI refuses (not JSON or UTF-8, not {"sessions": [objects]}, a field
+    of the wrong type, a connection with an unknown field, a newer format) and reads the others as the CLI does: a
+    float format marker as its integer, left-out optional fields as the aggregator's defaults, other fields dropped."""
+    files = _sessions_files(parity[1])
+    paths = []
+    for name, b in files.items():
+        f = tmp_path / (name if "." in name else f"{name}.json")  # a name without an extension is a .json file
+        f.write_bytes(b)
+        paths.append(f)
+    subprocess.run([NODE, str(ROOT / "splunk_app/tools/parity_dump.mjs"), "--load", str(tmp_path / "out.json"), *map(str, paths)],
+                   check=True, cwd=ROOT / "splunk_app")
+    js = json.loads((tmp_path / "out.json").read_text())
+    for f, j in zip(paths, js):
+        capsys.readouterr()
+        try:
+            py = cli._load_aggs([str(f)], Config())
+        except SystemExit:
+            py = None
+        err = capsys.readouterr().err
+        if f.stem.startswith("bad"):
+            assert py is None and err == f"error: {f} is not a fortiprint sessions file.\n", f.stem
+            assert j["error"].startswith(f"{f.name} is not a fortiprint sessions file: "), (f.stem, j)
+        elif f.stem.startswith("newer"):
+            n = f.stem.split("_", 1)[1] if "_" in f.stem and f.stem.split("_", 1)[1][0].isdigit() else "3"
+            assert py is None and err == f"error: {f}: sessions written by a newer fortiprint (format {n}); upgrade fortiprint to read them.\n"
+            assert j["error"] == f"{f.name}: sessions written by a newer FortiPrint (format {n}); upgrade the app to read them."
+        else:
+            assert "error" not in j, (f.stem, j)
+            assert [{k: v for k, v in a.items() if k != "v"} for a in j["aggs"]] == \
+                   json.loads(json.dumps([{k: v for k, v in a.to_dict().items() if k != "v"} for a in py])), f.stem
+            assert j["legacy"] == ("sessions written by an older version" in err) == (
+                f.stem in ("ok_half_marker", "ok_text_marker", "ok_overflow_marker")), f.stem
+    by = dict(zip((f.stem for f in paths), js))
+    assert by["bad_edge_extra"]["error"].endswith(': session 1, connection 1: unknown field "port".')
+    assert by["bad_start"]["error"].endswith(': session 1: "start" is not a number.')
+    assert by["bad_not_utf8"]["error"].endswith(": it is not UTF-8 text.") and by["bad_garbled"]["error"].endswith(": it is not valid JSON.")
+    first = {k: {a["session_id"]: a for a in by[k]["aggs"]}[parity[1][0].session_id] for k in ("ok_lean", "ok_extra_field", "ok_open")}
+    assert (first["ok_lean"]["truncated"], first["ok_lean"]["burst"], first["ok_lean"]["edges"]) == (0, 0, [
+        {"dst": "10.0.0.1", "service": "53/udp", "internal": True, "flows": 0, "blocked": 0, "sent": 0, "rcvd": 0, "first": 0,
+         "last": 0, "iv_mean": 0, "iv_cv": None}])
+    assert "note" not in first["ok_extra_field"] and first["ok_open"]["truncated_open"] is True
+    assert [a.get("truncated_open") for a in by["ok_open"]["aggs"]].count(True) == 1
+    for k in ("bad_json_null", "bad_json_text", "bad_json_number"):
+        assert by[k]["error"].endswith(': expected {"sessions": [...]}.'), k
+    assert by["bad_empty"]["error"].endswith(": it is not valid JSON.") and by["bad_empty_upper"]["error"].endswith(": it is not valid JSON.")
+    assert by["ok_upper"]["aggs"] == by["ok_named_txt"]["aggs"] == by["ok"]["aggs"]
+    # float counts: the same texts and connection tables as the integer file in Python (the browser reads both alike)
+    ok, floats = (cli._load_aggs([str(tmp_path / f"{k}.json")], Config()) for k in ("ok", "ok_float_counts"))
+    assert by["ok_float_counts"]["aggs"] == by["ok"]["aggs"]
+    cfg, profiles = Config(), parity[0].profiles
+    for a, b in zip(ok, floats):
+        assert all(isinstance(x, int) for x in (b.flows, b.truncated, b.burst, *(getattr(e, k) for e in b.edges for k in ("flows", "blocked", "sent", "rcvd"))))
+        assert fingerprint_agg(b, profiles, cfg).text == fingerprint_agg(a, profiles, cfg).text
+        assert json.dumps(edge_table(b, 40, 5)) == json.dumps(edge_table(a, 40, 5))

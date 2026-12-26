@@ -1,0 +1,871 @@
+{
+ "what": "FortiPrint 0.4.0 (build 400, fix round 040d: the session-cap SPL lines rewritten to reuse field names) in Splunk Web 10.6.2.5, headless Chromium (Playwright), static cache version 32. The 10-day demo from `fortiprint synth` (regenerated into /dev/shm; 471,211 + 47,521 lines = the 518,732 events of index=fortiprint_demo). Settings: base search index=fortiprint_demo, raw events, defaults otherwise. Baseline 1795996800..1796860800 (2026-11-30..2026-12-10), Auto-tune + Apply, live 1796860800..1796947200 (2026-12-10..2026-12-11), Analyse; then the same logs as files. The same steps and comparison scripts as M3 (040b). Measured 2026-12-25.",
+ "scripts": "<work>/fix040d/parity/demo.cjs (lib.cjs: M3's with this folder's paths), <work>/m3/cmp_runs.py, <work>/m3/cmp_csv.py, <work>/m3/cmp_tol.mjs, stress/compare_aggs.mjs, <work>/fix040d/parity/runbench.mjs (stress/spl_bench.mjs of each tree, raw rows kept), <work>/fix040d/parity/cmp_rows.py, <work>/fix040d/parity/sampler2.py",
+ "deployed_bundle": {
+  "urls": [
+   "http://localhost:8000/en-US/static/@883DFA07B82A1F300D41C9ABF3E8342DF485473B37E54F946E5DA00225F14D07.32:400/app/fortiprint/pages/fortiprint.js",
+   "http://localhost:8000/en-US/static/@883DFA07B82A1F300D41C9ABF3E8342DF485473B37E54F946E5DA00225F14D07.32:400/app/fortiprint/pages/engine.worker.mjs",
+   "http://localhost:8000/en-US/static/@883DFA07B82A1F300D41C9ABF3E8342DF485473B37E54F946E5DA00225F14D07.32:400/app/fortiprint/pages/engine.host.mjs"
+  ],
+  "note": "engine.host.mjs built after the spl.js edit; it holds the new session lines and not the old fp_a/fp_b lines (code_sha_start.txt)"
+ },
+ "ui_splunk_run": {
+  "baseline_load_s": 12.918,
+  "baseline_dataset": "Loaded 825 sessions from 52 source IPs · 22,810 edges Span 2026-11-30 08:00:49Z → 2026-12-09 14:10:44Z Source Splunk raw events, 1795996800 → 1796860800 (3 time-sliced searches, 471,211 events → 22,810 rows) ",
+  "build_s": 0.95,
+  "suggested": "0.9313",
+  "cap_suggestion_text": "cap-boundary: none (too few) ",
+  "live_load_s": 4.123,
+  "live_dataset": "Loaded 90 sessions from 50 source IPs · 2,577 edges Span 2026-12-10 03:00:00Z → 2026-12-10 16:09:12Z Source Splunk raw events, 1796860800 → 1796947200 (2 time-sliced searches, 47,521 events → 2,577 rows) ",
+  "detect_s": 0.779,
+  "detect_toasts": [
+   "Loaded 90 sessions from Splunk",
+   "6 anomalies in 90 sessions"
+  ],
+  "outlier_tile": "OUTLIER 6 NN similarity < 0.9313",
+  "thresholds_line": "Thresholds for this run: OUTLIER < 0.9313, CLUSTER ≥ 0.97",
+  "tune_result": {
+   "sampled": 825,
+   "outlier": 0.9313,
+   "cap_outlier": null,
+   "cap_outlier_note": "Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold.",
+   "groups": {
+    "other": {
+     "sessions": 825,
+     "sampled": 825,
+     "loo_nn": {
+      "1": 0.9606358818896358,
+      "5": 0.9932847836040918,
+      "50": 0.9965633064181755,
+      "0.5": 0.9513247387833252
+     }
+    },
+    "cap_boundary": {
+     "sessions": 0,
+     "sampled": 0,
+     "loo_nn": {}
+    }
+   }
+  },
+  "apply_sent_cfg": {
+   "outlier_threshold": 0.9313,
+   "cap_outlier_threshold": null
+  },
+  "table_heads": [
+   "Assessment",
+   "Score",
+   "Execution",
+   "Evidence",
+   "Type",
+   "Source IP",
+   "Start (UTC)",
+   "NN sim.",
+   "Top signal",
+   "Disposition"
+  ],
+  "table": [
+   [
+    "Likely (firewall-only) Suspected horizontal scanning, possible lateral movement, possible exfiltration and 1 more pattern",
+    "10",
+    "Likely scripted",
+    "Good",
+    "OUTLIER",
+    "10.10.1.23",
+    "2026-12-10 08:41:00Z",
+    "0.547",
+    "novel service +7",
+    "–"
+   ],
+   [
+    "Suspected Possible command-and-control and possible new management-service access",
+    "6",
+    "Likely scripted",
+    "Good",
+    "OUTLIER CLUSTER",
+    "10.10.1.40",
+    "2026-12-10 03:00:00Z",
+    "0.536",
+    "novel service +2",
+    "–"
+   ],
+   [
+    "Suspected Possible command-and-control and possible new management-service access",
+    "6",
+    "Likely scripted",
+    "Good",
+    "OUTLIER CLUSTER",
+    "10.10.1.41",
+    "2026-12-10 03:00:07Z",
+    "0.534",
+    "novel service +3",
+    "–"
+   ],
+   [
+    "Suspected Possible command-and-control and possible new management-service access",
+    "6",
+    "Likely scripted",
+    "Good",
+    "OUTLIER CLUSTER",
+    "10.10.1.42",
+    "2026-12-10 03:00:14Z",
+    "0.536",
+    "novel service +2",
+    "–"
+   ],
+   [
+    "Suspected Possible command-and-control and possible new management-service access",
+    "6",
+    "Likely scripted",
+    "Good",
+    "OUTLIER CLUSTER",
+    "10.10.1.43",
+    "2026-12-10 03:00:21Z",
+    "0.534",
+    "novel service +3",
+    "–"
+   ],
+   [
+    "Possible New management-service access",
+    "3",
+    "Interactive?",
+    "Good",
+    "OUTLIER",
+    "10.10.1.15",
+    "2026-12-10 16:05:00Z",
+    "0.814",
+    "novel service +1",
+    "–"
+   ]
+  ],
+  "table_equal_to_m3_040b": true,
+  "thresholds_line_equal_to_m3_040b": true,
+  "console_errors": [],
+  "failed_requests": [],
+  "engine_call_failures": []
+ },
+ "ui_same_logs_loaded_as_files": {
+  "suggested": "0.9313",
+  "cap_suggestion_text": "cap-boundary: none (too few) ",
+  "apply_sent_cfg": {
+   "outlier_threshold": 0.9313,
+   "cap_outlier_threshold": null
+  },
+  "detect_toasts": [
+   "Loaded 90 sessions",
+   "6 anomalies in 90 sessions"
+  ],
+  "outlier_tile": "OUTLIER 6 NN similarity < 0.9313",
+  "thresholds_line": "Thresholds for this run: OUTLIER < 0.9313, CLUSTER ≥ 0.97",
+  "table_equal_to_splunk_run": true,
+  "csv_vs_splunk_run": {
+   "a_rows": 90,
+   "b_rows": 90,
+   "only_a": [],
+   "only_b": [],
+   "exact_cols_differing": {
+    "end": 67,
+    "start": 5
+   },
+   "beyond_tol": [],
+   "max_time_diff_s": 7.152557373046875e-07
+  }
+ },
+ "python_cli": {
+  "baseline": "Sessionized baseline: 825 sessions from 52 source IPs",
+  "tune": {
+   "suggested_outlier_threshold": 0.9313,
+   "suggested_cap_outlier_threshold": null,
+   "cap_outlier_note": "Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold."
+  },
+  "detect_header": [
+   "--- Running Anomaly Detection and Classification ---",
+   "Searching for nearest neighbours for 90 new sessions against 825 baseline sessions...",
+   "Found 6 potential Outlier anomalies (score < 0.9313).",
+   "Found 4 potential Cluster anomalies (cross-host score > 0.97)."
+  ],
+  "report": "<shm>/parity040d/py/py_live.report.json (deleted after the comparison)"
+ },
+ "ui_splunk_run_vs_python_report": {
+  "ui_sessions": 90,
+  "py_sessions": 90,
+  "ui_thresholds": {
+   "outlier": 0.9313,
+   "cluster": 0.97,
+   "cap_outlier": null
+  },
+  "py_thresholds": {
+   "outlier": 0.9313,
+   "cluster": 0.97,
+   "cap_outlier": null
+  },
+  "anomalies_compared": 6,
+  "levels_scores_ui": {
+   "10.10.1.23@20261210T084100Z": [
+    "likely",
+    10,
+    0.5468
+   ],
+   "10.10.1.40@20261210T030000Z": [
+    "suspected",
+    6,
+    0.5363
+   ],
+   "10.10.1.41@20261210T030007Z": [
+    "suspected",
+    6,
+    0.5342
+   ],
+   "10.10.1.42@20261210T030014Z": [
+    "suspected",
+    6,
+    0.5363
+   ],
+   "10.10.1.43@20261210T030021Z": [
+    "suspected",
+    6,
+    0.5342
+   ],
+   "10.10.1.15@20261210T160500Z": [
+    "possible",
+    3,
+    0.8136
+   ]
+  },
+  "levels_scores_py": {
+   "10.10.1.23@20261210T084100Z": [
+    "likely",
+    10,
+    0.5468
+   ],
+   "10.10.1.40@20261210T030000Z": [
+    "suspected",
+    6,
+    0.5363
+   ],
+   "10.10.1.41@20261210T030007Z": [
+    "suspected",
+    6,
+    0.5342
+   ],
+   "10.10.1.42@20261210T030014Z": [
+    "suspected",
+    6,
+    0.5363
+   ],
+   "10.10.1.43@20261210T030021Z": [
+    "suspected",
+    6,
+    0.5342
+   ],
+   "10.10.1.15@20261210T160500Z": [
+    "possible",
+    3,
+    0.8136
+   ]
+  },
+  "cap_boundary_flags_ui": [],
+  "cap_boundary_flags_py": [],
+  "csv_anomalies": 6,
+  "diffs": [],
+  "anomaly_order_equal": true,
+  "anomaly_order": [
+   "10.10.1.23@20261210T084100Z",
+   "10.10.1.40@20261210T030000Z",
+   "10.10.1.41@20261210T030007Z",
+   "10.10.1.42@20261210T030014Z",
+   "10.10.1.43@20261210T030021Z",
+   "10.10.1.15@20261210T160500Z"
+  ]
+ },
+ "ui_files_run_vs_python_report": {
+  "diffs": [],
+  "anomaly_order_equal": true,
+  "anomalies_compared": 6
+ },
+ "session_aggregates_spl_rows_vs_python_export": {
+  "tool": "new SPL rows (case A rep 1, spl_bench one-job mode) vs `fortiprint export`: stress/compare_aggs.mjs (exact) and M3's cmp_tol.mjs (times within 1e-6 s, iv_mean/iv_cv within 1e-6 relative)",
+  "live": {
+   "compare_aggs": {
+    "a": 90,
+    "b": 90,
+    "only_a": 0,
+    "only_b": 0,
+    "differing": 89
+   },
+   "tolerant": {
+    "a": 90,
+    "b": 90,
+    "only_a": 0,
+    "only_b": 0,
+    "flows_sum_a": 10577,
+    "flows_sum_b": 10577,
+    "sessions_identical_exact": 0,
+    "sessions_equal_within_tol": 90,
+    "max_time_diff_s": 7.152557373046875e-07,
+    "field_counts": {
+     "edge_last_exact_only": 1965,
+     "edge_iv_mean_exact_only": 1071,
+     "edge_iv_cv_exact_only": 1194,
+     "edge_first_exact_only": 1889,
+     "start_exact_only": 5
+    }
+   },
+   "field_counts_equal_to_m3_040b": true
+  },
+  "baseline": {
+   "compare_aggs": {
+    "a": 825,
+    "b": 825,
+    "only_a": 0,
+    "only_b": 0,
+    "differing": 825
+   },
+   "tolerant": {
+    "a": 825,
+    "b": 825,
+    "only_a": 0,
+    "only_b": 0,
+    "flows_sum_a": 99215,
+    "flows_sum_b": 99215,
+    "sessions_identical_exact": 0,
+    "sessions_equal_within_tol": 825,
+    "max_time_diff_s": 7.152557373046875e-07,
+    "field_counts": {
+     "edge_last_exact_only": 17307,
+     "edge_iv_mean_exact_only": 10240,
+     "edge_iv_cv_exact_only": 11501,
+     "edge_first_exact_only": 16695,
+     "start_exact_only": 57
+    }
+   },
+   "field_counts_equal_to_m3_040b": true
+  },
+  "note": "Splunk rounds t to 6 decimals; the Python parser keeps the float of eventtime/1e9, so times differ by at most 7.15e-07 s and iv statistics in the last digits; no session differs beyond these tolerances."
+ },
+ "rerun_on_rebuilt_bundle": {
+  "what": "another session rebuilt the app at 16:27 (its own changes to the Data tab, host.js and the vector DB; spl.js unchanged), after the run above (16:18-16:19, bundle built 16:00). The same script was run again at the end (demo_rerun.cjs) on the rebuilt bundle.",
+  "baseline_dataset": "Loaded 825 sessions from 52 source IPs · 22,810 edges Span 2026-11-30 08:00:49Z → 2026-12-09 14:10:44Z Source Splunk raw events, 1795996800 → 1796860800 (3 time-sliced searches, 471,211 events → 22,810 rows) ",
+  "live_dataset": "Loaded 90 sessions from 50 source IPs · 2,577 edges Span 2026-12-10 03:00:00Z → 2026-12-10 16:09:12Z Source Splunk raw events, 1796860800 → now (3 time-sliced searches, 47,521 events → 2,577 rows) ",
+  "table_equal_to_first_run": true,
+  "splunk_run_vs_python": {
+   "diffs": [],
+   "anomaly_order_equal": true,
+   "anomalies_compared": 6,
+   "thresholds_equal": true
+  },
+  "files_run_vs_python": {
+   "diffs": [],
+   "anomaly_order_equal": true
+  },
+  "csv_splunk_vs_files": {
+   "a_rows": 90,
+   "b_rows": 90,
+   "exact_cols_differing": {
+    "end": 67,
+    "start": 5
+   },
+   "beyond_tol": [],
+   "max_time_diff_s": 7.152557373046875e-07
+  },
+  "console_errors": [],
+  "failed_requests": [],
+  "engine_call_failures": [],
+  "observation": "In the rerun the live load ran to 'now' (provenance '1796860800 -> now (3 time-sliced searches ...)') although the script typed Latest 1796947200 as in the first run ('-> 1796947200 (2 time-sliced searches ...)'). A fresh-page probe (latest_probe.cjs) keeps the typed value, so it is lost later in the flow (after the baseline load, build, Auto-tune and Apply). The demo has no events after 2026-12-11, so the results are the same. Not investigated further; it comes from the rebuilt UI, not from the SPL."
+ },
+ "old_vs_new_spl_rows": {
+  "note": "case A: the pre-rewrite SPL (old), the new SPL (new) and the new SPL with --session-cap 0 (cap0), 3 interleaved reps per range; canonical form: every row as sorted-key JSON, rows sorted, sha256 (cmp_rows.py). The demo has no session that crosses a cap boundary, so cap0 rows equal too.",
+  "comparisons": {
+   "base_new_r1_vs_new_r1": {
+    "identical": true,
+    "rows": [
+     22810,
+     22810
+    ],
+    "sessions": 825,
+    "sha16": [
+     "0e29210e61ce7eef",
+     "0e29210e61ce7eef"
+    ]
+   },
+   "base_new_r1_vs_new_r2": {
+    "identical": true,
+    "rows": [
+     22810,
+     22810
+    ],
+    "sessions": 825,
+    "sha16": [
+     "0e29210e61ce7eef",
+     "0e29210e61ce7eef"
+    ]
+   },
+   "base_new_r1_vs_new_r3": {
+    "identical": true,
+    "rows": [
+     22810,
+     22810
+    ],
+    "sessions": 825,
+    "sha16": [
+     "0e29210e61ce7eef",
+     "0e29210e61ce7eef"
+    ]
+   },
+   "base_old_vs_cap0_r1": {
+    "identical": true,
+    "rows": [
+     22810,
+     22810
+    ],
+    "sessions": 825,
+    "sha16": [
+     "0e29210e61ce7eef",
+     "0e29210e61ce7eef"
+    ]
+   },
+   "base_old_vs_cap0_r2": {
+    "identical": true,
+    "rows": [
+     22810,
+     22810
+    ],
+    "sessions": 825,
+    "sha16": [
+     "0e29210e61ce7eef",
+     "0e29210e61ce7eef"
+    ]
+   },
+   "base_old_vs_cap0_r3": {
+    "identical": true,
+    "rows": [
+     22810,
+     22810
+    ],
+    "sessions": 825,
+    "sha16": [
+     "0e29210e61ce7eef",
+     "0e29210e61ce7eef"
+    ]
+   },
+   "base_old_vs_new_r1": {
+    "identical": true,
+    "rows": [
+     22810,
+     22810
+    ],
+    "sessions": 825,
+    "sha16": [
+     "0e29210e61ce7eef",
+     "0e29210e61ce7eef"
+    ]
+   },
+   "base_old_vs_new_r2": {
+    "identical": true,
+    "rows": [
+     22810,
+     22810
+    ],
+    "sessions": 825,
+    "sha16": [
+     "0e29210e61ce7eef",
+     "0e29210e61ce7eef"
+    ]
+   },
+   "base_old_vs_new_r3": {
+    "identical": true,
+    "rows": [
+     22810,
+     22810
+    ],
+    "sessions": 825,
+    "sha16": [
+     "0e29210e61ce7eef",
+     "0e29210e61ce7eef"
+    ]
+   },
+   "live_new_r1_vs_new_r1": {
+    "identical": true,
+    "rows": [
+     2577,
+     2577
+    ],
+    "sessions": 90,
+    "sha16": [
+     "e188bb598082f079",
+     "e188bb598082f079"
+    ]
+   },
+   "live_new_r1_vs_new_r2": {
+    "identical": true,
+    "rows": [
+     2577,
+     2577
+    ],
+    "sessions": 90,
+    "sha16": [
+     "e188bb598082f079",
+     "e188bb598082f079"
+    ]
+   },
+   "live_new_r1_vs_new_r3": {
+    "identical": true,
+    "rows": [
+     2577,
+     2577
+    ],
+    "sessions": 90,
+    "sha16": [
+     "e188bb598082f079",
+     "e188bb598082f079"
+    ]
+   },
+   "live_old_vs_cap0_r1": {
+    "identical": true,
+    "rows": [
+     2577,
+     2577
+    ],
+    "sessions": 90,
+    "sha16": [
+     "e188bb598082f079",
+     "e188bb598082f079"
+    ]
+   },
+   "live_old_vs_cap0_r2": {
+    "identical": true,
+    "rows": [
+     2577,
+     2577
+    ],
+    "sessions": 90,
+    "sha16": [
+     "e188bb598082f079",
+     "e188bb598082f079"
+    ]
+   },
+   "live_old_vs_cap0_r3": {
+    "identical": true,
+    "rows": [
+     2577,
+     2577
+    ],
+    "sessions": 90,
+    "sha16": [
+     "e188bb598082f079",
+     "e188bb598082f079"
+    ]
+   },
+   "live_old_vs_new_r1": {
+    "identical": true,
+    "rows": [
+     2577,
+     2577
+    ],
+    "sessions": 90,
+    "sha16": [
+     "e188bb598082f079",
+     "e188bb598082f079"
+    ]
+   },
+   "live_old_vs_new_r2": {
+    "identical": true,
+    "rows": [
+     2577,
+     2577
+    ],
+    "sessions": 90,
+    "sha16": [
+     "e188bb598082f079",
+     "e188bb598082f079"
+    ]
+   },
+   "live_old_vs_new_r3": {
+    "identical": true,
+    "rows": [
+     2577,
+     2577
+    ],
+    "sessions": 90,
+    "sha16": [
+     "e188bb598082f079",
+     "e188bb598082f079"
+    ]
+   }
+  }
+ },
+ "spl_memory": {
+  "note": "exact_peak_mb: largest VmHWM (kB/1024) of the Splunk search process while it ran the job, from host /proc every 50 ms; the process's VmHWM was reset while idle (clear_refs 5), so it is this job's own peak. sampled_mb: spl_bench's figure (largest _introspection sample when it looked); sampled_late_mb: the same look-up at the end of the run.",
+  "jobs": [
+   {
+    "label": "A_base_cap0_r1",
+    "code": "new, session cap 0",
+    "sid": "1798215225.849",
+    "events": 471211,
+    "rows": 22810,
+    "run_s": 8.041,
+    "free_mb_before": 5528,
+    "exact_peak_mb": 955.8,
+    "rss_max_50ms_mb": 955.8,
+    "sampled_mb": 166.766,
+    "sampled_n": 1,
+    "sampled_late_mb": 166.766,
+    "sampled_late_n": 1
+   },
+   {
+    "label": "A_base_cap0_r2",
+    "code": "new, session cap 0",
+    "sid": "1798215295.859",
+    "events": 471211,
+    "rows": 22810,
+    "run_s": 8.827,
+    "free_mb_before": 5519,
+    "exact_peak_mb": 952.9,
+    "rss_max_50ms_mb": 941.6,
+    "sampled_mb": 163.316,
+    "sampled_n": 1,
+    "sampled_late_mb": 163.316,
+    "sampled_late_n": 1
+   },
+   {
+    "label": "A_base_cap0_r3",
+    "code": "new, session cap 0",
+    "sid": "1798215366.872",
+    "events": 471211,
+    "rows": 22810,
+    "run_s": 7.998,
+    "free_mb_before": 5521,
+    "exact_peak_mb": 949.3,
+    "rss_max_50ms_mb": 949.3,
+    "sampled_mb": 158.516,
+    "sampled_n": 1,
+    "sampled_late_mb": 158.516,
+    "sampled_late_n": 1
+   },
+   {
+    "label": "A_base_new_r1",
+    "code": "new (working tree)",
+    "sid": "1798215208.847",
+    "events": 471211,
+    "rows": 22810,
+    "run_s": 8.332,
+    "free_mb_before": 5530,
+    "exact_peak_mb": 983.2,
+    "rss_max_50ms_mb": 983.2,
+    "sampled_mb": null,
+    "sampled_n": 0,
+    "sampled_late_mb": null,
+    "sampled_late_n": 0
+   },
+   {
+    "label": "A_base_new_r2",
+    "code": "new (working tree)",
+    "sid": "1798215276.857",
+    "events": 471211,
+    "rows": 22810,
+    "run_s": 9.620000000000001,
+    "free_mb_before": 5520,
+    "exact_peak_mb": 979.9,
+    "rss_max_50ms_mb": 979.9,
+    "sampled_mb": 162.617,
+    "sampled_n": 1,
+    "sampled_late_mb": 162.617,
+    "sampled_late_n": 1
+   },
+   {
+    "label": "A_base_new_r3",
+    "code": "new (working tree)",
+    "sid": "1798215404.882",
+    "events": 471211,
+    "rows": 22810,
+    "run_s": 9.883000000000001,
+    "free_mb_before": 5514,
+    "exact_peak_mb": 974.0,
+    "rss_max_50ms_mb": 974.0,
+    "sampled_mb": 156.738,
+    "sampled_n": 1,
+    "sampled_late_mb": 156.738,
+    "sampled_late_n": 1
+   },
+   {
+    "label": "A_base_old_r1",
+    "code": "old (pre-rewrite)",
+    "sid": "1798215187.844",
+    "events": 471211,
+    "rows": 22810,
+    "run_s": 10.625,
+    "free_mb_before": 5537,
+    "exact_peak_mb": 1594.4,
+    "rss_max_50ms_mb": 1594.4,
+    "sampled_mb": 122.098,
+    "sampled_n": null,
+    "sampled_late_mb": 1011.211,
+    "sampled_late_n": 2
+   },
+   {
+    "label": "A_base_old_r2",
+    "code": "old (pre-rewrite)",
+    "sid": "1798215314.861",
+    "events": 471211,
+    "rows": 22810,
+    "run_s": 9.729000000000001,
+    "free_mb_before": 5520,
+    "exact_peak_mb": 1587.0,
+    "rss_max_50ms_mb": 1581.1,
+    "sampled_mb": 165.762,
+    "sampled_n": null,
+    "sampled_late_mb": 165.762,
+    "sampled_late_n": 1
+   },
+   {
+    "label": "A_base_old_r3",
+    "code": "old (pre-rewrite)",
+    "sid": "1798215385.876",
+    "events": 471211,
+    "rows": 22810,
+    "run_s": 9.381,
+    "free_mb_before": 5514,
+    "exact_peak_mb": 1581.2,
+    "rss_max_50ms_mb": 1581.2,
+    "sampled_mb": 156.816,
+    "sampled_n": null,
+    "sampled_late_mb": 156.816,
+    "sampled_late_n": 1
+   },
+   {
+    "label": "A_live_cap0_r1",
+    "code": "new, session cap 0",
+    "sid": "1798215265.855",
+    "events": 47521,
+    "rows": 2577,
+    "run_s": 0.8270000000000001,
+    "free_mb_before": 5534,
+    "exact_peak_mb": 205.0,
+    "rss_max_50ms_mb": 200.1,
+    "sampled_mb": null,
+    "sampled_n": 0,
+    "sampled_late_mb": null,
+    "sampled_late_n": 0
+   },
+   {
+    "label": "A_live_cap0_r2",
+    "code": "new, session cap 0",
+    "sid": "1798215345.867",
+    "events": 47521,
+    "rows": 2577,
+    "run_s": 0.865,
+    "free_mb_before": 5522,
+    "exact_peak_mb": 198.5,
+    "rss_max_50ms_mb": 198.5,
+    "sampled_mb": null,
+    "sampled_n": 0,
+    "sampled_late_mb": null,
+    "sampled_late_n": 0
+   },
+   {
+    "label": "A_live_cap0_r3",
+    "code": "new, session cap 0",
+    "sid": "1798215424.887",
+    "events": 47521,
+    "rows": 2577,
+    "run_s": 0.9420000000000001,
+    "free_mb_before": 5494,
+    "exact_peak_mb": 206.2,
+    "rss_max_50ms_mb": 191.5,
+    "sampled_mb": null,
+    "sampled_n": 0,
+    "sampled_late_mb": null,
+    "sampled_late_n": 0
+   },
+   {
+    "label": "A_live_new_r1",
+    "code": "new (working tree)",
+    "sid": "1798215254.853",
+    "events": 47521,
+    "rows": 2577,
+    "run_s": 0.878,
+    "free_mb_before": 5542,
+    "exact_peak_mb": 209.1,
+    "rss_max_50ms_mb": 207.5,
+    "sampled_mb": null,
+    "sampled_n": 0,
+    "sampled_late_mb": null,
+    "sampled_late_n": 0
+   },
+   {
+    "label": "A_live_new_r2",
+    "code": "new (working tree)",
+    "sid": "1798215334.863",
+    "events": 47521,
+    "rows": 2577,
+    "run_s": 0.9530000000000001,
+    "free_mb_before": 5523,
+    "exact_peak_mb": 196.8,
+    "rss_max_50ms_mb": 196.5,
+    "sampled_mb": null,
+    "sampled_n": 0,
+    "sampled_late_mb": null,
+    "sampled_late_n": 0
+   },
+   {
+    "label": "A_live_new_r3",
+    "code": "new (working tree)",
+    "sid": "1798215446.892",
+    "events": 47521,
+    "rows": 2577,
+    "run_s": 1.008,
+    "free_mb_before": 5502,
+    "exact_peak_mb": 195.4,
+    "rss_max_50ms_mb": 182.0,
+    "sampled_mb": null,
+    "sampled_n": 0,
+    "sampled_late_mb": null,
+    "sampled_late_n": 0
+   },
+   {
+    "label": "A_live_old_r1",
+    "code": "old (pre-rewrite)",
+    "sid": "1798215243.851",
+    "events": 47521,
+    "rows": 2577,
+    "run_s": 1.177,
+    "free_mb_before": 5523,
+    "exact_peak_mb": 268.2,
+    "rss_max_50ms_mb": 248.6,
+    "sampled_mb": null,
+    "sampled_n": null,
+    "sampled_late_mb": null,
+    "sampled_late_n": 0
+   },
+   {
+    "label": "A_live_old_r2",
+    "code": "old (pre-rewrite)",
+    "sid": "1798215355.870",
+    "events": 47521,
+    "rows": 2577,
+    "run_s": 0.968,
+    "free_mb_before": 5520,
+    "exact_peak_mb": 268.4,
+    "rss_max_50ms_mb": 250.1,
+    "sampled_mb": null,
+    "sampled_n": null,
+    "sampled_late_mb": null,
+    "sampled_late_n": 0
+   },
+   {
+    "label": "A_live_old_r3",
+    "code": "old (pre-rewrite)",
+    "sid": "1798215435.889",
+    "events": 47521,
+    "rows": 2577,
+    "run_s": 1.2550000000000001,
+    "free_mb_before": 5507,
+    "exact_peak_mb": 265.7,
+    "rss_max_50ms_mb": 249.0,
+    "sampled_mb": null,
+    "sampled_n": null,
+    "sampled_late_mb": null,
+    "sampled_late_n": 0
+   }
+  ]
+ }
+}

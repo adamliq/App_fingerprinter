@@ -1,0 +1,144 @@
+{
+ "stages": {
+  "baseline_ingest": {
+   "s": 0.44,
+   "heap_mb": 60,
+   "array_buffers_mb": 0,
+   "rss_mb": 121
+  },
+  "baseline_build": {
+   "s": 4.13,
+   "heap_mb": 244,
+   "array_buffers_mb": 18,
+   "rss_mb": 460
+  },
+  "live_ingest": {
+   "s": 0.05,
+   "heap_mb": 261,
+   "array_buffers_mb": 14,
+   "rss_mb": 497
+  },
+  "detect": {
+   "s": 2.45,
+   "heap_mb": 314,
+   "array_buffers_mb": 22,
+   "rss_mb": 530
+  },
+  "graph_anomalies": {
+   "s": 0,
+   "heap_mb": 321,
+   "array_buffers_mb": 22,
+   "rss_mb": 530
+  },
+  "graph_all_capped": {
+   "s": 6.05,
+   "heap_mb": 560,
+   "array_buffers_mb": 23,
+   "rss_mb": 776
+  },
+  "map_pca": {
+   "s": 0.4,
+   "heap_mb": 567,
+   "array_buffers_mb": 27,
+   "rss_mb": 779
+  },
+  "map_umap": {
+   "s": 11.75,
+   "heap_mb": 719,
+   "array_buffers_mb": 17,
+   "rss_mb": 947
+  },
+  "export_bundle": {
+   "s": 0.53,
+   "heap_mb": 752,
+   "array_buffers_mb": 92,
+   "rss_mb": 1030
+  },
+  "import_bundle": {
+   "s": 0.39,
+   "heap_mb": 316,
+   "array_buffers_mb": 70,
+   "rss_mb": 766
+  }
+ },
+ "baseline": {
+  "sessions": 18856,
+  "hosts": 2288,
+  "edge_rows": 257100,
+  "input_rows": 257100
+ },
+ "store": {
+  "name": "baseline",
+  "dim": 2048,
+  "rows": 18856,
+  "deleted": 0,
+  "entities": 2288,
+  "nnz": 615915,
+  "avg_nnz": 32.66413873568095,
+  "min_nnz": 9,
+  "max_nnz": 85,
+  "density": 0.015949286492031714,
+  "dims_used": 2028,
+  "longest_posting": 18567,
+  "vector_bytes": 4016046,
+  "dense_equivalent_bytes": 154468352
+ },
+ "live": {
+  "sessions": 3770,
+  "hosts": 2194
+ },
+ "detect_phases": {
+  "nearest neighbours": 1.7,
+  "startup": "0.74"
+ },
+ "detection": {
+  "anomalies": 25,
+  "outliers": 19,
+  "clusters": 3,
+  "hosts": 25,
+  "rate": 0.0066,
+  "thresholds": {
+   "outlier": 0.9,
+   "cluster": 0.97
+  }
+ },
+ "truth": [
+  {
+   "name": "lateral",
+   "found": [
+    "10.20.0.19 OUTLIER@02:41"
+   ]
+  },
+  {
+   "name": "cluster",
+   "found": [
+    "10.20.1.85 OUTLIER+CLUSTER@03:00",
+    "10.20.1.86 OUTLIER+CLUSTER@03:00",
+    "10.20.1.87 OUTLIER+CLUSTER@03:00",
+    "10.20.1.88 OUTLIER+CLUSTER@03:00"
+   ]
+  },
+  {
+   "name": "admin",
+   "found": [
+    "10.20.3.163 OUTLIER@14:00"
+   ]
+  },
+  {
+   "name": "exfil",
+   "found": [
+    "10.20.4.202 OUTLIER@09:03"
+   ]
+  }
+ ],
+ "latency_ms": {
+  "sessionDetail": 1.46,
+  "query_k10": 0.41,
+  "query_k10_other_hosts": 0.42
+ },
+ "graph_all": {
+  "nodes": 9436,
+  "edges": 39547
+ },
+ "bundle_mb": 37.6
+}

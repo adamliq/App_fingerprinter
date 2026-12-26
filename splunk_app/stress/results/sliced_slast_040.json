@@ -1,0 +1,3063 @@
+{
+ "what": "FortiPrint 0.4.0 FIX-B (s_last in time-sliced edge jobs, truncated_open in EdgeRowAssembler) measured in a real Splunk 10.6: sliced = one search, truncated_open marking against the one-search counts, the cost of s_last (A/B against a copy whose spl.js never adds s_last), and the user-role quota run with the final code.",
+ "measured_on": "2026-12-25 (UTC), local Splunk 10.6 in docker (4 vCPU), index fortiprint_stress (gen.mjs, 2,500 hosts)",
+ "code": "commit 65f1962 plus the uncommitted stress/spl_bench.mjs change (one-job peak_disk_mb and transfer timing); src/splunk, src/worker and src/engine unchanged from 65f1962 during the runs",
+ "speed_note": "Timings compare only within this session. Against 2026-12-20 the same jobs ran 1.22x-1.42x slower today (sum of job run_s: 1b 305.6 vs 245.8 s, 1c 550.7 vs 388.4 s, 3a 457.8 vs 375.1/363.2 s, 3b 421.5 vs 312.6 s). No other Splunk search was running during any run (job list sampled every 15 s, at most 1 job not done, always this run's; _audit shows no other edge search in the windows).",
+ "disk_note": "free space on / checked >= 5,400 MB before every run; lowest seen during the runs 6,132 MB (1a).",
+ "part1_correctness": {
+  "commands": {
+   "single": "node stress/spl_bench.mjs --base 'index=fortiprint_stress sourcetype=fortigate_traffic' --earliest 2026-11-03 --latest 2026-11-05 --rows <shm>/a1/single.json",
+   "sliced": "node stress/spl_bench.mjs --sliced --base 'index=fortiprint_stress sourcetype=fortigate_traffic' --earliest 2026-11-03 --latest 2026-11-05 --rows <shm>/a1/sliced.json",
+   "sliced_small": "node stress/spl_bench.mjs --sliced --slice-events 500000 --base 'index=fortiprint_stress sourcetype=fortigate_traffic' --earliest 2026-11-03 --latest 2026-11-05 --rows <shm>/a1/sliced_small.json",
+   "compare": "node stress/compare_aggs.mjs single.json sliced.json --from 1793664000 --to 1793836800 (also without --from/--to, single vs sliced_small, sliced vs sliced_small)",
+   "open_check": "node verify/a1/open_check.mjs single.json sliced.json sliced_small.json (single edge rows assembled with rowsToAggs(makeConfig()), as compare_aggs does)"
+  },
+  "single": {
+   "source": "raw",
+   "base": "index=fortiprint_stress sourcetype=fortigate_traffic",
+   "source_ips": [],
+   "session_cap": 86400,
+   "earliest": "2026-11-03",
+   "latest": "2026-11-05",
+   "sid": "1798175939.36",
+   "events_scanned": 10896759,
+   "run_s": 296.891,
+   "wall_s": 298.2,
+   "result_rows": 102844,
+   "pages": 3,
+   "fetch_and_assemble_s": 0.6,
+   "sessions": 7546,
+   "hosts": 2282,
+   "warnings": [],
+   "peak": {
+    "mem_mb": 1698.473,
+    "pct_cpu": 131.6
+   },
+   "disk_mb": 159.981568,
+   "peak_disk_mb": 488.5,
+   "meta": {
+    "start": "2026-12-25T05:18:59Z",
+    "free_mb_before": "6520",
+    "load_before": "0.33 0.96 1.26",
+    "exit": "0",
+    "end": "2026-12-25T05:23:59Z",
+    "process_wall_s": "299.272545867",
+    "load_after": "1.24 1.24 1.31",
+    "free_mb_after": "6360"
+   },
+   "monitor": {
+    "samples_15s": 20,
+    "max_jobs_not_done": 1,
+    "min_free_mb": 6132
+   }
+  },
+  "single_checks": {
+   "peak_disk_mb_present": true,
+   "fetch_and_assemble_s": 0.6,
+   "peak_disk_mb_per_million_events": 44.83
+  },
+  "sliced": {
+   "session_cap": 86400,
+   "earliest": "2026-11-03",
+   "latest": "2026-11-05",
+   "wall_s": 310.1,
+   "jobs": 5,
+   "events": 11629197,
+   "sessions": 7546,
+   "hosts": 2282,
+   "rows": 102844,
+   "max_job_mem_mb": 1449.473,
+   "max_job_disk_mb": 156.9,
+   "retried": 0,
+   "warnings": [],
+   "sum_run_s": 305.631,
+   "finalized_jobs": 0,
+   "retries": [],
+   "probes": [
+    {
+     "sid": "1798176337.38",
+     "earliest": "1793664000",
+     "latest": "1793836800",
+     "events": 52485,
+     "run_s": 0.736,
+     "wall_s": 0.8,
+     "rows": 1,
+     "peak_disk_mb": 0.1,
+     "finalized": false
+    }
+   ],
+   "per_job_cols": [
+    "earliest",
+    "latest",
+    "events",
+    "run_s",
+    "wall_s",
+    "rows",
+    "peak_disk_mb",
+    "finalized",
+    "mem_mb"
+   ],
+   "per_job": [
+    [
+     "1793661299",
+     "1793668501",
+     292433,
+     6.657,
+     7,
+     4254,
+     6.1,
+     false,
+     394.082
+    ],
+    [
+     "1793665799",
+     "1793730601",
+     4546443,
+     111.004,
+     112.1,
+     44435,
+     156.9,
+     false,
+     1169.957
+    ],
+    [
+     "1793727899",
+     "1793765701",
+     1601541,
+     41.957,
+     42.3,
+     8771,
+     62.7,
+     false,
+     1449.473
+    ],
+    [
+     "1793762999",
+     "1793808001",
+     3483975,
+     96.64,
+     97.6,
+     42328,
+     120.9,
+     false,
+     1151.738
+    ],
+    [
+     "1793805299",
+     "1793836801",
+     1704805,
+     49.373,
+     50.2,
+     3056,
+     49.1,
+     false,
+     990.871
+    ]
+   ],
+   "meta": {
+    "start": "2026-12-25T05:25:37Z",
+    "free_mb_before": "6511",
+    "load_before": "0.48 0.97 1.21",
+    "exit": "0",
+    "end": "2026-12-25T05:30:52Z",
+    "process_wall_s": "314.428179470",
+    "load_after": "1.46 1.31 1.29",
+    "free_mb_after": "6480"
+   },
+   "monitor": {
+    "samples_15s": 21,
+    "max_jobs_not_done": 1,
+    "min_free_mb": 6357
+   }
+  },
+  "sliced_small": {
+   "session_cap": 86400,
+   "earliest": "2026-11-03",
+   "latest": "2026-11-05",
+   "wall_s": 577,
+   "jobs": 46,
+   "events": 18886042,
+   "sessions": 7546,
+   "hosts": 2282,
+   "rows": 102844,
+   "max_job_mem_mb": 1124.812,
+   "max_job_disk_mb": 27.8,
+   "retried": 0,
+   "warnings": [],
+   "sum_run_s": 550.7,
+   "finalized_jobs": 0,
+   "retries": [],
+   "probes": [
+    {
+     "sid": "1798176716.49",
+     "earliest": "1793664000",
+     "latest": "1793836800",
+     "events": 52485,
+     "run_s": 0.607,
+     "wall_s": 0.8,
+     "rows": 1,
+     "peak_disk_mb": 0.1,
+     "finalized": false
+    }
+   ],
+   "per_job_cols": [
+    "earliest",
+    "latest",
+    "events",
+    "run_s",
+    "wall_s",
+    "rows",
+    "peak_disk_mb",
+    "finalized",
+    "mem_mb"
+   ],
+   "per_job": [
+    [
+     "1793661299",
+     "1793668501",
+     292433,
+     6.944,
+     7.8,
+     4254,
+     4.6,
+     false,
+     null
+    ],
+    [
+     "1793665799",
+     "1793673901",
+     330674,
+     7.319,
+     7.7,
+     782,
+     7.3,
+     false,
+     95.395
+    ],
+    [
+     "1793671199",
+     "1793679301",
+     328749,
+     6.549,
+     7,
+     786,
+     5.1,
+     false,
+     131.066
+    ],
+    [
+     "1793676599",
+     "1793684701",
+     328647,
+     7.638,
+     8.5,
+     934,
+     5,
+     false,
+     615.824
+    ],
+    [
+     "1793681999",
+     "1793690101",
+     337211,
+     9.426,
+     10,
+     1589,
+     7.5,
+     false,
+     633.156
+    ],
+    [
+     "1793687399",
+     "1793694601",
+     394905,
+     11.476,
+     12.4,
+     12429,
+     6.4,
+     false,
+     631.965
+    ],
+    [
+     "1793691899",
+     "1793698201",
+     508283,
+     18.463,
+     19.4,
+     13789,
+     15.5,
+     false,
+     967.559
+    ],
+    [
+     "1793695499",
+     "1793701801",
+     620495,
+     17.978,
+     18.5,
+     5217,
+     19.7,
+     false,
+     285.043
+    ],
+    [
+     "1793699099",
+     "1793705401",
+     650934,
+     18.128,
+     18.5,
+     587,
+     26.9,
+     false,
+     301.055
+    ],
+    [
+     "1793702699",
+     "1793709001",
+     641789,
+     17.53,
+     18.4,
+     115,
+     18.6,
+     false,
+     261.09
+    ],
+    [
+     "1793706299",
+     "1793712601",
+     603662,
+     18.453,
+     19.3,
+     3837,
+     21.9,
+     false,
+     687.141
+    ],
+    [
+     "1793709899",
+     "1793716201",
+     619752,
+     22.474,
+     23.1,
+     4049,
+     24.1,
+     false,
+     327.035
+    ],
+    [
+     "1793713499",
+     "1793719801",
+     631951,
+     24.408,
+     24.6,
+     112,
+     26.1,
+     false,
+     1124.812
+    ],
+    [
+     "1793717099",
+     "1793723401",
+     582434,
+     17.419,
+     17.7,
+     94,
+     21.4,
+     false,
+     968.242
+    ],
+    [
+     "1793720699",
+     "1793727001",
+     498921,
+     12.935,
+     13.1,
+     78,
+     13.2,
+     false,
+     143.875
+    ],
+    [
+     "1793724299",
+     "1793730601",
+     397599,
+     12.483,
+     13.1,
+     37,
+     9.8,
+     false,
+     795.09
+    ],
+    [
+     "1793727899",
+     "1793734201",
+     317216,
+     9.336,
+     10,
+     110,
+     7.1,
+     false,
+     644.426
+    ],
+    [
+     "1793731499",
+     "1793737801",
+     275231,
+     8.729000000000001,
+     9.3,
+     577,
+     5.7,
+     false,
+     99.59
+    ],
+    [
+     "1793735099",
+     "1793741401",
+     259932,
+     7.238,
+     7.7,
+     700,
+     5.2,
+     false,
+     null
+    ],
+    [
+     "1793738699",
+     "1793745001",
+     256104,
+     8.457,
+     9.3,
+     693,
+     4,
+     false,
+     126.707
+    ],
+    [
+     "1793742299",
+     "1793748601",
+     256519,
+     7.34,
+     7.7,
+     750,
+     5.1,
+     false,
+     129.852
+    ],
+    [
+     "1793745899",
+     "1793751301",
+     218772,
+     7.332,
+     7.7,
+     192,
+     2.8,
+     false,
+     458.004
+    ],
+    [
+     "1793747699",
+     "1793754901",
+     290382,
+     7.747,
+     8.6,
+     4064,
+     5.9,
+     false,
+     685.148
+    ],
+    [
+     "1793752199",
+     "1793758501",
+     255896,
+     5.808,
+     6.2,
+     650,
+     4.9,
+     false,
+     null
+    ],
+    [
+     "1793755799",
+     "1793762101",
+     256573,
+     7.752,
+     8.5,
+     528,
+     4.9,
+     false,
+     129.094
+    ],
+    [
+     "1793759399",
+     "1793765701",
+     255929,
+     6.367,
+     7,
+     507,
+     4.8,
+     false,
+     369.27
+    ],
+    [
+     "1793762999",
+     "1793769301",
+     255505,
+     6.18,
+     7,
+     607,
+     4.8,
+     false,
+     null
+    ],
+    [
+     "1793766599",
+     "1793772901",
+     255561,
+     5.737,
+     6.2,
+     368,
+     3.3,
+     false,
+     null
+    ],
+    [
+     "1793770199",
+     "1793776501",
+     264497,
+     6.144,
+     7,
+     1391,
+     5.1,
+     false,
+     391.258
+    ],
+    [
+     "1793773799",
+     "1793780101",
+     325916,
+     7.58,
+     7.8,
+     8580,
+     7.2,
+     false,
+     768.531
+    ],
+    [
+     "1793777399",
+     "1793783701",
+     466996,
+     13.604000000000001,
+     14,
+     14934,
+     11.9,
+     false,
+     610.098
+    ],
+    [
+     "1793780999",
+     "1793787301",
+     598531,
+     18.319,
+     18.5,
+     7255,
+     21,
+     false,
+     299.098
+    ],
+    [
+     "1793784599",
+     "1793790901",
+     648223,
+     19.465,
+     20,
+     1342,
+     19.2,
+     false,
+     307.438
+    ],
+    [
+     "1793788199",
+     "1793794501",
+     646610,
+     19.349,
+     20,
+     120,
+     24.9,
+     false,
+     300.996
+    ],
+    [
+     "1793791799",
+     "1793798101",
+     610359,
+     17.258,
+     17.7,
+     1999,
+     18.1,
+     false,
+     507.547
+    ],
+    [
+     "1793795399",
+     "1793801701",
+     613769,
+     18.059,
+     18.5,
+     5379,
+     25.3,
+     false,
+     286.75
+    ],
+    [
+     "1793798999",
+     "1793805301",
+     637500,
+     20.625,
+     21.5,
+     311,
+     27.8,
+     false,
+     366.324
+    ],
+    [
+     "1793802599",
+     "1793808901",
+     600504,
+     23.162,
+     23.8,
+     67,
+     24.9,
+     false,
+     277.375
+    ],
+    [
+     "1793806199",
+     "1793812501",
+     521164,
+     18.058,
+     18.4,
+     61,
+     19.6,
+     false,
+     263.992
+    ],
+    [
+     "1793809799",
+     "1793816101",
+     420099,
+     13.529,
+     13.9,
+     40,
+     10.3,
+     false,
+     398.516
+    ],
+    [
+     "1793813399",
+     "1793819701",
+     331346,
+     7.682,
+     8.5,
+     22,
+     7.4,
+     false,
+     136.234
+    ],
+    [
+     "1793816999",
+     "1793823301",
+     281515,
+     6.457,
+     6.9,
+     613,
+     4.4,
+     false,
+     401.895
+    ],
+    [
+     "1793820599",
+     "1793826901",
+     262794,
+     5.815,
+     6.2,
+     666,
+     3.7,
+     false,
+     null
+    ],
+    [
+     "1793824199",
+     "1793830501",
+     257409,
+     7.022,
+     7.7,
+     684,
+     4.9,
+     false,
+     124.332
+    ],
+    [
+     "1793827799",
+     "1793834101",
+     256842,
+     5.61,
+     6.2,
+     549,
+     3.4,
+     false,
+     311.621
+    ],
+    [
+     "1793831399",
+     "1793836801",
+     219909,
+     5.316,
+     5.4,
+     396,
+     3.5,
+     false,
+     null
+    ]
+   ],
+   "meta": {
+    "start": "2026-12-25T05:31:56Z",
+    "free_mb_before": "6502",
+    "load_before": "0.59 1.08 1.21",
+    "exit": "0",
+    "end": "2026-12-25T05:42:11Z",
+    "process_wall_s": "615.055051466",
+    "load_after": "1.05 1.18 1.21",
+    "free_mb_after": "6482"
+   },
+   "monitor": {
+    "samples_15s": 41,
+    "max_jobs_not_done": 1,
+    "min_free_mb": 6459
+   }
+  },
+  "compare_aggs": {
+   "single_vs_sliced_from_to": {
+    "a": 7546,
+    "b": 7546,
+    "only_a": 0,
+    "only_b": 0,
+    "differing": 0,
+    "examples": {
+     "only_a": [],
+     "only_b": [],
+     "differing": []
+    }
+   },
+   "single_vs_sliced_no_bounds": {
+    "a": 7546,
+    "b": 7546,
+    "only_a": 0,
+    "only_b": 0,
+    "differing": 0,
+    "examples": {
+     "only_a": [],
+     "only_b": [],
+     "differing": []
+    }
+   },
+   "single_vs_sliced_small_from_to": {
+    "a": 7546,
+    "b": 7546,
+    "only_a": 0,
+    "only_b": 0,
+    "differing": 0,
+    "examples": {
+     "only_a": [],
+     "only_b": [],
+     "differing": []
+    }
+   },
+   "sliced_vs_sliced_small_no_bounds": {
+    "a": 7546,
+    "b": 7546,
+    "only_a": 0,
+    "only_b": 0,
+    "differing": 0,
+    "examples": {
+     "only_a": [],
+     "only_b": [],
+     "differing": []
+    }
+   }
+  },
+  "truncated_open_check": {
+   "single": {
+    "file": "<shm>/a1/single.json",
+    "from_edge_rows": true,
+    "sessions": 7546,
+    "marked": 0,
+    "key_present_not_true": 0,
+    "sessions_with_truncated_gt0": 5484,
+    "truncated_sum": 9988414,
+    "pass_zero_marked": true
+   },
+   "sliced": [
+    {
+     "file": "<shm>/a1/sliced.json",
+     "sessions": 7546,
+     "marked": 2842,
+     "key_present_not_true": 0,
+     "matched": 7546,
+     "not_in_single": 0,
+     "unmarked": 4704,
+     "unmarked_equal": 4704,
+     "unmarked_differ": 0,
+     "unmarked_differ_examples": [],
+     "marked_matched": 2842,
+     "marked_equal_complete_after_all": 388,
+     "marked_less": 2454,
+     "marked_more_than_single": 0,
+     "marked_more_examples": [],
+     "marked_less_missing_flows_sum": 6120379,
+     "marked_less_max_missing": 48163,
+     "marked_with_truncated0_in_sliced": 74,
+     "marked_with_truncated0_in_single": 70,
+     "truncated_sum_sliced": 3868035,
+     "truncated_sum_single_matched": 9988414,
+     "marked_less_examples": [
+      {
+       "id": "10.30.0.75@20261103T000000Z",
+       "sliced": 142,
+       "single": 3502,
+       "flows": 37
+      },
+      {
+       "id": "10.30.0.235@20261103T000000Z",
+       "sliced": 260,
+       "single": 5719,
+       "flows": 70
+      },
+      {
+       "id": "10.30.0.176@20261103T000000Z",
+       "sliced": 463,
+       "single": 10135,
+       "flows": 109
+      }
+     ],
+     "pass": true
+    },
+    {
+     "file": "<shm>/a1/sliced_small.json",
+     "sessions": 7546,
+     "marked": 6004,
+     "key_present_not_true": 0,
+     "matched": 7546,
+     "not_in_single": 0,
+     "unmarked": 1542,
+     "unmarked_equal": 1542,
+     "unmarked_differ": 0,
+     "unmarked_differ_examples": [],
+     "marked_matched": 6004,
+     "marked_equal_complete_after_all": 607,
+     "marked_less": 5397,
+     "marked_more_than_single": 0,
+     "marked_more_examples": [],
+     "marked_less_missing_flows_sum": 9427309,
+     "marked_less_max_missing": 48163,
+     "marked_with_truncated0_in_sliced": 745,
+     "marked_with_truncated0_in_single": 543,
+     "truncated_sum_sliced": 561105,
+     "truncated_sum_single_matched": 9988414,
+     "marked_less_examples": [
+      {
+       "id": "10.30.0.75@20261103T000000Z",
+       "sliced": 142,
+       "single": 3502,
+       "flows": 37
+      },
+      {
+       "id": "10.30.0.235@20261103T000000Z",
+       "sliced": 260,
+       "single": 5719,
+       "flows": 70
+      },
+      {
+       "id": "10.30.0.176@20261103T000000Z",
+       "sliced": 463,
+       "single": 10135,
+       "flows": 109
+      }
+     ],
+     "pass": true
+    }
+   ]
+  },
+  "marked_per_slice": {
+   "sliced": {
+    "slices": 5,
+    "unplaced": 0,
+    "per_slice": [
+     {
+      "slice": 1,
+      "starts": [
+       "2026-11-03T00:00",
+       "2026-11-03T01:00"
+      ],
+      "sessions": 485,
+      "marked": 453,
+      "marked_servers": 375,
+      "marked_complete_after_all": 43,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 2,
+      "starts": [
+       "2026-11-03T01:00",
+       "2026-11-03T18:15"
+      ],
+      "sessions": 2816,
+      "marked": 469,
+      "marked_servers": 0,
+      "marked_complete_after_all": 153,
+      "unmarked_with_flows_after_window": 1884
+     },
+     {
+      "slice": 3,
+      "starts": [
+       "2026-11-03T18:15",
+       "2026-11-04T04:00"
+      ],
+      "sessions": 1266,
+      "marked": 434,
+      "marked_servers": 375,
+      "marked_complete_after_all": 26,
+      "unmarked_with_flows_after_window": 7
+     },
+     {
+      "slice": 4,
+      "starts": [
+       "2026-11-04T04:00",
+       "2026-11-04T15:45"
+      ],
+      "sessions": 2453,
+      "marked": 1486,
+      "marked_servers": 0,
+      "marked_complete_after_all": 166,
+      "unmarked_with_flows_after_window": 792
+     },
+     {
+      "slice": 5,
+      "starts": [
+       "2026-11-04T15:45",
+       "2026-11-05T00:00"
+      ],
+      "sessions": 526,
+      "marked": 0,
+      "marked_servers": 0,
+      "marked_complete_after_all": 0,
+      "unmarked_with_flows_after_window": 29
+     }
+    ]
+   },
+   "sliced_small": {
+    "slices": 46,
+    "unplaced": 0,
+    "per_slice": [
+     {
+      "slice": 1,
+      "starts": [
+       "2026-11-03T00:00",
+       "2026-11-03T01:00"
+      ],
+      "sessions": 485,
+      "marked": 453,
+      "marked_servers": 375,
+      "marked_complete_after_all": 43,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 2,
+      "starts": [
+       "2026-11-03T01:00",
+       "2026-11-03T02:30"
+      ],
+      "sessions": 133,
+      "marked": 24,
+      "marked_servers": 0,
+      "marked_complete_after_all": 24,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 3,
+      "starts": [
+       "2026-11-03T02:30",
+       "2026-11-03T04:00"
+      ],
+      "sessions": 133,
+      "marked": 22,
+      "marked_servers": 0,
+      "marked_complete_after_all": 22,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 4,
+      "starts": [
+       "2026-11-03T04:00",
+       "2026-11-03T05:30"
+      ],
+      "sessions": 155,
+      "marked": 40,
+      "marked_servers": 0,
+      "marked_complete_after_all": 39,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 5,
+      "starts": [
+       "2026-11-03T05:30",
+       "2026-11-03T07:00"
+      ],
+      "sessions": 85,
+      "marked": 83,
+      "marked_servers": 0,
+      "marked_complete_after_all": 1,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 6,
+      "starts": [
+       "2026-11-03T07:00",
+       "2026-11-03T08:15"
+      ],
+      "sessions": 640,
+      "marked": 636,
+      "marked_servers": 0,
+      "marked_complete_after_all": 4,
+      "unmarked_with_flows_after_window": 3
+     },
+     {
+      "slice": 7,
+      "starts": [
+       "2026-11-03T08:15",
+       "2026-11-03T09:15"
+      ],
+      "sessions": 722,
+      "marked": 710,
+      "marked_servers": 0,
+      "marked_complete_after_all": 3,
+      "unmarked_with_flows_after_window": 3
+     },
+     {
+      "slice": 8,
+      "starts": [
+       "2026-11-03T09:15",
+       "2026-11-03T10:15"
+      ],
+      "sessions": 282,
+      "marked": 279,
+      "marked_servers": 0,
+      "marked_complete_after_all": 7,
+      "unmarked_with_flows_after_window": 2
+     },
+     {
+      "slice": 9,
+      "starts": [
+       "2026-11-03T10:15",
+       "2026-11-03T11:15"
+      ],
+      "sessions": 54,
+      "marked": 52,
+      "marked_servers": 0,
+      "marked_complete_after_all": 4,
+      "unmarked_with_flows_after_window": 1
+     },
+     {
+      "slice": 10,
+      "starts": [
+       "2026-11-03T11:15",
+       "2026-11-03T12:15"
+      ],
+      "sessions": 17,
+      "marked": 16,
+      "marked_servers": 0,
+      "marked_complete_after_all": 2,
+      "unmarked_with_flows_after_window": 1
+     },
+     {
+      "slice": 11,
+      "starts": [
+       "2026-11-03T12:15",
+       "2026-11-03T13:15"
+      ],
+      "sessions": 262,
+      "marked": 259,
+      "marked_servers": 0,
+      "marked_complete_after_all": 6,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 12,
+      "starts": [
+       "2026-11-03T13:15",
+       "2026-11-03T14:15"
+      ],
+      "sessions": 259,
+      "marked": 256,
+      "marked_servers": 0,
+      "marked_complete_after_all": 9,
+      "unmarked_with_flows_after_window": 2
+     },
+     {
+      "slice": 13,
+      "starts": [
+       "2026-11-03T14:15",
+       "2026-11-03T15:15"
+      ],
+      "sessions": 25,
+      "marked": 23,
+      "marked_servers": 0,
+      "marked_complete_after_all": 4,
+      "unmarked_with_flows_after_window": 1
+     },
+     {
+      "slice": 14,
+      "starts": [
+       "2026-11-03T15:15",
+       "2026-11-03T16:15"
+      ],
+      "sessions": 20,
+      "marked": 16,
+      "marked_servers": 0,
+      "marked_complete_after_all": 4,
+      "unmarked_with_flows_after_window": 1
+     },
+     {
+      "slice": 15,
+      "starts": [
+       "2026-11-03T16:15",
+       "2026-11-03T17:15"
+      ],
+      "sessions": 19,
+      "marked": 15,
+      "marked_servers": 0,
+      "marked_complete_after_all": 3,
+      "unmarked_with_flows_after_window": 1
+     },
+     {
+      "slice": 16,
+      "starts": [
+       "2026-11-03T17:15",
+       "2026-11-03T18:15"
+      ],
+      "sessions": 10,
+      "marked": 9,
+      "marked_servers": 0,
+      "marked_complete_after_all": 0,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 17,
+      "starts": [
+       "2026-11-03T18:15",
+       "2026-11-03T19:15"
+      ],
+      "sessions": 21,
+      "marked": 21,
+      "marked_servers": 0,
+      "marked_complete_after_all": 16,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 18,
+      "starts": [
+       "2026-11-03T19:15",
+       "2026-11-03T20:15"
+      ],
+      "sessions": 98,
+      "marked": 31,
+      "marked_servers": 0,
+      "marked_complete_after_all": 31,
+      "unmarked_with_flows_after_window": 2
+     },
+     {
+      "slice": 19,
+      "starts": [
+       "2026-11-03T20:15",
+       "2026-11-03T21:15"
+      ],
+      "sessions": 119,
+      "marked": 25,
+      "marked_servers": 0,
+      "marked_complete_after_all": 25,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 20,
+      "starts": [
+       "2026-11-03T21:15",
+       "2026-11-03T22:15"
+      ],
+      "sessions": 118,
+      "marked": 26,
+      "marked_servers": 0,
+      "marked_complete_after_all": 26,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 21,
+      "starts": [
+       "2026-11-03T22:15",
+       "2026-11-03T23:15"
+      ],
+      "sessions": 127,
+      "marked": 29,
+      "marked_servers": 0,
+      "marked_complete_after_all": 29,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 22,
+      "starts": [
+       "2026-11-03T23:15",
+       "2026-11-04T00:00"
+      ],
+      "sessions": 34,
+      "marked": 0,
+      "marked_servers": 0,
+      "marked_complete_after_all": 0,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 23,
+      "starts": [
+       "2026-11-04T00:00",
+       "2026-11-04T01:00"
+      ],
+      "sessions": 459,
+      "marked": 434,
+      "marked_servers": 375,
+      "marked_complete_after_all": 26,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 24,
+      "starts": [
+       "2026-11-04T01:00",
+       "2026-11-04T02:00"
+      ],
+      "sessions": 112,
+      "marked": 33,
+      "marked_servers": 0,
+      "marked_complete_after_all": 33,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 25,
+      "starts": [
+       "2026-11-04T02:00",
+       "2026-11-04T03:00"
+      ],
+      "sessions": 89,
+      "marked": 32,
+      "marked_servers": 0,
+      "marked_complete_after_all": 32,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 26,
+      "starts": [
+       "2026-11-04T03:00",
+       "2026-11-04T04:00"
+      ],
+      "sessions": 89,
+      "marked": 26,
+      "marked_servers": 0,
+      "marked_complete_after_all": 26,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 27,
+      "starts": [
+       "2026-11-04T04:00",
+       "2026-11-04T05:00"
+      ],
+      "sessions": 104,
+      "marked": 33,
+      "marked_servers": 0,
+      "marked_complete_after_all": 33,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 28,
+      "starts": [
+       "2026-11-04T05:00",
+       "2026-11-04T06:00"
+      ],
+      "sessions": 51,
+      "marked": 6,
+      "marked_servers": 0,
+      "marked_complete_after_all": 0,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 29,
+      "starts": [
+       "2026-11-04T06:00",
+       "2026-11-04T07:00"
+      ],
+      "sessions": 71,
+      "marked": 71,
+      "marked_servers": 0,
+      "marked_complete_after_all": 1,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 30,
+      "starts": [
+       "2026-11-04T07:00",
+       "2026-11-04T08:00"
+      ],
+      "sessions": 449,
+      "marked": 446,
+      "marked_servers": 0,
+      "marked_complete_after_all": 2,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 31,
+      "starts": [
+       "2026-11-04T08:00",
+       "2026-11-04T09:00"
+      ],
+      "sessions": 767,
+      "marked": 765,
+      "marked_servers": 0,
+      "marked_complete_after_all": 6,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 32,
+      "starts": [
+       "2026-11-04T09:00",
+       "2026-11-04T10:00"
+      ],
+      "sessions": 381,
+      "marked": 378,
+      "marked_servers": 0,
+      "marked_complete_after_all": 4,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 33,
+      "starts": [
+       "2026-11-04T10:00",
+       "2026-11-04T11:00"
+      ],
+      "sessions": 82,
+      "marked": 79,
+      "marked_servers": 0,
+      "marked_complete_after_all": 1,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 34,
+      "starts": [
+       "2026-11-04T11:00",
+       "2026-11-04T12:00"
+      ],
+      "sessions": 16,
+      "marked": 15,
+      "marked_servers": 0,
+      "marked_complete_after_all": 2,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 35,
+      "starts": [
+       "2026-11-04T12:00",
+       "2026-11-04T13:00"
+      ],
+      "sessions": 142,
+      "marked": 140,
+      "marked_servers": 0,
+      "marked_complete_after_all": 1,
+      "unmarked_with_flows_after_window": 1
+     },
+     {
+      "slice": 36,
+      "starts": [
+       "2026-11-04T13:00",
+       "2026-11-04T14:00"
+      ],
+      "sessions": 350,
+      "marked": 343,
+      "marked_servers": 0,
+      "marked_complete_after_all": 10,
+      "unmarked_with_flows_after_window": 3
+     },
+     {
+      "slice": 37,
+      "starts": [
+       "2026-11-04T14:00",
+       "2026-11-04T15:00"
+      ],
+      "sessions": 29,
+      "marked": 26,
+      "marked_servers": 0,
+      "marked_complete_after_all": 1,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 38,
+      "starts": [
+       "2026-11-04T15:00",
+       "2026-11-04T16:00"
+      ],
+      "sessions": 16,
+      "marked": 13,
+      "marked_servers": 0,
+      "marked_complete_after_all": 3,
+      "unmarked_with_flows_after_window": 1
+     },
+     {
+      "slice": 39,
+      "starts": [
+       "2026-11-04T16:00",
+       "2026-11-04T17:00"
+      ],
+      "sessions": 12,
+      "marked": 12,
+      "marked_servers": 0,
+      "marked_complete_after_all": 3,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 40,
+      "starts": [
+       "2026-11-04T17:00",
+       "2026-11-04T18:00"
+      ],
+      "sessions": 10,
+      "marked": 9,
+      "marked_servers": 0,
+      "marked_complete_after_all": 3,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 41,
+      "starts": [
+       "2026-11-04T18:00",
+       "2026-11-04T19:00"
+      ],
+      "sessions": 6,
+      "marked": 5,
+      "marked_servers": 0,
+      "marked_complete_after_all": 5,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 42,
+      "starts": [
+       "2026-11-04T19:00",
+       "2026-11-04T20:00"
+      ],
+      "sessions": 106,
+      "marked": 20,
+      "marked_servers": 0,
+      "marked_complete_after_all": 20,
+      "unmarked_with_flows_after_window": 1
+     },
+     {
+      "slice": 43,
+      "starts": [
+       "2026-11-04T20:00",
+       "2026-11-04T21:00"
+      ],
+      "sessions": 113,
+      "marked": 29,
+      "marked_servers": 0,
+      "marked_complete_after_all": 29,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 44,
+      "starts": [
+       "2026-11-04T21:00",
+       "2026-11-04T22:00"
+      ],
+      "sessions": 115,
+      "marked": 41,
+      "marked_servers": 0,
+      "marked_complete_after_all": 41,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 45,
+      "starts": [
+       "2026-11-04T22:00",
+       "2026-11-04T23:00"
+      ],
+      "sessions": 92,
+      "marked": 23,
+      "marked_servers": 0,
+      "marked_complete_after_all": 23,
+      "unmarked_with_flows_after_window": 0
+     },
+     {
+      "slice": 46,
+      "starts": [
+       "2026-11-04T23:00",
+       "2026-11-05T00:00"
+      ],
+      "sessions": 67,
+      "marked": 0,
+      "marked_servers": 0,
+      "marked_complete_after_all": 0,
+      "unmarked_with_flows_after_window": 0
+     }
+    ]
+   }
+  },
+  "same_jobs_2026_12_20": {
+   "note": "verify/c1 (code before the review fixes, no s_last): same slices, events per job and rows per job as today",
+   "sliced": {
+    "wall_s": 251.7,
+    "jobs": 5,
+    "events": 11629197,
+    "sessions": 7546,
+    "rows": 102844,
+    "max_job_mem_mb": 1415.84,
+    "max_job_disk_mb": 159.1,
+    "retried": 0,
+    "sum_run_s": 245.755
+   },
+   "sliced_small": {
+    "wall_s": 413.3,
+    "jobs": 46,
+    "events": 18886042,
+    "sessions": 7546,
+    "rows": 102844,
+    "max_job_mem_mb": 1084.422,
+    "max_job_disk_mb": 26.1,
+    "retried": 0,
+    "sum_run_s": 388.358
+   }
+  }
+ },
+ "part2_cost_of_s_last": {
+  "command": "node stress/spl_bench.mjs --sliced --base 'index=fortiprint_stress sourcetype=fortigate_traffic' --earliest 2026-11-02T12:00:00Z --latest 2026-11-03T12:00:00Z (from the repository, then the no-s_last copy twice, then the repository)",
+  "copy": "a scratch copy of splunk_app (noslast/splunk_app): src/ identical to the repository except spl.js line 434 (sLast = [\"\", \"\"])",
+  "runs": {
+   "2r1_repo": {
+    "session_cap": 86400,
+    "earliest": "2026-11-02T12:00:00Z",
+    "latest": "2026-11-03T12:00:00Z",
+    "wall_s": 195.8,
+    "jobs": 5,
+    "events": 6376652,
+    "sessions": 3756,
+    "hosts": 2226,
+    "rows": 51135,
+    "max_job_mem_mb": 1477.043,
+    "max_job_disk_mb": 78,
+    "retried": 0,
+    "warnings": [],
+    "sum_run_s": 190.959,
+    "finalized_jobs": 0,
+    "retries": [],
+    "probes": [
+     {
+      "sid": "1798177348.144",
+      "earliest": "1793620800",
+      "latest": "1793707200",
+      "events": 51871,
+      "run_s": 0.967,
+      "wall_s": 1.6,
+      "rows": 1,
+      "peak_disk_mb": 0.1,
+      "finalized": false
+     }
+    ],
+    "per_job_cols": [
+     "earliest",
+     "latest",
+     "events",
+     "run_s",
+     "wall_s",
+     "rows",
+     "peak_disk_mb",
+     "finalized",
+     "mem_mb"
+    ],
+    "per_job": [
+     [
+      "1793618999",
+      "1793625301",
+      613715,
+      16.552,
+      17,
+      2146,
+      26.9,
+      false,
+      505.227
+     ],
+     [
+      "1793622599",
+      "1793649601",
+      2097791,
+      62.637,
+      63,
+      6225,
+      78,
+      false,
+      1477.043
+     ],
+     [
+      "1793646899",
+      "1793673901",
+      1109313,
+      31.715,
+      32.3,
+      7350,
+      34.1,
+      false,
+      518.066
+     ],
+     [
+      "1793671199",
+      "1793698201",
+      1376282,
+      44.502,
+      45.6,
+      29527,
+      45.8,
+      false,
+      712.141
+     ],
+     [
+      "1793695499",
+      "1793707201",
+      1179551,
+      35.553,
+      36.1,
+      5887,
+      37,
+      false,
+      1085.875
+     ]
+    ],
+    "meta": {
+     "start": "2026-12-25T05:42:28Z",
+     "free_mb_before": "6481",
+     "load_before": "0.81 1.12 1.19",
+     "exit": "0",
+     "end": "2026-12-25T05:45:48Z",
+     "process_wall_s": "200.042826639",
+     "load_after": "1.45 1.25 1.22",
+     "free_mb_after": "6466"
+    },
+    "monitor": {
+     "samples_15s": 14,
+     "max_jobs_not_done": 1,
+     "min_free_mb": 6419
+    }
+   },
+   "2r2_copy": {
+    "session_cap": 86400,
+    "earliest": "2026-11-02T12:00:00Z",
+    "latest": "2026-11-03T12:00:00Z",
+    "wall_s": 182.4,
+    "jobs": 5,
+    "events": 6376652,
+    "sessions": 3756,
+    "hosts": 2226,
+    "rows": 51135,
+    "max_job_mem_mb": 1413.168,
+    "max_job_disk_mb": 86.1,
+    "retried": 0,
+    "warnings": [],
+    "sum_run_s": 178.022,
+    "finalized_jobs": 0,
+    "retries": [],
+    "probes": [
+     {
+      "sid": "1798177584.155",
+      "earliest": "1793620800",
+      "latest": "1793707200",
+      "events": 51871,
+      "run_s": 0.8300000000000001,
+      "wall_s": 1.6,
+      "rows": 1,
+      "peak_disk_mb": 0.1,
+      "finalized": false
+     }
+    ],
+    "per_job_cols": [
+     "earliest",
+     "latest",
+     "events",
+     "run_s",
+     "wall_s",
+     "rows",
+     "peak_disk_mb",
+     "finalized",
+     "mem_mb"
+    ],
+    "per_job": [
+     [
+      "1793618999",
+      "1793625301",
+      613715,
+      19.05,
+      19.3,
+      2146,
+      17.4,
+      false,
+      510.207
+     ],
+     [
+      "1793622599",
+      "1793649601",
+      2097791,
+      61.852000000000004,
+      62.2,
+      6225,
+      86.1,
+      false,
+      706.746
+     ],
+     [
+      "1793646899",
+      "1793673901",
+      1109313,
+      26.502,
+      26.9,
+      7350,
+      25,
+      false,
+      1300.672
+     ],
+     [
+      "1793671199",
+      "1793698201",
+      1376282,
+      36.869,
+      37.7,
+      29527,
+      35.6,
+      false,
+      950.379
+     ],
+     [
+      "1793695499",
+      "1793707201",
+      1179551,
+      33.749,
+      34.6,
+      5887,
+      41.3,
+      false,
+      1413.168
+     ]
+    ],
+    "meta": {
+     "start": "2026-12-25T05:46:24Z",
+     "free_mb_before": "6480",
+     "load_before": "0.89 1.13 1.18",
+     "exit": "0",
+     "end": "2026-12-25T05:49:30Z",
+     "process_wall_s": "186.609513301",
+     "load_after": "1.25 1.18 1.19",
+     "free_mb_after": "6460"
+    },
+    "monitor": {
+     "samples_15s": 13,
+     "max_jobs_not_done": 1,
+     "min_free_mb": 6412
+    }
+   },
+   "2r3_copy": {
+    "session_cap": 86400,
+    "earliest": "2026-11-02T12:00:00Z",
+    "latest": "2026-11-03T12:00:00Z",
+    "wall_s": 199.5,
+    "jobs": 5,
+    "events": 6376652,
+    "sessions": 3756,
+    "hosts": 2226,
+    "rows": 51135,
+    "max_job_mem_mb": 1121.215,
+    "max_job_disk_mb": 94.3,
+    "retried": 0,
+    "warnings": [],
+    "sum_run_s": 195.729,
+    "finalized_jobs": 0,
+    "retries": [],
+    "probes": [
+     {
+      "sid": "1798177795.166",
+      "earliest": "1793620800",
+      "latest": "1793707200",
+      "events": 51871,
+      "run_s": 0.764,
+      "wall_s": 0.8,
+      "rows": 1,
+      "peak_disk_mb": 0.1,
+      "finalized": false
+     }
+    ],
+    "per_job_cols": [
+     "earliest",
+     "latest",
+     "events",
+     "run_s",
+     "wall_s",
+     "rows",
+     "peak_disk_mb",
+     "finalized",
+     "mem_mb"
+    ],
+    "per_job": [
+     [
+      "1793618999",
+      "1793625301",
+      613715,
+      17.206,
+      17.7,
+      2146,
+      25.2,
+      false,
+      635.742
+     ],
+     [
+      "1793622599",
+      "1793649601",
+      2097791,
+      59.125,
+      59.9,
+      6225,
+      94.3,
+      false,
+      966.316
+     ],
+     [
+      "1793646899",
+      "1793673901",
+      1109313,
+      35.714,
+      36.2,
+      7350,
+      36,
+      false,
+      1121.215
+     ],
+     [
+      "1793671199",
+      "1793698201",
+      1376282,
+      45.56,
+      46.4,
+      29527,
+      48,
+      false,
+      687.543
+     ],
+     [
+      "1793695499",
+      "1793707201",
+      1179551,
+      38.124,
+      38.5,
+      5887,
+      34.7,
+      false,
+      897.059
+     ]
+    ],
+    "meta": {
+     "start": "2026-12-25T05:49:55Z",
+     "free_mb_before": "6475",
+     "load_before": "1.03 1.13 1.17",
+     "exit": "0",
+     "end": "2026-12-25T05:53:19Z",
+     "process_wall_s": "203.784068892",
+     "load_after": "1.30 1.34 1.26",
+     "free_mb_after": "6456"
+    },
+    "monitor": {
+     "samples_15s": 14,
+     "max_jobs_not_done": 1,
+     "min_free_mb": 6404
+    }
+   },
+   "2r4_repo": {
+    "session_cap": 86400,
+    "earliest": "2026-11-02T12:00:00Z",
+    "latest": "2026-11-03T12:00:00Z",
+    "wall_s": 190.3,
+    "jobs": 5,
+    "events": 6376652,
+    "sessions": 3756,
+    "hosts": 2226,
+    "rows": 51135,
+    "max_job_mem_mb": 1676.73,
+    "max_job_disk_mb": 72.9,
+    "retried": 0,
+    "warnings": [],
+    "sum_run_s": 185.913,
+    "finalized_jobs": 0,
+    "retries": [],
+    "probes": [
+     {
+      "sid": "1798178013.177",
+      "earliest": "1793620800",
+      "latest": "1793707200",
+      "events": 51871,
+      "run_s": 0.78,
+      "wall_s": 1.6,
+      "rows": 1,
+      "peak_disk_mb": 0.1,
+      "finalized": false
+     }
+    ],
+    "per_job_cols": [
+     "earliest",
+     "latest",
+     "events",
+     "run_s",
+     "wall_s",
+     "rows",
+     "peak_disk_mb",
+     "finalized",
+     "mem_mb"
+    ],
+    "per_job": [
+     [
+      "1793618999",
+      "1793625301",
+      613715,
+      17.147000000000002,
+      17.7,
+      2146,
+      25.2,
+      false,
+      646.102
+     ],
+     [
+      "1793622599",
+      "1793649601",
+      2097791,
+      59.218,
+      59.9,
+      6225,
+      72.9,
+      false,
+      616.934
+     ],
+     [
+      "1793646899",
+      "1793673901",
+      1109313,
+      35.154,
+      35.4,
+      7350,
+      35.8,
+      false,
+      1288.125
+     ],
+     [
+      "1793671199",
+      "1793698201",
+      1376282,
+      41.863,
+      42.5,
+      29527,
+      45.8,
+      false,
+      994.246
+     ],
+     [
+      "1793695499",
+      "1793707201",
+      1179551,
+      32.531,
+      33.1,
+      5887,
+      39.7,
+      false,
+      1676.73
+     ]
+    ],
+    "meta": {
+     "start": "2026-12-25T05:53:33Z",
+     "free_mb_before": "6456",
+     "load_before": "1.16 1.31 1.25",
+     "exit": "0",
+     "end": "2026-12-25T05:56:48Z",
+     "process_wall_s": "194.545410825",
+     "load_after": "1.75 1.37 1.27",
+     "free_mb_after": "6452"
+    },
+    "monitor": {
+     "samples_15s": 13,
+     "max_jobs_not_done": 1,
+     "min_free_mb": 6405
+    }
+   }
+  },
+  "audit_check": {
+   "status": 200,
+   "rows": [
+    {
+     "run": "1a_single",
+     "has_slast": "0",
+     "has_trange": "0",
+     "user": "admin",
+     "count": "1"
+    },
+    {
+     "run": "1b_sliced",
+     "has_slast": "1",
+     "has_trange": "1",
+     "user": "admin",
+     "count": "5"
+    },
+    {
+     "run": "1c_sliced_small",
+     "has_slast": "1",
+     "has_trange": "1",
+     "user": "admin",
+     "count": "46"
+    },
+    {
+     "run": "2r1_repo",
+     "has_slast": "1",
+     "has_trange": "1",
+     "user": "admin",
+     "count": "5"
+    },
+    {
+     "run": "2r2_copy",
+     "has_slast": "0",
+     "has_trange": "1",
+     "user": "admin",
+     "count": "5"
+    },
+    {
+     "run": "2r3_copy",
+     "has_slast": "0",
+     "has_trange": "1",
+     "user": "admin",
+     "count": "5"
+    },
+    {
+     "run": "2r4_repo",
+     "has_slast": "1",
+     "has_trange": "1",
+     "user": "admin",
+     "count": "5"
+    },
+    {
+     "run": "3a_user_cap",
+     "has_slast": "1",
+     "has_trange": "1",
+     "user": "fpuser",
+     "count": "29"
+    },
+    {
+     "run": "3b_user_cap0",
+     "has_slast": "1",
+     "has_trange": "1",
+     "user": "fpuser",
+     "count": "29"
+    }
+   ],
+   "messages": []
+  },
+  "summary": {
+   "equal_across_4": {
+    "sessions": true,
+    "rows": true,
+    "events": true,
+    "jobs": true,
+    "hosts": true
+   },
+   "same_jobs_across_4": true,
+   "wall_s": {
+    "repo": [
+     195.8,
+     190.3
+    ],
+    "copy": [
+     182.4,
+     199.5
+    ],
+    "mean_repo": 193.05,
+    "mean_copy": 190.95
+   },
+   "sum_run_s": {
+    "repo": [
+     190.959,
+     185.913
+    ],
+    "copy": [
+     178.022,
+     195.729
+    ],
+    "mean_repo": 188.436,
+    "mean_copy": 186.875
+   },
+   "max_job_disk_mb": {
+    "repo": [
+     78,
+     72.9
+    ],
+    "copy": [
+     86.1,
+     94.3
+    ]
+   },
+   "max_job_mem_mb": {
+    "repo": [
+     1477.043,
+     1676.73
+    ],
+    "copy": [
+     1413.168,
+     1121.215
+    ]
+   },
+   "reading": "No measurable cost: the repository runs average 1.56 s (0.8 %) more job run time and 2.1 s (1.1 %) more wall time than the copy, less than the spread between two runs of the copy (17.7 s run time). Peak dispatch disk (sampled) was lower with s_last (78.0/72.9 vs 86.1/94.3 MB); peak memory (introspection, ~10 s samples) varies up to 2.5x for the same job between runs (slice 3: 518-1,301 MB), so it shows nothing either way."
+  }
+ },
+ "part3_user_quota": {
+  "commands": {
+   "cap": "SPLUNK_PASSWORD_FILE=<fpuser password file> node stress/spl_bench.mjs --sliced --user fpuser --base 'index=fortiprint_stress sourcetype=fortigate_traffic' --earliest 2026-11-02 --latest 2026-11-04",
+   "cap0": "SPLUNK_PASSWORD_FILE=<fpuser password file> node stress/spl_bench.mjs --sliced --user fpuser --base 'index=fortiprint_stress sourcetype=fortigate_traffic' --earliest 2026-11-02 --latest 2026-11-04 --session-cap 0"
+  },
+  "events_in_range": 10912034,
+  "cap": {
+   "session_cap": 86400,
+   "earliest": "2026-11-02",
+   "latest": "2026-11-04",
+   "wall_s": 471.6,
+   "jobs": 29,
+   "events": 15799381,
+   "sessions": 7573,
+   "hosts": 2285,
+   "rows": 103088,
+   "max_job_mem_mb": 0,
+   "max_job_disk_mb": 69.7,
+   "retried": 0,
+   "warnings": [],
+   "sum_run_s": 457.785,
+   "finalized_jobs": 0,
+   "retries": [],
+   "probes": [
+    {
+     "sid": "1798178221.188",
+     "earliest": "1793577600",
+     "latest": "1793750400",
+     "events": 51103,
+     "run_s": 0.676,
+     "wall_s": 0.9,
+     "rows": 1,
+     "peak_disk_mb": 0.1,
+     "finalized": false
+    }
+   ],
+   "per_job_cols": [
+    "earliest",
+    "latest",
+    "events",
+    "run_s",
+    "wall_s",
+    "rows",
+    "peak_disk_mb",
+    "finalized",
+    "mem_mb"
+   ],
+   "per_job": [
+    [
+     "1793574899",
+     "1793582101",
+     182676,
+     5.006,
+     5.5,
+     3976,
+     2.9,
+     false,
+     null
+    ],
+    [
+     "1793579399",
+     "1793608201",
+     1275127,
+     36.893,
+     37.9,
+     16909,
+     31.8,
+     false,
+     null
+    ],
+    [
+     "1793605499",
+     "1793621701",
+     1524729,
+     38.997,
+     39.3,
+     19807,
+     69.7,
+     false,
+     null
+    ],
+    [
+     "1793618999",
+     "1793626201",
+     700333,
+     19.735,
+     20,
+     3743,
+     20.5,
+     false,
+     null
+    ],
+    [
+     "1793623499",
+     "1793630701",
+     713804,
+     19.394000000000002,
+     20,
+     3959,
+     29.9,
+     false,
+     null
+    ],
+    [
+     "1793627999",
+     "1793635201",
+     706652,
+     20.377,
+     20.7,
+     89,
+     30,
+     false,
+     null
+    ],
+    [
+     "1793632499",
+     "1793639701",
+     609131,
+     21.172,
+     21.5,
+     59,
+     24.9,
+     false,
+     null
+    ],
+    [
+     "1793636999",
+     "1793644201",
+     470598,
+     15.064,
+     15.4,
+     85,
+     11.7,
+     false,
+     null
+    ],
+    [
+     "1793641499",
+     "1793648701",
+     357217,
+     9.585,
+     10,
+     278,
+     7.7,
+     false,
+     null
+    ],
+    [
+     "1793645999",
+     "1793653201",
+     307191,
+     7.424,
+     7.7,
+     797,
+     6.3,
+     false,
+     null
+    ],
+    [
+     "1793650499",
+     "1793657701",
+     295582,
+     7.890000000000001,
+     8.5,
+     738,
+     5.9,
+     false,
+     null
+    ],
+    [
+     "1793654999",
+     "1793662201",
+     293258,
+     7.51,
+     7.7,
+     743,
+     5.9,
+     false,
+     null
+    ],
+    [
+     "1793659499",
+     "1793666701",
+     292110,
+     9.707,
+     10.1,
+     4005,
+     6,
+     false,
+     null
+    ],
+    [
+     "1793663999",
+     "1793672101",
+     329838,
+     7.63,
+     7.7,
+     969,
+     5.3,
+     false,
+     null
+    ],
+    [
+     "1793669399",
+     "1793677501",
+     329994,
+     7.357,
+     7.7,
+     817,
+     7.3,
+     false,
+     null
+    ],
+    [
+     "1793674799",
+     "1793682901",
+     328132,
+     7.436,
+     7.7,
+     840,
+     7.2,
+     false,
+     null
+    ],
+    [
+     "1793680199",
+     "1793688301",
+     329528,
+     9.697000000000001,
+     10,
+     638,
+     5.3,
+     false,
+     null
+    ],
+    [
+     "1793685599",
+     "1793693701",
+     400015,
+     10.24,
+     10.9,
+     9863,
+     9.7,
+     false,
+     null
+    ],
+    [
+     "1793690999",
+     "1793699101",
+     647864,
+     21.705000000000002,
+     22.4,
+     19567,
+     29.2,
+     false,
+     null
+    ],
+    [
+     "1793696399",
+     "1793704501",
+     819859,
+     25.462,
+     26.2,
+     3812,
+     23.1,
+     false,
+     null
+    ],
+    [
+     "1793701799",
+     "1793709901",
+     818537,
+     28.203,
+     28.4,
+     224,
+     23.2,
+     false,
+     null
+    ],
+    [
+     "1793707199",
+     "1793715301",
+     787229,
+     23.85,
+     24.6,
+     7541,
+     27.5,
+     false,
+     null
+    ],
+    [
+     "1793712599",
+     "1793720701",
+     806458,
+     26.388,
+     26.8,
+     413,
+     19.4,
+     false,
+     null
+    ],
+    [
+     "1793717999",
+     "1793726101",
+     696255,
+     21.903,
+     22.3,
+     148,
+     31.5,
+     false,
+     null
+    ],
+    [
+     "1793723399",
+     "1793731501",
+     513564,
+     15.099,
+     15.4,
+     51,
+     20.3,
+     false,
+     null
+    ],
+    [
+     "1793728799",
+     "1793736901",
+     379694,
+     9.592,
+     10,
+     511,
+     9,
+     false,
+     null
+    ],
+    [
+     "1793734199",
+     "1793742301",
+     335020,
+     9.994,
+     10.8,
+     1056,
+     6,
+     false,
+     null
+    ],
+    [
+     "1793739599",
+     "1793747701",
+     329613,
+     8.732,
+     9.3,
+     1090,
+     7.3,
+     false,
+     null
+    ],
+    [
+     "1793744999",
+     "1793750401",
+     219373,
+     5.743,
+     6.2,
+     360,
+     3.1,
+     false,
+     null
+    ]
+   ],
+   "meta": {
+    "start": "2026-12-25T05:57:01Z",
+    "free_mb_before": "6451",
+    "load_before": "1.36 1.30 1.25",
+    "exit": "0",
+    "end": "2026-12-25T06:05:17Z",
+    "process_wall_s": "495.696687696",
+    "load_after": "0.66 1.08 1.19",
+    "free_mb_after": "6453"
+   },
+   "monitor": {
+    "samples_15s": 33,
+    "max_jobs_not_done": 1,
+    "min_free_mb": 6419
+   }
+  },
+  "cap0": {
+   "session_cap": 0,
+   "earliest": "2026-11-02",
+   "latest": "2026-11-04",
+   "wall_s": 437,
+   "jobs": 29,
+   "events": 15807352,
+   "sessions": 7163,
+   "hosts": 2279,
+   "rows": 99277,
+   "max_job_mem_mb": 0,
+   "max_job_disk_mb": 62.3,
+   "retried": 0,
+   "warnings": [],
+   "sum_run_s": 421.474,
+   "finalized_jobs": 0,
+   "retries": [],
+   "probes": [
+    {
+     "sid": "1798178730.247",
+     "earliest": "1793577600",
+     "latest": "1793750400",
+     "events": 51103,
+     "run_s": 0.783,
+     "wall_s": 1.6,
+     "rows": 1,
+     "peak_disk_mb": 0.1,
+     "finalized": false
+    }
+   ],
+   "per_job_cols": [
+    "earliest",
+    "latest",
+    "events",
+    "run_s",
+    "wall_s",
+    "rows",
+    "peak_disk_mb",
+    "finalized",
+    "mem_mb"
+   ],
+   "per_job": [
+    [
+     "1793575799",
+     "1793582101",
+     182676,
+     4.817,
+     5.5,
+     3976,
+     2.2,
+     false,
+     null
+    ],
+    [
+     "1793579399",
+     "1793604601",
+     1043395,
+     24.894000000000002,
+     25.4,
+     5773,
+     38.4,
+     false,
+     null
+    ],
+    [
+     "1793601899",
+     "1793619001",
+     1424284,
+     34.194,
+     34.8,
+     30857,
+     62.3,
+     false,
+     null
+    ],
+    [
+     "1793616299",
+     "1793624401",
+     809445,
+     21.776,
+     22.3,
+     745,
+     33.9,
+     false,
+     null
+    ],
+    [
+     "1793621699",
+     "1793628901",
+     699988,
+     18.688,
+     19.3,
+     6810,
+     28.1,
+     false,
+     null
+    ],
+    [
+     "1793626199",
+     "1793633401",
+     724757,
+     18.497,
+     19.2,
+     289,
+     28.9,
+     false,
+     null
+    ],
+    [
+     "1793630699",
+     "1793637901",
+     656681,
+     19.349,
+     19.9,
+     56,
+     29.5,
+     false,
+     null
+    ],
+    [
+     "1793635199",
+     "1793642401",
+     526648,
+     16.72,
+     16.9,
+     94,
+     17.4,
+     false,
+     null
+    ],
+    [
+     "1793639699",
+     "1793646901",
+     395680,
+     10.479000000000001,
+     10.8,
+     49,
+     9.3,
+     false,
+     null
+    ],
+    [
+     "1793644199",
+     "1793651401",
+     319758,
+     6.748,
+     7,
+     696,
+     6.7,
+     false,
+     null
+    ],
+    [
+     "1793648699",
+     "1793655901",
+     297902,
+     6.482,
+     7,
+     835,
+     4.5,
+     false,
+     null
+    ],
+    [
+     "1793653199",
+     "1793660401",
+     293408,
+     6.039,
+     6.2,
+     682,
+     5.9,
+     false,
+     null
+    ],
+    [
+     "1793657699",
+     "1793664901",
+     292878,
+     7.135,
+     7.7,
+     515,
+     5.8,
+     false,
+     null
+    ],
+    [
+     "1793662199",
+     "1793670301",
+     329383,
+     6.478,
+     7,
+     713,
+     7.2,
+     false,
+     null
+    ],
+    [
+     "1793667599",
+     "1793675701",
+     330606,
+     7.054,
+     7.7,
+     827,
+     5.3,
+     false,
+     null
+    ],
+    [
+     "1793672999",
+     "1793681101",
+     328861,
+     7.907,
+     8.5,
+     806,
+     6,
+     false,
+     null
+    ],
+    [
+     "1793678399",
+     "1793686501",
+     328518,
+     8.734,
+     9.3,
+     675,
+     7.2,
+     false,
+     null
+    ],
+    [
+     "1793683799",
+     "1793691901",
+     357474,
+     9.857,
+     10.1,
+     4524,
+     8.2,
+     false,
+     null
+    ],
+    [
+     "1793689199",
+     "1793697301",
+     555008,
+     17.121,
+     17.9,
+     20357,
+     19.6,
+     false,
+     null
+    ],
+    [
+     "1793694599",
+     "1793702701",
+     786495,
+     23.535,
+     23.9,
+     8293,
+     36.1,
+     false,
+     null
+    ],
+    [
+     "1793699999",
+     "1793708101",
+     834313,
+     23.449,
+     23.8,
+     454,
+     35.1,
+     false,
+     null
+    ],
+    [
+     "1793705399",
+     "1793713501",
+     788088,
+     23.585,
+     23.9,
+     5331,
+     36.2,
+     false,
+     null
+    ],
+    [
+     "1793710799",
+     "1793718901",
+     805741,
+     23.936,
+     24.6,
+     2654,
+     34.2,
+     false,
+     null
+    ],
+    [
+     "1793716199",
+     "1793724301",
+     744307,
+     23.872,
+     24.6,
+     166,
+     34.3,
+     false,
+     null
+    ],
+    [
+     "1793721599",
+     "1793729701",
+     574876,
+     16.26,
+     16.9,
+     63,
+     24.7,
+     false,
+     null
+    ],
+    [
+     "1793726999",
+     "1793735101",
+     411561,
+     12.117,
+     12.3,
+     274,
+     10.1,
+     false,
+     null
+    ],
+    [
+     "1793732399",
+     "1793740501",
+     342734,
+     8.495000000000001,
+     9.3,
+     993,
+     7.7,
+     false,
+     null
+    ],
+    [
+     "1793737799",
+     "1793745901",
+     329362,
+     7.349,
+     7.7,
+     1007,
+     7.3,
+     false,
+     null
+    ],
+    [
+     "1793743199",
+     "1793750401",
+     292525,
+     5.907,
+     6.2,
+     763,
+     4.8,
+     false,
+     null
+    ]
+   ],
+   "meta": {
+    "start": "2026-12-25T06:05:30Z",
+    "free_mb_before": "6453",
+    "load_before": "0.56 1.05 1.17",
+    "exit": "0",
+    "end": "2026-12-25T06:13:11Z",
+    "process_wall_s": "461.086416700",
+    "load_after": "1.29 1.44 1.32",
+    "free_mb_after": "6442"
+   },
+   "monitor": {
+    "samples_15s": 31,
+    "max_jobs_not_done": 1,
+    "min_free_mb": 6391
+   }
+  },
+  "results_2026_12_20": {
+   "quota_sliced_040.json": {
+    "wall_s": 390.1,
+    "jobs": 29,
+    "events": 15799381,
+    "sessions": 7573,
+    "rows": 103088,
+    "max_job_mem_mb": 0,
+    "max_job_disk_mb": 53.7,
+    "retried": 0,
+    "sum_run_s": 375.1
+   },
+   "quota_sliced_040_repeat.json": {
+    "wall_s": 381,
+    "jobs": 29,
+    "events": 15799381,
+    "sessions": 7573,
+    "rows": 103088,
+    "max_job_mem_mb": 0,
+    "max_job_disk_mb": 47,
+    "retried": 0,
+    "sum_run_s": 363.199
+   },
+   "quota_sliced_cap0_040.json": {
+    "wall_s": 326.8,
+    "jobs": 29,
+    "events": 15807352,
+    "sessions": 7163,
+    "rows": 99277,
+    "max_job_mem_mb": 0,
+    "max_job_disk_mb": 62.3,
+    "retried": 0,
+    "sum_run_s": 312.628
+   }
+  },
+  "ratios": {
+   "cap_events_per_in_range": 1.4479,
+   "cap0_events_per_in_range": 1.4486
+  }
+ },
+ "checks": [
+  {
+   "id": "no_spl_warnings",
+   "pass": true,
+   "observed": "warnings [] in all 9 runs; no warn/error/fatal line in any stderr log"
+  },
+  {
+   "id": "single_vs_sliced",
+   "pass": true,
+   "observed": {
+    "a": 7546,
+    "b": 7546,
+    "only_a": 0,
+    "only_b": 0,
+    "differing": 0,
+    "examples": {
+     "only_a": [],
+     "only_b": [],
+     "differing": []
+    }
+   }
+  },
+  {
+   "id": "single_vs_sliced_small",
+   "pass": true,
+   "observed": {
+    "a": 7546,
+    "b": 7546,
+    "only_a": 0,
+    "only_b": 0,
+    "differing": 0,
+    "examples": {
+     "only_a": [],
+     "only_b": [],
+     "differing": []
+    }
+   }
+  },
+  {
+   "id": "single_marks_none",
+   "pass": true,
+   "observed": 0
+  },
+  {
+   "id": "sliced_unmarked_equal_marked_le",
+   "pass": true,
+   "observed": {
+    "marked": 2842,
+    "unmarked": 4704,
+    "unmarked_differ": 0,
+    "marked_more_than_single": 0,
+    "marked_equal_complete_after_all": 388,
+    "marked_less": 2454
+   }
+  },
+  {
+   "id": "sliced_small_unmarked_equal_marked_le",
+   "pass": true,
+   "observed": {
+    "marked": 6004,
+    "unmarked": 1542,
+    "unmarked_differ": 0,
+    "marked_more_than_single": 0,
+    "marked_equal_complete_after_all": 607,
+    "marked_less": 5397
+   }
+  },
+  {
+   "id": "last_slice_marks_none",
+   "pass": true,
+   "observed": "last slice (ends at the range end) 0 marked in both"
+  },
+  {
+   "id": "one_job_peak_disk_and_transfer",
+   "pass": true,
+   "observed": {
+    "peak_disk_mb": 488.5,
+    "disk_mb": 159.981568,
+    "fetch_and_assemble_s": 0.6
+   }
+  },
+  {
+   "id": "s_last_ab_equal_results",
+   "pass": true,
+   "observed": {
+    "sessions": 3756,
+    "rows": 51135,
+    "events": 6376652,
+    "jobs": 5
+   }
+  },
+  {
+   "id": "s_last_in_spl_where_expected",
+   "pass": true,
+   "observed": "_audit: s_last in the edge SPL of 1b (5), 1c (46), 2r1 (5), 2r4 (5), 3a (29), 3b (29); not in 1a (1, unsliced) nor in the copy runs 2r2/2r3 (5 each)"
+  },
+  {
+   "id": "user_quota_cap",
+   "pass": true,
+   "observed": {
+    "jobs": 29,
+    "events": 15799381,
+    "sessions": 7573,
+    "rows": 103088,
+    "retried": 0,
+    "finalized_jobs": 0,
+    "wall_s": 471.6,
+    "max_job_disk_mb": 69.7
+   }
+  },
+  {
+   "id": "user_quota_cap0",
+   "pass": true,
+   "observed": {
+    "jobs": 29,
+    "events": 15807352,
+    "sessions": 7163,
+    "rows": 99277,
+    "retried": 0,
+    "finalized_jobs": 0,
+    "wall_s": 437,
+    "max_job_disk_mb": 62.3
+   }
+  }
+ ],
+ "notes": [
+  "Marking rate: 2,842 of 7,546 sessions (37.7 %) with the default slices, 6,004 of 7,546 (79.6 %) with --slice-events 500000 (about one-hour slices); 388 and 607 of them had the full count after all (same truncated as one search; 70 and 543 of those have no flows after the window in one search). 750 of the marked sessions in the default run are the 375 servers on each day (cap sessions from midnight, open until the next midnight).",
+  "Slice 22 of the 500000 run [11-03 23:15, 11-04 00:00) marks 0 of 34: the cap clause (the session ends at the midnight grid point, which the job reaches) clears them; its unmarked counts all equal one search.",
+  "Part 3 max_job_disk_mb 69.7 MB (cap) against 53.7 / 47.0 MB on 2026-12-20 comes from one job (slice 3, 1,524,729 events) and the dispatch size is sampled; the sums of per-job peaks are 487.6 MB today against 470.5 / 496.3 MB then, and the part 2 A/B shows no disk increase from s_last. Under the 100 MB quota, no slice finalized.",
+  "max_job_mem_mb is 0 in the fpuser runs: the user role cannot read _introspection (the same on 2026-12-20).",
+  "The one-job 2-day peak memory (1,698.5 MB) is one introspection sample max; its SPL has no s_last (unsliced, byte-identical to before FIX-B), and the part 2 runs show this figure varies up to 2.5x between runs of the same job.",
+  "The no-s_last copy also has an older stress/ui_bench.cjs than the repository; spl_bench.mjs and every src file but spl.js are identical. During the runs someone else modified UI files in the working tree (src/ui/style.css, src/ui/triage.js, src/ui/views/anomalies.jsx, the built static fortiprint.js, test/ui.test.mjs); spl_bench does not import them, and src/splunk, src/worker and src/engine were unchanged."
+ ]
+}

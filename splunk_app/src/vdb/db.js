@@ -114,7 +114,8 @@ export class VectorDB {
    *   replace - start a new document lineage (the old documents go away with it)
    *   docs    - session documents to write (all of them when replacing)
    *   values  - kv values switched together with the manifest ({key: value};
-   *             undefined deletes the key)
+   *             undefined deletes the key; a function is an update: it gets the
+   *             stored value, read in the same transaction, and returns the new one)
    *   delDocs - session ids whose documents go once the manifest is switched (not with
    *             replace, which drops the old documents anyway); an interrupted delete
    *             only leaves a document that no row has
@@ -123,7 +124,7 @@ export class VectorDB {
   async commit(name, store, { replace = false, docs = [], values = {}, delDocs = [], force = false } = {}) {
     const key = manifestKey(name);
     const old = (await this.backend.get("kv", key)) || null;
-    const expected = force ? (old?.token ?? null) : (this.tokens.has(name) ? this.tokens.get(name) : null);
+    const expected = force ? (old?.token ?? null) : this._known(name);
     if ((old?.token ?? null) !== expected) throw new ConflictError(name);
 
     const gen = uid();
@@ -214,6 +215,22 @@ export class VectorDB {
   // ---- small JSON values (config, profiles, last run) ----
   getValue(key) { return this.backend.get("kv", `value:${key}`); }
   setValue(key, v) { return this.backend.put("kv", `value:${key}`, v); }
+  /** Read-modify-write in one step (backend update): fn(stored) returns the new value, which this returns; a throw writes nothing. */
+  updateValue(key, fn) { return this.backend.update("kv", `value:${key}`, fn); }
+  /**
+   * updateValue that also tells fn whether collection `name` was saved or removed in another tab since this tab loaded or
+   * last saved it (its stored manifest is not the one this tab knows), read in the same step: fn(stored, changed). A value
+   * that describes the collection (the auto-tune result, the thresholds set for the baseline) is then refused by throwing.
+   */
+  updateValueWith(key, name, fn) {
+    const expected = this._known(name);
+    return this.backend.update("kv", `value:${key}`, (v, m) => fn(v, (m?.token ?? null) !== expected), manifestKey(name));
+  }
+  /** Whether collection `name` was saved or removed in another tab since this tab loaded or last saved it. */
+  async changedElsewhere(name) {
+    return ((await this.backend.get("kv", manifestKey(name)))?.token ?? null) !== this._known(name);
+  }
+  _known(name) { return this.tokens.has(name) ? this.tokens.get(name) : null; }
   delValue(key) { return this.backend.del("kv", `value:${key}`); }
 
   async clearAll() {

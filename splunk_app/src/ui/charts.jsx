@@ -79,13 +79,16 @@ const tooltipBase = (t) => ({
   backgroundColor: t.surface, borderColor: t.axis, borderWidth: 1, textStyle: { color: t.text, fontSize: 12 }, confine: true,
 });
 
-/** Pre-binned similarity histogram with OUTLIER / CLUSTER threshold rules. */
+/** Pre-binned similarity histogram with OUTLIER / CLUSTER threshold rules (and the cap-boundary OUTLIER one when given as a number). */
 export function histogramOption({ hist, thresholds, xName = "Nearest-neighbour cosine similarity", yName = "sessions", logY = false, color }) {
   const t = themeVars();
   const w = (hist.hi - hist.lo) / Math.max(1, hist.counts.length);
   const data = hist.counts.map((c, i) => [hist.lo + (i + 0.5) * w, c, hist.lo + i * w, hist.lo + (i + 1) * w]);
   const lines = [];
   if (thresholds?.outlier !== undefined) lines.push({ name: `OUTLIER < ${thresholds.outlier}`, xAxis: thresholds.outlier });
+  if (typeof thresholds?.cap_outlier === "number") {
+    lines.push({ name: `cap-boundary < ${thresholds.cap_outlier}`, xAxis: thresholds.cap_outlier, lineStyle: { type: "dashed" }, label: { position: "insideStartTop" } });
+  }
   if (thresholds?.cluster !== undefined) lines.push({ name: `CLUSTER ≥ ${thresholds.cluster}`, xAxis: thresholds.cluster });
   return {
     animation: false,
@@ -110,7 +113,7 @@ const TYPE_STYLE = (t) => ({
 });
 export const kindOf = (types) => (types?.includes("CLUSTER") ? "CLUSTER" : types?.includes("OUTLIER") ? "OUTLIER" : "normal");
 
-/** Sessions over time vs similarity to the baseline. */
+/** Sessions over time vs similarity to the baseline, with the OUTLIER threshold (and the cap-boundary one when given as a number). */
 export function timelineOption({ results, thresholds }) {
   const t = themeVars();
   const st = TYPE_STYLE(t);
@@ -120,7 +123,10 @@ export function timelineOption({ results, thresholds }) {
     data: results.filter((r) => kindOf(r.types) === k).map((r) => ({ value: [r.start * 1000, r.nn_score], session_id: r.session_id, entity: r.entity, types: r.types })),
     markLine: k === "normal" && thresholds ? { symbol: "none", silent: true, lineStyle: { color: t.text2, width: 1, type: "solid" },
       label: { color: t.text2, fontSize: 11, formatter: "{b}", position: "insideEndTop" },
-      data: [{ name: `OUTLIER threshold ${thresholds.outlier}`, yAxis: thresholds.outlier }] } : undefined,
+      data: [{ name: `OUTLIER threshold ${thresholds.outlier}`, yAxis: thresholds.outlier },
+        // at the left end, so the two labels do not overlap when the thresholds are close
+        ...(typeof thresholds.cap_outlier === "number" ? [{ name: `cap-boundary threshold ${thresholds.cap_outlier}`, yAxis: thresholds.cap_outlier,
+          lineStyle: { type: "dashed" }, label: { position: "insideStartTop" } }] : [])] } : undefined,
   }));
   return {
     animation: false,

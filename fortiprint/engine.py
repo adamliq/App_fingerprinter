@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -9,12 +10,12 @@ import numpy as np
 
 from .aggregate import SessionAgg, aggregate
 from .baseline import ProfileStore
-from .config import Config, NetClassifier
+from .config import Config, NetClassifier, js_text
 from .embed import Embedder, get_embedder
 from .fingerprint import Fingerprint, fingerprint_agg
 from .graph import edge_sequence, edge_table
 from .sessionize import Session
-from .version import FORMAT_VERSION, StateFormatError
+from .version import FORMAT_VERSION, StateFormatError, format_number
 
 
 def to_aggs(sessions: list[Session], cfg: Config) -> list[SessionAgg]:
@@ -52,11 +53,9 @@ class State:
     def load(cls, d: Path) -> "State":
         """Raises StateFormatError for a state in another fingerprint format."""
         meta = json.loads((d / "config.json").read_text())
-        v = meta.get("format_version", 1)
-        if not isinstance(v, int) or isinstance(v, bool):
-            v = 1
+        v = format_number(meta.get("format_version", 1))
         if v > FORMAT_VERSION:
-            raise StateFormatError(f"{d} was built by a newer fortiprint (fingerprint format {v}); upgrade fortiprint to use it.")
+            raise StateFormatError(f"{d} was built by a newer fortiprint (fingerprint format {js_text(v)}); upgrade fortiprint to use it.")
         if v < FORMAT_VERSION:
             raise StateFormatError(
                 f"{d} holds a baseline in fingerprint format {v} from an older fortiprint. This version cuts sessions "
@@ -102,12 +101,42 @@ def build_baseline(aggs: list[SessionAgg], cfg: Config, embedder_name: str = "ha
     return State(cfg, embedder_name, profiles, store, emb, fingerprints="in-order")
 
 
+def cap_boundary(start: float, cap: float, idle: float) -> bool:
+    """Whether a session starting at `start` is a cap-boundary session: with a session cap > 0, it starts less than
+    `idle` (idle_gap) after a multiple of the cap (UTC), for the cap and idle gap the session was cut with. A session
+    the cap started (a continuation) always starts there: its activity's previous flow was before the boundary and
+    at most idle_gap earlier. A session that really begins in that interval is one too. Such a window is a snapshot
+    of activity already running, which resembles other sessions less than a real start does, so these sessions may
+    have their own OUTLIER threshold (cap_outlier_threshold). The same arithmetic as capBoundary in detect.js."""
+    return cap > 0 and start - math.floor(start / cap) * cap < idle
+
+
+# Cap-boundary sessions a baseline needs before they get a threshold of their own (CAP_TUNE_MIN in detect.js).
+CAP_TUNE_MIN = 50
+
+
+def cap_tune_note(n: int) -> str:
+    """Why tune suggests no cap-boundary threshold: too few such sessions (capTuneNote in detect.js). A suggestion
+    only: applying the result (tune --apply) clears the threshold."""
+    return (f"Not enough cap-boundary sessions in the baseline for a threshold of their own ({n} of the "
+            f"{CAP_TUNE_MIN} needed): applying this result clears the cap-boundary threshold, so they use the "
+            "outlier threshold.")
+
+
 def _cluster_signals(fp: Fingerprint) -> bool:
     return any(s.severity >= 2 and s.kind != "new_host" for s in fp.signals)
 
 
-def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
+def detect(aggs: list[SessionAgg], state: State, learn: bool = False, cut: dict | list[dict] | None = None) -> dict:
+    """OUTLIER and CLUSTER hunt. `cut`: the session settings the sessions were cut with (session_cap and idle_gap;
+    default the state's), or a list with each session's own in the order of aggs (inputs cut in different ways),
+    which decide the cap-boundary sessions; a cap-boundary session is OUTLIER below cap_outlier_threshold when that
+    is set, else below outlier_threshold."""
     cfg = state.cfg
+    cut = cut if cut is not None else {"session_cap": cfg.session_cap, "idle_gap": cfg.idle_gap}
+    if isinstance(cut, list) and len(cut) != len(aggs):
+        raise ValueError("detect: one cut per session is needed")
+    cuts = cut if isinstance(cut, list) else [cut] * len(aggs)
     fps = [fingerprint_agg(a, state.profiles, cfg) for a in aggs]
     if not fps:
         return {"format_version": FORMAT_VERSION, "sessions": 0, "anomalies": []}
@@ -127,9 +156,12 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
             "types": [],
         })
 
-    # ---- OUTLIER hunt: nothing in the historical baseline looks like this.
-    for r in results:
-        if r["nn_score"] < cfg.outlier_threshold:
+    # ---- OUTLIER hunt: nothing in the historical baseline looks like this. A cap-boundary session is
+    # compared with the cap-boundary threshold when one is set; it is never left out.
+    cap_thr = cfg.cap_outlier_threshold
+    for r, c in zip(results, cuts):
+        r["cap_boundary"] = cap_boundary(r["fp"].start, c["session_cap"] or 0, c["idle_gap"])
+        if r["nn_score"] < (cap_thr if r["cap_boundary"] and cap_thr is not None else cfg.outlier_threshold):
             r["types"].append("OUTLIER")
 
     # ---- CLUSTER hunt: near-identical sessions from *different* hosts.
@@ -183,6 +215,7 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
             "start": fp.start,
             "end": fp.end,
             "types": r["types"],
+            **({"cap_boundary": True} if r["cap_boundary"] else {}),
             "nn_score": round(r["nn_score"], 4),
             "nn_session": r["nn_session"],
             "own_history_score": None if r["own_history_score"] is None else round(r["own_history_score"], 4),
@@ -207,7 +240,7 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
     return {
         "format_version": FORMAT_VERSION,
         "sessions": len(fps),
-        "thresholds": {"outlier": cfg.outlier_threshold, "cluster": cfg.cluster_threshold},
+        "thresholds": {"outlier": cfg.outlier_threshold, "cluster": cfg.cluster_threshold, "cap_outlier": cap_thr},
         "score_distribution": {
             "p1": round(float(np.percentile([r["nn_score"] for r in results], 1)), 4),
             "p50": round(float(np.median([r["nn_score"] for r in results])), 4),
@@ -216,12 +249,23 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False) -> dict:
     }
 
 
+def _loo_percentiles(v) -> dict:
+    return {p: round(float(np.percentile(v, p)), 4) for p in (0.5, 1, 5, 50)} if len(v) else {}
+
+
 def tune(state: State, outlier_pct: float = 0.5, margin: float = 0.02) -> dict:
-    """Auto-tune the outlier threshold from the baseline's own leave-one-out NN scores.
+    """Auto-tune the outlier thresholds from the baseline's own leave-one-out NN scores.
 
     outlier: the `outlier_pct` percentile of each baseline session's best
     match elsewhere in the baseline, minus `margin` (a live session must be
     clearly less typical than the strangest normal sessions).
+
+    With a session cap, the baseline's cap-boundary sessions (cap_boundary, with the state's own session_cap and
+    idle_gap) are set apart: suggested_outlier_threshold comes from the other sessions (all, when they are fewer
+    than 10), so the cap-boundary ones, which resemble each other less, do not lower it for every session, and
+    suggested_cap_outlier_threshold from the cap-boundary sessions when there are at least CAP_TUNE_MIN of them
+    (else None, with cap_outlier_note); groups gives each one's count and percentiles. Each session is still
+    compared with the whole baseline. Without a cap, suggested_cap_outlier_threshold is None.
 
     The cluster threshold is not tuned (suggested_cluster_threshold is None);
     cross-host similarities are reported for reference only. Any real fleet
@@ -240,10 +284,24 @@ def tune(state: State, outlier_pct: float = 0.5, margin: float = 0.02) -> dict:
     loo = S.max(axis=1)
     cross = np.where(ents[:, None] == ents[None, :], -np.inf, S).max(axis=1)
     cross = cross[np.isfinite(cross)]  # a one-host baseline has no cross-host pairs
-    return {
+    cap, idle = state.cfg.session_cap or 0, state.cfg.idle_gap
+    edge = np.array([cap_boundary(m["start"], cap, idle) for m in state.store.meta], dtype=bool)
+    other = loo[~edge]
+    out = {
         "baseline_sessions": int(len(V)),
-        "loo_nn": {p: round(float(np.percentile(loo, p)), 4) for p in (0.5, 1, 5, 50)},
+        "loo_nn": _loo_percentiles(loo),
         "cross_host_nn": {p: round(float(np.percentile(cross, p)), 4) for p in (50, 95, 99, 99.5)} if len(cross) else {},
-        "suggested_outlier_threshold": round(float(np.percentile(loo, outlier_pct)) - margin, 4),
+        # the other sessions' scores; all of them when the other sessions are too few (a baseline of cap-boundary sessions)
+        "suggested_outlier_threshold": round(float(np.percentile(other if len(other) >= 10 else loo, outlier_pct)) - margin, 4),
         "suggested_cluster_threshold": None,
+        "suggested_cap_outlier_threshold": None,
     }
+    if cap > 0:
+        n_edge = int(edge.sum())
+        if n_edge >= CAP_TUNE_MIN:
+            out["suggested_cap_outlier_threshold"] = round(float(np.percentile(loo[edge], outlier_pct)) - margin, 4)
+        else:
+            out["cap_outlier_note"] = cap_tune_note(n_edge)
+        out["groups"] = {"other": {"sessions": int(len(other)), "loo_nn": _loo_percentiles(other)},
+                         "cap_boundary": {"sessions": n_edge, "loo_nn": _loo_percentiles(loo[edge])}}
+    return out

@@ -1,0 +1,552 @@
+{
+ "steps": {
+  "baseline_splunk_load": 766,
+  "baseline_build_and_save": 5.2,
+  "auto_tune": 5,
+  "live_splunk_load": 178.9,
+  "detect_and_save": 4.1,
+  "anomalies_view": 0.4,
+  "anomaly_detail": 0.1,
+  "graph_view": 1.3,
+  "map_pca": 0.8,
+  "map_umap": 9.8,
+  "vdb_query": 0.5,
+  "reload_from_indexeddb": 1
+ },
+ "info": {
+  "baseline_loaded": "Loaded 18,856 sessions from 2,288 source IPs · 257,100 edges Span 2026-11-02 00:00:00Z → 2026-11-06 23:30:02Z Source Splunk raw events, 1793577600 → 1794009600 (10 time-sliced searches, 28,879,709 events → 257,100 rows)",
+  "idb_mb_after_baseline": 42,
+  "tune": "suggested outlier 0.9062, cap-boundary 0.8565 ",
+  "live_loaded": "Loaded 3,770 sessions from Splunk",
+  "idb_mb_after_run": 60,
+  "tiles": [
+   "Sessions analysed 3,770 12/25/2026, 10:40:34 AM",
+   "Anomalous sessions 19 0.5% of sessions",
+   "Attack assessment 6 1 likely · 5 suspected · 5 possible",
+   "OUTLIER 13 NN similarity < 0.9062; cap-boundary < 0.8565",
+   "CLUSTER groups 3 ≥ 3 source IPs at ≥ 0.97",
+   "Source IPs affected 19 of 2,194 active",
+   "Baseline 18,856 2,288 source IP profiles"
+  ],
+  "anomaly_rows": 19,
+  "vdb_query": "10 hits from 18,856 vectors in 0.9 ms · query vector has 141 non-zero dimensions",
+  "engine": {
+   "calls": [
+    {
+     "method": "init",
+     "ms": 16,
+     "ok": true
+    },
+    {
+     "method": "status",
+     "ms": 1,
+     "ok": true
+    },
+    {
+     "method": "dispositions",
+     "ms": 1,
+     "ok": true
+    },
+    {
+     "method": "getSpl",
+     "ms": 9,
+     "ok": true
+    },
+    {
+     "method": "setConfig",
+     "ms": 9,
+     "ok": true
+    },
+    {
+     "method": "status",
+     "ms": 1,
+     "ok": true
+    },
+    {
+     "method": "dispositions",
+     "ms": 2,
+     "ok": true
+    },
+    {
+     "method": "getSpl",
+     "ms": 10,
+     "ok": true
+    },
+    {
+     "method": "setConfig",
+     "ms": 10,
+     "ok": true
+    },
+    {
+     "method": "loadSplunk",
+     "ms": 765931,
+     "ok": true
+    },
+    {
+     "method": "status",
+     "ms": 2,
+     "ok": true
+    },
+    {
+     "method": "dispositions",
+     "ms": 2,
+     "ok": true
+    },
+    {
+     "method": "getSpl",
+     "ms": 7,
+     "ok": true
+    },
+    {
+     "method": "buildBaseline",
+     "ms": 5177,
+     "ok": true
+    },
+    {
+     "method": "status",
+     "ms": 1,
+     "ok": true
+    },
+    {
+     "method": "dispositions",
+     "ms": 8,
+     "ok": true
+    },
+    {
+     "method": "getSpl",
+     "ms": 5,
+     "ok": true
+    },
+    {
+     "method": "tune",
+     "ms": 4963,
+     "ok": true
+    },
+    {
+     "method": "status",
+     "ms": 1,
+     "ok": true
+    },
+    {
+     "method": "dispositions",
+     "ms": 10,
+     "ok": true
+    },
+    {
+     "method": "getSpl",
+     "ms": 5,
+     "ok": true
+    },
+    {
+     "method": "setConfig",
+     "ms": 12,
+     "ok": true
+    },
+    {
+     "method": "status",
+     "ms": 1,
+     "ok": true
+    },
+    {
+     "method": "dispositions",
+     "ms": 3,
+     "ok": true
+    },
+    {
+     "method": "getSpl",
+     "ms": 3,
+     "ok": true
+    },
+    {
+     "method": "setConfig",
+     "ms": 9,
+     "ok": true
+    },
+    {
+     "method": "loadSplunk",
+     "ms": 178786,
+     "ok": true
+    },
+    {
+     "method": "status",
+     "ms": 1,
+     "ok": true
+    },
+    {
+     "method": "dispositions",
+     "ms": 3,
+     "ok": true
+    },
+    {
+     "method": "getSpl",
+     "ms": 9,
+     "ok": true
+    },
+    {
+     "method": "setConfig",
+     "ms": 10,
+     "ok": true
+    },
+    {
+     "method": "detect",
+     "ms": 3610,
+     "ok": true
+    },
+    {
+     "method": "status",
+     "ms": 2,
+     "ok": true
+    },
+    {
+     "method": "getRun",
+     "ms": 17,
+     "ok": true
+    },
+    {
+     "method": "getSpl",
+     "ms": 16,
+     "ok": true
+    },
+    {
+     "method": "dispositions",
+     "ms": 8,
+     "ok": true
+    },
+    {
+     "method": "sessionDetail",
+     "ms": 13,
+     "ok": true
+    },
+    {
+     "method": "graph",
+     "ms": 355,
+     "ok": true
+    },
+    {
+     "method": "embeddingMap",
+     "ms": 539,
+     "ok": true
+    },
+    {
+     "method": "embeddingMap",
+     "ms": 9663,
+     "ok": true
+    },
+    {
+     "method": "vdbStats",
+     "ms": 28,
+     "ok": true
+    },
+    {
+     "method": "query",
+     "ms": 11,
+     "ok": true
+    }
+   ],
+   "cfg_set": [
+    {
+     "idle_gap": 1800,
+     "window": 900,
+     "session_cap": 86400,
+     "min_flows": 5,
+     "sources": "internal",
+     "min_history": 3,
+     "rare_peer_max_sources": 1,
+     "burst_window": 10,
+     "burst_distinct": 20,
+     "sweep_hosts": 15,
+     "vscan_ports": 15,
+     "lateral_hosts": 5,
+     "deny_ratio": 0.3,
+     "beacon_min_flows": 6,
+     "beacon_max_cv": 0.1,
+     "upload_bytes": 100000000,
+     "upload_ratio": 10,
+     "retry_min_flows": 6,
+     "auth_repeat_flows": 20,
+     "broad_hosts": 10,
+     "broad_services": 5,
+     "min_timing_intervals": 5,
+     "outlier_threshold": 0.9,
+     "cap_outlier_threshold": null,
+     "cluster_threshold": 0.97,
+     "cluster_min_hosts": 3,
+     "cluster_require_signals": true,
+     "approved_sources": [],
+     "asset_roles": [],
+     "internal_nets": [
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16",
+      "100.64.0.0/10",
+      "fc00::/7"
+     ]
+    },
+    {
+     "outlier_threshold": 0.9062,
+     "cap_outlier_threshold": 0.8565
+    }
+   ],
+   "tune": {
+    "sampled": 3143,
+    "outlier": 0.9062,
+    "cap_outlier": 0.8565,
+    "cap_outlier_note": null,
+    "loo_nn": {
+     "1": 0.9233262465348382,
+     "5": 0.9631705481259543,
+     "50": 0.9960162956419341,
+     "0.5": 0.8995665958393463
+    },
+    "groups": {
+     "other": {
+      "sessions": 16826,
+      "sampled": 3366,
+      "loo_nn": {
+       "1": 0.9388482153203421,
+       "5": 0.9696635057377665,
+       "50": 0.9961630362187041,
+       "0.5": 0.9261796240232808
+      }
+     },
+     "cap_boundary": {
+      "sessions": 2030,
+      "sampled": 2030,
+      "loo_nn": {
+       "1": 0.882385669946015,
+       "5": 0.930625560118071,
+       "50": 0.9885348695214303,
+       "0.5": 0.876544174882598
+      }
+     }
+    }
+   },
+   "detect": {
+    "thresholds": {
+     "outlier": 0.9062,
+     "cluster": 0.97,
+     "cap_outlier": 0.8565
+    },
+    "sessions": 3770,
+    "summary": {
+     "at": 1798195234456,
+     "source": {
+      "kind": "splunk",
+      "mode": "raw",
+      "baseSearch": "index=fortiprint_stress sourcetype=fortigate_traffic",
+      "earliest": "1794009600",
+      "latest": "1794096000",
+      "sid": "1798195054.412, 1798195061.413, 1798195205.416",
+      "searches": 3,
+      "rows": 51568,
+      "skipped": 0,
+      "events": 5805922,
+      "warnings": [],
+      "notes": []
+     },
+     "sessions": 3770,
+     "thresholds": {
+      "outlier": 0.9062,
+      "cluster": 0.97,
+      "cap_outlier": 0.8565
+     },
+     "anomalies": 19,
+     "outliers": 13,
+     "clusters": 3,
+     "hosts": 19,
+     "learned": 0,
+     "legacy": false,
+     "levels": {
+      "likely": 1,
+      "suspected": 5,
+      "possible": 5,
+      "unknown": 0,
+      "no_indication": 8
+     },
+     "warnings": [],
+     "sourceIps": []
+    },
+    "anomalies": [
+     {
+      "entity": "10.20.0.19",
+      "start": 1794019284.56629,
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.6054,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.1.86",
+      "start": 1794020403.502991,
+      "types": [
+       "OUTLIER",
+       "CLUSTER"
+      ],
+      "nn": 0.7695,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.1.87",
+      "start": 1794020403.551047,
+      "types": [
+       "OUTLIER",
+       "CLUSTER"
+      ],
+      "nn": 0.7765,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.1.85",
+      "start": 1794020413.207454,
+      "types": [
+       "OUTLIER",
+       "CLUSTER"
+      ],
+      "nn": 0.7563,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.1.88",
+      "start": 1794020416.432638,
+      "types": [
+       "OUTLIER",
+       "CLUSTER"
+      ],
+      "nn": 0.749,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.3.163",
+      "start": 1794060056.559201,
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.7406,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.30.0.73",
+      "start": 1794009626.293719,
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8439,
+      "cap_boundary": true
+     },
+     {
+      "entity": "10.20.4.202",
+      "start": 1794042201.309444,
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8376,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.6.250",
+      "start": 1794054826.434587,
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9593,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.1.48",
+      "start": 1794057020.219371,
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9725,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.3.205",
+      "start": 1794057936.573925,
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9772,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.30.0.232",
+      "start": 1794009605.339656,
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8471,
+      "cap_boundary": true
+     },
+     {
+      "entity": "10.20.0.166",
+      "start": 1794035510.370953,
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.969,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.0.180",
+      "start": 1794039865.482252,
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.969,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.6.232",
+      "start": 1794042496.499389,
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9684,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.0.216",
+      "start": 1794045160.842133,
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.9016,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.4.46",
+      "start": 1794045182.253377,
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.9014,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.3.22",
+      "start": 1794067838.728575,
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8871,
+      "cap_boundary": false
+     },
+     {
+      "entity": "10.20.0.214",
+      "start": 1794071509.664433,
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8872,
+      "cap_boundary": false
+     }
+    ]
+   }
+  },
+  "after_reload": "store IndexedDB / engine Web Worker / baseline 18,856 sessions · 2,288 source IPs / last run 12/25/2026, 10:40:34 AM / 60.0 MB used",
+  "peak_renderer_rss_mb": 662,
+  "errors": []
+ }
+}

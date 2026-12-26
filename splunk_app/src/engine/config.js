@@ -1,5 +1,5 @@
 // Mirrors fortiprint/config.py. Keep the two in sync (tests/test_js_parity.py checks).
-import { cidrEntry, trimSpace } from "./net.js";
+import { cidrEntry, internalNet, trimSpace } from "./net.js";
 
 export const DEFAULT_INTERNAL = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"];
 
@@ -30,6 +30,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   retry_min_flows: 6, auth_repeat_flows: 20, broad_hosts: 10, broad_services: 5, min_timing_intervals: 5,
   // detection
   outlier_threshold: 0.90, cluster_threshold: 0.97, // see config.py
+  // OUTLIER threshold for cap-boundary sessions (capBoundary in detect.js); null: they use outlier_threshold
+  cap_outlier_threshold: null,
   cluster_min_hosts: 3, cluster_require_signals: true, cluster_max_nn: 0.98,
   // annotations (never change signals or scores): [{cidr, purpose, owner, expires}], [{cidr, role}]
   approved_sources: Object.freeze([]), asset_roles: Object.freeze([]),
@@ -58,21 +60,33 @@ const RULES = {
   cluster_max_nn: [-1, 1],
 };
 
-/** Problems with each setting on its own, as readable strings (empty when valid). */
-export function validateKeys(cfg) {
+/**
+ * Problems with each setting on its own, as [{ key, text }] (empty when valid): the setting's key and a readable text that
+ * starts with it (the Settings page swaps the key for the field's label).
+ */
+export function keyProblems(cfg) {
   const errs = [];
   for (const [k, [lo, hi, int]] of Object.entries(RULES)) {
     const v = cfg[k];
     if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi || (int && !Number.isInteger(v))) {
-      errs.push(`${k} must be ${int ? "a whole number" : "a number"} between ${lo} and ${hi === Infinity ? "∞" : hi} (got ${v})`);
+      errs.push({ key: k, text: `${k} must be ${int ? "a whole number" : "a number"} between ${lo} and ${hi === Infinity ? "∞" : hi} (got ${v})` });
     }
   }
-  if (!Array.isArray(cfg.internal_nets) || cfg.internal_nets.some((n) => typeof n !== "string")) errs.push("internal_nets must be a list of CIDR strings");
-  if (!["internal", "all"].includes(cfg.sources)) errs.push('sources must be "internal" or "all"');
-  if (typeof cfg.cluster_require_signals !== "boolean") errs.push("cluster_require_signals must be true or false");
-  for (const k of Object.keys(LIST_RULES)) errs.push(...listProblems(k, cfg[k]));
+  // each a CIDR range (or one address) that both engines read alike: NetClassifier refuses any other
+  if (!Array.isArray(cfg.internal_nets) || cfg.internal_nets.some((n) => !internalNet(n))) errs.push({ key: "internal_nets", text: "internal_nets must be a list of CIDR strings" });
+  if (!["internal", "all"].includes(cfg.sources)) errs.push({ key: "sources", text: 'sources must be "internal" or "all"' });
+  if (typeof cfg.cluster_require_signals !== "boolean") errs.push({ key: "cluster_require_signals", text: "cluster_require_signals must be true or false" });
+  // empty (null) or a threshold like outlier_threshold
+  const co = cfg.cap_outlier_threshold;
+  if (co !== null && (typeof co !== "number" || !Number.isFinite(co) || co < -1 || co > 1)) {
+    errs.push({ key: "cap_outlier_threshold", text: `cap_outlier_threshold must be empty or a number between -1 and 1 (got ${co})` });
+  }
+  for (const k of Object.keys(LIST_RULES)) errs.push(...listProblems(k, cfg[k]).map((text) => ({ key: k, text })));
   return errs;
 }
+
+/** Problems with each setting on its own, as readable strings (empty when valid). */
+export const validateKeys = (cfg) => keyProblems(cfg).map((p) => p.text);
 
 // The annotation lists (Settings → Approved sources and asset roles): the most entries each may hold, and the longest texts.
 export const LIST_LIMITS = Object.freeze({ approved_sources: 500, asset_roles: 2000 });
@@ -166,18 +180,24 @@ export const formatApprovedSources = (list) => (Array.isArray(list) ? list : [])
   .map((e) => [e.cidr, e.purpose, e.owner, ...(e.expires ? [e.expires] : [])].join(", ")).join("\n");
 export const formatAssetRoles = (list) => (Array.isArray(list) ? list : []).map((e) => `${e.cidr}, ${e.role}`).join("\n");
 
-/** Problems between settings (the session cap against the window), as readable strings. */
-export function validateCross(cfg) {
+/** Problems between settings (the session cap against the window), as [{ key, text }] (keyProblems). */
+export function crossProblems(cfg) {
   const v = cfg.session_cap;
   if (v !== 0 && (86400 % v !== 0 || v < 900 || (cfg.window > 0 && v < cfg.window))) {
-    return [`session_cap must be 0 or a whole divisor of 86400 seconds, at least 900 and at least the window (got ${v})`];
+    return [{ key: "session_cap", text: `session_cap must be 0 or a whole divisor of 86400 seconds, at least 900 and at least the window (got ${v})` }];
   }
   return [];
 }
 
+/** Problems between settings (the session cap against the window), as readable strings. */
+export const validateCross = (cfg) => crossProblems(cfg).map((p) => p.text);
+
+/** Problems with a config, as [{ key, text }] (empty when valid): validateConfig with the key each text is about. */
+export const configProblems = (cfg) => [...keyProblems(cfg), ...crossProblems(cfg)];
+
 /** Problems with a config, as readable strings (empty when valid). */
 export function validateConfig(cfg) {
-  return [...validateKeys(cfg), ...validateCross(cfg)];
+  return configProblems(cfg).map((p) => p.text);
 }
 
 /**
@@ -190,7 +210,11 @@ export function sanitizeConfigWithNotes(overrides = {}) {
   // each key on its own, against the defaults of the others: one bad value never resets another
   for (const k of Object.keys(DEFAULT_CONFIG)) {
     if (k in LIST_RULES) continue;
-    if (validateKeys({ ...DEFAULT_CONFIG, [k]: cfg[k] }).length) cfg[k] = DEFAULT_CONFIG[k];
+    if (validateKeys({ ...DEFAULT_CONFIG, [k]: cfg[k] }).length) {
+      // the internal networks decide which source IPs get sessions: never replaced without a word
+      if (k === "internal_nets") notes.push("internal_nets: the stored internal networks include one that is not a CIDR range, so the default ones are used (Settings → Internal networks).");
+      cfg[k] = DEFAULT_CONFIG[k];
+    }
   }
   // the annotation lists lose their invalid entries one by one, not the whole list
   for (const k of Object.keys(LIST_RULES)) {
@@ -210,3 +234,13 @@ export function sanitizeConfigWithNotes(overrides = {}) {
 
 /** makeConfig, but any invalid stored value falls back to its default. */
 export const sanitizeConfig = (overrides = {}) => sanitizeConfigWithNotes(overrides).cfg;
+
+/**
+ * The thresholds applying an auto-tune result sets: both outlier thresholds. cap_outlier_threshold is null (cap-boundary
+ * sessions use outlier_threshold) when the result suggests none: too few such sessions, no session cap, or a result
+ * from an older version.
+ */
+export const appliedThresholds = (t) => ({
+  outlier_threshold: t.suggested_outlier_threshold,
+  cap_outlier_threshold: typeof t.suggested_cap_outlier_threshold === "number" ? t.suggested_cap_outlier_threshold : null,
+});

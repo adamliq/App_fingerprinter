@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -23,7 +24,7 @@ from .analyst import AI_SENTENCE, IMPACT_SENTENCE, analyse_all
 from .config import Config, js_text
 from .aggregate import SessionAgg
 from .engine import State, build_baseline, detect, to_aggs, tune
-from .version import FORMAT_VERSION, StateFormatError
+from .version import FORMAT_VERSION, StateFormatError, format_number
 from .fingerprint import fingerprint_agg
 from .graph import to_cypher
 from .parser import read_flows
@@ -120,11 +121,6 @@ def clean_session_params(p) -> dict:
     return out
 
 
-def _fmt_int(v) -> int:
-    """A format number from a file: an integer, else 1 (the format before it was recorded)."""
-    return v if isinstance(v, int) and not isinstance(v, bool) else 1
-
-
 def _params_diff(stored: dict, cur: dict) -> str:
     """'k: old → new; …' for each session setting in `stored` that differs in `cur`
     (the same text as paramsDiff in splunk_app/src/worker/host.js)."""
@@ -194,10 +190,10 @@ def _read_sessions(p: str) -> tuple[dict, list[SessionAgg]]:
         data = json.loads(Path(p).read_text(encoding="utf-8-sig"))
         if isinstance(data, dict) and isinstance(data.get("sessions"), list) \
                 and all(isinstance(d, dict) for d in data["sessions"]):
-            newest = max([_fmt_int(d.get("v", 1)) for d in data["sessions"]]
-                         + ([_fmt_int(data["format_version"])] if "format_version" in data else []), default=FORMAT_VERSION)
+            newest = max([format_number(d.get("v", 1)) for d in data["sessions"]]
+                         + ([format_number(data["format_version"])] if "format_version" in data else []), default=FORMAT_VERSION)
             if newest > FORMAT_VERSION:
-                _fail(f"{p}: sessions written by a newer fortiprint (format {newest}); upgrade fortiprint to read them.")
+                _fail(f"{p}: sessions written by a newer fortiprint (format {js_text(newest)}); upgrade fortiprint to read them.")
             if all(_session_ok(d) for d in data["sessions"]):
                 return data, [SessionAgg.from_dict(d) for d in data["sessions"]]
     # not JSON (or not UTF-8), nested too deeply, or edges with fields the aggregate does not have
@@ -206,15 +202,36 @@ def _read_sessions(p: str) -> tuple[dict, list[SessionAgg]]:
     _fail(f"{p} is not a fortiprint sessions file.")
 
 
+# Whitespace as JavaScript's \s matches it, so a file's first character is found as the browser finds it.
+_JS_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_JSON_START = re.compile(f"[{_JS_SPACE}]*[{{\\[]")
+
+
+def is_sessions_file(p: str) -> bool:
+    """Whether an input is a JSON sessions file rather than a log: its name ends in .json (in any case), or its text
+    starts with { or [ (within its first 2000 characters), as the browser decides (formats.js isSessionsFile). A
+    file that is neither is read as FortiGate logs."""
+    if p.lower().endswith(".json"):
+        return True
+    try:
+        with open(p, "rb") as fh:
+            head = fh.read(8192).decode("utf-8", errors="replace")[:2000]
+    except OSError:
+        return False  # read_flows reports it
+    return _JSON_START.match(head) is not None
+
+
 def _load_aggs(paths: list[str], cfg: Config, run_warnings: list[dict] | None = None,
-               cuts: list[Cut] | None = None, refuse: tuple[str, str] | None = None) -> list[SessionAgg]:
+               cuts: list[Cut] | None = None, refuse: tuple[str, str] | None = None,
+               agg_cuts: list[dict] | None = None) -> list[SessionAgg]:
     """Raw FortiGate logs, or JSON session aggregates written by `export`
     (or by the Splunk app's export button). Problems with JSON files from another
     version are printed and, when `run_warnings` is given, appended to it.
     `cuts` (when given) gets how each file's sessions were cut: raw logs with `cfg`.
+    `agg_cuts` (when given) gets the same for each returned session, in their order.
     With `refuse` (EXPORT_REFUSAL, BASELINE_REFUSAL), a JSON file whose sessions are legacy or
     were cut with other session settings than `cfg` is an error instead of a warning."""
-    aggs: list[SessionAgg] = []
+    loaded_cut: list[tuple[SessionAgg, dict]] = []
     raw = []
     cur = session_params(cfg)
 
@@ -224,9 +241,9 @@ def _load_aggs(paths: list[str], cfg: Config, run_warnings: list[dict] | None = 
             run_warnings.append({"severity": "minor", "text": text})
 
     for p in paths:
-        if p.endswith(".json"):
+        if is_sessions_file(p):
             data, loaded = _read_sessions(p)
-            legacy = any(_fmt_int(d.get("v", 1)) < FORMAT_VERSION for d in data["sessions"])
+            legacy = any(format_number(d.get("v", 1)) < FORMAT_VERSION for d in data["sessions"])
             # as the browser (host.js rpc_loadFiles): the recorded settings of their type over the current ones;
             # older versions had no cap, so their sessions are cut as with session_cap 0
             own = clean_session_params(data.get("session_params"))
@@ -243,15 +260,17 @@ def _load_aggs(paths: list[str], cfg: Config, run_warnings: list[dict] | None = 
                      "one long session there. Load the raw logs, or export them again with this version, if you can.")
             if keys:
                 warn(_cut_text(p, own, cur, keys))
-            aggs.extend(loaded)
+            loaded_cut.extend((a, cut) for a in loaded)
         else:
             raw.append(p)
             if cuts is not None:
                 cuts.append(Cut(p, dict(cur)))
     if raw:
-        aggs.extend(to_aggs(sessionize(read_flows(raw), cfg), cfg))
-    aggs.sort(key=lambda s: (s.start, s.entity))
-    return aggs
+        loaded_cut.extend((a, dict(cur)) for a in to_aggs(sessionize(read_flows(raw), cfg), cfg))
+    loaded_cut.sort(key=lambda ac: (ac[0].start, ac[0].entity))
+    if agg_cuts is not None:
+        agg_cuts.extend(c for _, c in loaded_cut)
+    return [a for a, _ in loaded_cut]
 
 
 def _ts(t: float) -> str:
@@ -275,8 +294,16 @@ def cmd_baseline(a):
     print(f"Baseline stored in {a.state} ({len(state.store)} vectors, embedder={a.embedder})")
     if len(state.store) >= 10:
         t = tune(state)
-        print(f"Suggested outlier threshold: {t['suggested_outlier_threshold']} "
-              f"(apply with: fortiprint tune --apply)")
+        print(_suggestion_line(t))
+
+
+def _suggestion_line(t: dict) -> str:
+    """The thresholds `tune` suggests, as baseline prints them: the cap-boundary one only with a session cap."""
+    line = f"Suggested outlier threshold: {t['suggested_outlier_threshold']}"
+    if t.get("suggested_cap_outlier_threshold") is not None:
+        line += f", for cap-boundary sessions: {t['suggested_cap_outlier_threshold']}"
+    line += " (apply with: fortiprint tune --apply)"
+    return line + (f". {t['cap_outlier_note']}" if t.get("cap_outlier_note") else "")
 
 
 def _open_state(path: str) -> State:
@@ -296,7 +323,15 @@ def _load_state(path: str) -> State:
     return state
 
 
+# The tuning parameters' ranges, as the app's Vector DB fields allow them (TUNE_RANGES in splunk_app/src/ui/triage.js).
+TUNE_RANGES = {"outlier_pct": ("--outlier-pct", 0, 50), "margin": ("--margin", 0, 0.5)}
+
+
 def cmd_tune(a):
+    for k, (flag, lo, hi) in TUNE_RANGES.items():
+        v = getattr(a, k)
+        if not (math.isfinite(v) and lo <= v <= hi):
+            _fail(f"{flag} must be a number from {js_text(lo)} to {js_text(hi)} (got {js_text(v)})")
     state = _load_state(a.state)
     try:
         t = tune(state, a.outlier_pct, a.margin)
@@ -304,32 +339,52 @@ def cmd_tune(a):
         _fail(str(e))
     print(json.dumps(t, indent=2))
     if a.apply:
+        # both thresholds: no cap-boundary suggestion (too few such sessions, or no session cap) clears the
+        # cap-boundary threshold, so those sessions use the outlier threshold
         state.cfg.outlier_threshold = t["suggested_outlier_threshold"]
+        state.cfg.cap_outlier_threshold = t["suggested_cap_outlier_threshold"]
+        # a suggestion out of range (a margin that takes it below -1) is not stored, as the app's Apply refuses it
+        errs = [e for e in state.cfg.validate() if e.startswith(("outlier_threshold ", "cap_outlier_threshold "))]
+        if errs:
+            _fail(f"{'; '.join(errs)}: not applied")
         state.save(Path(a.state))
-        print("outlier threshold applied")
+        if "groups" not in t:
+            print("outlier threshold applied")
+        elif t["suggested_cap_outlier_threshold"] is None:
+            print("outlier threshold applied; cap-boundary sessions use it too")
+        else:
+            print("outlier threshold and cap-boundary threshold applied")
 
 
 def cmd_detect(a):
     state = _load_state(a.state)
     cfg = state.cfg
-    if a.outlier_threshold is not None:
-        cfg.outlier_threshold = a.outlier_threshold
-    if a.cluster_threshold is not None:
-        cfg.cluster_threshold = a.cluster_threshold
+    # the thresholds given on the command line, each checked as Config.validate checks it: a value out of range is an
+    # error (status 1), not a run that flags every session or none (status 2 or 0)
+    given = {k: getattr(a, k) for k in ("outlier_threshold", "cluster_threshold", "cap_outlier_threshold") if getattr(a, k) is not None}
+    for k, v in given.items():
+        setattr(cfg, k, v)
+    errs = [e for e in cfg.validate() if e.split(" ", 1)[0] in given]
+    if errs:
+        _fail("; ".join(errs))
     run_warnings: list[dict] = []
     cuts: list[Cut] = []
-    aggs = _load_aggs(a.logs, cfg, run_warnings, cuts)
+    agg_cuts: list[dict] = []
+    aggs = _load_aggs(a.logs, cfg, run_warnings, cuts, agg_cuts=agg_cuts)
     # sessions cut otherwise than the baseline's are not learned (as rpc_detect in the browser)
     diffs = list(dict.fromkeys(d for d in (_params_diff(session_params(cfg), c.params) for c in cuts) if d))
     learn = a.learn and not diffs
     print("--- Running Anomaly Detection and Classification ---")
     print(f"Searching for nearest neighbours for {len(aggs)} new sessions "
           f"against {len(state.store)} baseline sessions...")
-    report = detect(aggs, state, learn=learn)
+    # each session's own cut decides whether it is a cap-boundary session, whatever else is loaded with it
+    report = detect(aggs, state, learn=learn, cut=agg_cuts)
     report = analyse_all(report, a.analyst, a.model, cfg=cfg, run_warnings=run_warnings)
     outl = [x for x in report["anomalies"] if "OUTLIER" in x["types"]]
     clus = [x for x in report["anomalies"] if "CLUSTER" in x["types"]]
-    print(f"Found {len(outl)} potential Outlier anomalies (score < {cfg.outlier_threshold}).")
+    cap_text = (f"; cap-boundary sessions < {cfg.cap_outlier_threshold}"
+                if cfg.cap_outlier_threshold is not None and any(c["session_cap"] for c in agg_cuts) else "")
+    print(f"Found {len(outl)} potential Outlier anomalies (score < {cfg.outlier_threshold}{cap_text}).")
     print(f"Found {len(clus)} potential Cluster anomalies (cross-host score > {cfg.cluster_threshold}).\n")
     for x in report["anomalies"]:
         print("\n".join(_anomaly_lines(x)))
@@ -353,7 +408,8 @@ def _anomaly_lines(x: dict) -> list[str]:
     if quality == "good":
         quality += " (within FortiPrint's checks)"
     tag = "+".join(x["types"])
-    extra = f" cluster={x['cluster']['id']}({len(x['cluster']['hosts'])} hosts)" if x.get("cluster") else ""
+    # a cluster has at least cluster_min_hosts (>= 2) source IPs
+    extra = f" cluster={x['cluster']['id']}({len(x['cluster']['hosts'])} source IPs)" if x.get("cluster") else ""
     # the summary without its fixed tail, which has a line of its own
     body = an["summary"].removesuffix(" " + IMPACT_SENTENCE + " " + AI_SENTENCE)
     if len(body) > 300:
@@ -437,6 +493,9 @@ def main(argv=None) -> int:
     s.add_argument("--learn", action="store_true", help="add non-anomalous sessions to the baseline")
     s.add_argument("--outlier-threshold", type=float)
     s.add_argument("--cluster-threshold", type=float)
+    s.add_argument("--cap-outlier-threshold", type=float,
+                   help="OUTLIER threshold for cap-boundary sessions, those that start less than the idle gap after a "
+                        "multiple of the session cap (UTC); default: the state's, else --outlier-threshold")
     s.set_defaults(func=cmd_detect)
 
     s = sub.add_parser("show", help="print session fingerprints")

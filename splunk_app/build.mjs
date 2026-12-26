@@ -136,6 +136,13 @@ for (const f of ["fortiprint.js", "engine.host.mjs", "engine.worker.mjs"]) {
   const kb = (Buffer.byteLength(text) / 1024).toFixed(0);
   console.log(`${f.padEnd(20)} ${kb.padStart(6)} KiB  longest line ${longest}`);
   if (/\beval\s*\(/.test(text)) console.warn(`  warning: ${f} contains eval(`);
+  // charset "ascii" escapes strings and identifiers but not every literal (a regular expression keeps its characters):
+  // Splunk Web serves the files without a charset, so a non-ASCII character fails the build
+  const odd = [...text.matchAll(/[^\x00-\x7f]/g)];
+  if (odd.length) {
+    const at = (i) => `line ${text.slice(0, i).split("\n").length}: ${JSON.stringify(text.slice(Math.max(0, i - 40), i + 40))}`;
+    throw new Error(`${f} has ${odd.length} non-ASCII character(s); escape them in the source (\\uXXXX). First at ${at(odd[0].index)}`);
+  }
 }
 if (!existsSync(join(outDir, "engine.host.mjs"))) throw new Error("engine.host.mjs missing");
 console.log(`bundled packages: ${[...used.keys()].sort().join(", ")}`);

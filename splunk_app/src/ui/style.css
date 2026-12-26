@@ -31,13 +31,16 @@
   border-bottom: 1px solid var(--border); }
 .fp-brand { font-weight: 650; font-size: 15px; letter-spacing: .2px; white-space: nowrap; }
 .fp-brand small { font-weight: 400; color: var(--text-secondary); margin-left: 8px; font-size: 12px; }
-.fp-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; align-items: center; }
+.fp-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; align-items: center; justify-content: flex-end; min-width: 0; }
+.fp-hactions { display: flex; gap: 6px; align-items: center; flex: none; white-space: nowrap; }
 .fp-pill { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-secondary);
   border: 1px solid var(--border); white-space: nowrap; }
 .fp-pill b { color: var(--text-primary); font-weight: 600; }
 .fp-pill.warn { border-color: var(--warning); }
 .fp-root .fp-warntext { color: var(--text-primary); border-left: 3px solid var(--warning); padding-left: 8px; }
 .fp-root .fp-errtext { color: var(--text-primary); border-left: 3px solid var(--critical); padding-left: 8px; }
+/* a field a save refused (Settings), or a source IP list that is not valid (Data & baseline) */
+.fp-root .fp-field [aria-invalid="true"] { border-color: var(--critical); }
 /* Splunk's dashboard CSS (classic view) fixes form-control widths and heights: the fields fill their column here */
 .fp-root .fp-field select, .fp-root .fp-field textarea,
 .fp-root .fp-field input:not([type="checkbox"]):not([type="number"]) { width: 100%; max-width: none; height: auto; margin: 0; box-sizing: border-box; }
@@ -54,12 +57,18 @@
 .fp-tab:hover { color: var(--text-primary); }
 .fp-tab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); font-weight: 600; }
 .fp-tab .count { font-size: 11px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--surface-3); color: var(--text-secondary); }
+/* the Settings tab while its page holds unsaved changes and another tab is shown; the words are for screen readers */
+.fp-tab .fp-tabdot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
+.fp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .fp-main { padding: 16px 20px 60px; max-width: 1680px; margin: 0 auto; }
 .fp-grid { display: grid; gap: 14px; }
 .fp-grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
 .fp-grid.cols-3 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 .fp-grid.split { grid-template-columns: minmax(420px, 1.1fr) minmax(420px, 1fr); align-items: start; }
+/* Anomalies: up to 1400 px the table takes a larger share, so its first six columns (to Source IP) stay in view with the
+   session panel open (from about 1100 px; the panel keeps its 420 px minimum) */
+@media (min-width: 1101px) and (max-width: 1400px) { .fp-grid.split.fp-split-table { grid-template-columns: minmax(420px, 1.3fr) minmax(420px, 1fr); } }
 @media (max-width: 1100px) { .fp-grid.split { grid-template-columns: 1fr; } }
 
 .fp-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
@@ -100,7 +109,13 @@
 .fp-table th { text-align: left; font-weight: 600; color: var(--text-secondary); background: var(--surface-2); position: sticky; top: 0; padding: 6px 8px; white-space: nowrap; z-index: 1; }
 .fp-table td { padding: 5px 8px; border-top: 1px solid var(--border); vertical-align: top; }
 .fp-table td.num, .fp-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+/* numbers, sizes, times and short labels stay on one line ("60 B", "Likely scripted"): a narrow table scrolls instead. Only
+   cells that ask for it (DataTable's num and nowrap columns, the session panel's tables, the graph node box's addresses) */
+.fp-table td.nowrap { white-space: nowrap; }
 .fp-table tr.clickable { cursor: pointer; }
+/* Anomalies table: the assessment badge over at most two lines of patterns, never a word per line */
+.fp-assess { display: flex; flex-direction: column; gap: 2px; min-width: 13em; max-width: 22em; }
+.fp-assess-rest { color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .fp-table tr.clickable:hover td { background: var(--accent-wash); }
 .fp-table tr[aria-selected="true"] td { background: var(--accent-wash); }
 .fp-mono { font-family: var(--mono); font-size: 12px; }
@@ -126,7 +141,7 @@
 @keyframes fp-indet { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
 .fp-toasts { position: fixed; left: 20px; bottom: 20px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(520px, calc(100vw - 420px)); }
 .fp-toast { background: var(--surface-1); border: 1px solid var(--border-strong); border-left: 4px solid var(--accent); border-radius: 8px;
-  padding: 7px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.15); font-size: 12.5px; }
+  padding: 7px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.15); font-size: 12.5px; white-space: pre-line; max-height: 50vh; overflow: auto; }
 .fp-toast.error { border-left-color: var(--critical); }
 .fp-toast.warn { border-left-color: var(--warning); }
 
@@ -140,11 +155,23 @@
 .fp-legend .sw.line { width: 16px; height: 2px; border-radius: 1px; }
 
 .fp-graph { position: relative; height: 640px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); overflow: hidden; }
-.fp-graph-info { position: absolute; top: 10px; right: 10px; width: 320px; max-height: calc(100% - 20px); overflow: auto; background: var(--surface-1);
+/* the node box: wide enough for a session id, a flow count and a size side by side (Splunk Web check: at 320 px the addresses
+   were broken into pieces); its Connections table never breaks a value inside and scrolls sideways when a row is still too wide */
+.fp-graph-info { position: absolute; top: 10px; right: 10px; width: min(440px, calc(100% - 20px)); max-height: calc(100% - 20px); overflow: auto; background: var(--surface-1);
   border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px 12px; z-index: 2; font-size: 12.5px; }
+.fp-graph-links { overflow-x: auto; margin-top: 4px; }
+.fp-graph-links td { padding: 4px 6px; }
+.fp-nw { white-space: nowrap; }
 .fp-kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; }
 .fp-kv dt { color: var(--text-secondary); }
 .fp-kv dd { margin: 0; font-variant-numeric: tabular-nums; word-break: break-word; }
+/* a long address or list may break anywhere, a table's words not ("outbound", not "outboun / d") */
+.fp-kv dd .fp-table { word-break: normal; }
+/* a measure's table spans the panel, under its label; long labels wrap, so the values keep most of the width */
+.fp-kv > .wide { grid-column: 1 / -1; }
+.fp-kv > dd.wide { margin-bottom: 4px; }
+.fp-kv.fp-measures { grid-template-columns: fit-content(16em) 1fr; }
+.fp-cellnote { white-space: normal; font-size: 11.5px; }
 .fp-sig { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--border); }
 .fp-sig:first-child { border-top: 0; }
 .fp-sig .sev { font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--surface-3); color: var(--text-secondary); white-space: nowrap; }

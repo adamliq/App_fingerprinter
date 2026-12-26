@@ -1,9 +1,10 @@
 import { Fragment } from "preact";
-import { useState, useMemo, useEffect } from "preact/hooks";
+import { useState, useMemo, useEffect, useRef } from "preact/hooks";
 import { fmtNum, fmtScore, fmtTime, fmtWhen, fmtBytes, fmtDur, copyText } from "./format.js";
 import {
-  LEVEL, EXEC_SHORT, QUALITY, BLOCKED_HELP, SCORE_HELP, ALLOWED_HELP, isLegacyAnalysis, capitalise, notableText, sessionMeasures, timingCells,
-  DISPOSITION_OPTIONS, DISPOSITION_LABEL, NOTE_PLACEHOLDER, ACCEPT_HELP, UNDO_ACCEPT_TOAST, NO_SIGNALS, objectsOf, textsOf, analysisOf,
+  LEVEL, EXEC_SHORT, QUALITY, BLOCKED_HELP, SCORE_HELP, ALLOWED_HELP, isLegacyAnalysis, sessionMeasures, timingCells,
+  DISPOSITION_OPTIONS, DISPOSITION_LABEL, NOTE_PLACEHOLDER, ACCEPT_HELP, UNDO_ACCEPT_TOAST, NO_SIGNALS, textsOf, analysisOf, capBoundaryLine,
+  textOf, numberOf, labelIn, panelDoc, neighbourView, triageView, legacyTriageView,
 } from "./triage.js";
 
 export { LEVEL, EXEC_SHORT, QUALITY, BLOCKED_HELP };
@@ -44,18 +45,19 @@ function StatusIcon({ v, muted }) {
 
 /** The old verdict of a run made by an older version. */
 export function Verdict({ verdict, muted = false }) {
-  return <StatusIcon v={VERDICT[verdict] || { label: verdict || "–", color: "var(--text-secondary)", icon: "" }} muted={muted} />;
+  return <StatusIcon v={labelIn(VERDICT, verdict) || { label: textOf(verdict) || "–", color: "var(--text-secondary)", icon: "" }} muted={muted} />;
 }
 
 /** The old 0–10 risk score of a run made by an older version. */
 export function Risk({ score }) {
-  const c = score >= 7 ? "var(--critical)" : score >= 3 ? "var(--serious)" : "var(--good)";
-  return <span class="fp-risk"><b style={{ minWidth: "18px", textAlign: "right" }}>{score ?? "–"}</b><span class="bar"><i style={{ width: `${(score || 0) * 10}%`, background: c }} /></span></span>;
+  const v = numberOf(score);
+  const c = v >= 7 ? "var(--critical)" : v >= 3 ? "var(--serious)" : "var(--good)";
+  return <span class="fp-risk"><b style={{ minWidth: "18px", textAlign: "right" }}>{v ?? "–"}</b><span class="bar"><i style={{ width: `${(v || 0) * 10}%`, background: c }} /></span></span>;
 }
 
 /** Attack-assessment level: likely (firewall-only), suspected, possible, no indication or unknown. */
 export function Level({ level }) {
-  return <StatusIcon v={LEVEL[level] || { label: level || "–", color: "var(--text-secondary)", icon: "" }} />;
+  return <StatusIcon v={labelIn(LEVEL, level) || { label: textOf(level) || "–", color: "var(--text-secondary)", icon: "" }} />;
 }
 
 /** The attack assessment's 0–10 score (attack-type signals only). */
@@ -73,7 +75,7 @@ export function Score({ score }) {
 /** A label with a "?" marker whose title explains it (the blocked definition, D3). */
 export const Help = ({ children, title }) => <span title={title}>{children} <span class="fp-help" aria-hidden="true">?</span></span>;
 
-/** Sortable table. columns: [{key, label, num, render(row), sort(row)}] */
+/** Sortable table. columns: [{key, label, num, nowrap, title, render(row), sort(row)}]; num and nowrap cells keep to one line. */
 export function DataTable({ columns, rows, onRowClick, selectedKey, rowKey = (r) => r.session_id, maxHeight = 520, initialSort }) {
   const [sort, setSort] = useState(initialSort || null);
   const sorted = useMemo(() => {
@@ -99,7 +101,7 @@ export function DataTable({ columns, rows, onRowClick, selectedKey, rowKey = (r)
             <tr key={rowKey(r)} class={onRowClick ? "clickable" : ""} aria-selected={selectedKey && rowKey(r) === selectedKey ? "true" : "false"}
                 onClick={onRowClick ? () => onRowClick(r) : undefined} tabIndex={onRowClick ? 0 : undefined}
                 onKeyDown={onRowClick ? (e) => { if (e.key === "Enter") onRowClick(r); } : undefined}>
-              {columns.map((c) => <td key={c.key} class={c.num ? "num" : ""}>{c.render ? c.render(r) : r[c.key]}</td>)}
+              {columns.map((c) => <td key={c.key} class={[c.num && "num", (c.num || c.nowrap) && "nowrap"].filter(Boolean).join(" ")}>{c.render ? c.render(r) : r[c.key]}</td>)}
             </tr>
           ))}
           {!sorted.length && <tr><td colSpan={columns.length} class="fp-muted" style={{ textAlign: "center", padding: "16px" }}>No rows</td></tr>}
@@ -123,15 +125,16 @@ export function CopyButton({ text, label = "Copy", toast }) {
 }
 
 function Neighbours({ title, hits, onOpen }) {
-  if (!hits?.length) return <div class="fp-small fp-muted">{title}: none</div>;
+  const nb = neighbourView(hits);
+  if (!nb.length) return <div class="fp-small fp-muted">{title}: none</div>;
   return (
     <div>
       <div class="fp-small" style={{ fontWeight: 600, marginTop: "6px" }}>{title}</div>
-      {hits.map((h) => (
-        <div class="fp-nb" key={h.meta.session_id}>
-          <span class="fp-scorebar" style={{ width: `${Math.max(2, h.score * 60)}px` }} />
+      {nb.map((h) => (
+        <div class="fp-nb" key={h.sid}>
+          <span class="fp-scorebar" style={{ width: `${Math.max(2, (h.score ?? 0) * 60)}px` }} />
           <span class="score">{fmtScore(h.score)}</span>{" "}
-          <button class="fp-link fp-mono" type="button" onClick={() => onOpen?.(h.meta.session_id)}>{h.meta.session_id}</button>
+          <button class="fp-link fp-mono" type="button" onClick={() => onOpen?.(h.sid)}>{h.sid}</button>
           {h.text && <div class="txt">{h.text}</div>}
         </div>
       ))}
@@ -156,24 +159,22 @@ function clusterLine(c, ev) {
 
 /** The approved-source annotation (never changes the score). */
 function approvedLine(ap) {
-  return ap.expired ? `expired ${ap.expires}: treated as not approved`
-    : `${ap.purpose} · owner ${ap.owner} · expires ${ap.expires || "never"} · still scored`;
+  return ap.expired ? `expired ${textOf(ap.expires)}: treated as not approved`
+    : `${textOf(ap.purpose)} · owner ${textOf(ap.owner)} · expires ${textOf(ap.expires) || "never"} · still scored`;
 }
 
 /** The five-part triage (format 2): attack assessment, execution, evidence quality, impact and AI involvement. */
 function Triage({ a }) {
-  const aa = a.attack_assessment || {}, ex = a.execution || {}, q = a.evidence_quality || {};
-  const none = aa.level === "no_indication" || aa.level === "unknown";
-  const notable = none ? notableText(a.summary) : "";
+  const t = triageView(a), ex = t.execution, q = t.quality;
   return (
     <>
-      <h3>Triage ({a.backend === "heuristic" ? "heuristic" : "LLM"})</h3>
+      <h3>Triage ({t.backend})</h3>
       <dl class="fp-kv fp-triage">
         <dt>Attack assessment</dt>
         <dd>
-          <div class="fp-row"><Level level={aa.level} /><span>{capitalise(aa.label)}</span><Score score={aa.score} /></div>
-          {none ? (notable && <p class="fp-small" style={{ margin: "4px 0 0" }}>{notable}</p>)
-            : objectsOf(aa.patterns).map((p, i) => (
+          <div class="fp-row"><Level level={t.level} /><span>{t.label}</span><Score score={t.score} /></div>
+          {t.none ? (t.notable && <p class="fp-small" style={{ margin: "4px 0 0" }}>{t.notable}</p>)
+            : t.patterns.map((p, i) => (
               <div class="fp-pattern" key={`${p.key}|${i}`}>
                 <b>{p.name}</b>
                 <Bullets items={p.evidence} />
@@ -182,47 +183,53 @@ function Triage({ a }) {
             ))}
         </dd>
         <dt>Execution</dt>
-        <dd>{ex.label}<Bullets items={ex.reasons} />{ex.adaptive_note && <p class="fp-note">{ex.adaptive_note}</p>}</dd>
+        <dd>{ex.label}<Bullets items={ex.reasons} />{ex.note && <p class="fp-note">{ex.note}</p>}</dd>
         <dt>Evidence quality</dt>
-        <dd>{QUALITY[q.rating] || q.rating || "–"}<Bullets items={q.reasons} />{q.not_checked && <div class="fp-small fp-muted">{q.not_checked}</div>}</dd>
-        <dt>Impact</dt><dd>{a.impact}</dd>
-        <dt>AI involvement</dt><dd>{a.ai_involvement}</dd>
+        <dd>{q.text}<Bullets items={q.reasons} />{q.notChecked && <div class="fp-small fp-muted">{q.notChecked}</div>}</dd>
+        <dt>Impact</dt><dd>{t.impact}</dd>
+        <dt>AI involvement</dt><dd>{t.ai}</dd>
       </dl>
-      {textsOf(a.context).length > 0 && <><h3>Context</h3><Bullets items={textsOf(a.context)} /></>}
-      {textsOf(a.attack_techniques).length > 0 && <div class="fp-small"><span class="fp-muted">ATT&CK (possible):</span> {textsOf(a.attack_techniques).join("; ")}</div>}
-      {textsOf(a.recommended_actions).length > 0 && <details class="fp-details"><summary>Recommended actions</summary><ul style={{ margin: "0 0 0 18px", padding: 0 }}>{textsOf(a.recommended_actions).map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
+      {t.context.length > 0 && <><h3>Context</h3><Bullets items={t.context} /></>}
+      {t.techniques.length > 0 && <div class="fp-small"><span class="fp-muted">ATT&CK (possible):</span> {t.techniques.join("; ")}</div>}
+      {t.actions.length > 0 && <details class="fp-details"><summary>Recommended actions</summary><ul style={{ margin: "0 0 0 18px", padding: 0 }}>{t.actions.map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
     </>
   );
 }
 
 /** The 0.3.0 triage block, for runs made by an older version: no dispositions, no LLM prompt. */
 function LegacyTriage({ a }) {
+  const t = legacyTriageView(a);
   return (
     <>
       <h3>Triage (older version)</h3>
-      <div class="fp-row"><Verdict verdict={a.verdict} /><Risk score={a.risk_score} /></div>
-      {a.summary && <p style={{ margin: "6px 0" }}>{a.summary}</p>}
-      {objectsOf(a.risk_factors).length > 0 && <ul style={{ margin: "4px 0 6px 18px", padding: 0 }}>{objectsOf(a.risk_factors).map((f, i) => <li key={i}><b>+{f.score_modifier}</b> {f.explanation}</li>)}</ul>}
-      {textsOf(a.attack_techniques).length > 0 && <div class="fp-small"><span class="fp-muted">ATT&CK:</span> {textsOf(a.attack_techniques).join("; ")}</div>}
-      {textsOf(a.recommended_actions).length > 0 && <details class="fp-details"><summary>Recommended actions</summary><ul style={{ margin: "0 0 0 18px", padding: 0 }}>{textsOf(a.recommended_actions).map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
+      <div class="fp-row"><Verdict verdict={t.verdict} /><Risk score={t.risk} /></div>
+      {t.summary && <p style={{ margin: "6px 0" }}>{t.summary}</p>}
+      {t.factors.length > 0 && <ul style={{ margin: "4px 0 6px 18px", padding: 0 }}>{t.factors.map((f, i) => <li key={i}><b>+{f.modifier}</b> {f.text}</li>)}</ul>}
+      {t.techniques.length > 0 && <div class="fp-small"><span class="fp-muted">ATT&CK:</span> {t.techniques.join("; ")}</div>}
+      {t.actions.length > 0 && <details class="fp-details"><summary>Recommended actions</summary><ul style={{ margin: "0 0 0 18px", padding: 0 }}>{t.actions.map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
     </>
   );
 }
 
 /**
  * What the Anomalies view's session panel does with an analyst's disposition and accept as normal (§6.7): set(sid, label,
- * note) - label null clears it -, accept(sid) and undo(sid). onChanged runs after the baseline changed (the panel reloads).
+ * note) - label null clears it; note undefined keeps the stored note -, accept(sid) and undo(sid). onChanged runs after the
+ * baseline changed (the panel reloads). set resolves to true once the engine stored it, false when it refused (the error is
+ * toasted). refuseBusy: the page's (app.jsx), asked before accept's question.
  */
-export function analystActions({ engine, runOp, toast, refreshDispositions, onChanged }) {
+export function analystActions({ engine, runOp, refuseBusy, toast, refreshDispositions, onChanged }) {
   return {
     async set(sid, label, note) {
       try {
         await engine.call("setDisposition", { sessionId: sid, label, note });
-        await refreshDispositions();
-      } catch (e) { toast(e.message, "error"); }
+      } catch (e) { toast(e.message, "error"); return false; }
+      // stored: a failed read back is shown as before, and the set still counts as done
+      try { await refreshDispositions(); } catch (e) { toast(e.message, "error"); }
+      return true;
     },
     async accept(sid) {
-      if (!confirm(`${ACCEPT_HELP}\n\nAdd ${sid} to the baseline as normal behaviour?`)) return;
+      // another operation runs: refused, with the words on why, before the question (runOp would refuse it after)
+      if (refuseBusy() || !confirm(`${ACCEPT_HELP}\n\nAdd ${sid} to the baseline as normal behaviour?`)) return;
       const r = await runOp("acceptAsNormal", { sessionId: sid }).catch(() => null);
       if (r) { toast(`Added ${sid} to the baseline as normal behaviour.`); onChanged?.(); }
     },
@@ -244,26 +251,52 @@ function AcceptedLine({ sid, accepted, actions, future }) {
 /**
  * The disposition of an anomaly (stored in this browser), its note, and accept as normal or its undo. future: the text for
  * data a newer version wrote (futureText), which the engine refuses these writes for: the controls are disabled with it.
+ * actions: analystActions (set resolves to whether the engine stored it).
  */
-function Disposition({ sid, entry, accepted, actions, future }) {
+export function Disposition({ sid, entry, accepted, actions, future }) {
   const saved = entry?.note || "";
   const [note, setNote] = useState(saved);
-  useEffect(() => { setNote(saved); }, [sid, saved]);
+  // another session's note when the session changes; for the same session the saved note (another tab saved one) replaces
+  // the note only while it was not edited, as the forms' fields (drafts.js)
+  const last = useRef({ sid, saved });
+  useEffect(() => {
+    const was = last.current;
+    last.current = { sid, saved };
+    setNote((n) => (was.sid !== sid || n === was.saved ? saved : n));
+  }, [sid, saved]);
+  // Clear removes the stored note with the label: the note box is emptied once the engine has done so, also when the note
+  // was edited. A clear that fails keeps the box as it was, since the label and the note are still stored (emptied at
+  // once, an empty note was then saved by the next label chosen, erasing the stored one).
+  const shown = useRef(sid);
+  shown.current = sid;
+  // The box is edited when, for the session shown, it holds other text than the stored note it was last filled from (last,
+  // which the effect above sets after the paint). An unedited box shows the stored note from the render that brings a new
+  // one or another session on, and a label then leaves the stored note as it is, which another browser tab may have saved
+  // after this page last read the notes; only an edited box is sent with a label. Compared with the stored note of that
+  // render, the box's older text (empty, or the session shown before) counted as edited in the frame before the effect ran,
+  // and a label chosen then sent it and erased the other tab's note. Opening a session reads the stored labels and notes
+  // again (views/anomalies.jsx).
+  const edited = () => last.current.sid === sid && note !== last.current.saved;
+  const text = edited() ? note : saved;
+  const choose = async (v) => {
+    if (v !== "clear") { actions.set(sid, v, edited() ? note : undefined); return; }
+    if ((await actions.set(sid, null)) && shown.current === sid) setNote("");
+  };
   const label = entry?.label || null;
   const options = DISPOSITION_OPTIONS.map(([v, l, o]) => [v, l, future ? { disabled: true, title: future }
-    : v === "clear" ? { disabled: !label, title: "Remove the disposition and its note" } : o]);
+    : v === "clear" ? { disabled: !label, title: label ? "Remove the disposition and its note" : "No disposition to clear" } : o]);
   return (
     <>
       <h3>Disposition</h3>
       <div class="fp-row">
-        <Seg value={label} options={options} onChange={(v) => actions.set(sid, v === "clear" ? null : v, v === "clear" ? undefined : note)} />
+        <Seg value={label} options={options} onChange={choose} />
         {label && <span class="fp-small fp-muted">{DISPOSITION_LABEL[label]}{entry?.at ? ` · ${fmtWhen(entry.at)}` : ""}</span>}
       </div>
-      <textarea class="fp-input fp-note-input" rows="2" maxLength={500} value={note} placeholder={NOTE_PLACEHOLDER}
+      <textarea class="fp-input fp-note-input" rows="2" maxLength={500} value={text} placeholder={NOTE_PLACEHOLDER}
                 aria-label="Disposition note" onInput={(e) => setNote(e.target.value)} />
       <div class="fp-row" style={{ marginTop: "6px" }}>
-        <button class="fp-btn sm" type="button" disabled={!!future || !label || note === saved}
-                title={future || (label ? undefined : "Choose a disposition first")} onClick={() => actions.set(sid, label, note)}>Save note</button>
+        <button class="fp-btn sm" type="button" disabled={!!future || !label || text === saved}
+                title={future || (!label ? "Choose a disposition first" : text === saved ? "The note has not changed" : undefined)} onClick={() => actions.set(sid, label, text)}>Save note</button>
         <span style={{ flex: 1 }} />
         {accepted ? <AcceptedLine sid={sid} accepted={accepted} actions={actions} future={future} />
           : <button class="fp-btn sm" type="button" disabled={!!future} title={future || ACCEPT_HELP} onClick={() => actions.accept(sid)}>Accept as normal</button>}
@@ -274,12 +307,9 @@ function Disposition({ sid, entry, accepted, actions, future }) {
 
 /** A signal's text, and its full details list when the text shows fewer of them. */
 function Signal({ s }) {
-  const details = Array.isArray(s.details) ? s.details.map(String) : [];
-  const text = s.text || s.kind;
-  const more = details.some((d) => !String(text).includes(d));
   return (
-    <div class="fp-sig"><span class="sev">{s.pillar || "signal"} · sev {s.severity ?? "?"}</span>
-      <span>{text}{more && <details class="fp-details"><summary>Details ({fmtNum(details.length)})</summary><Bullets items={details} /></details>}</span>
+    <div class="fp-sig"><span class="sev">{s.pillar} · sev {s.severity}</span>
+      <span>{s.text}{s.more && <details class="fp-details"><summary>Details ({fmtNum(s.details.length)})</summary><Bullets items={s.details} /></details>}</span>
     </div>
   );
 }
@@ -290,7 +320,8 @@ function SplitTable({ head, rows }) {
   return (
     <table class="fp-table fp-mini">
       <thead><tr><th>{head}</th><th class="num">Flows</th><th class="num">Destinations</th><th class="num"><Help title={BLOCKED_HELP}>Blocked</Help></th><th class="num">Sent / received</th></tr></thead>
-      <tbody>{rows.map((r) => <tr key={r.key}><td>{r.label}</td><td class="num">{fmtNum(r.flows)}</td><td class="num">{fmtNum(r.peers)}</td><td class="num">{fmtNum(r.blocked)}</td><td class="num">{r.ratio}</td></tr>)}</tbody>
+      <tbody>{rows.map((r) => <tr key={r.key}><td class="nowrap">{r.label}</td><td class="num nowrap">{fmtNum(r.flows)}</td><td class="num nowrap">{fmtNum(r.peers)}</td>
+        <td class="num nowrap">{fmtNum(r.blocked)}</td><td class="num nowrap">{r.value}{r.note && <div class="fp-muted fp-cellnote">{r.note}</div>}</td></tr>)}</tbody>
     </table>
   );
 }
@@ -302,11 +333,12 @@ function Measures({ features, minIntervals }) {
   return (
     <>
       <h3>Session measures</h3>
-      <dl class="fp-kv">
+      <dl class="fp-kv fp-measures">
         {rows.map((m) => (
           <Fragment key={m.label}>
-            <dt>{m.help ? <Help title={m.title}>{m.label}</Help> : m.label}</dt>
-            <dd>
+            {/* a table takes the panel's whole width, under its label */}
+            <dt class={m.table ? "wide" : undefined}>{m.help ? <Help title={m.title}>{m.label}</Help> : m.label}</dt>
+            <dd class={m.table ? "wide" : undefined}>
               {m.table ? <SplitTable head={m.head} rows={m.table} /> : m.lines ? m.lines.map((l, i) => <div key={i}>{l}</div>) : m.text}
               {m.note && <div class="fp-small fp-muted">{m.note}</div>}
             </dd>
@@ -324,30 +356,32 @@ export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, 
   const raw = anomaly?.analysis || doc?.analysis;
   const a = analysisOf(raw);
   const old = legacy || isLegacyAnalysis(a);
-  const sid = doc?.session_id;
+  // what the panel shows of the document: its strings and numbers only (an imported bundle's documents can hold anything)
+  const d = panelDoc(doc);
+  const { sid, signals, edges, edgeNote } = d;
   const ann = anomaly?.annotations;
   const minIv = cfg?.min_timing_intervals ?? 5;
-  // the document's lists keep only their objects: an imported bundle's documents can hold anything
-  const signals = objectsOf(doc.signals), rows = objectsOf(doc.edges);
-  const edges = rows.filter((e) => !e.note), edgeNote = rows.find((e) => e.note)?.note;
-  const cell = (v, f = (x) => x) => (v === null || v === undefined ? "–" : f(v));
+  const cell = (v, f = (x) => x) => (numberOf(v) === null ? "–" : f(v));
+  // a cap-boundary session of the run: which OUTLIER threshold it was compared with
+  const capLine = capBoundaryLine(doc, detail.thresholds);
   return (
     <div>
       <div class="fp-card-head">
         <h2 class="fp-mono" style={{ fontSize: "13.5px" }}>{sid}</h2>
         <div class="fp-row">
-          {env?.inSplunk && <a class="fp-btn sm" href={env.searchUrl(spl, Math.floor(doc.start) - 60, Math.ceil(doc.end || doc.start) + 60)} target="_blank" rel="noopener">Events in Search</a>}
+          {env?.inSplunk && d.start !== null && <a class="fp-btn sm" href={env.searchUrl(spl, Math.floor(d.start) - 60, Math.ceil(d.end ?? d.start) + 60)} target="_blank" rel="noopener">Events in Search</a>}
           {anomaly && !old && <CopyButton label="Copy LLM prompt (optional second opinion)" toast={toast} text={async () => (await engine.call("prompt", { sessionId: sid })).prompt} />}
-          {onShowGraph && collection === "live" && <button class="fp-btn sm" type="button" onClick={() => onShowGraph(doc.entity)}>Show host in graph</button>}
+          {onShowGraph && collection === "live" && <button class="fp-btn sm" type="button" onClick={() => onShowGraph(d.entity)}>Show source IP in graph</button>}
         </div>
       </div>
       <dl class="fp-kv" style={{ margin: "8px 0" }}>
-        <dt>Source IP</dt><dd>{doc.entity}</dd>
-        {ann?.asset_role && <><dt>Asset role</dt><dd>{ann.asset_role.role} ({ann.asset_role.cidr})</dd></>}
+        <dt>Source IP</dt><dd>{d.entity || "–"}</dd>
+        {ann?.asset_role && <><dt>Asset role</dt><dd>{textOf(ann.asset_role.role)} ({textOf(ann.asset_role.cidr)})</dd></>}
         {ann?.approved_source && <><dt>Approved source</dt><dd>{approvedLine(ann.approved_source)}</dd></>}
-        <dt>Window</dt><dd>{fmtTime(doc.start)} → {fmtTime(doc.end)}</dd>
+        <dt>Window</dt><dd>{fmtTime(d.start)} → {fmtTime(d.end)}</dd>
         <dt>Collection</dt><dd>{collection === "live" ? "last detection run" : "baseline"}</dd>
-        {doc.types !== undefined && <><dt>Result</dt><dd><TypeBadges types={doc.types} /></dd></>}
+        {doc.types !== undefined && <><dt>Result</dt><dd><TypeBadges types={doc.types} />
+          {capLine && <div class="fp-small fp-muted">{capLine}</div>}</dd></>}
         {doc.nn_score !== undefined && <><dt>NN similarity</dt><dd>{fmtScore(doc.nn_score)} (own history {fmtScore(doc.own_history_score)})</dd></>}
         {anomaly?.cluster && <><dt>Cluster</dt><dd>{clusterLine(anomaly.cluster, clusterEvidence)}</dd></>}
       </dl>
@@ -361,22 +395,22 @@ export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, 
         : <div class="fp-muted fp-small">{NO_SIGNALS}</div>}
       <Measures features={doc.features} minIntervals={minIv} />
       <h3>Fingerprint (what was embedded)</h3>
-      <pre class="fp-pre">{doc.text}</pre>
+      <pre class="fp-pre">{d.text || "–"}</pre>
       <h3>Nearest baseline sessions (vector DB)</h3>
       {neighbours ? <>
-        <Neighbours title="Any host" hits={neighbours.any} onOpen={onOpen} />
-        <Neighbours title="Same host (own history)" hits={neighbours.same_host} onOpen={onOpen} />
-        <Neighbours title="Other hosts" hits={neighbours.other_hosts} onOpen={onOpen} />
+        <Neighbours title="Any source IP" hits={neighbours.any} onOpen={onOpen} />
+        <Neighbours title="Same source IP (own history)" hits={neighbours.same_host} onOpen={onOpen} />
+        <Neighbours title="Other source IPs" hits={neighbours.other_hosts} onOpen={onOpen} />
       </> : <div class="fp-muted">–</div>}
       {edges.length > 0 && <>
         <h3>Connections (top {edges.length})</h3>
         <DataTable rowKey={(r) => `${r.dst}|${r.service}`} maxHeight={300} rows={edges} columns={[
           { key: "dst", label: "Peer", render: (r) => <span class="fp-mono">{r.dst}</span> },
-          { key: "service", label: "Service" },
+          { key: "service", label: "Service", nowrap: true },
           { key: "internal", label: "Scope", render: (r) => (r.internal ? "internal" : "external") },
-          { key: "flows", label: "Flows", num: true },
+          { key: "flows", label: "Flows", num: true, render: (r) => cell(r.flows) },
           { key: "allowed", label: "Allowed", num: true, title: ALLOWED_HELP, render: (r) => cell(r.allowed) },
-          { key: "blocked", label: "Blocked", num: true, title: BLOCKED_HELP },
+          { key: "blocked", label: "Blocked", num: true, title: BLOCKED_HELP, render: (r) => cell(r.blocked) },
           { key: "sent", label: "Sent", num: true, render: (r) => fmtBytes(r.sent) },
           { key: "rcvd", label: "Rcvd", num: true, render: (r) => fmtBytes(r.rcvd) },
           { key: "offset_s", label: "+s first", num: true, render: (r) => cell(r.offset_s, (v) => fmtNum(v, 1)) },
@@ -401,4 +435,34 @@ export function useAsync(fn, deps) {
     return () => { alive = false; };
   }, deps);
   return state;
+}
+
+/**
+ * A view's own long engine operation (the Network graph's layout, the Embedding map's projection), asked for when the view
+ * opens or by its buttons: ask(args). While another long operation runs (busyNow(), its name: detection, a Splunk load, a
+ * settings save, the run's export...), the engine would refuse it (busy.js), so it waits, and waiting is that operation's
+ * name (the view says so); once it has ended (idle), the last request made runs: start(args), the view's latest start,
+ * which runs the operation with runOp(..., { waits: true }) unless there is nothing left to draw (a clear ran meanwhile).
+ * One that runOp refuses all the same (another started first) waits again; another failure is runOp's to report. Nothing
+ * runs once the view is closed.
+ */
+export function useViewOp(busyNow, idle, start) {
+  const latest = useRef(0), open = useRef(true), startNow = useRef(start);
+  startNow.current = start;
+  const [waiting, setWaiting] = useState(null);
+  useEffect(() => () => { open.current = false; }, []);
+  const ask = async (args = {}) => {
+    const n = ++latest.current;
+    const other = busyNow();
+    if (other) setWaiting(other);
+    await idle();
+    if (n !== latest.current || !open.current) return; // a later request, or the view closed
+    setWaiting(null);
+    try {
+      await startNow.current(args);
+    } catch (e) {
+      if (e?.name === "BusyError" && n === latest.current && open.current) ask(args);
+    }
+  };
+  return { ask, waiting };
 }

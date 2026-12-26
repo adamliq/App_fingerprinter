@@ -12,6 +12,9 @@ export class EngineClient {
     this.seq = 0;
     this.pending = new Map();
     this.listeners = new Set();
+    // log events from before anyone listens (start()'s worker fallback, init's warnings on the stored data): the page
+    // renders the UI only after init, so they are kept for its first listener
+    this.early = [];
     this.mode = null;
   }
 
@@ -51,7 +54,11 @@ export class EngineClient {
     });
   }
 
-  _emit(ev) { for (const fn of this.listeners) fn(ev); }
+  _emit(ev) {
+    // progress needs no replay: nothing is running by the time someone listens
+    if (!this.listeners.size) { if (ev?.type === "log" && this.early.length < 200) this.early.push(ev); return; }
+    for (const fn of this.listeners) fn(ev);
+  }
 
   _onMessage(msg) {
     if (msg.type === "event") { this._emit(msg.ev); return; }
@@ -66,7 +73,14 @@ export class EngineClient {
     }
   }
 
-  on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  /** Subscribe to events; the first listener also gets the log events emitted before it, in order. */
+  on(fn) {
+    this.listeners.add(fn);
+    const early = this.early;
+    this.early = [];
+    for (const ev of early) fn(ev);
+    return () => this.listeners.delete(fn);
+  }
 
   call(method, args = {}, transfer = null) {
     if (this.mode === "main-thread") return this.host.call(method, args);

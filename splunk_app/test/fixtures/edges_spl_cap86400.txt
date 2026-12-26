@@ -6,12 +6,12 @@ search `fortiprint_traffic`
 | fields t src dst dport proto blocked sent rcvd dst_int | fields - _*
 | sort 0 t
 | streamstats current=f last(t) as prev_t by src
-| eval s0=if(isnull(prev_t) OR t-prev_t>1800, t, null()), fp_b=floor(t/86400)*86400
-| streamstats last(s0) as fp_a by src
-| streamstats min(t) as fp_m by src fp_a fp_b
-| streamstats current=f last(t) as e_prev last(fp_a) as e_a last(fp_b) as e_b by src dst dport proto
-| eval s_start=if(fp_b-fp_a>=900, fp_m, fp_a), inw=if(t-s_start<=900, 1, 0), iv=if(inw==1 AND e_a==fp_a AND (e_b==fp_b OR fp_b-fp_a<900), t-e_prev, null()), dst=if(inw==1, dst, "~o"), dport=if(inw==1, dport, 0), proto=if(inw==1, proto, 0)
-| fields - prev_t s0 fp_a fp_b fp_m e_prev e_a e_b
+| eval prev_t=if(isnull(prev_t) OR t-prev_t>1800, t, null()), s_start=floor(t/86400)*86400
+| streamstats last(prev_t) as prev_t by src
+| streamstats min(t) as e_prev by src prev_t s_start
+| eval s_start=if(s_start-prev_t>=900, e_prev, prev_t)
+| streamstats current=f last(t) as e_prev last(s_start) as e_s by src dst dport proto
+| eval inw=if(t-s_start<=900, 1, 0), iv=if(inw==1 AND e_s==s_start, t-e_prev, null()), dst=if(inw==1, dst, "~o"), dport=if(inw==1, dport, 0), proto=if(inw==1, proto, 0)
 | appendpipe [ where inw==1 AND isnotnull(dst_int) | streamstats current=f last(t) as b_prev last(s_start) as b_s by src dst_int | eval b_new=if(isnull(b_prev) OR b_s!=s_start OR t-b_prev>10, 1, 0) | streamstats sum(b_new) as b_iv by src dst_int | stats min(t) as b_lo max(t) as b_hi by src s_start dst_int b_iv | eval b_end=mvappend("0","1") | fields src s_start b_lo b_hi b_end | mvexpand b_end | eval b_end=tonumber(b_end), b_t=if(b_end==1, b_hi+10, b_lo), b_d=if(b_end==1, -1, 1) | sort 0 src s_start b_t b_end | streamstats sum(b_d) as b_open by src s_start | stats max(b_open) as burst by src s_start | eval dst="~b", dport=0, proto=0, inw=1 ]
 | stats count as flows sum(blocked) as blocked sum(sent) as sent sum(rcvd) as rcvd min(t) as first max(t) as last avg(iv) as iv_mean stdevp(iv) as iv_sd max(burst) as burst by src s_start dst dport proto
 | eval fp_edge=if(dst=="~o" OR dst=="~b", 0, 1), in_n=if(fp_edge==1, flows, 0), out_n=if(dst=="~o", flows, 0), in_last=if(fp_edge==1, last, null())

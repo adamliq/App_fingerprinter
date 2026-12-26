@@ -8,8 +8,9 @@
 //   value:config  {cfg, settings}  value:profiles  value:baseline_info
 //   value:run (last detection run) value:run_aggs   value:tune
 import {
-  makeConfig, sanitizeConfigWithNotes, validateConfig, ProfileStore, fingerprintInOrder, fingerprintAgg, HashingEmbedder, detect, tune, analyseAll,
+  makeConfig, sanitizeConfigWithNotes, validateConfig, appliedThresholds, ProfileStore, fingerprintInOrder, fingerprintAgg, HashingEmbedder, detect, tune, analyseAll,
   parseText, sessionize, aggregate, NetClassifier, edgeTable, edgeSequence, buildPrompt, annotateAnomaly, FORMAT_VERSION, formatOf, pyRound, parseIP,
+  cidrEntry,
 } from "../engine/index.js";
 import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
@@ -23,7 +24,7 @@ import { pca2, umapLayout } from "./project.js";
 import { buildGraph, columnsLayout, forceLayout } from "./graph.js";
 import {
   parseNpy, encodeBundle, decodeBundle, cleanBaselineInfo, cleanSessionParams, cleanTune, cleanDispositions, trimDispositions, mergeDispositions,
-  DISPOSITION_LABELS, DISPOSITION_NOTE_MAX, PERCENTILE_FEATURES,
+  DISPOSITION_LABELS, DISPOSITION_NOTE_MAX, PERCENTILE_FEATURES, readSessionsFile, isSessionsFile,
 } from "./formats.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -53,7 +54,67 @@ const DEFAULT_SETTINGS = Object.freeze({
   learn: false,
   // time-sliced Splunk loading: aim for at most this many events per search job
   sliceEvents: 4000000,
+  // the OUTLIER thresholds were set for the current baseline: an auto-tune result applied, or changed by hand, since it was
+  // built or imported (a Replace build, an import and Reset to defaults clear it). The Data tab says so while it is false.
+  thresholdsSet: false,
 });
+
+// The OUTLIER thresholds as a config holds them, and whether they were set at all (not the defaults): what an imported
+// Python state or older bundle says about its thresholds, and a store from before thresholdsSet.
+const outlierPair = (cfg) => [cfg.outlier_threshold, cfg.cap_outlier_threshold ?? null];
+const DEFAULT_OUTLIER = outlierPair(makeConfig());
+const thresholdsNotDefault = (cfg) => outlierPair(cfg).some((v, i) => v !== DEFAULT_OUTLIER[i]);
+// ...for an imported config (theirs, as the file holds it; cfg, as imported): one that holds no OUTLIER threshold brought none
+const importedThresholdsSet = (theirs, cfg) => !!theirs && typeof theirs === "object" && Object.hasOwn(theirs, "outlier_threshold")
+  && thresholdsNotDefault(cfg);
+
+/**
+ * The stored config record ({cfg, settings}) as this version reads it: invalid values fall back to their defaults (notes says
+ * which), the settings over the defaults, and thresholdsSet for a store from before the flag (thresholds that are not the
+ * defaults were set by someone). What init adopts, what every config write starts from, and what a tab adopts after another
+ * tab's save.
+ */
+function configRecord(stored) {
+  const conf = stored || {};
+  const { cfg, notes } = sanitizeConfigWithNotes(conf.cfg || {});
+  const settings = { ...DEFAULT_SETTINGS, ...(conf.settings || {}) };
+  if (typeof conf.settings?.thresholdsSet !== "boolean") settings.thresholdsSet = thresholdsNotDefault(cfg);
+  return { cfg, settings, notes };
+}
+// the same values, whatever the order of their keys
+const canonical = (v) => (Array.isArray(v) ? v.map(canonical) : v && typeof v === "object"
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v);
+const sameRecord = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+const CONFIG_CHANGED = "Settings were changed in another browser tab: this tab now uses them.";
+// what the Data tab remembers between visits (its time ranges, source IP lists and learn box), saved at each search and Analyse,
+// and whether the thresholds were set for the baseline (Keep current thresholds, a Replace build, an import: no value on the
+// Settings page, and the Thresholds card's notice shows it): another tab's are taken over without a message
+const REMEMBERED = ["baselineEarliest", "baselineLatest", "detectEarliest", "detectLatest", "baselineSourceIps", "detectSourceIps", "learn"];
+const QUIET = [...REMEMBERED, "thresholdsSet"];
+const withoutQuiet = (settings) => Object.fromEntries(Object.entries(settings || {}).filter(([k]) => !QUIET.includes(k)));
+
+// The first and last start of a store's live sessions ({} when it has none): the range of a baseline that recorded none.
+function startsSpan(store) {
+  let from = Infinity, to = -Infinity;
+  if (store) {
+    for (const r of store.rows()) {
+      const s = store.startOf[r];
+      if (Number.isFinite(s) && s > 0) { if (s < from) from = s; if (s > to) to = s; }
+    }
+  }
+  return from <= to ? { from, to } : {};
+}
+
+/**
+ * The range a baseline covers after sessions from..to are added to it: both ranges. A baseline whose info recorded no
+ * range (an imported Python state, a bundle without one) gets its sessions' starts in store, the vectors before the new
+ * sessions were added: its own range then ends at its last session's start, since the store keeps no end.
+ */
+const widen = (info, from, to, store = null) => {
+  const own = Number.isFinite(info?.from) && Number.isFinite(info?.to) ? {} : startsSpan(store);
+  const pick = (xs, f) => { const ok = xs.filter(Number.isFinite); return ok.length ? f(...ok) : undefined; };
+  return { from: pick([info?.from, own.from, from], Math.min), to: pick([info?.to, own.to, to], Math.max) };
+};
 
 function summarize(aggs, source) {
   if (!aggs.length) return { sessions: 0, hosts: 0, source };
@@ -108,6 +169,14 @@ const otherReaders = (info, now) => (now ? [...readersOf(info)].filter((r) => r 
 // A baseline's source IP filter after adding data loaded with filter `b`: the union when both
 // parts were filtered, none (every host) as soon as either part was not.
 const hostsUnion = (a, b) => (a?.length && b?.length ? parseHosts([...a, ...b]).hosts : undefined);
+// The addresses that accepting sessions as normal added to a baseline's source IP list (baseline_info.accepted_source_ips;
+// undoing the accept takes them out again), after sessions loaded with filter `b` were added and the list became `list`:
+// none without a list, and not those b covers, which are b's own now.
+function acceptedIps(info, list, b) {
+  const had = Array.isArray(info?.accepted_source_ips) ? info.accepted_source_ips : [];
+  const kept = list?.length ? had.filter((ip) => !(b || []).some((h) => cidrEntry(h)?.contains(ip))) : [];
+  return kept.length ? { accepted_source_ips: kept } : {};
+}
 const hostList = (hosts, n = 5) => (hosts.length > n ? `${hosts.slice(0, n).join(", ")} and ${hosts.length - n} more` : hosts.join(", "));
 
 const minOf = (xs) => { let m = Infinity; for (const x of xs) if (x < m) m = x; return m; };
@@ -393,9 +462,21 @@ export class EngineHost {
     this.datasets = { baseline: null, live: null };
     this.busy = null;
     this.abort = null;
+    this.configSeq = 0; // counts the config records this tab adopted (syncConfig)
   }
 
   progress(op, done, total, phase = "") { this.emit({ type: "progress", op, done, total, phase }); }
+  /**
+   * The operation `op` (a Splunk load, a baseline build, detection) enters its last step, `phase`: the assembly of the
+   * sessions the searches returned, or the save of its result. A cancel is looked for here one last time (one that came
+   * while the last search's job was being removed, say), and no more after it: the last step runs to its end, so that a
+   * cancel never leaves half a baseline or run stored. The page is told (final), so that its progress box no longer offers
+   * Cancel, and a Cancel pressed before it knew is answered as too late (app.jsx).
+   */
+  lastStep(op, done, total, phase) {
+    this.checkAbort();
+    this.emit({ type: "progress", op, done, total, phase, final: true });
+  }
   log(message, level = "info") { this.emit({ type: "log", level, message, at: Date.now() }); }
 
   cancel() { this.abort?.abort(); }
@@ -410,10 +491,41 @@ export class EngineHost {
       this.abort = new AbortController();
     }
     try {
+      // another tab may have saved settings since this one read them: every call starts from the stored record
+      if (method !== "init" && this.db) await this.syncConfig({ quick: quick.has(method) });
       return await this[`rpc_${method}`](args || {});
     } finally {
       if (!quick.has(method)) { this.busy = null; this.abort = null; }
     }
+  }
+
+  /**
+   * Adopt the stored config record when it differs from this tab's (another tab saved settings, or cleared the data), and
+   * say so unless only what the Data tab remembers or the thresholds' flag changed (QUIET). The page is sent the record
+   * ({type: "status", patch}), so it shows what this tab now uses, also after a call it does not follow with a refresh.
+   * A quick call (status, the SPL card...) leaves the settings alone while an operation runs, which keeps the ones it
+   * started with, and when this tab adopted a record while it read.
+   */
+  async syncConfig({ quick = false } = {}) {
+    if (quick && this.busy) return;
+    const seq = this.configSeq;
+    let stored;
+    try { stored = await this.db.getValue("config"); } catch (e) { if (quick) return; throw e; }
+    if (seq !== this.configSeq || (quick && this.busy)) return;
+    const rec = configRecord(stored);
+    if (sameRecord([rec.cfg, rec.settings], [this.cfg, this.settings])) return;
+    const was = this.cfg, quiet = sameRecord([rec.cfg, withoutQuiet(rec.settings)], [this.cfg, withoutQuiet(this.settings)]);
+    this.adoptConfig(rec);
+    this.emit({ type: "status", patch: { cfg: this.cfg, settings: this.settings } });
+    if (!quiet) this.log(CONFIG_CHANGED, "warn");
+    this.noteSessionChange(was);
+  }
+
+  /** Use a config record ({cfg, settings}) as stored: after reading it, and after each config write. */
+  adoptConfig({ cfg, settings }) {
+    this.cfg = cfg;
+    this.settings = settings;
+    this.configSeq++;
   }
 
   get signal() { return this.abort?.signal; }
@@ -429,14 +541,16 @@ export class EngineHost {
       this.stale = true;
       this.log(kind === "clear" ? "Local data was cleared in another browser tab - reload this page."
         : `The ${name} data was changed in another browser tab - reload this page to use the newer copy.`, "warn");
+      // the page disables what the engine now refuses (tuning and setting thresholds for a baseline it no longer holds)
+      const db = this.db;
+      db.changedElsewhere("baseline").then((changed) => { if (db === this.db) this.emit({ type: "status", patch: { stale: true, baselineChanged: changed } }); },
+        () => {});
     });
     this.stale = false;
     this.corrupt = [];
-    const conf = (await this.db.getValue("config")) || {};
-    const { cfg, notes } = sanitizeConfigWithNotes(conf.cfg || {});
-    this.cfg = cfg;
-    for (const n of notes) this.log(n, "warn");
-    this.settings = { ...DEFAULT_SETTINGS, ...(conf.settings || {}) };
+    const conf = configRecord(await this.db.getValue("config"));
+    this.adoptConfig(conf);
+    for (const n of conf.notes) this.log(n, "warn");
     const prof = await this.db.getValue("profiles");
     try { this.profiles = prof ? ProfileStore.fromJSON(prof) : new ProfileStore(); } catch (e) { this.corrupt.push("profiles"); this.profiles = new ProfileStore(); }
     // a damaged collection must not lock the user out: start empty, say so, and
@@ -466,7 +580,7 @@ export class EngineHost {
     if (this.baselineLegacy()) this.log(LEGACY_BASELINE, "warn");
     else if (this.baselineOutdated()) {
       this.log("The stored baseline was built by an older version, which fingerprinted each session against its "
-        + "host's final history. It scores live traffic too low and flags too much: rebuild it (Data & baseline → Build baseline).", "warn");
+        + "source IP's final history. It scores live traffic too low and flags too much: rebuild it (Data & baseline → Build baseline).", "warn");
     }
     if (this.runLegacy() && this.baseline.size > 0 && !this.baselineLegacy()) {
       // a new baseline next to an older run: the run's removal after the baseline was saved did not happen (the tab closed
@@ -530,6 +644,9 @@ export class EngineHost {
   async rpc_status() {
     const est = await this.db.estimate();
     const future = this.futureFormat();
+    // the stored baseline is not the one this tab holds (another tab built, appended, learned, imported or cleared since this
+    // tab loaded it): tuning and setting thresholds are refused until the page is reloaded (BASELINE_CHANGED)
+    const baselineChanged = await this.db.changedElsewhere("baseline").catch(() => false);
     return {
       persistent: this.db.persistent, backend: this.db.backend.kind, storage: est ? { usage: est.usage, quota: est.quota } : null,
       splunk: !!this.splunk, cfg: this.cfg, settings: this.settings,
@@ -543,7 +660,7 @@ export class EngineHost {
       run: this.run ? this.runSummary() : null,
       tune: this.tuneResult,
       busy: this.busy,
-      corrupt: this.corrupt, stale: this.stale,
+      corrupt: this.corrupt, stale: this.stale, baselineChanged,
     };
   }
 
@@ -558,23 +675,42 @@ export class EngineHost {
              sourceIps: Array.isArray(r.source?.sourceIps) ? r.source.sourceIps.filter((h) => typeof h === "string") : [] };
   }
 
+  /**
+   * Change the config keys and settings given, and only those: over the stored record, read and written in one step, so a
+   * save another tab made since this tab read it is kept; this tab then uses the record written. Refused (nothing written)
+   * when the result is invalid, and when it would set the thresholds for the baseline (thresholdsSet: Keep current
+   * thresholds, an Apply, an OUTLIER threshold changed by hand) while the stored baseline is not the one this tab holds:
+   * another tab replaced or changed it, so this tab's tune result and view describe another baseline (ConflictError).
+   */
   async rpc_setConfig({ cfg = {}, settings = {} }) {
-    const next = makeConfig({ ...this.cfg, ...cfg });
-    const errs = [...validateConfig(next), ...validateSource(settings)];
-    if (errs.length) throw new Error(`Invalid settings: ${errs.join("; ")}`);
-    const was = this.cfg;
-    this.cfg = next;
-    this.settings = { ...this.settings, ...settings };
-    await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
+    let was;
+    const rec = await this.db.updateValueWith("config", "baseline", (stored, baselineChanged) => {
+      const cur = configRecord(stored);
+      const next = makeConfig({ ...cur.cfg, ...cfg });
+      const errs = [...validateConfig(next), ...validateSource(settings)];
+      if (errs.length) throw new Error(`Invalid settings: ${errs.join("; ")}`);
+      const s = { ...cur.settings, ...settings };
+      // the OUTLIER thresholds are now set for this baseline when they changed (by hand, or an Apply) or are its auto-tune
+      // result's (an Apply that changed nothing, as after rebuilding a baseline from the same data)
+      let sets = settings.thresholdsSet === true;
+      if ("outlier_threshold" in cfg || "cap_outlier_threshold" in cfg) {
+        const now = outlierPair(next), tuned = this.tuneResult ? outlierPair(makeConfig(appliedThresholds(this.tuneResult))) : null;
+        if (now.some((v, i) => v !== outlierPair(cur.cfg)[i]) || (tuned && now.every((v, i) => v === tuned[i]))) s.thresholdsSet = sets = true;
+      }
+      if (sets && baselineChanged) throw new ConflictError("baseline");
+      was = cur.cfg;
+      return { cfg: next, settings: s };
+    });
+    this.adoptConfig(rec);
     this.noteSessionChange(was);
     return this.rpc_status();
   }
 
   async rpc_resetConfig() {
     const was = this.cfg;
-    this.cfg = makeConfig();
-    this.settings = { ...DEFAULT_SETTINGS };
-    await this.db.setValue("config", { cfg: this.cfg, settings: this.settings });
+    const rec = { cfg: makeConfig(), settings: { ...DEFAULT_SETTINGS } };
+    await this.db.setValue("config", rec);
+    this.adoptConfig(rec);
     this.noteSessionChange(was);
     return this.rpc_status();
   }
@@ -686,6 +822,7 @@ export class EngineHost {
         slice.done(res);
       }
     }
+    this.lastStep("loadSplunk", 100, 100, "assembling sessions");
     const aggs = asm.aggs();
     const scanned = jobs.reduce((a, j) => a + Number(j.status?.scanCount || 0), 0);
     const src = sourceOf(this.settings);
@@ -944,36 +1081,34 @@ export class EngineHost {
     const flowsAll = [];
     const notes = [];
     let legacy = false;
-    // the session settings each file's sessions were cut with: logs and edge-row CSVs here, with cfg
-    const cur = sessionParams(this.cfg), cuts = [];
+    // the session settings each file's sessions were cut with: logs and edge-row CSVs here, with cfg; cutOfAgg: each
+    // session's, so a session is judged by its own file's cut when files cut in different ways are loaded together
+    const cur = sessionParams(this.cfg), cuts = [], cutOfAgg = new Map();
     for (const f of files) {
       const text = dec.decode(f.data);
       const head = text.slice(0, 2000);
-      if (/^\s*[{[]/.test(head)) {
-        const j = JSON.parse(text);
-        if (Array.isArray(j?.sessions)) {
-          // each aggregate's v is the format it was cut with (aggregate.js SCHEMA_VERSION); none or 1: 0.3.0 or older
-          const vs = j.sessions.map((x) => (Number.isInteger(x?.v) ? x.v : 1));
-          const newest = vs.reduce((m, v) => Math.max(m, v), 0);
-          if (newest > FORMAT_VERSION) throw new Error(`${f.name}: sessions written by a newer FortiPrint (format ${newest}); upgrade the app to read them.`);
-          const old = vs.some((v) => v < FORMAT_VERSION);
-          if (old) {
-            legacy = true;
-            notes.push(`${f.name}: sessions written by an older version, without the session cap: an always-on source IP is one long session there. `
-              + "Load the raw logs, or export them again, if you can.");
-          }
-          // as recorded by `fortiprint export`; older versions had no cap; else assume the current settings
-          const own = cleanSessionParams(j.session_params);
-          const keys = own ? SESSION_PARAMS.filter((k) => Object.hasOwn(own, k) && !sameParam(own[k], cur[k])) : [];
-          if (keys.length) {
-            notes.push(`${f.name}: sessions were cut with ${keys.map((k) => `${k}=${fmtParam(own[k])}`).join(", ")}; `
-              + `the current settings are ${keys.map((k) => `${k}=${fmtParam(cur[k])}`).join(", ")}.`);
-          }
-          cuts.push(cutWith({ ...(old ? { session_cap: 0 } : {}), ...own }, this.cfg));
-          pushAll(aggs, j.sessions);
-          continue;
+      if (isSessionsFile(f.name, head)) {
+        // refused, naming the problem, when the Python CLI refuses it too (formats.js readSessionsFile); each
+        // aggregate's v is the format it was cut with (aggregate.js SCHEMA_VERSION); none or 1: 0.3.0 or older
+        const { data: j, sessions, formats: vs } = readSessionsFile(f.name, text, f.data);
+        const old = vs.some((v) => v < FORMAT_VERSION);
+        if (old) {
+          legacy = true;
+          notes.push(`${f.name}: sessions written by an older version, without the session cap: an always-on source IP is one long session there. `
+            + "Load the raw logs, or export them again, if you can.");
         }
-        throw new Error(`${f.name}: JSON is not a fortiprint export ({"sessions": [...]})`);
+        // as recorded by `fortiprint export`; older versions had no cap; else assume the current settings
+        const own = cleanSessionParams(j.session_params);
+        const keys = own ? SESSION_PARAMS.filter((k) => Object.hasOwn(own, k) && !sameParam(own[k], cur[k])) : [];
+        if (keys.length) {
+          notes.push(`${f.name}: sessions were cut with ${keys.map((k) => `${k}=${fmtParam(own[k])}`).join(", ")}; `
+            + `the current settings are ${keys.map((k) => `${k}=${fmtParam(cur[k])}`).join(", ")}.`);
+        }
+        const cut = cutWith({ ...(old ? { session_cap: 0 } : {}), ...own }, this.cfg);
+        cuts.push(cut);
+        for (const a of sessions) cutOfAgg.set(a, cut);
+        pushAll(aggs, sessions);
+        continue;
       }
       const firstLine = head.split(/\r?\n/, 1)[0];
       if (/\bs_start\b/.test(firstLine) && /\bservice\b/.test(firstLine)) {
@@ -996,7 +1131,14 @@ export class EngineHost {
     const distinct = [];
     for (const c of cuts) if (!distinct.some((d) => !paramsDiff(d, c))) distinct.push(c);
     const params = distinct.length === 1 ? distinct[0] : cur;
-    this.datasets[purpose] = { aggs, summary: summarize(aggs, source), params, cuts: distinct.length ? distinct : [cur] };
+    // with more than one way, each session's index in cuts (logs and edge-row CSVs: the current settings)
+    const wayOfCut = new Map();
+    const wayOf = (c) => {
+      if (!wayOfCut.has(c)) wayOfCut.set(c, distinct.findIndex((d) => !paramsDiff(d, c)));
+      return wayOfCut.get(c);
+    };
+    const cutIndex = distinct.length > 1 ? aggs.map((a) => wayOf(cutOfAgg.get(a) ?? cur)) : null;
+    this.datasets[purpose] = { aggs, summary: summarize(aggs, source), params, cuts: distinct.length ? distinct : [cur], ...(cutIndex ? { cutIndex } : {}) };
     this.log(`Loaded ${aggs.length} sessions from ${files.length} file(s)`);
     for (const n of notes) this.log(n, "warn");
     return this.datasets[purpose].summary;
@@ -1035,29 +1177,41 @@ export class EngineHost {
     const docs = meta.map((m) => ({ session_id: m.session_id, entity: m.entity, start: m.start, text: m.text, signals: (m.signals || []).map((k) => ({ kind: k })) }));
     const info = { built_at: Date.now(), source: { kind: "python-state", files: [...byName.keys()] }, sessions: store.size,
                    fingerprints: conf.fingerprints ?? null, format_version: FORMAT_VERSION, session_params: sessionParams(cfg) };
-    // the stored auto-tune result described the replaced baseline: it goes with it
-    await this.commitBaseline(store, { replace: true, docs, profiles, info, values: { config: { cfg, settings: this.settings }, tune: undefined } });
+    // the stored auto-tune result described the replaced baseline: it goes with it. The state's thresholds count as set for
+    // it when they are not the defaults (fortiprint tune --apply, or set by hand). Its config keys and thresholdsSet go over
+    // the stored record in the same save; the other settings stay as stored
+    let rec = null;
+    const config = (stored) => {
+      const cur = configRecord(stored);
+      const c = conf.config ? this.importedConfig(conf.config, cur.cfg, { quiet: true }) : cur.cfg;
+      rec = { cfg: c, settings: { ...cur.settings, thresholdsSet: importedThresholdsSet(conf.config, c) } };
+      return rec;
+    };
+    await this.commitBaseline(store, { replace: true, docs, profiles, info, values: { config, tune: undefined } });
     this.tuneResult = null;
     const was = this.cfg;
-    this.cfg = cfg;
+    this.adoptConfig(rec);
     this.noteSessionChange(was);
-    this.log(`Imported Python baseline: ${store.size} sessions, ${profiles.hosts.size} host profiles`);
+    this.log(`Imported Python baseline: ${store.size} sessions, ${profiles.hosts.size} source IP profiles`);
     await this.dropLegacyRun();
     return { imported: "python-state", sessions: store.size };
   }
 
   /**
-   * The config of an imported bundle or Python state over the current one: invalid values fall back
-   * (each note logged), and the local approved-source and asset-role lists are kept.
+   * The config of an imported bundle or Python state over `base` (the current one): invalid values fall back
+   * (each note logged unless quiet), and the local approved-source and asset-role lists are kept.
    */
-  importedConfig(theirs) {
+  importedConfig(theirs, base = this.cfg, { quiet = false } = {}) {
     const raw = theirs && typeof theirs === "object" && !Array.isArray(theirs) ? theirs : {};
     // their lists are never used, so they are not sanitized either: no notes about entries this browser does not keep
     const own = Object.fromEntries(Object.entries(raw).filter(([k]) => !LOCAL_LISTS.includes(k)));
-    const { cfg, notes } = sanitizeConfigWithNotes({ ...this.cfg, ...own });
+    // a threshold belongs to the baseline it was tuned on: one from before cap_outlier_threshold has none (as Python's
+    // Config.from_dict reads it), not this browser's, tuned for the baseline being replaced
+    const { cfg, notes } = sanitizeConfigWithNotes({ ...base, cap_outlier_threshold: null, ...own });
+    for (const k of LOCAL_LISTS) cfg[k] = base[k];
+    if (quiet) return cfg;
     for (const n of notes) this.log(n, "warn");
-    const dropped = LOCAL_LISTS.filter((k) => Array.isArray(raw[k]) && raw[k].length && JSON.stringify(raw[k]) !== JSON.stringify(this.cfg[k]));
-    for (const k of LOCAL_LISTS) cfg[k] = this.cfg[k];
+    const dropped = LOCAL_LISTS.filter((k) => Array.isArray(raw[k]) && raw[k].length && JSON.stringify(raw[k]) !== JSON.stringify(base[k]));
     if (dropped.length) {
       this.log("The bundle's approved sources and asset roles were not imported: this browser keeps its own (Settings → Approved sources and asset roles).", "info");
     }
@@ -1124,49 +1278,73 @@ export class EngineHost {
       await tick();
       this.checkAbort();
     }
-    this.progress("buildBaseline", aggs.length, aggs.length, "saving to IndexedDB");
+    this.lastStep("buildBaseline", aggs.length, aggs.length, "saving to IndexedDB");
     // "in-order": each session fingerprinted against the history before it (fingerprintInOrder);
     // an appended-to baseline keeps whatever the older part was built with
     const fingerprints = mode === "replace" || this.baselineInfo?.fingerprints === "in-order" || !this.baseline.size ? "in-order" : null;
     const readers = append ? withReader(this.baselineInfo, ds.summary.source) : withReader(null, ds.summary.source);
     // an appended baseline covers both ranges
-    const span = (k, pick) => {
-      const v = [append ? this.baselineInfo?.[k] : undefined, ds.summary[k]].filter(Number.isFinite);
-      return v.length ? pick(...v) : undefined;
-    };
+    const span = widen(append ? this.baselineInfo : null, ds.summary.from, ds.summary.to, append ? this.baseline : null);
     // the source IPs it holds, when every part of it was loaded with a source IP filter
     const sourceIps = append ? hostsUnion(this.baselineInfo?.sourceIps, ds.summary.source?.sourceIps) : ds.summary.source?.sourceIps;
-    // sessions accepted as normal (Anomalies) stay listed while their vectors are kept: append keeps them, Replace drops them
-    const accepted = append && Array.isArray(this.baselineInfo?.accepted_ids) ? { accepted_ids: this.baselineInfo.accepted_ids } : {};
-    const info = { built_at: Date.now(), mode, source: ds.summary.source, readers, from: span("from", Math.min), to: span("to", Math.max),
+    // sessions accepted as normal (Anomalies) stay listed while their vectors are kept: append keeps them, and the source IPs
+    // accepting them added to the list; Replace drops both
+    const accepted = append ? { ...(Array.isArray(this.baselineInfo?.accepted_ids) ? { accepted_ids: this.baselineInfo.accepted_ids } : {}),
+      ...acceptedIps(this.baselineInfo, sourceIps, ds.summary.source?.sourceIps) } : {};
+    const info = { built_at: Date.now(), mode, source: ds.summary.source, readers, from: span.from, to: span.to,
                    sessions: store.size, added: aggs.length, fingerprints, ...(sourceIps?.length ? { sourceIps } : {}),
                    format_version: FORMAT_VERSION, session_params: sessionParams(params), ...accepted };
-    // a Replace build drops the stored auto-tune result, which described the old baseline
-    await this.commitBaseline(store, { replace: !append, docs, profiles, info, ...(append ? {} : { values: { tune: undefined } }) });
-    if (!append) this.tuneResult = null;
+    // a Replace build drops the stored auto-tune result, which described the old baseline, and the thresholds are no longer
+    // set for the baseline (thresholdsSet), in the same save. Only that flag changes in the stored config record, read in the
+    // save's own transaction: a Settings save made in another tab since this one loaded is kept, and this tab then uses it
+    let rec = null;
+    const unset = (stored) => {
+      const cur = configRecord(stored);
+      rec = { cfg: cur.cfg, settings: { ...cur.settings, thresholdsSet: false } };
+      return rec;
+    };
+    await this.commitBaseline(store, { replace: !append, docs, profiles, info,
+      ...(append ? {} : { values: { tune: undefined, config: unset } }) });
+    if (!append) {
+      this.tuneResult = null;
+      const was = this.cfg;
+      this.adoptConfig(rec);
+      this.noteSessionChange(was);
+    }
     this.datasets.baseline = null;
     this.log(`Baseline ${mode === "append" ? "extended" : "built"}: ${aggs.length} sessions added, ${store.size} total`);
     if (!append) await this.dropLegacyRun();
     return this.rpc_status();
   }
 
+  /**
+   * Auto-tune this tab's baseline and store the result with it. Refused (ConflictError, nothing stored) while the stored
+   * baseline is not the one this tab holds, checked first and again in the result's save: the result would describe a
+   * baseline that is no longer stored.
+   */
   async rpc_tune({ outlierPct = 0.5, margin = 0.02, apply = false }) {
     this.refuseFuture();
     if (this.baselineLegacy()) throw new Error("Auto-tune needs a baseline built by this version: rebuild the baseline first.");
-    const t = tune(this.baseline, { outlierPct, margin, onProgress: (d, n) => this.progress("tune", d, n, "leave-one-out NN") });
+    if (await this.db.changedElsewhere("baseline")) throw new ConflictError("baseline");
+    // the cap-boundary sessions are those of the session settings the baseline was cut with, not the current ones
+    const cut = cutWith(this.baselineInfo?.session_params, this.cfg);
+    const t = tune(this.baseline, { outlierPct, margin, cut, onProgress: (d, n) => this.progress("tune", d, n, "leave-one-out NN") });
     const result = {
       at: Date.now(), baseline_sessions: t.baseline_sessions, sampled: t.sampled, loo_nn: t.loo_nn, cross_host_nn: t.cross_host_nn,
       suggested_outlier_threshold: t.suggested_outlier_threshold, suggested_cluster_threshold: t.suggested_cluster_threshold,
+      suggested_cap_outlier_threshold: t.suggested_cap_outlier_threshold,
+      ...(t.cap_outlier_note ? { cap_outlier_note: t.cap_outlier_note } : {}), ...(t.groups ? { groups: t.groups } : {}),
       loo_hist: histogram(t.loo, { bins: 50, lo: Math.min(0, minOf(t.loo)), hi: 1 }),
       cross_hist: histogram(t.cross, { bins: 50, lo: Math.min(0, minOf(t.cross)), hi: 1 }),
       params: { outlierPct, margin },
       ...(await this.baselinePercentiles()),
     };
+    await this.db.updateValueWith("tune", "baseline", (_, baselineChanged) => {
+      if (baselineChanged) throw new ConflictError("baseline");
+      return result;
+    });
     this.tuneResult = result;
-    await this.db.setValue("tune", result);
-    if (apply) {
-      await this.rpc_setConfig({ cfg: { outlier_threshold: result.suggested_outlier_threshold } });
-    }
+    if (apply) await this.rpc_setConfig({ cfg: appliedThresholds(result) });
     return result;
   }
 
@@ -1185,8 +1363,11 @@ export class EngineHost {
   }
 
   // ------------------------------------------------------------------ detection
-  async rpc_detect({ learn = this.settings.learn, rescore = false }) {
+  async rpc_detect({ learn: wantLearn, rescore = false }) {
     this.refuseFuture();
+    // a re-score judges the last run again and never adds to the baseline: its clean sessions had their chance when the
+    // run was made, and one flagged then may be clean only under the new thresholds. Analyse learns as asked, else as stored
+    const learn = !rescore && (wantLearn ?? this.settings.learn);
     if (rescore && this.runAggs.size && this.runLegacy()) {
       throw new Error("The last run's sessions were cut by an older version. Load the data again and run detection instead of re-scoring.");
     }
@@ -1195,21 +1376,29 @@ export class EngineHost {
         + "Rebuild it first (Data & baseline → Build baseline).");
     }
     // params: the settings the sessions were cut with (the last run's, or the loaded data's), which the current ones need not be;
-    // cuts: every way they were cut (more than one for files cut in different ways, when params holds the current settings)
-    let aggs, source, params, cuts;
+    // cuts: every way they were cut (more than one for files cut in different ways, when params holds the current settings);
+    // cutIndex: then each session's way (its index in cuts), which decides whether it is a cap-boundary session
+    let aggs, source, params, cuts, cutIndex = null;
     if (rescore) {
       if (!this.runAggs.size) throw new Error("no previous run to re-score");
       aggs = sortAggs([...this.runAggs.values()]);
       source = { ...(this.run?.source || {}), rescored: true };
       params = cutWith(this.run?.session_params, this.cfg);
       cuts = runCuts(this.run, this.cfg);
+      if (cuts.length > 1) {
+        // as recorded with each result; a run from before kept none, and its session_params stand for them all
+        const wayOf = new Map((this.run.results || []).map((r) => [r.session_id, r.session_cut]));
+        cutIndex = aggs.map((a) => wayOf.get(a.session_id));
+      }
     } else {
       const ds = this.datasets.live;
       if (!ds?.aggs.length) throw new Error("load data to analyse first (Splunk search or files)");
       aggs = ds.aggs; source = ds.summary.source;
       params = ds.params ?? sessionParams(this.cfg);
       cuts = cutsOf(ds, this.cfg);
+      if (cuts.length > 1 && Array.isArray(ds.cutIndex)) cutIndex = ds.cutIndex;
     }
+    const aggCuts = cutIndex ? cutIndex.map((k) => (Number.isInteger(k) && cuts[k]) || params) : params;
     if (!this.baseline.size) throw new Error("build or import a baseline first");
     const now = readerOf(source), was = otherReaders(this.baselineInfo, now);
     const warnings = []; // kept with the run, so the Overview can still show them after the toast
@@ -1227,16 +1416,18 @@ export class EngineHost {
     const bh = this.baselineInfo?.sourceIps;
     if (Array.isArray(bh) && bh.length) {
       const n = this.profiles.hosts.size;
-      warnings.push(`The baseline holds sessions from only ${hostList(bh)} (${n} host${n === 1 ? "" : "s"}). FortiPrint judges an external `
-        + "peer by how many baseline hosts reached it, so with few hosts most external peers look rare, and hosts outside the list "
+      warnings.push(`The baseline holds sessions from only ${hostList(bh)} (${n} source IP${n === 1 ? "" : "s"}). FortiPrint judges an external `
+        + "peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list "
         + "have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter.");
     }
     for (const w of warnings) this.log(w, "warn");
     const runWarnings = runWarningsOf(source, warnings);
     const report = await detect(aggs, {
-      cfg: this.cfg, profiles: this.profiles, embedder: this.embedder, store: this.baseline,
+      cfg: this.cfg, profiles: this.profiles, embedder: this.embedder, store: this.baseline, cut: aggCuts,
       onProgress: (d, n, phase) => this.progress("detect", d, n, phase), signal: this.signal,
     });
+    // from here on: triage, the learned sessions' save and the run's save, which run to their end (lastStep)
+    this.lastStep("detect", report.sessions, report.sessions, "triage and saving the run");
     analyseAll(report, { cfg: this.cfg, runWarnings });
     const fpById = new Map(report.fingerprints.map((fp) => [fp.session_id, fp]));
     const aggById = new Map(aggs.map((a) => [a.session_id, a]));
@@ -1257,9 +1448,13 @@ export class EngineHost {
         const store = this.baseline.clone(), profiles = ProfileStore.fromJSON(this.profiles.toJSON());
         const fps = fingerprintInOrder(clean, profiles, this.cfg);
         store.add(fps.map((fp) => this.embedder.embedSparse(fp)), fps.map((fp) => ({ session_id: fp.session_id, entity: fp.entity, start: fp.start, signals: fp.signals.map((s) => s.kind) })));
-        const { sourceIps: had, ...rest } = this.baselineInfo || {};
+        const { sourceIps: had, accepted_source_ips: _a, ...rest } = this.baselineInfo || {};
         const sourceIps = hostsUnion(had, source?.sourceIps);
-        const info = { ...rest, readers: withReader(this.baselineInfo, source), sessions: store.size, learned_at: Date.now(), ...(sourceIps ? { sourceIps } : {}) };
+        // the range it covers takes in the learned sessions, as an append's takes in the appended data
+        const span = widen(rest, minOf(clean.map((a) => a.start)), maxOf(clean.map((a) => a.end)), this.baseline);
+        const info = { ...rest, readers: withReader(this.baselineInfo, source), sessions: store.size, learned_at: Date.now(),
+                       ...(span.from !== undefined ? span : {}), ...(sourceIps ? { sourceIps } : {}),
+                       ...acceptedIps(this.baselineInfo, sourceIps, source?.sourceIps) };
         try {
           await this.commitBaseline(store, { replace: false, docs: fps.map((fp) => docOf(fp, {}, { baseline: true })), profiles, info });
           learned = clean.length;
@@ -1278,7 +1473,9 @@ export class EngineHost {
       anomalies: report.anomalies.map(({ edges, edges_in_time_order, ...a }) => a), // edges live in the docs; the time-ordered ones come from run_aggs when needed
       results: report.results.map(({ vectorIndex, ...r }) => {
         const a = anomalyById.get(r.session_id)?.analysis;
-        return { ...r, flows: aggById.get(r.session_id).flows,
+        // with session_cuts: the session's way in them, so a re-score judges it by its own cut again
+        const way = cutIndex?.[vectorIndex];
+        return { ...r, ...(Number.isInteger(way) ? { session_cut: way } : {}), flows: aggById.get(r.session_id).flows,
                  level: a?.attack_assessment.level ?? null, score: a?.attack_assessment.score ?? null, label: a?.attack_assessment.label ?? null,
                  exec_class: a?.execution.class ?? null, quality: a?.evidence_quality.rating ?? null };
       }),
@@ -1291,6 +1488,7 @@ export class EngineHost {
     live.add(report.vectors, report.results.map((r) => ({ session_id: r.session_id, entity: r.entity, start: r.start, signals: r.signals })));
     const liveDocs = report.results.map((r) => docOf(fpById.get(r.session_id), {
       nn_score: r.nn_score, own_history_score: r.own_history_score, types: r.types, cluster: r.cluster,
+      ...(r.cap_boundary ? { cap_boundary: true } : {}),
       edges: edgeTable(aggById.get(r.session_id), 60, this.cfg.min_timing_intervals), analysis: anomalyById.get(r.session_id)?.analysis || null,
     }));
     await this.db.commit("live", live, { replace: true, docs: liveDocs, values: { run, run_aggs: aggs }, force: true });
@@ -1312,16 +1510,37 @@ export class EngineHost {
 
   /** Every stored disposition, and the session ids accepted as normal that are still in the baseline. */
   async rpc_dispositions() {
+    await this.readDispositions();
     // a Set: the list can hold 20,000 ids (an imported bundle's), and the UI asks after every disposition change
     const ids = new Set(Array.isArray(this.baselineInfo?.accepted_ids) ? this.baselineInfo.accepted_ids : []);
     // a copy: on the page thread (no worker) the page would otherwise hold the object that later changes mutate
     return { entries: { ...this.dispositions }, accepted: [...ids].filter((id) => this.baseline.rowOf(id) !== undefined) };
   }
 
+  /** The stored dispositions, those saved in another tab included (this tab's copy when they cannot be read). */
+  async readDispositions() {
+    try { this.dispositions = cleanDispositions(await this.db.getValue("dispositions")); } catch { /* keep this tab's copy */ }
+    return this.dispositions;
+  }
+
+  /**
+   * Change the stored dispositions in one step with fn(map), which changes the cleaned stored map in place: entries another
+   * tab saved since this tab read them are kept, and calls that overlap never lose one another's changes (IndexedDB runs the
+   * steps in order). This tab then uses the map written. A new object each time: what the page was given is never changed.
+   */
+  async updateDispositions(fn) {
+    this.dispositions = await this.db.updateValue("dispositions", (stored) => {
+      const d = cleanDispositions(stored);
+      fn(d);
+      trimDispositions(d);
+      return d;
+    });
+    return this.dispositions;
+  }
+
   /**
    * Record the analyst's disposition of an anomaly of the last run (label null deletes it). The note is kept when none is
-   * given. The change is made in memory before anything is awaited and the whole object is then written, so calls that
-   * overlap never lose one another's changes (IndexedDB runs the writes in order, each with every change made before it).
+   * given. Only this session's entry changes in the stored map (updateDispositions).
    */
   async rpc_setDisposition({ sessionId, label = null, note } = {}) {
     if (label !== null && !DISPOSITION_LABELS.includes(label)) {
@@ -1330,24 +1549,23 @@ export class EngineHost {
     if (note !== undefined && note !== null && typeof note !== "string") throw new Error("A note must be text.");
     if (typeof note === "string" && note.length > DISPOSITION_NOTE_MAX) throw new Error("A note can be at most 500 characters.");
     this.refuseFuture();
-    if (label === null) {
-      if (typeof sessionId === "string" && Object.hasOwn(this.dispositions, sessionId)) delete this.dispositions[sessionId];
-    } else {
+    let entryOf = null; // the new entry from the stored one (whose note it keeps)
+    if (label !== null) {
       if (this.runLegacy()) throw new Error("Dispositions need a detection run from this version: run detection again.");
       const a = typeof sessionId === "string" ? this.run?.anomalies.find((x) => x.session_id === sessionId) : null;
       if (!a) throw new Error("Dispositions are kept for anomalies of the last run.");
       const aa = a.analysis?.attack_assessment;
-      const prev = Object.hasOwn(this.dispositions, sessionId) ? this.dispositions[sessionId] : null;
-      this.dispositions[sessionId] = {
+      entryOf = (prev) => ({
         label, note: note ?? prev?.note ?? "", at: Date.now(), entity: a.entity, start: a.start,
         level: aa?.level ?? null, exec_class: a.analysis?.execution?.class ?? null,
         patterns: [...new Set((aa?.patterns || []).map((p) => p.key))], types: [...(a.types || [])],
-      };
-      trimDispositions(this.dispositions);
+      });
     }
-    const entry = Object.hasOwn(this.dispositions, sessionId) ? this.dispositions[sessionId] : null;
-    await this.db.setValue("dispositions", this.dispositions);
-    return { sessionId, entry };
+    const d = await this.updateDispositions((m) => {
+      if (entryOf) m[sessionId] = entryOf(Object.hasOwn(m, sessionId) ? m[sessionId] : null);
+      else if (typeof sessionId === "string" && Object.hasOwn(m, sessionId)) delete m[sessionId];
+    });
+    return { sessionId, entry: typeof sessionId === "string" && Object.hasOwn(d, sessionId) ? d[sessionId] : null };
   }
 
   /**
@@ -1373,9 +1591,17 @@ export class EngineHost {
     const at = Date.now();
     const info = this.baselineInfo || {};
     const ids = Array.isArray(info.accepted_ids) ? info.accepted_ids.filter((x) => x !== sessionId) : [];
+    // the range it covers takes in the session, as learning does (an undo leaves it: the session's history stays)
+    const span = widen(info, agg.start, agg.end, this.baseline);
+    // a baseline of only some source IPs holds this session's too now, as learning adds the run's: its source IP joins the
+    // list unless an entry covers it, and is kept in accepted_source_ips so that an undo can take it out again
+    const ip = parseHosts([agg.entity]).hosts[0], list = Array.isArray(info.sourceIps) && info.sourceIps.length ? info.sourceIps : null;
+    const add = list && ip && !list.some((h) => cidrEntry(h)?.contains(agg.entity)) ? ip : null;
+    const ips = add ? { sourceIps: parseHosts([...list, add]).hosts,
+                        accepted_source_ips: [...new Set([...(Array.isArray(info.accepted_source_ips) ? info.accepted_source_ips : []), add])] } : {};
     await this.commitBaseline(store, {
       replace: false, docs: [docOf(fp, { accepted_at: at }, { baseline: true })], profiles,
-      info: { ...info, sessions: store.size, accepted_ids: [...ids, sessionId] },
+      info: { ...info, ...(span.from !== undefined ? span : {}), sessions: store.size, accepted_ids: [...ids, sessionId], ...ips },
     });
     this.log(`Added ${sessionId} to the baseline as normal behaviour.`);
     return { sessionId, accepted_at: at, sessions: store.size };
@@ -1386,11 +1612,18 @@ export class EngineHost {
     this.refuseFuture();
     if (!this.accepted(sessionId)) throw new Error("This session was not accepted as normal.");
     const store = this.baseline.clone();
+    const { entity } = store.meta(store.rowOf(sessionId));
     store.remove([sessionId]);
-    const info = this.baselineInfo;
+    const { sourceIps, accepted_source_ips: added, ...info } = this.baselineInfo;
+    // the source IP its accept added to the list goes again, unless another session of the baseline is from it
+    const ip = parseHosts([entity]).hosts[0];
+    const drop = Array.isArray(added) && added.includes(ip) && ![...store.rows()].some((r) => store.meta(r).entity === entity);
+    const list = Array.isArray(sourceIps) ? sourceIps.filter((h) => !drop || h !== ip) : sourceIps;
+    const left = Array.isArray(added) ? added.filter((h) => !drop || h !== ip) : [];
     await this.commitBaseline(store, {
       replace: false, profiles: this.profiles, delDocs: [sessionId],
-      info: { ...info, sessions: store.size, accepted_ids: info.accepted_ids.filter((x) => x !== sessionId) },
+      info: { ...info, sessions: store.size, accepted_ids: info.accepted_ids.filter((x) => x !== sessionId),
+              ...(list?.length ? { sourceIps: list } : {}), ...(left.length ? { accepted_source_ips: left } : {}) },
     });
     this.log(`Removed ${sessionId} from the baseline's vectors.`);
     return { sessionId, sessions: store.size };
@@ -1438,7 +1671,9 @@ export class EngineHost {
     const clusterEvidence = (anomaly?.cluster?.id && this.run.cluster_evidence?.[anomaly.cluster.id]) || null;
     // accepted as normal: when (its baseline document's accepted_at)
     const accepted = this.accepted(sessionId) ? { at: (await this.db.getDoc("baseline", sessionId))?.accepted_at ?? null } : null;
-    return { collection: name, doc, anomaly, neighbours, clusterEvidence, accepted,
+    // the thresholds the run compared the session with (the session panel's Result line)
+    const thresholds = name === "live" ? this.run?.thresholds ?? null : null;
+    return { collection: name, doc, anomaly, neighbours, clusterEvidence, accepted, thresholds,
              spl: buildRawEventsSpl(this.cfg, doc?.entity || sessionId.split("@")[0], this.drillSource(name)) };
   }
 
@@ -1579,6 +1814,7 @@ export class EngineHost {
 
   // ------------------------------------------------------------------ portability
   async rpc_exportBundle() {
+    await this.readDispositions(); // those saved in another tab too
     // the live rows and their documents only: rows taken out (an undone accept as normal, a session built again) stay in the
     // stored collection, so a copy of it is compacted; the stored collection is not changed
     const store = this.baseline.alive === this.baseline.n ? this.baseline : this.baseline.clone().compact();
@@ -1586,7 +1822,8 @@ export class EngineHost {
     const buf = encodeBundle({
       // a legacy baseline exports as legacy, so it can only be imported where it can be used
       meta: { exported_at: Date.now(), format_version: formatOf(this.baselineInfo), cfg: this.cfg, profiles: this.profiles.toJSON(),
-              tune: this.tuneResult, baseline_info: this.baselineInfo, dispositions: this.dispositions },
+              tune: this.tuneResult, baseline_info: this.baselineInfo, dispositions: this.dispositions,
+              thresholds_set: this.settings.thresholdsSet === true },
       collections: { baseline: store }, docs: { baseline: docs },
     });
     return { data: buf, bytes: buf.byteLength, sessions: this.baseline.size };
@@ -1606,9 +1843,9 @@ export class EngineHost {
         + "or log files (or import the bundle into the version that exported it).");
     }
     this.checkEmbedding(store.dim);
-    if (!meta.profiles) throw new Error("bundle has no host profiles");
+    if (!meta.profiles) throw new Error("bundle has no source IP profiles");
     let profiles;
-    try { profiles = ProfileStore.fromJSON(meta.profiles); } catch (e) { throw new Error(`bundle host profiles are unreadable: ${e.message}`); }
+    try { profiles = ProfileStore.fromJSON(meta.profiles); } catch (e) { throw new Error(`bundle source IP profiles are unreadable: ${e.message}`); }
     const all = docs.baseline || [];
     if (!Array.isArray(all) || all.some((d) => !d || typeof d.session_id !== "string")) throw new Error("bundle documents are malformed");
     // documents of sessions the bundle's collection holds (older bundles can carry those of removed rows), each of the shape the
@@ -1619,32 +1856,44 @@ export class EngineHost {
       const n = held.length - bdocs.length;
       this.log(`${n} bundle document${n === 1 ? "" : "s"} had features, edges or signals of the wrong type and ${n === 1 ? "was" : "were"} not imported.`, "warn");
     }
-    const cfg = this.importedConfig(meta.cfg || {});
+    this.importedConfig(meta.cfg || {}); // says what falls back; the save takes it over the stored record (below)
     // keep only known, well-typed fields: the UI renders these and charts the histograms; the format and
     // session settings are set after cleaning, from the bundle itself, so they cannot be lost
     const cleaned = cleanBaselineInfo(meta.baseline_info);
     const params = cleanSessionParams(meta.baseline_info?.session_params);
     const info = { ...cleaned, sessions: store.size, imported_at: Date.now(), format_version: meta.format_version, ...(params ? { session_params: params } : {}) };
     const tuneResult = cleanTune(meta.tune);
+    // whether the bundle's thresholds were set for its baseline, as it says; a bundle from before says nothing: then
+    // thresholds that are not the defaults were set by someone. Its config keys and thresholdsSet go over the stored record
+    // in the same save; the other settings stay as stored
+    let rec = null;
+    const config = (stored) => {
+      const cur = configRecord(stored);
+      const c = this.importedConfig(meta.cfg || {}, cur.cfg, { quiet: true });
+      rec = { cfg: c, settings: { ...cur.settings,
+        thresholdsSet: typeof meta.thresholds_set === "boolean" ? meta.thresholds_set : importedThresholdsSet(meta.cfg, c) } };
+      return rec;
+    };
     await this.commitBaseline(store, { replace: true, docs: bdocs, profiles, info,
-      values: { config: { cfg, settings: this.settings }, tune: tuneResult ?? undefined } });
+      values: { config, tune: tuneResult ?? undefined } });
     const was = this.cfg;
-    this.cfg = cfg;
+    this.adoptConfig(rec);
     this.noteSessionChange(was);
     this.tuneResult = tuneResult;
     this.log(`Imported baseline bundle: ${store.size} sessions`);
-    // the bundle's dispositions join this browser's; for a session both have, the newer one wins
-    const merged = mergeDispositions(this.dispositions, cleanDispositions(meta.dispositions));
-    if (merged) {
-      await this.db.setValue("dispositions", this.dispositions);
-      this.log(`Merged ${merged} disposition${merged === 1 ? "" : "s"} from the bundle (for a session with two, the newer one is kept).`);
-    }
+    // the bundle's dispositions join this browser's, as stored (another tab's included); for a session both have, the newer
+    // one wins
+    const theirs = cleanDispositions(meta.dispositions);
+    let merged = 0;
+    if (Object.keys(theirs).length) await this.updateDispositions((m) => { merged = mergeDispositions(m, theirs); });
+    if (merged) this.log(`Merged ${merged} disposition${merged === 1 ? "" : "s"} from the bundle (for a session with two, the newer one is kept).`);
     await this.dropLegacyRun();
     return { imported: "bundle", sessions: store.size };
   }
 
   async rpc_exportRun({ format = "json" }) {
     if (!this.run) throw new Error("no detection run");
+    await this.readDispositions(); // those saved in another tab too
     // dispositions of this run's sessions (runs made by an older version have none)
     const legacy = this.runLegacy();
     const dispositionOf = (id) => (!legacy && Object.hasOwn(this.dispositions, id) ? this.dispositions[id] : null);

@@ -5,8 +5,11 @@
 //
 //   node tools/check_package.mjs [dist/fortiprint-<version>.spl]   (npm run check)
 //
+// With no path it checks dist/fortiprint-<version>.spl for the version fortiprint/default/app.conf names
+// (not the file name that sorts last: 0.9.0 sorts after 0.10.0), and exits 1 if that package is missing.
+//
 // Prints one line per check (PASS / WARN / FAIL) and exits 1 if any check fails.
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join, dirname, extname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
@@ -16,9 +19,17 @@ const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const APP = "fortiprint";
 let file = process.argv[2];
 if (!file) {
-  const spls = readdirSync(join(here, "dist")).filter((f) => f.startsWith(`${APP}-`) && f.endsWith(".spl")).sort();
-  if (!spls.length) { console.error("no package in dist/; run npm run package"); process.exit(1); }
-  file = join(here, "dist", spls.at(-1));
+  // the package of the app's current version: app.conf's [id] version, as package.mjs names it
+  let stanza = null, version = null;
+  for (const line of readFileSync(join(here, APP, "default", "app.conf"), "utf8").split(/\r?\n/)) {
+    const s = line.match(/^\s*\[([^\]]*)\]\s*$/);
+    if (s) { stanza = s[1]; continue; }
+    const kv = line.match(/^\s*version\s*=\s*(.*?)\s*$/);
+    if (kv && stanza === "id") version = kv[1];
+  }
+  if (!version) { console.error(`no [id] version in ${APP}/default/app.conf`); process.exit(1); }
+  file = join(here, "dist", `${APP}-${version}.spl`);
+  if (!existsSync(file)) { console.error(`no package for version ${version} in dist/ (${APP}-${version}.spl); run npm run package`); process.exit(1); }
 }
 
 const results = [];

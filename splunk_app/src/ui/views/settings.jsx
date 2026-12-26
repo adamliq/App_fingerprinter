@@ -1,45 +1,12 @@
-import { useContext, useState, useEffect } from "preact/hooks";
+import { useContext, useState, useEffect, useMemo } from "preact/hooks";
 import { Ctx } from "../app.jsx";
-import { Card, BLOCKED_HELP } from "../components.jsx";
-import { dmFilterWarnings, validateSource, DEFAULT_DATA_MODEL } from "../../splunk/spl.js";
-import { parseApprovedSources, parseAssetRoles, formatApprovedSources, formatAssetRoles } from "../../engine/config.js";
-import { p99Help, SESSION_CAP_HELP, RARE_PEER_HELP, AUTH_REPEAT_HELP } from "../triage.js";
-
-// [key, label, help, type, {min, max, step}]
-const GROUPS = [
-  ["Sessions (the \"post-logon\" window)", "Changing these changes what a session is: rebuild the baseline afterwards.", [
-    ["idle_gap", "Idle gap (s)", "Silence that ends one activity session and lets the next one start.", "number", { min: 60, step: 60 }],
-    ["window", "Window (s)", "How much of each session is fingerprinted, from its first flow. 0 = whole session.", "number", { min: 0, step: 60 }],
-    ["session_cap", "Session cap", SESSION_CAP_HELP, "select", { numeric: true, options: [[0, "off"], [14400, "4 hours"], [21600, "6 hours"], [28800, "8 hours"], [43200, "12 hours"], [86400, "24 hours"]] }],
-    ["min_flows", "Minimum flows", "Shorter sessions are skipped.", "number", { min: 1 }],
-    ["sources", "Sources", "Which source IPs get sessions. A source IP list on the Data & baseline tab replaces this for that search.", "select", { options: [["internal", "internal only"], ["all", "all"]] }],
-  ]],
-  ["Key signals", "The signals named in the fingerprint text. Attack-type signals drive the attack assessment; the others describe execution and context.", [
-    ["min_history", "Minimum history", "Sessions a source IP needs before novelty signals other than rare external peers fire.", "number", { min: 0 }],
-    ["rare_peer_max_sources", "Rare peer: fewer source IPs than", RARE_PEER_HELP, "number", { min: 0 }],
-    ["burst_window", "Burst window (s)", "Window for machine-speed fan-out.", "number", { min: 1 }],
-    ["burst_distinct", "Burst distinct peers", "Distinct internal destination IPs inside the burst window.", "number", { min: 2 }],
-    ["sweep_hosts", "Sweep hosts", "Hosts on one service that make a horizontal sweep.", "number", { min: 2 }],
-    ["vscan_ports", "Scan ports", "Services (port/protocol, any protocol) on one host that make a vertical scan.", "number", { min: 2 }],
-    ["lateral_hosts", "Lateral hosts", "Internal hosts the firewall permitted admin-port connections to (also the count for blocked admin-port attempts).", "number", { min: 1 }],
-    ["deny_ratio", "Blocked share", `Share of flows blocked, counted on edges no other signal explains, from 10 flows. ${BLOCKED_HELP}`, "number", { min: 0, max: 1, step: 0.01 }],
-    ["beacon_min_flows", "Beacon min flows", "Flows to one peer before periodicity is judged.", "number", { min: 3 }],
-    ["beacon_max_cv", "Beacon max CV", "Coefficient of variation of inter-arrival times.", "number", { min: 0, max: 1, step: 0.01 }],
-    ["upload_bytes", "Upload bytes", "Bytes sent to one peer.", "number", { min: 0, step: 1000000 }],
-    ["upload_ratio", "Upload ratio", "Sent / received.", "number", { min: 1, step: 0.5 }],
-    ["retry_min_flows", "Retry flows", "Fully blocked flows on one destination and service that make repeated blocked attempts.", "number", { min: 2 }],
-    ["auth_repeat_flows", "Authentication repeats", AUTH_REPEAT_HELP, "number", { min: 2 }],
-    ["broad_hosts", "Broad discovery hosts", "Internal hosts that each get several services, for broad discovery.", "number", { min: 2 }],
-    ["broad_services", "Broad discovery services", "Services per host that count towards broad discovery.", "number", { min: 2 }],
-    ["min_timing_intervals", "Minimum timing intervals", "Intervals a connection needs before its timing regularity is used.", "number", { min: 2 }],
-  ]],
-  ["Detection", "Takes effect on the next run (or re-score the last one).", [
-    ["outlier_threshold", "OUTLIER threshold", "Nearest baseline similarity below this = OUTLIER.", "number", { min: -1, max: 1, step: 0.005 }],
-    ["cluster_threshold", "CLUSTER threshold", "Similarity at or above this links sessions from different source IPs.", "number", { min: 0, max: 1, step: 0.001 }],
-    ["cluster_min_hosts", "CLUSTER min hosts", "Distinct source IPs a cluster needs.", "number", { min: 2 }],
-    ["cluster_require_signals", "CLUSTER needs signals", "Only sessions with a severity ≥ 2 signal can cluster (keeps routine jobs out).", "checkbox", {}],
-  ]],
-];
+import { Card } from "../components.jsx";
+import { dmFilterWarnings, DEFAULT_DATA_MODEL } from "../../splunk/spl.js";
+import { p99Help, optionsWith, CAP_OUTLIER_OFF } from "../triage.js";
+import { GROUPS, checkSettingsForm, refusedText, engineRefusal, settingsFields, savedElsewhereNote, SAVED_ELSEWHERE_ID, SETTINGS_SAME,
+  settingsToSave, pendingFields, sourceErrors } from "../settingsform.js";
+import { savedElsewhere } from "../drafts.js";
+import { useDraft } from "../usedraft.js";
 
 // [value, label, help] for settings.source
 const SOURCES = [
@@ -52,51 +19,85 @@ const SOURCES = [
 ];
 
 export function SettingsView() {
-  const { engine, env, status, refresh, toast } = useContext(Ctx);
-  const [cfg, setCfg] = useState(status.cfg);
-  const [nets, setNets] = useState(status.cfg.internal_nets.join("\n"));
-  const [baseSearch, setBaseSearch] = useState(status.settings.baseSearch);
-  const [sliceEvents, setSliceEvents] = useState(status.settings.sliceEvents);
-  const [src, setSrc] = useState(() => pickSource(status.settings));
+  const { engine, env, status, setStatus, refresh, refuseBusy, toast, drafts } = useContext(Ctx);
+  // The fields, filled from the stored config and settings (settingsform.js settingsFields): a field not edited follows them
+  // (a refresh, another tab's save the engine took over); an edited one keeps what was typed until Save or Reset to
+  // defaults (drafts.js), also while another view is shown: the draft is kept in drafts.current.settings (app.jsx unmounts
+  // this view when another tab of the page is chosen, and marks the Settings tab while the kept draft has edits). An edited
+  // field another tab saved with another value is listed in a note above the buttons, if Save would send or refuse it
+  // (settingsform.js pendingFields, as the tab's mark counts: not a field the chosen data source hides, which Save leaves as
+  // stored). A number field is compared as the number it reads as ("0.950" is the stored 0.95: not edited, never listed).
+  const { draft, edit, take, reset } = useDraft(settingsFields(status.cfg, status.settings), SETTINGS_SAME, drafts.current.settings);
+  // kept at each render, not in an effect: a tab chosen right after a keystroke unmounts the view before its effects run
+  drafts.current.settings = draft;
+  const v = draft.values;
+  const cfg = Object.fromEntries(GROUPS.flatMap(([, , fields]) => fields.map(([k]) => [k, v[k]])));
+  const nets = v.internal_nets, baseSearch = v.baseSearch, sliceEvents = v.sliceEvents;
+  // as typed (a data model field emptied stays empty while it is edited; a save fills the default in)
+  const src = { source: v.source, dataModel: v.dataModel, dmFilter: v.dmFilter, dmSummariesOnly: v.dmSummariesOnly };
   // the annotation lists, one entry per line
-  const [approved, setApproved] = useState(() => formatApprovedSources(status.cfg.approved_sources));
-  const [roles, setRoles] = useState(() => formatAssetRoles(status.cfg.asset_roles));
-  useEffect(() => { setCfg(status.cfg); setNets(status.cfg.internal_nets.join("\n")); setBaseSearch(status.settings.baseSearch); setSliceEvents(status.settings.sliceEvents); setSrc(pickSource(status.settings));
-                    setApproved(formatApprovedSources(status.cfg.approved_sources)); setRoles(formatAssetRoles(status.cfg.asset_roles)); },
-            [status.cfg, status.settings]);
+  const approved = v.approved_sources, roles = v.asset_roles;
+  const pending = pendingFields(draft, status);
+  const elsewhere = savedElsewhere(draft, SETTINGS_SAME).filter((k) => pending.includes(k));
+  // the fields a save refused: each stays marked (aria-invalid and a note beside it) until its value passes the save's
+  // checks again or the form is filled again (its save, Reset to defaults); the note follows the value as it is edited
+  const [refused, setRefused] = useState({});
+
+  const form = { cfg, nets, sliceEvents, approved, roles };
+  const live = useMemo(() => (Object.keys(refused).length ? checkSettingsForm(form, status.cfg).problems : []),
+    [refused, draft.values, status.cfg]);
+  const marks = Object.fromEntries(live.filter((p) => refused[p.key]).map((p) => [p.key, p]));
+  useEffect(() => {
+    const keep = Object.keys(refused).filter((k) => marks[k]);
+    if (keep.length < Object.keys(refused).length) setRefused(Object.fromEntries(keep.map((k) => [k, true])));
+  }, [live]);
+  // A field is a div holding a label element (for=) with the label alone, so the input's name is the label: the note and the help
+  // beside it are its description (aria-describedby), never part of the name. The refusal itself is announced once, by the
+  // toast (role=alert); the note has no live role, so editing a refused field (its note follows the value) announces nothing.
+  // field(k, help): the input's id, aria-describedby (the note while marked, then the help when the field has one) and
+  // aria-invalid while marked.
+  const field = (k, help = true) => {
+    const ids = [marks[k] && `fp-set-${k}-err`, help && `fp-set-${k}-help`].filter(Boolean);
+    return { id: `fp-set-${k}`, ...(ids.length ? { "aria-describedby": ids.join(" ") } : {}), ...(marks[k] ? { "aria-invalid": "true" } : {}) };
+  };
+  // the note beside a marked field (a function, not a component: a component made here would be a new one each render)
+  const markNote = (k) => (marks[k] ? <span id={`fp-set-${k}-err`} class="fp-small fp-errtext">{marks[k].note}</span> : null);
 
   const save = async () => {
-    const internal = nets.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
-    const bad = internal.filter((c) => !/^[0-9a-fA-F:.]+\/\d{1,3}$/.test(c));
-    if (bad.length) { toast(`Not CIDR: ${bad.join(", ")}`, "error"); return; }
-    const out = {};
-    for (const [, , fields] of GROUPS) for (const [k, , , type, o] of fields) out[k] = type === "number" || o?.numeric ? Number(cfg[k]) : cfg[k];
-    if (Object.values(out).some((v) => typeof v === "number" && !Number.isFinite(v))) { toast("Every number must be filled in", "error"); return; }
-    const slice = Number(sliceEvents);
-    if (!Number.isFinite(slice) || slice < 100000) { toast("Events per search must be at least 100,000", "error"); return; }
-    const ap = parseApprovedSources(approved), ar = parseAssetRoles(roles);
-    const listErrs = [...ap.errors, ...ar.errors];
-    if (listErrs.length) { toast(listErrs.length > 3 ? `${listErrs.slice(0, 3).join("; ")}; and ${listErrs.length - 3} more` : listErrs.join("; "), "error"); return; }
-    out.approved_sources = ap.entries;
-    out.asset_roles = ar.entries;
-    // with raw events selected the data model fields are hidden: keep their saved values rather than
-    // let an unfinished edit there block (or silently break) the save
-    const dm = src.source === "raw" ? pickSource(status.settings)
-      : { ...src, dataModel: src.dataModel.trim() || DEFAULT_DATA_MODEL, dmFilter: src.dmFilter.trim() };
-    const errs = src.source === "raw" ? [] : sourceErrors(dm);
-    if (errs.length) { toast(errs.join("; "), "error"); return; }
-    try {
-      await engine.call("setConfig", { cfg: { ...out, internal_nets: internal }, settings: {
-        // likewise the base search, hidden under the data-model sources
-        baseSearch: src.source === "raw" ? baseSearch.trim() || "`fortiprint_traffic`" : status.settings.baseSearch, sliceEvents: slice,
-        source: src.source, dataModel: dm.dataModel, dmFilter: dm.dmFilter, dmSummariesOnly: !!dm.dmSummariesOnly,
-      } });
-    } catch (e) {
-      toast(`Settings not saved: ${e.message || e}`, "error");
+    // settingsform.js settingsToSave: the form's checks, and only the values changed on this page (another tab's save since
+    // the form was filled keeps the rest); a field the chosen data source hides keeps its saved value
+    const s = settingsToSave(v, status);
+    if (s.problems.length) {
+      setRefused(Object.fromEntries(s.problems.map((p) => [p.key, true])));
+      toast(refusedText(s.problems), "error");
       return;
     }
+    if (s.sourceErrors.length) { toast(s.sourceErrors.join("; "), "error"); return; }
+    if (refuseBusy()) return; // another operation runs: the engine would refuse the save (the edits are kept)
+    let saved;
+    try {
+      saved = await engine.call("setConfig", { cfg: s.cfg, settings: s.settings });
+    } catch (e) {
+      // the engine's own refusal names config keys: the fields' labels instead, and the fields marked
+      const r = engineRefusal(e.message || e);
+      if (r.keys.length) setRefused(Object.fromEntries(r.keys.map((k) => [k, true])));
+      toast(`Settings not saved: ${r.text}`, "error");
+      return;
+    }
+    setRefused({});
+    // the form shows what was saved, at once (its fields are no longer edited)
+    setStatus(saved);
+    reset(settingsFields(saved.cfg, saved.settings));
     await refresh();
     toast("Settings saved");
+  };
+  // Use the saved values: the note and its button go, so the focus moves to the first listed field (it now holds the saved
+  // value; the note lists only fields the page shows), else to Save settings: a keyboard or screen reader user keeps their
+  // place instead of being sent back to the page's start
+  const useSaved = () => {
+    const keys = elsewhere;
+    take(keys);
+    (keys.map((k) => document.getElementById(`fp-set-${k}`)).find(Boolean) || document.getElementById("fp-set-save"))?.focus();
   };
   const dmErrs = src.source === "raw" ? [] : sourceErrors(src, "dataModel");
   const filterErrs = src.source === "raw" ? [] : sourceErrors(src, "dmFilter");
@@ -105,22 +106,22 @@ export function SettingsView() {
     <div class="fp-steps">
       <Card title="Data source" sub="Where FortiPrint reads FortiGate traffic from. The defaults can be redefined for every user of the app in Settings → Advanced search → Search macros.">
         <label class="fp-field">Read traffic from
-          <select value={src.source} onChange={(e) => setSrc((x) => ({ ...x, source: e.target.value }))}>
+          <select id="fp-set-source" value={src.source} onChange={(e) => edit("source", e.target.value)}>
             {SOURCES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
           <span class="fp-small" style={{ color: "var(--text-tertiary)" }}>{SOURCES.find(([v]) => v === src.source)?.[2]}</span>
         </label>
         {src.source === "raw" ? (
           <label class="fp-field" style={{ marginTop: "10px" }}>Base search (default: the fortiprint_traffic macro)
-            <textarea rows="2" value={baseSearch} onInput={(e) => setBaseSearch(e.target.value)} spellcheck={false} />
+            <textarea id="fp-set-baseSearch" rows="2" value={baseSearch} onInput={(e) => edit("baseSearch", e.target.value)} spellcheck={false} />
           </label>
         ) : <><div class="fp-grid cols-2" style={{ marginTop: "10px" }}>
           <label class="fp-field" title="The data model and its root dataset, whose name prefixes the fields (All_Traffic.src ...).">Data model (Model.Dataset)
-            <input value={src.dataModel} placeholder={DEFAULT_DATA_MODEL} onInput={(e) => setSrc((x) => ({ ...x, dataModel: e.target.value }))} spellcheck={false} />
+            <input id="fp-set-dataModel" value={src.dataModel} placeholder={DEFAULT_DATA_MODEL} onInput={(e) => edit("dataModel", e.target.value)} spellcheck={false} />
             {dmErrs.map((w) => <span key={w} class="fp-small fp-errtext" role="alert">{w}</span>)}
           </label>
           <label class="fp-field" title="A where-clause filter that keeps only FortiGate traffic. Use fields every summary has (sourcetype, index, host, source) or the model's own (All_Traffic.vendor_product ...). Left empty, the fortiprint_dm_filter macro is used; index=* reads every event the model holds.">Filter (empty: the fortiprint_dm_filter macro)
-            <input value={src.dmFilter} placeholder="`fortiprint_dm_filter`" onInput={(e) => setSrc((x) => ({ ...x, dmFilter: e.target.value }))} spellcheck={false} />
+            <input id="fp-set-dmFilter" value={src.dmFilter} placeholder="`fortiprint_dm_filter`" onInput={(e) => edit("dmFilter", e.target.value)} spellcheck={false} />
             {filterErrs.map((w) => <span key={w} class="fp-small fp-errtext" role="alert">{w}</span>)}
             {dmFilterWarnings(src).map((w) => <span key={w} class="fp-small fp-warntext" role="status">{w}</span>)}
           </label>
@@ -128,52 +129,79 @@ export function SettingsView() {
           {/* below the grid, not in it: a third grid item would narrow the two inputs on wide screens */}
           {src.source === "tstats" && (
             <label class="fp-field" style={{ marginTop: "10px" }} title="summariesonly=true: read only what the acceleration has already summarized. Recent data not yet summarized is silently left out, and a range reaching past the summary range comes back partly summarized (summaries are built per index bucket), so keep baseline ranges inside it.">
-              <span class="fp-check"><input type="checkbox" checked={!!src.dmSummariesOnly} onChange={(e) => setSrc((x) => ({ ...x, dmSummariesOnly: e.target.checked }))} /> Accelerated summaries only</span>
+              <span class="fp-check"><input id="fp-set-dmSummariesOnly" type="checkbox" checked={!!src.dmSummariesOnly} onChange={(e) => edit("dmSummariesOnly", e.target.checked)} /> Accelerated summaries only</span>
               <span class="fp-small" style={{ color: "var(--text-tertiary)" }}>Faster, but skips time the acceleration has not summarized yet.</span>
             </label>
           )}
         </>}
-        <label class="fp-field" style={{ marginTop: "10px" }} title="Long time ranges are searched in consecutive slices, each its own Splunk job aimed at about this many events. The app also keeps each job under your role's search disk quota (a job peaks at up to about 45 MB per million events) and retries a slice smaller if Splunk finalizes it. At tens of millions of events a day, set this to about a quarter of a day's events and give analysts about 90 MB of disk quota per million of it. Reading accelerated summaries (tstats) also uses about 100–170 MB per million events of the search head's temporary disk, which the quota does not count: lower this if that disk is tight.">Events per Splunk search job (time slicing)
-          <input type="number" min="100000" step="500000" value={sliceEvents} onInput={(e) => setSliceEvents(e.target.value)} />
-        </label>
-        <label class="fp-field" style={{ marginTop: "10px" }}>Internal networks (CIDR, one per line)
-          <textarea rows="5" value={nets} onInput={(e) => setNets(e.target.value)} spellcheck={false} />
-        </label>
+        <div class="fp-field" style={{ marginTop: "10px" }} title="Long time ranges are searched in consecutive slices, each its own Splunk job aimed at about this many events. The app also keeps each job under your role's search disk quota (a job peaks at up to about 45 MB per million events) and retries a slice smaller if Splunk finalizes it. At tens of millions of events a day, set this to about a quarter of a day's events and give analysts about 90 MB of disk quota per million of it. Reading accelerated summaries (tstats) also uses about 100–170 MB per million events of the search head's temporary disk, which the quota does not count: lower this if that disk is tight.">
+          <label for="fp-set-sliceEvents">Events per Splunk search job (time slicing)</label>
+          <input type="number" min="100000" step="500000" value={sliceEvents} onInput={(e) => edit("sliceEvents", e.target.value)} {...field("sliceEvents", false)} />
+          {markNote("sliceEvents")}
+        </div>
+        <div class="fp-field" style={{ marginTop: "10px" }}>
+          <label for="fp-set-internal_nets">Internal networks (CIDR, one per line)</label>
+          <textarea rows="5" value={nets} onInput={(e) => edit("internal_nets", e.target.value)} spellcheck={false} {...field("internal_nets", false)} />
+          {markNote("internal_nets")}
+        </div>
       </Card>
       {GROUPS.map(([title, sub, fields]) => (
         <Card key={title} title={title} sub={sub}>
           <div class="fp-grid cols-3">
-            {fields.map(([k, label, text, type, o]) => { const help = text + p99Help(status.tune, k); return (
-              <label class="fp-field" key={k} title={help}>
-                {type === "checkbox" ? (
-                  <span class="fp-check"><input type="checkbox" checked={!!cfg[k]} onChange={(e) => setCfg((c) => ({ ...c, [k]: e.target.checked }))} /> {label}</span>
-                ) : <>{label}
-                  {type === "select" ? (
-                    <select value={cfg[k]} onChange={(e) => setCfg((c) => ({ ...c, [k]: e.target.value }))}>{optionsWith(o.options, cfg[k]).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-                  ) : <input type="number" min={o.min} max={o.max} step={o.step || 1} value={cfg[k]} onInput={(e) => setCfg((c) => ({ ...c, [k]: e.target.value }))} />}
-                </>}
-                <span class="fp-small" style={{ color: "var(--text-tertiary)" }}>{help}</span>
-              </label>
+            {fields.map(([k, label, text, type, o]) => {
+              // a setting for sessions cut with a session cap: without the cap chosen above (saved or not) it stays editable,
+              // since a stored run or a file cut with the cap still uses it, and its help says so
+              const capOff = !!o.needsCap && Number(cfg.session_cap) === 0;
+              const help = text + p99Help(status.tune, k) + (capOff ? CAP_OUTLIER_OFF : "");
+              const helpText = <span id={`fp-set-${k}-help`} class="fp-small" style={{ color: "var(--text-tertiary)" }}>{help}</span>;
+              return type === "checkbox" ? (
+                <div class="fp-field" key={k} title={help}>
+                  <label class="fp-check"><input type="checkbox" checked={!!cfg[k]} onChange={(e) => edit(k, e.target.checked)} {...field(k)} /> {label}</label>
+                  {helpText}
+                </div>
+              ) : (
+              <div class="fp-field" key={k} title={help}>
+                <label for={`fp-set-${k}`}>{label}</label>
+                {type === "select" ? (
+                  <select value={cfg[k]} onChange={(e) => edit(k, e.target.value)} {...field(k)}>{optionsWith(o.options, cfg[k]).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                ) : type === "optional" ? (
+                  <input type="number" min={o.min} max={o.max} step={o.step || 1} value={cfg[k] ?? ""} placeholder="same as OUTLIER"
+                         onInput={(e) => edit(k, e.target.value)} {...field(k)} />
+                ) : <input type="number" min={o.min} max={o.max} step={o.step || 1} value={cfg[k]} onInput={(e) => edit(k, e.target.value)} {...field(k)} />}
+                {markNote(k)}
+                {helpText}
+              </div>
             ); })}
           </div>
         </Card>
       ))}
       <Card title="Approved sources and asset roles" sub="Annotations only: they never change signals or scores, and take effect on the next run or re-score.">
         <div class="fp-grid cols-2">
-          <label class="fp-field">Approved sources
-            <textarea rows="5" value={approved} onInput={(e) => setApproved(e.target.value)} spellcheck={false}
-                      placeholder="10.30.5.10/32, vulnerability scanner, SecOps, 2027-06-30" />
-            <span class="fp-small" style={{ color: "var(--text-tertiary)" }}>One entry per line: CIDR, purpose, owner, expiry (YYYY-MM-DD, optional), e.g. <span class="fp-mono">10.30.5.10/32, vulnerability scanner, SecOps, 2027-06-30</span>. Lines starting with # are ignored.</span>
-          </label>
-          <label class="fp-field">Asset roles
-            <textarea rows="5" value={roles} onInput={(e) => setRoles(e.target.value)} spellcheck={false} placeholder="10.30.0.0/16, server" />
-            <span class="fp-small" style={{ color: "var(--text-tertiary)" }}>One entry per line: CIDR, role, e.g. <span class="fp-mono">10.30.0.0/16, server</span>. The most specific range wins.</span>
-          </label>
+          <div class="fp-field">
+            <label for="fp-set-approved_sources">Approved sources</label>
+            <textarea rows="5" value={approved} onInput={(e) => edit("approved_sources", e.target.value)} spellcheck={false}
+                      placeholder="10.30.5.10/32, vulnerability scanner, SecOps, 2027-06-30" {...field("approved_sources")} />
+            {markNote("approved_sources")}
+            <span id="fp-set-approved_sources-help" class="fp-small" style={{ color: "var(--text-tertiary)" }}>One entry per line: CIDR, purpose, owner, expiry (YYYY-MM-DD, optional), e.g. <span class="fp-mono">10.30.5.10/32, vulnerability scanner, SecOps, 2027-06-30</span>. Lines starting with # are ignored.</span>
+          </div>
+          <div class="fp-field">
+            <label for="fp-set-asset_roles">Asset roles</label>
+            <textarea rows="5" value={roles} onInput={(e) => edit("asset_roles", e.target.value)} spellcheck={false} placeholder="10.30.0.0/16, server" {...field("asset_roles")} />
+            {markNote("asset_roles")}
+            <span id="fp-set-asset_roles-help" class="fp-small" style={{ color: "var(--text-tertiary)" }}>One entry per line: CIDR, role, e.g. <span class="fp-mono">10.30.0.0/16, server</span>. The most specific range wins.</span>
+          </div>
         </div>
       </Card>
+      {elsewhere.length > 0 && <div class="fp-row" style={{ alignItems: "flex-start" }}>
+        <p id={SAVED_ELSEWHERE_ID} class="fp-note" role="status" style={{ margin: 0, flex: "1 1 320px" }}>{savedElsewhereNote(elsewhere, draft.stored)}</p>
+        <button class="fp-btn sm" type="button" aria-describedby={SAVED_ELSEWHERE_ID} onClick={useSaved}>Use the saved values</button>
+      </div>}
       <div class="fp-row">
-        <button class="fp-btn primary" type="button" onClick={save}>Save settings</button>
-        <button class="fp-btn" type="button" onClick={async () => { if (confirm("Reset all settings to the defaults?")) { await engine.call("resetConfig"); await refresh(); toast("Defaults restored"); } }}>Reset to defaults</button>
+        <button id="fp-set-save" class="fp-btn primary" type="button" onClick={save}>Save settings</button>
+        <button class="fp-btn" type="button" onClick={async () => {
+          // every field shows the defaults, edited or not
+          if (!refuseBusy() && confirm("Reset all settings to the defaults?")) { setRefused({}); const st = await engine.call("resetConfig"); setStatus(st); reset(settingsFields(st.cfg, st.settings)); await refresh(); toast("Defaults restored"); }
+        }}>Reset to defaults</button>
       </div>
       <Card title="About this page" sub="Everything below the Splunk search runs in this browser tab.">
         <dl class="fp-kv">
@@ -186,21 +214,4 @@ export function SettingsView() {
       </Card>
     </div>
   );
-}
-
-// a select's options, plus the current value when it is not one of them (e.g. a session cap set with the
-// Python CLI and imported), so the page shows what is in use
-function optionsWith(options, value) {
-  return options.some(([v]) => String(v) === String(value)) ? options : [...options, [value, `${value} s`]];
-}
-
-// the engine's own checks on the data model fields (it refuses the save otherwise), worded for the page
-function sourceErrors(x, only = null) {
-  const v = { dataModel: x.dataModel.trim() || DEFAULT_DATA_MODEL, dmFilter: x.dmFilter.trim() };
-  return validateSource(only ? { [only]: v[only] } : v).map((e) => e[0].toUpperCase() + e.slice(1));
-}
-
-function pickSource(st) {
-  return { source: st.source || "raw", dataModel: st.dataModel || "Network_Traffic.All_Traffic",
-           dmFilter: st.dmFilter ?? "`fortiprint_dm_filter`", dmSummariesOnly: !!st.dmSummariesOnly };
 }

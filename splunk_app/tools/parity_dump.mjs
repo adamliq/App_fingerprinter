@@ -5,14 +5,56 @@
 // profiles.json, for tests/test_js_parity.py. Also writes each aggregate's
 // connection tables (edgeTable, edgeSequence with 40 rows and 5 intervals), the
 // triage prompt texts and, with a raw log, the JS parser/sessionizer/aggregator's
-// aggregates of it. With --analyst, writes {annotations, analysis} for every
+// aggregates of it and the profiles built from them. With --analyst, writes {annotations, analysis} for every
 // case of tests/analyst_cases.py (annotateAnomaly + heuristicAnalysis). With --lists, writes
-// {problems, networks}: validateKeys of each {approved_sources, asset_roles} case and cidrEntry's
-// [version, prefix length] (or null) of each CIDR text.
+// {problems, networks, internal, classified}: validateKeys of each config case (the annotation lists, internal_nets),
+// cidrEntry's and internalNet's [version, prefix length] (or null) of each CIDR text, and for each probe [nets, ips]
+// NetClassifier's isInternal of each ip (or its error when it refuses the nets).
+//        node tools/parity_dump.mjs --cap <case.json> <out.json>
+// With --cap, builds a baseline from the case's baseline aggregates with its config, auto-tunes it (split by the
+// config's session cap and idle gap) and detects its live aggregates with the case's cut, and writes {tune, thresholds,
+// results}: each result's [session_id, cap_boundary, types, nn_score].
+//        node tools/parity_dump.mjs --load <out.json> <file>...
+// With --load, loads each file alone as the page does (EngineHost loadFiles) and writes, per file, {error} or
+// {aggs, legacy, notes}: the loaded aggregates, whether they are from an older version, and the load's notes.
 import { readFileSync, writeFileSync } from "node:fs";
 import { ProfileStore, fingerprintAgg, HashingEmbedder, makeConfig, sessionize, aggregate, parseText, NetClassifier,
          edgeTable, edgeSequence, annotateAnomaly, heuristicAnalysis, SYSTEM_PROMPT, CONTEXT, IMPACT_SENTENCE,
-         AI_SENTENCE, validateKeys, cidrEntry } from "../src/engine/index.js";
+         AI_SENTENCE, validateKeys, cidrEntry, internalNet, buildBaseline, detect, tune } from "../src/engine/index.js";
+import { SparseVectorStore } from "../src/vdb/sparse.js";
+
+if (process.argv[2] === "--cap") {
+  const [casePath, outPath] = process.argv.slice(3);
+  const c = JSON.parse(readFileSync(casePath, "utf8"));
+  const cfg = makeConfig(c.config);
+  const emb = new HashingEmbedder(2048), store = new SparseVectorStore({ dim: 2048 });
+  const profiles = await buildBaseline(c.baseline, cfg, emb, store);
+  const { loo, cross, ...t } = tune(store, { cut: cfg });
+  const r = await detect(c.live, { cfg, profiles, embedder: emb, store, cut: c.cut });
+  writeFileSync(outPath, JSON.stringify({ tune: t, thresholds: r.thresholds,
+    results: r.results.map((x) => [x.session_id, x.cap_boundary === true, x.types, x.nn_score]) }));
+  process.exit(0);
+}
+
+if (process.argv[2] === "--load") {
+  const [outPath, ...paths] = process.argv.slice(3);
+  const { EngineHost } = await import("../src/worker/host.js");
+  const results = [];
+  for (const p of paths) {
+    const host = new EngineHost(() => {});
+    await host.call("init", { dbName: "parity-load" });
+    const b = readFileSync(p);
+    try {
+      await host.call("loadFiles", { purpose: "live", files: [{ name: p.split("/").pop(), data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }] });
+      const { aggs, summary } = host.datasets.live;
+      results.push({ aggs, legacy: summary.source.legacy_sessions === true, notes: summary.source.notes });
+    } catch (e) {
+      results.push({ error: e.message });
+    }
+  }
+  writeFileSync(outPath, JSON.stringify(results));
+  process.exit(0);
+}
 
 if (process.argv[2] === "--analyst") {
   const [casesPath, outPath] = process.argv.slice(3);
@@ -29,10 +71,15 @@ if (process.argv[2] === "--analyst") {
 
 if (process.argv[2] === "--lists") {
   const [casesPath, outPath] = process.argv.slice(3);
-  const { lists, cidrs } = JSON.parse(readFileSync(casesPath, "utf8"));
+  const { lists, cidrs, probes = [] } = JSON.parse(readFileSync(casesPath, "utf8"));
   writeFileSync(outPath, JSON.stringify({
     problems: lists.map((c) => validateKeys(makeConfig(c))),
     networks: cidrs.map((c) => { const n = cidrEntry(c); return n ? [n.v, n.plen] : null; }),
+    // the internal networks' rule, and how NetClassifier reads the range (its first and last address in it, or its error)
+    internal: cidrs.map((c) => { const n = internalNet(c); return n ? [n.v, n.plen] : null; }),
+    classified: probes.map(([nets, ips]) => {
+      try { const nc = new NetClassifier(nets); return ips.map((ip) => nc.isInternal(ip)); } catch (e) { return String(e.message); }
+    }),
   }));
   process.exit(0);
 }
@@ -55,5 +102,8 @@ for (const a of sessions) {
 if (rawLog) {
   const nets = new NetClassifier(cfg.internal_nets);
   out.aggs_from_raw = sessionize(parseText(readFileSync(rawLog, "utf8")), cfg).map((s) => aggregate(s, cfg, nets));
+  const built = new ProfileStore();
+  for (const a of out.aggs_from_raw) built.update(a);
+  out.profiles_from_raw = built.toJSON();
 }
 writeFileSync(outPath, JSON.stringify(out));

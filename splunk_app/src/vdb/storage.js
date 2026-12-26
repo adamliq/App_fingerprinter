@@ -73,7 +73,8 @@ export class IDBBackend {
   /**
    * Atomic compare-and-swap in `kv`: if the value at `key` has `token` equal to
    * `expected` (null = absent), write `value` there plus every [key, value] in
-   * `extra` (undefined value = delete), all in one transaction. IndexedDB runs
+   * `extra` (undefined value = delete; a function = an update, called with the
+   * stored value and returning the new one), all in one transaction. IndexedDB runs
    * overlapping readwrite transactions on a store one at a time, also across
    * tabs, so this is safe without Web Locks (which need HTTPS).
    */
@@ -84,9 +85,38 @@ export class IDBBackend {
       r.onsuccess = () => {
         if ((r.result?.token ?? null) !== (expected ?? null)) { resolve(false); return; }
         os.put(value, key);
-        for (const [k, v] of extra) { if (v === undefined) os.delete(k); else os.put(v, k); }
+        for (const [k, v] of extra) {
+          if (typeof v === "function") {
+            // an update: the new value from the stored one, read in this transaction (a throw aborts it)
+            const g = os.get(k);
+            g.onsuccess = () => { const nv = v(g.result); if (nv === undefined) os.delete(k); else os.put(nv, k); };
+          } else if (v === undefined) os.delete(k); else os.put(v, k);
+        }
         resolve(true);
       };
+    }));
+  }
+  /**
+   * Read-modify-write of one value in one transaction: fn gets the stored value and returns the new one (undefined
+   * deletes it), which update returns. Another tab's write lands before or after it, never in between. When fn throws,
+   * nothing is written and update rejects with fn's error. With `also` (another key of the same store), fn gets that
+   * key's stored value too, read in the same transaction: fn(value, alsoValue).
+   */
+  update(store, key, fn, also = null) {
+    return this._tx(store, "readwrite", (tx) => new Promise((resolve, reject) => {
+      const os = tx.objectStore(store);
+      const run = (other) => {
+        const g = os.get(key);
+        g.onsuccess = () => {
+          let nv;
+          try { nv = fn(g.result, other); } catch (e) { reject(e); tx.abort(); return; }
+          if (nv === undefined) os.delete(key); else os.put(nv, key);
+          resolve(nv);
+        };
+      };
+      if (also === null) { run(undefined); return; }
+      const a = os.get(also);
+      a.onsuccess = () => run(a.result);
     }));
   }
   async clear() {
@@ -112,9 +142,17 @@ export class MemoryBackend {
   async getMany(store, keys) { return keys.map((k) => this.maps[store].get(k)); }
   async cas(key, expected, value, extra = []) {
     if ((this.maps.kv.get(key)?.token ?? null) !== (expected ?? null)) return false;
+    // updates first, so one that throws changes nothing (as an aborted transaction)
+    const vals = extra.map(([k, v]) => [k, typeof v === "function" ? v(this.maps.kv.get(k)) : v]);
     this.maps.kv.set(key, value);
-    for (const [k, v] of extra) { if (v === undefined) this.maps.kv.delete(k); else this.maps.kv.set(k, v); }
+    for (const [k, v] of vals) { if (v === undefined) this.maps.kv.delete(k); else this.maps.kv.set(k, v); }
     return true;
+  }
+  async update(store, key, fn, also = null) {
+    // synchronous: nothing runs between the reads and the write
+    const v = fn(this.maps[store].get(key), also === null ? undefined : this.maps[store].get(also));
+    if (v === undefined) this.maps[store].delete(key); else this.maps[store].set(key, v);
+    return v;
   }
   async clear() { for (const m of Object.values(this.maps)) m.clear(); }
   async estimate() { return null; }

@@ -1,0 +1,2171 @@
+{
+ "what": "M4: single source IP searches in Splunk Web (fleet baseline, own-history baseline, no baseline), FortiPrint 0.4.0 build 400 (uncommitted working tree), raw events, stress data (index fortiprint_stress), headless Chromium via Playwright",
+ "versions": [
+  "repo: 44fdfdb7a00acd95e5916d2a71e1c7a6789ee6825870423097fe4754ea293aed  fortiprint/appserver/static/pages/fortiprint.js",
+  "deployed: 44fdfdb7a00acd95e5916d2a71e1c7a6789ee6825870423097fe4754ea293aed  /opt/splunk/etc/apps/fortiprint/appserver/static/pages/fortiprint.js",
+  "app.conf: 8:build = 400 18:version = 0.4.0 26:version = 0.4.0 ",
+  "2026-12-25T12:48:46Z"
+ ],
+ "date_utc": "2026-12-25",
+ "timing_caveat": "The machine runs 1.2-1.5x slower today than on 2026-12-20; compare with today's m1 runs (baseline load 766 s, full live load 178.9 s, detect 4.1 s: m1/ui_bench.json) and with 0.3.0 figures only with that caveat.",
+ "disk": "df -m / checked before every Splunk load (refuse below 5,400 MB); 10-second samples in df_samples.txt: lowest 5,808 MB at 12:32:45 UTC during the A6 full live load; 5,994 MB free at the end",
+ "A_fleet_baseline": {
+  "baseline_load": {
+   "wall_s": 764.315,
+   "engine_ms": 763825,
+   "events_read": 28879709,
+   "searches": 10,
+   "slices_s": [
+    4.6,
+    131.6,
+    84.5,
+    68.2,
+    81.5,
+    69.8,
+    95.2,
+    69.1,
+    80.6,
+    77.4
+   ],
+   "sessions": 18856,
+   "source_ips": 2288,
+   "edge_rows": 257100,
+   "warnings": [],
+   "notes": [],
+   "sourceIps": null,
+   "df_before_mb": 6044
+  },
+  "build": {
+   "method": "buildBaseline",
+   "ms": 5411,
+   "ok": true
+  },
+  "tune": {
+   "sampled": 3143,
+   "suggested_outlier_threshold": 0.9062,
+   "suggested_cap_outlier_threshold": 0.8565,
+   "groups": {
+    "other": {
+     "sessions": 16826,
+     "sampled": 3366
+    },
+    "cap_boundary": {
+     "sessions": 2030,
+     "sampled": 2030
+    }
+   }
+  },
+  "applied_card": "Outlier 0.9062 \u00b7 Cap-boundary 0.8565 \u00b7 Cluster 0.97 Auto-tune from baseline suggested outlier 0.9062, cap-boundary 0.8565 Apply distribution charts \u2192",
+  "m1_reference_baseline_load_s": 766,
+  "bundle": {
+   "path": "<shm>/m4/baselineA.fpvdb",
+   "suggested": "fortiprint-baseline-2026-12-25.fpvdb",
+   "bytes": 39462392
+  },
+  "source": "<work>/m4/a_base_result.json"
+ },
+ "A_live": {
+  "A1": {
+   "source_ips": "10.20.0.19",
+   "load": {
+    "wall_s": 4.455,
+    "engine_ms": 3914,
+    "events_read": 149072,
+    "searches": 2,
+    "slices_s": [
+     0.8,
+     1.5
+    ],
+    "sessions": 2,
+    "source_ips": 1,
+    "edge_rows": 127,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.20.0.19"
+    ],
+    "df_before_mb": 6026
+   },
+   "detect_ms": 43,
+   "anomalies": 1,
+   "truncated_open": 0,
+   "anomaly_list": [
+    {
+     "session_id": "10.20.0.19@20261107T024124Z",
+     "types": [
+      "OUTLIER"
+     ],
+     "nn": 0.6054,
+     "cluster": null,
+     "level": "likely",
+     "exec_class": "likely_scripted",
+     "quality": "good"
+    }
+   ],
+   "vs_m1_reference": {
+    "sessions_run": 2,
+    "sessions_ref_in_list": 2,
+    "only_ref": [],
+    "only_run": [],
+    "outside_list_in_run": [],
+    "max_abs_diff": {
+     "start_s": 0.0,
+     "nn": 0.0,
+     "own": 0.0
+    },
+    "mismatch_counts": {
+     "types": 0,
+     "cluster": 0,
+     "signals": 0,
+     "cap_boundary": 0,
+     "threshold": 0
+    },
+    "mismatches": {
+     "types": [],
+     "cluster": [],
+     "signals": [],
+     "cap_boundary": [],
+     "threshold": []
+    }
+   },
+   "vs_full_load_A6": {
+    "common_sessions": 2,
+    "flows_differ": 0,
+    "end_edges_burst_differ": 0,
+    "truncated_differ": 0,
+    "truncated_higher_in_filtered": 0,
+    "truncated_lower_in_filtered": 0,
+    "truncated_open_filtered": 0,
+    "truncated_open_full": 0,
+    "quality_limited_filtered": 0,
+    "quality_limited_full_same_sessions": 0,
+    "nn_max_abs_diff_vs_full": 0.0
+   },
+   "sources": [
+    "<work>/m4/a_live_result.json",
+    "<work>/m4/cmp_A.json"
+   ],
+   "repeat_runs_wall_s": {
+    "a_live A1 rerun": 4.455,
+    "a_shots A1": 3.652,
+    "sources": [
+     "<work>/m4/a_live_result_A1A2.json",
+     "<work>/m4/a_shots_result.json"
+    ]
+   },
+   "panel": {
+    "Result": "OUTLIER",
+    "NN similarity": "0.605 (own history 0.407)",
+    "Flows in window": "131",
+    "Flows after window (not scored)": "2",
+    "connections": {
+     "heads": [
+      "Peer",
+      "Service",
+      "Scope",
+      "Flows",
+      "Allowed ?",
+      "Blocked ?",
+      "Sent",
+      "Rcvd",
+      "+s first",
+      "+s last",
+      "Every (s)",
+      "CV",
+      "n"
+     ],
+     "first_rows": [
+      [
+       "91.243.44.130",
+       "443/tcp",
+       "external",
+       "14",
+       "14",
+       "0",
+       "143 MB",
+       "9.0 KB",
+       "104.6",
+       "888.6",
+       "60.3",
+       "0.01",
+       "13"
+      ],
+      [
+       "10.0.0.11",
+       "53/udp",
+       "internal",
+       "9",
+       "9",
+       "0",
+       "26.9 KB",
+       "434 KB",
+       "0.0",
+       "12.0",
+       "1.5",
+       "0.47",
+       "8"
+      ],
+      [
+       "10.20.3.18",
+       "445/tcp",
+       "internal",
+       "1",
+       "1",
+       "0",
+       "4.6 KB",
+       "77.3 KB",
+       "16.3",
+       "16.3",
+       "\u2013",
+       "\u2013",
+       "0"
+      ]
+     ],
+     "rows": 60
+    }
+   },
+   "provenance": {
+    "data_tab": [
+     {
+      "Loaded": "2 sessions from 1 source IPs \u00b7 127 edges",
+      "Span": "2026-11-07 02:41:24Z \u2192 2026-11-07 08:10:55Z",
+      "Source": "Splunk raw events, 1794009600 \u2192 1794096000 (2 time-sliced searches, 149,072 events \u2192 127 rows)",
+      "Source IPs": "only 10.20.0.19"
+     }
+    ],
+    "overview_first_line": "This run analysed only source IP 10.20.0.19. CLUSTER only groups sessions from 3 or more of the source IPs searched.",
+    "header_pills": [
+     "store IndexedDB",
+     "engine Web Worker",
+     "baseline 18,856 sessions \u00b7 2,288 source IPs",
+     "last run 12/25/2026, 12:35:59 PM",
+     "43.8 MB used"
+    ],
+    "after_reload": {
+     "field": "10.20.0.19",
+     "baseline_field": "",
+     "detect_kv": [],
+     "pills": [
+      "store IndexedDB",
+      "engine Web Worker",
+      "baseline 18,856 sessions \u00b7 2,288 source IPs",
+      "last run 12/25/2026, 12:35:59 PM",
+      "43.8 MB used"
+     ],
+     "overview_text": "This run analysed only source IP 10.20.0.19. CLUSTER only groups sessions from 3 or more of the source IPs searched. Sessions analysed 2 12/25/2026, 12:35:59 PM Anomalous sessions 1 50.0% of sessions Attack assessment 1 1 likely \u00b7 0 suspected \u00b7 0 possible OUTLIER 1 NN similarity < 0.9062; cap-boundary < 0.8565 CLUSTER groups 0 \u2265 3 source IPs at \u2265 0.97 Source IPs affected 1 of 1 active Baseline 18,856 2,288 source IP profiles Sessions over time Chart Table Each mark is one session (the first 15 minutes after the source IP went active, or after the session cap's daily split), placed by how simil"
+    },
+    "sources": [
+     "<work>/m4/a_live_result_A1A2.json",
+     "<work>/m4/evidence_result.json"
+    ]
+   }
+  },
+  "A2": {
+   "source_ips": "10.30.0.73",
+   "load": {
+    "wall_s": 2.862,
+    "engine_ms": 2402,
+    "events_read": 35601,
+    "searches": 2,
+    "slices_s": [
+     0.8,
+     0.8
+    ],
+    "sessions": 1,
+    "source_ips": 1,
+    "edge_rows": 2,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.30.0.73"
+    ],
+    "df_before_mb": 6025
+   },
+   "detect_ms": 21,
+   "anomalies": 1,
+   "truncated_open": 1,
+   "anomaly_list": [
+    {
+     "session_id": "10.30.0.73@20261107T000026Z",
+     "types": [
+      "OUTLIER"
+     ],
+     "nn": 0.8439,
+     "cluster": null,
+     "level": "possible",
+     "exec_class": "mixed_unknown",
+     "quality": "limited"
+    }
+   ],
+   "vs_m1_reference": {
+    "sessions_run": 1,
+    "sessions_ref_in_list": 1,
+    "only_ref": [],
+    "only_run": [],
+    "outside_list_in_run": [],
+    "max_abs_diff": {
+     "start_s": 0.0,
+     "nn": 0.0,
+     "own": 0.0
+    },
+    "mismatch_counts": {
+     "types": 0,
+     "cluster": 0,
+     "signals": 0,
+     "cap_boundary": 0,
+     "threshold": 0
+    },
+    "mismatches": {
+     "types": [],
+     "cluster": [],
+     "signals": [],
+     "cap_boundary": [],
+     "threshold": []
+    }
+   },
+   "vs_full_load_A6": {
+    "common_sessions": 1,
+    "flows_differ": 0,
+    "end_edges_burst_differ": 0,
+    "truncated_differ": 0,
+    "truncated_higher_in_filtered": 0,
+    "truncated_lower_in_filtered": 0,
+    "truncated_open_filtered": 1,
+    "truncated_open_full": 1,
+    "quality_limited_filtered": 1,
+    "quality_limited_full_same_sessions": 1,
+    "nn_max_abs_diff_vs_full": 0.0
+   },
+   "sources": [
+    "<work>/m4/a_live_result.json",
+    "<work>/m4/cmp_A.json"
+   ],
+   "panel": {
+    "Result": "OUTLIER Starts just after a session-cap boundary: compared with the cap-boundary threshold (OUTLIER below 0.8565).",
+    "NN similarity": "0.844 (own history 0.755)",
+    "Evidence quality": "Limited At least 73 flows after the analysed window were not scored (at least as many as inside it). Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+    "Flows after window (not scored)": "73 (counted to the end of a search slice; may be more)",
+    "connections": {
+     "heads": [
+      "Peer",
+      "Service",
+      "Scope",
+      "Flows",
+      "Allowed ?",
+      "Blocked ?",
+      "Sent",
+      "Rcvd",
+      "+s first",
+      "+s last",
+      "Every (s)",
+      "CV",
+      "n"
+     ],
+     "rows": [
+      [
+       "10.0.5.11",
+       "514/udp",
+       "internal",
+       "16",
+       "16",
+       "0",
+       "29.5 KB",
+       "0 B",
+       "0.0",
+       "899.6",
+       "60",
+       "0",
+       "15"
+      ],
+      [
+       "10.0.2.32",
+       "1433/tcp",
+       "internal",
+       "2",
+       "2",
+       "0",
+       "2.6 KB",
+       "87.2 KB",
+       "291.5",
+       "291.9",
+       "\u2013",
+       "\u2013",
+       "1"
+      ]
+     ]
+    }
+   }
+  },
+  "A3": {
+   "source_ips": "10.20.1.85",
+   "load": {
+    "wall_s": 2.862,
+    "engine_ms": 2396,
+    "events_read": 20720,
+    "searches": 2,
+    "slices_s": [
+     0.8,
+     0.8
+    ],
+    "sessions": 1,
+    "source_ips": 1,
+    "edge_rows": 7,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.20.1.85"
+    ],
+    "df_before_mb": 6024
+   },
+   "detect_ms": 21,
+   "anomalies": 1,
+   "truncated_open": 0,
+   "anomaly_list": [
+    {
+     "session_id": "10.20.1.85@20261107T030013Z",
+     "types": [
+      "OUTLIER"
+     ],
+     "nn": 0.7563,
+     "cluster": null,
+     "level": "suspected",
+     "exec_class": "likely_scripted",
+     "quality": "good"
+    }
+   ],
+   "vs_m1_reference": {
+    "sessions_run": 1,
+    "sessions_ref_in_list": 1,
+    "only_ref": [],
+    "only_run": [],
+    "outside_list_in_run": [],
+    "max_abs_diff": {
+     "start_s": 0.0,
+     "nn": 0.0,
+     "own": 0.0
+    },
+    "mismatch_counts": {
+     "types": 1,
+     "cluster": 1,
+     "signals": 0,
+     "cap_boundary": 0,
+     "threshold": 0
+    },
+    "mismatches": {
+     "types": [
+      {
+       "session_id": "10.20.1.85@20261107T030013Z",
+       "run": [
+        "OUTLIER"
+       ],
+       "ref": [
+        "OUTLIER",
+        "CLUSTER"
+       ],
+       "cluster_ref": "C1",
+       "cluster_run": null
+      }
+     ],
+     "cluster": [
+      {
+       "session_id": "10.20.1.85@20261107T030013Z",
+       "run": null,
+       "ref": "C1"
+      }
+     ],
+     "signals": [],
+     "cap_boundary": [],
+     "threshold": []
+    }
+   },
+   "vs_full_load_A6": {
+    "common_sessions": 1,
+    "flows_differ": 0,
+    "end_edges_burst_differ": 0,
+    "truncated_differ": 0,
+    "truncated_higher_in_filtered": 0,
+    "truncated_lower_in_filtered": 0,
+    "truncated_open_filtered": 0,
+    "truncated_open_full": 0,
+    "quality_limited_filtered": 0,
+    "quality_limited_full_same_sessions": 0,
+    "nn_max_abs_diff_vs_full": 0.0
+   },
+   "sources": [
+    "<work>/m4/a_live_result.json",
+    "<work>/m4/cmp_A.json"
+   ]
+  },
+  "A4": {
+   "source_ips": "10.20.1.85, 10.20.1.86, 10.20.1.87, 10.20.1.88",
+   "load": {
+    "wall_s": 3.66,
+    "engine_ms": 3150,
+    "events_read": 81647,
+    "searches": 2,
+    "slices_s": [
+     0.8,
+     1.5
+    ],
+    "sessions": 8,
+    "source_ips": 4,
+    "edge_rows": 84,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.20.1.85",
+     "10.20.1.86",
+     "10.20.1.87",
+     "10.20.1.88"
+    ],
+    "df_before_mb": 6023
+   },
+   "detect_ms": 35,
+   "anomalies": 4,
+   "truncated_open": 0,
+   "anomaly_list": [
+    {
+     "session_id": "10.20.1.86@20261107T030003Z",
+     "types": [
+      "OUTLIER",
+      "CLUSTER"
+     ],
+     "nn": 0.7695,
+     "cluster": "C1",
+     "level": "suspected",
+     "exec_class": "likely_scripted",
+     "quality": "good"
+    },
+    {
+     "session_id": "10.20.1.87@20261107T030003Z",
+     "types": [
+      "OUTLIER",
+      "CLUSTER"
+     ],
+     "nn": 0.7765,
+     "cluster": "C1",
+     "level": "suspected",
+     "exec_class": "likely_scripted",
+     "quality": "good"
+    },
+    {
+     "session_id": "10.20.1.85@20261107T030013Z",
+     "types": [
+      "OUTLIER",
+      "CLUSTER"
+     ],
+     "nn": 0.7563,
+     "cluster": "C1",
+     "level": "suspected",
+     "exec_class": "likely_scripted",
+     "quality": "good"
+    },
+    {
+     "session_id": "10.20.1.88@20261107T030016Z",
+     "types": [
+      "OUTLIER",
+      "CLUSTER"
+     ],
+     "nn": 0.749,
+     "cluster": "C1",
+     "level": "suspected",
+     "exec_class": "likely_scripted",
+     "quality": "good"
+    }
+   ],
+   "vs_m1_reference": {
+    "sessions_run": 8,
+    "sessions_ref_in_list": 8,
+    "only_ref": [],
+    "only_run": [],
+    "outside_list_in_run": [],
+    "max_abs_diff": {
+     "start_s": 0.0,
+     "nn": 0.0,
+     "own": 0.0
+    },
+    "mismatch_counts": {
+     "types": 0,
+     "cluster": 0,
+     "signals": 0,
+     "cap_boundary": 0,
+     "threshold": 0
+    },
+    "mismatches": {
+     "types": [],
+     "cluster": [],
+     "signals": [],
+     "cap_boundary": [],
+     "threshold": []
+    }
+   },
+   "vs_full_load_A6": {
+    "common_sessions": 8,
+    "flows_differ": 0,
+    "end_edges_burst_differ": 0,
+    "truncated_differ": 0,
+    "truncated_higher_in_filtered": 0,
+    "truncated_lower_in_filtered": 0,
+    "truncated_open_filtered": 0,
+    "truncated_open_full": 0,
+    "quality_limited_filtered": 0,
+    "quality_limited_full_same_sessions": 0,
+    "nn_max_abs_diff_vs_full": 0.0
+   },
+   "sources": [
+    "<work>/m4/a_live_result.json",
+    "<work>/m4/cmp_A.json"
+   ]
+  },
+  "A5": {
+   "source_ips": "10.20.3.0/24",
+   "load": {
+    "wall_s": 12.088,
+    "engine_ms": 11571,
+    "events_read": 540345,
+    "searches": 2,
+    "slices_s": [
+     0.8,
+     9.9
+    ],
+    "sessions": 459,
+    "source_ips": 238,
+    "edge_rows": 6407,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.20.3.0/24"
+    ],
+    "df_before_mb": 6022
+   },
+   "detect_ms": 419,
+   "anomalies": 2,
+   "truncated_open": 5,
+   "anomaly_list": [
+    {
+     "session_id": "10.20.3.163@20261107T140056Z",
+     "types": [
+      "OUTLIER"
+     ],
+     "nn": 0.7406,
+     "cluster": null,
+     "level": "suspected",
+     "exec_class": "consistent_with_interactive",
+     "quality": "limited"
+    },
+    {
+     "session_id": "10.20.3.22@20261107T161038Z",
+     "types": [
+      "OUTLIER"
+     ],
+     "nn": 0.8871,
+     "cluster": null,
+     "level": "no_indication",
+     "exec_class": "mixed_unknown",
+     "quality": "limited"
+    }
+   ],
+   "vs_m1_reference": {
+    "sessions_run": 459,
+    "sessions_ref_in_list": 459,
+    "only_ref": [],
+    "only_run": [],
+    "outside_list_in_run": [],
+    "max_abs_diff": {
+     "start_s": 0.0,
+     "nn": 0.0,
+     "own": 0.0
+    },
+    "mismatch_counts": {
+     "types": 1,
+     "cluster": 1,
+     "signals": 0,
+     "cap_boundary": 0,
+     "threshold": 0
+    },
+    "mismatches": {
+     "types": [
+      {
+       "session_id": "10.20.3.205@20261107T132536Z",
+       "run": [],
+       "ref": [
+        "CLUSTER"
+       ],
+       "cluster_ref": "C3",
+       "cluster_run": null
+      }
+     ],
+     "cluster": [
+      {
+       "session_id": "10.20.3.205@20261107T132536Z",
+       "run": null,
+       "ref": "C3"
+      }
+     ],
+     "signals": [],
+     "cap_boundary": [],
+     "threshold": []
+    }
+   },
+   "vs_full_load_A6": {
+    "common_sessions": 459,
+    "flows_differ": 0,
+    "end_edges_burst_differ": 0,
+    "truncated_differ": 35,
+    "truncated_higher_in_filtered": 35,
+    "truncated_lower_in_filtered": 0,
+    "truncated_open_filtered": 5,
+    "truncated_open_full": 66,
+    "quality_limited_filtered": 2,
+    "quality_limited_full_same_sessions": 2,
+    "nn_max_abs_diff_vs_full": 0.0
+   },
+   "sources": [
+    "<work>/m4/a_live_result.json",
+    "<work>/m4/cmp_A.json"
+   ],
+   "truncated_max_ratio_filtered_over_full": 4.81
+  },
+  "A6": {
+   "source_ips": "",
+   "load": {
+    "wall_s": 175.724,
+    "engine_ms": 175236,
+    "events_read": 5805922,
+    "searches": 3,
+    "slices_s": [
+     8.4,
+     142.4,
+     23.5
+    ],
+    "sessions": 3770,
+    "source_ips": 2194,
+    "edge_rows": 51568,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": null,
+    "df_before_mb": 6020
+   },
+   "detect_ms": 3366,
+   "anomalies": 19,
+   "truncated_open": 848,
+   "anomaly_list": [],
+   "vs_full_load_A6": {
+    "common_sessions": null,
+    "flows_differ": null,
+    "end_edges_burst_differ": null,
+    "truncated_differ": null,
+    "truncated_higher_in_filtered": null,
+    "truncated_lower_in_filtered": null,
+    "truncated_open_filtered": null,
+    "truncated_open_full": null,
+    "quality_limited_filtered": null,
+    "quality_limited_full_same_sessions": null,
+    "nn_max_abs_diff_vs_full": null
+   },
+   "sources": [
+    "<work>/m4/a_live_result.json",
+    "<work>/m4/cmp_A.json"
+   ],
+   "vs_m1_reference": {
+    "note": "compare.py: identical to m1 (0 mismatches, nn/own/start max abs diff 0.0, triage identical)",
+    "max_abs_diff": null,
+    "mismatch_counts": null
+   },
+   "provenance": {
+    "data_tab": [
+     {
+      "Loaded": "3,770 sessions from 2,194 source IPs \u00b7 51,568 edges",
+      "Span": "2026-11-07 00:00:00Z \u2192 2026-11-07 23:30:22Z",
+      "Source": "Splunk raw events, 1794009600 \u2192 1794096000 (3 time-sliced searches, 5,805,922 events \u2192 51,568 rows)"
+     }
+    ],
+    "overview_tiles": [
+     "Sessions analysed 3,770 12/25/2026, 12:34:19 PM",
+     "Anomalous sessions 19 0.5% of sessions",
+     "Attack assessment 6 1 likely \u00b7 5 suspected \u00b7 5 possible",
+     "OUTLIER 13 NN similarity < 0.9062; cap-boundary < 0.8565",
+     "CLUSTER groups 3 \u2265 3 source IPs at \u2265 0.97",
+     "Source IPs affected 19 of 2,194 active",
+     "Baseline 18,856 2,288 source IP profiles"
+    ]
+   }
+  },
+  "A7": {
+   "source_ips": "10.20.1.0/24",
+   "load": {
+    "wall_s": 20.409,
+    "engine_ms": 19935,
+    "events_read": 1705833,
+    "searches": 2,
+    "slices_s": [
+     0.8,
+     18.3
+    ],
+    "sessions": 444,
+    "source_ips": 239,
+    "edge_rows": 6421,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.20.1.0/24"
+    ],
+    "df_before_mb": 6002
+   },
+   "detect_ms": 563,
+   "anomalies": 4,
+   "truncated_open": 2,
+   "anomaly_list": [
+    {
+     "session_id": "10.20.1.86@20261107T030003Z",
+     "types": [
+      "OUTLIER",
+      "CLUSTER"
+     ],
+     "nn": 0.7695,
+     "cluster": "C1",
+     "level": "suspected",
+     "exec_class": "likely_scripted",
+     "quality": "good"
+    },
+    {
+     "session_id": "10.20.1.87@20261107T030003Z",
+     "types": [
+      "OUTLIER",
+      "CLUSTER"
+     ],
+     "nn": 0.7765,
+     "cluster": "C1",
+     "level": "suspected",
+     "exec_class": "likely_scripted",
+     "quality": "good"
+    },
+    {
+     "session_id": "10.20.1.85@20261107T030013Z",
+     "types": [
+      "OUTLIER",
+      "CLUSTER"
+     ],
+     "nn": 0.7563,
+     "cluster": "C1",
+     "level": "suspected",
+     "exec_class": "likely_scripted",
+     "quality": "good"
+    },
+    {
+     "session_id": "10.20.1.88@20261107T030016Z",
+     "types": [
+      "OUTLIER",
+      "CLUSTER"
+     ],
+     "nn": 0.749,
+     "cluster": "C1",
+     "level": "suspected",
+     "exec_class": "likely_scripted",
+     "quality": "good"
+    }
+   ],
+   "vs_m1_reference": {
+    "sessions_run": 444,
+    "sessions_ref_in_list": 444,
+    "only_ref": [],
+    "only_run": [],
+    "outside_list_in_run": [],
+    "max_abs_diff": {
+     "start_s": 0.0,
+     "nn": 0.0,
+     "own": 0.0
+    },
+    "mismatch_counts": {
+     "types": 1,
+     "cluster": 1,
+     "signals": 0,
+     "cap_boundary": 0,
+     "threshold": 0
+    },
+    "mismatches": {
+     "types": [
+      {
+       "session_id": "10.20.1.48@20261107T131020Z",
+       "run": [],
+       "ref": [
+        "CLUSTER"
+       ],
+       "cluster_ref": "C3",
+       "cluster_run": null
+      }
+     ],
+     "cluster": [
+      {
+       "session_id": "10.20.1.48@20261107T131020Z",
+       "run": null,
+       "ref": "C3"
+      }
+     ],
+     "signals": [],
+     "cap_boundary": [],
+     "threshold": []
+    }
+   },
+   "vs_full_load_A6": {
+    "common_sessions": 444,
+    "flows_differ": 0,
+    "end_edges_burst_differ": 0,
+    "truncated_differ": 36,
+    "truncated_higher_in_filtered": 36,
+    "truncated_lower_in_filtered": 0,
+    "truncated_open_filtered": 2,
+    "truncated_open_full": 59,
+    "quality_limited_filtered": 0,
+    "quality_limited_full_same_sessions": 0,
+    "nn_max_abs_diff_vs_full": 0.0
+   },
+   "sources": [
+    "<work>/m4/a_live_result_A7.json",
+    "<work>/m4/cmp_A.json"
+   ],
+   "truncated_max_ratio_filtered_over_full": 1.35
+  }
+ },
+ "B_own_history_baseline": {
+  "server_10.30.0.73": {
+   "baseline_load": {
+    "wall_s": 7.459,
+    "engine_ms": 6974,
+    "events_read": 168530,
+    "searches": 3,
+    "slices_s": [
+     1.5,
+     1.5,
+     2.3
+    ],
+    "sessions": 5,
+    "source_ips": 1,
+    "edge_rows": 12,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.30.0.73"
+    ],
+    "df_before_mb": 6012
+   },
+   "data_tab_baseline": [
+    {
+     "Current baseline": "5 sessions \u00b7 1 source IP profiles \u00b7 built 12/25/2026, 12:38:30 PM",
+     "Covers": "2026-11-02 00:00:28Z \u2192 2026-11-06 00:15:26Z",
+     "Source IPs": "only 10.30.0.73with few source IPs, external peers look rarer than they are and other source IPs have no history: rebuild without a source IP filter for normal use",
+     "Read from": "events (raw or data model)"
+    }
+   ],
+   "thresholds_card": {
+    "text": "Outlier 0.9 \u00b7 Cluster 0.97 Auto-tune from baseline distribution charts \u2192",
+    "autotune_disabled": true,
+    "autotune_title": null,
+    "suggestion_title": null
+   },
+   "tune": {
+    "skipped": "Auto-tune disabled"
+   },
+   "apply": null,
+   "live_load": {
+    "wall_s": 2.859,
+    "engine_ms": 2395,
+    "events_read": 35601,
+    "searches": 2,
+    "slices_s": [
+     0.8,
+     0.8
+    ],
+    "sessions": 1,
+    "source_ips": 1,
+    "edge_rows": 2,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.30.0.73"
+    ],
+    "df_before_mb": 6010
+   },
+   "detect": {
+    "method": "detect",
+    "ms": 17,
+    "ok": true
+   },
+   "detect_toasts": [
+    "warn: The baseline holds sessions from only 10.30.0.73 (1 source IP). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter.",
+    "info: 1 anomalies in 1 sessions"
+   ],
+   "overview_tiles": [
+    "Sessions analysed 1 12/25/2026, 12:39:08 PM",
+    "Anomalous sessions 1 100.0% of sessions",
+    "Attack assessment 0 0 likely \u00b7 0 suspected \u00b7 1 possible",
+    "OUTLIER 1 NN similarity < 0.9",
+    "CLUSTER groups 0 \u2265 3 source IPs at \u2265 0.97",
+    "Source IPs affected 1 of 1 active",
+    "Baseline 5 1 source IP profiles"
+   ],
+   "panels": [
+    {
+     "session_id": "10.30.0.73@20261107T000026Z",
+     "Result": "OUTLIER Starts just after a session-cap boundary; no cap-boundary threshold was set, so the OUTLIER threshold applied (below 0.9).",
+     "NN similarity": "0.755 (own history 0.755)",
+     "Attack assessment": "Possible Possible new management-service access 3 possible new management-service access New admin service permitted for this source IP: 1433/tcp (MSSQL port) Validate: Ports suggest services: confirm with application identification and host logs.",
+     "Execution": "Mixed / unknown No timing, fan-out or scanning indicator either way.",
+     "Evidence quality": "Limited At least 73 flows after the analysed window were not scored (at least as many as inside it). The baseline holds sessions from only 10.30.0.73 (1 source IP). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter. Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "Earlier sessions of this source IP": "5"
+    }
+   ],
+   "vs_fleet": {
+    "compared_with": "A2",
+    "thresholds_own_history": {
+     "outlier": 0.9,
+     "cluster": 0.97,
+     "cap_outlier": null
+    },
+    "thresholds_fleet": {
+     "outlier": 0.9062,
+     "cluster": 0.97,
+     "cap_outlier": 0.8565
+    },
+    "warnings": [
+     "The baseline holds sessions from only 10.30.0.73 (1 source IP). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter."
+    ],
+    "baseline_info": {
+     "sessions": 5,
+     "sourceIps": [
+      "10.30.0.73"
+     ]
+    },
+    "sessions": [
+     {
+      "session_id": "10.30.0.73@20261107T000026Z",
+      "own_history_baseline": {
+       "nn": 0.7552187727081593,
+       "own": 0.7552187727081593,
+       "types": [
+        "OUTLIER"
+       ],
+       "cap_boundary": true,
+       "signals": [
+        "novel_service",
+        "novel_internal_peer"
+       ],
+       "triage": {
+        "level": "possible",
+        "label": "possible new management-service access",
+        "score": 3,
+        "exec": "mixed_unknown",
+        "quality": "limited",
+        "quality_reasons": [
+         "At least 73 flows after the analysed window were not scored (at least as many as inside it).",
+         "The baseline holds sessions from only 10.30.0.73 (1 source IP). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter."
+        ]
+       },
+       "signal_texts": [
+        [
+         "novel_service",
+         3,
+         "Novel services for this host: 1433/tcp"
+        ],
+        [
+         "novel_internal_peer",
+         1,
+         "Novel internal peers: 1 (10.0.2.32)"
+        ]
+       ]
+      },
+      "fleet_baseline": {
+       "nn": 0.8438669884859918,
+       "own": 0.7552187727081593,
+       "types": [
+        "OUTLIER"
+       ],
+       "cap_boundary": true,
+       "signals": [
+        "novel_service",
+        "novel_internal_peer"
+       ],
+       "triage": {
+        "level": "possible",
+        "label": "possible new management-service access",
+        "score": 3,
+        "exec": "mixed_unknown",
+        "quality": "limited",
+        "quality_reasons": [
+         "At least 73 flows after the analysed window were not scored (at least as many as inside it)."
+        ]
+       },
+       "signal_texts": [
+        [
+         "novel_service",
+         3,
+         "Novel services for this host: 1433/tcp"
+        ],
+        [
+         "novel_internal_peer",
+         1,
+         "Novel internal peers: 1 (10.0.2.32)"
+        ]
+       ]
+      },
+      "signals_only_own_history": [],
+      "signals_only_fleet": []
+     }
+    ]
+   },
+   "sources": [
+    "<work>/m4/b_server_result.json",
+    "<work>/m4/cmp_B.json",
+    "<work>/m4/runs/B_server.json"
+   ]
+  },
+  "attacker_10.20.0.19": {
+   "baseline_load": {
+    "wall_s": 8.994,
+    "engine_ms": 8530,
+    "events_read": 726726,
+    "searches": 3,
+    "slices_s": [
+     0.8,
+     1.5,
+     5.3
+    ],
+    "sessions": 11,
+    "source_ips": 1,
+    "edge_rows": 109,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.20.0.19"
+    ],
+    "df_before_mb": 6010
+   },
+   "data_tab_baseline": [
+    {
+     "Current baseline": "11 sessions \u00b7 1 source IP profiles \u00b7 built 12/25/2026, 12:39:50 PM",
+     "Covers": "2026-11-02 01:48:55Z \u2192 2026-11-06 21:49:16Z",
+     "Source IPs": "only 10.20.0.19with few source IPs, external peers look rarer than they are and other source IPs have no history: rebuild without a source IP filter for normal use",
+     "Read from": "events (raw or data model)"
+    }
+   ],
+   "thresholds_card": {
+    "text": "Outlier 0.9 \u00b7 Cluster 0.97 Auto-tune from baseline distribution charts \u2192",
+    "autotune_disabled": false,
+    "autotune_title": null,
+    "suggestion_title": null
+   },
+   "tune": {
+    "call": {
+     "method": "tune",
+     "ms": 12,
+     "ok": true
+    },
+    "card": {
+     "text": "Outlier 0.9 \u00b7 Cluster 0.97 Auto-tune from baseline suggested outlier 0.7722, cap-boundary: none (too few) Apply distribution charts \u2192",
+     "autotune_disabled": false,
+     "autotune_title": null,
+     "suggestion_title": "Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold."
+    },
+    "logs": [],
+    "toasts": [],
+    "result": {
+     "sampled": 11,
+     "suggested_outlier_threshold": 0.7722,
+     "suggested_cap_outlier_threshold": null,
+     "cap_outlier_note": "Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold.",
+     "loo_nn": {
+      "1": 0.7952071469101031,
+      "5": 0.8190837069823975,
+      "50": 0.9952045224438708,
+      "0.5": 0.7922225769010663
+     },
+     "groups": {
+      "other": {
+       "sessions": 11,
+       "sampled": 11,
+       "loo_nn": {
+        "1": 0.7952071469101031,
+        "5": 0.8190837069823975,
+        "50": 0.9952045224438708,
+        "0.5": 0.7922225769010663
+       }
+      },
+      "cap_boundary": {
+       "sessions": 0,
+       "sampled": 0,
+       "loo_nn": {}
+      }
+     },
+     "baseline_sessions": 11,
+     "note": null
+    },
+    "step_s": 1.6
+   },
+   "apply": {
+    "card": {
+     "text": "Outlier 0.7722 \u00b7 Cluster 0.97 Auto-tune from baseline suggested outlier 0.7722, cap-boundary: none (too few) Apply distribution charts \u2192",
+     "autotune_disabled": false,
+     "autotune_title": null,
+     "suggestion_title": "Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold."
+    },
+    "toasts": [
+     "info: Thresholds applied"
+    ],
+    "step_s": 2.1
+   },
+   "live_load": {
+    "wall_s": 5.156,
+    "engine_ms": 4693,
+    "events_read": 149072,
+    "searches": 2,
+    "slices_s": [
+     0.8,
+     2.3
+    ],
+    "sessions": 2,
+    "source_ips": 1,
+    "edge_rows": 127,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.20.0.19"
+    ],
+    "df_before_mb": 6008
+   },
+   "detect": {
+    "method": "detect",
+    "ms": 25,
+    "ok": true
+   },
+   "detect_toasts": [
+    "warn: The baseline holds sessions from only 10.20.0.19 (1 source IP). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter.",
+    "info: 1 anomalies in 2 sessions"
+   ],
+   "overview_tiles": [
+    "Sessions analysed 2 12/25/2026, 12:40:36 PM",
+    "Anomalous sessions 1 50.0% of sessions",
+    "Attack assessment 1 1 likely \u00b7 0 suspected \u00b7 0 possible",
+    "OUTLIER 1 NN similarity < 0.7722",
+    "CLUSTER groups 0 \u2265 3 source IPs at \u2265 0.97",
+    "Source IPs affected 1 of 1 active",
+    "Baseline 11 1 source IP profiles"
+   ],
+   "panels": [
+    {
+     "session_id": "10.20.0.19@20261107T024124Z",
+     "Result": "OUTLIER",
+     "NN similarity": "0.423 (own history 0.423)",
+     "Attack assessment": "Likely (firewall-only) Likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns 10 suspected horizontal scanning Horizontal sweep: 81 hosts on 445/tcp Validate: Validate ownership, authorisation and asset context; compare with monitoring, discovery and management tools. possible lateral movement Permitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts Validate: Correlate endpoint identity, processes and authentication events on the destinations. possible exfiltration Lopsided outbound transfer: 143MB to 91.243.44.130 Validate: Compare with backups and business transfers; firewall logs do not establish data contents. possible command-and-control Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals) External peers no host in the baseline has used: 91.243.44.130 Validate: Validate against DNS, endpoint, proxy or threat-intelligence data. possible new management-service access New admin services permitted for this source IP: 3389/tcp (RDP port), 5985/tcp (WinRM port) Validate: Ports suggest services: confirm with application identification and host logs.",
+     "Execution": "Likely scripted automation Systematic scanning: 81 hosts on 445/tcp Regular timing: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals) Does not identify who created or controlled the tool. Adaptive behaviour candidate: 2 new services were first contacted after the first fully blocked connection (at +14.1s), the first of them 57.3s later. Observed changes in targeting after unsuccessful connections are consistent with adaptive behaviour. Firewall telemetry cannot distinguish human adjustment, conventional automation and AI-assisted control. A blocked attempt may be invisible to the initiating tool except as a timeout, and a later change in traffic does not demonstrate that the operator observed the firewall's logged decision: correlation is not proof of response-driven adaptation.",
+     "Evidence quality": "Limited The baseline holds sessions from only 10.20.0.19 (1 source IP). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter. Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "Earlier sessions of this source IP": "11"
+    }
+   ],
+   "vs_fleet": {
+    "compared_with": "A1",
+    "thresholds_own_history": {
+     "outlier": 0.7722,
+     "cluster": 0.97,
+     "cap_outlier": null
+    },
+    "thresholds_fleet": {
+     "outlier": 0.9062,
+     "cluster": 0.97,
+     "cap_outlier": 0.8565
+    },
+    "warnings": [
+     "The baseline holds sessions from only 10.20.0.19 (1 source IP). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter."
+    ],
+    "baseline_info": {
+     "sessions": 11,
+     "sourceIps": [
+      "10.20.0.19"
+     ]
+    },
+    "sessions": [
+     {
+      "session_id": "10.20.0.19@20261107T024124Z",
+      "own_history_baseline": {
+       "nn": 0.42315638685716067,
+       "own": 0.42315638685716067,
+       "types": [
+        "OUTLIER"
+       ],
+       "cap_boundary": false,
+       "signals": [
+        "novel_service",
+        "periodic_beacon",
+        "horizontal_sweep",
+        "lateral_admin_fanout",
+        "large_upload",
+        "novel_internal_peer",
+        "novel_internal_subnet",
+        "rare_external_peer"
+       ],
+       "triage": {
+        "level": "likely",
+        "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+        "score": 10,
+        "exec": "likely_scripted",
+        "quality": "limited",
+        "quality_reasons": [
+         "The baseline holds sessions from only 10.20.0.19 (1 source IP). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter."
+        ]
+       },
+       "signal_texts": [
+        [
+         "novel_service",
+         3,
+         "Novel services for this host: 3389/tcp, 5985/tcp"
+        ],
+        [
+         "periodic_beacon",
+         3,
+         "Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)"
+        ],
+        [
+         "horizontal_sweep",
+         3,
+         "Horizontal sweep: 81 hosts on 445/tcp"
+        ],
+        [
+         "lateral_admin_fanout",
+         3,
+         "Permitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts"
+        ],
+        [
+         "large_upload",
+         3,
+         "Lopsided outbound transfer: 143MB to 91.243.44.130"
+        ],
+        [
+         "novel_internal_peer",
+         2,
+         "Novel internal peers: 68 (10.0.2.13, 10.0.2.18, 10.0.2.24, 10.0.2.28 (+64 more))"
+        ],
+        [
+         "novel_internal_subnet",
+         2,
+         "First contact with internal subnets: 10.20.0.0/24, 10.20.1.0/24, 10.20.2.0/24, 10.20.3.0/24 (+4 more)"
+        ],
+        [
+         "rare_external_peer",
+         2,
+         "External peers no host in the baseline has used: 91.243.44.130"
+        ]
+       ]
+      },
+      "fleet_baseline": {
+       "nn": 0.6054472099215291,
+       "own": 0.40695680621496216,
+       "types": [
+        "OUTLIER"
+       ],
+       "cap_boundary": false,
+       "signals": [
+        "novel_service",
+        "periodic_beacon",
+        "horizontal_sweep",
+        "lateral_admin_fanout",
+        "large_upload",
+        "novel_internal_peer",
+        "novel_internal_subnet",
+        "rare_external_peer"
+       ],
+       "triage": {
+        "level": "likely",
+        "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+        "score": 10,
+        "exec": "likely_scripted",
+        "quality": "good",
+        "quality_reasons": [
+         "Enough history and flows, and no warnings for this run."
+        ]
+       },
+       "signal_texts": [
+        [
+         "novel_service",
+         3,
+         "Novel services for this host: 3389/tcp, 5985/tcp"
+        ],
+        [
+         "periodic_beacon",
+         3,
+         "Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)"
+        ],
+        [
+         "horizontal_sweep",
+         3,
+         "Horizontal sweep: 81 hosts on 445/tcp"
+        ],
+        [
+         "lateral_admin_fanout",
+         3,
+         "Permitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts"
+        ],
+        [
+         "large_upload",
+         3,
+         "Lopsided outbound transfer: 143MB to 91.243.44.130"
+        ],
+        [
+         "novel_internal_peer",
+         2,
+         "Novel internal peers: 68 (10.0.2.13, 10.0.2.18, 10.0.2.24, 10.0.2.28 (+64 more))"
+        ],
+        [
+         "novel_internal_subnet",
+         2,
+         "First contact with internal subnets: 10.20.0.0/24, 10.20.1.0/24, 10.20.2.0/24, 10.20.3.0/24 (+4 more)"
+        ],
+        [
+         "rare_external_peer",
+         2,
+         "External peers no host in the baseline has used: 91.243.44.130"
+        ]
+       ]
+      },
+      "signals_only_own_history": [],
+      "signals_only_fleet": []
+     },
+     {
+      "session_id": "10.20.0.19@20261107T075731Z",
+      "own_history_baseline": {
+       "nn": 0.9150636261080216,
+       "own": 0.9150636261080216,
+       "types": [],
+       "cap_boundary": false,
+       "signals": [],
+       "triage": null,
+       "signal_texts": null
+      },
+      "fleet_baseline": {
+       "nn": 0.9964543212842252,
+       "own": 0.9749744032292686,
+       "types": [],
+       "cap_boundary": false,
+       "signals": [],
+       "triage": null,
+       "signal_texts": null
+      },
+      "signals_only_own_history": [],
+      "signals_only_fleet": []
+     }
+    ]
+   },
+   "sources": [
+    "<work>/m4/b_attacker_result.json",
+    "<work>/m4/cmp_B.json",
+    "<work>/m4/runs/B_attacker.json"
+   ]
+  },
+  "append_and_learn_checks": {
+   "result": {
+    "case": "F_doc_checks",
+    "started": "2026-12-25T12:46:27.935Z",
+    "B_server": {
+     "fields_after_reopen": {
+      "baseline": "10.30.0.73",
+      "live": "10.30.0.73"
+     },
+     "before": {
+      "pills": [
+       "store IndexedDB",
+       "engine Web Worker",
+       "baseline 5 sessions \u00b7 1 source IPs",
+       "last run 12/25/2026, 12:39:08 PM",
+       "48.4 KB used"
+      ],
+      "baseline_kv": {
+       "Current baseline": "5 sessions \u00b7 1 source IP profiles \u00b7 built 12/25/2026, 12:38:30 PM",
+       "Covers": "2026-11-02 00:00:28Z \u2192 2026-11-06 00:15:26Z",
+       "Source IPs": "only 10.30.0.73with few source IPs, external peers look rarer than they are and other source IPs have no history: rebuild without a source IP filter for normal use",
+       "Read from": "events (raw or data model)"
+      }
+     },
+     "load": {
+      "df_before": 5998,
+      "wall_s": 7.391,
+      "call": {
+       "method": "loadSplunk",
+       "ms": 6912,
+       "ok": true
+      },
+      "sessions": 62,
+      "hosts": 62,
+      "events": 220903,
+      "sourceIps": null
+     },
+     "append": {
+      "method": "buildBaseline",
+      "ms": 38,
+      "ok": true
+     },
+     "after": {
+      "pills": [
+       "store IndexedDB",
+       "engine Web Worker",
+       "baseline 67 sessions \u00b7 63 source IPs",
+       "last run 12/25/2026, 12:39:08 PM",
+       "235 KB used"
+      ],
+      "baseline_kv": {
+       "Current baseline": "67 sessions \u00b7 63 source IP profiles \u00b7 built 12/25/2026, 12:46:39 PM",
+       "Covers": "2026-11-02 00:00:28Z \u2192 2026-11-06 23:30:02Z",
+       "Read from": "events (raw or data model)"
+      },
+      "baseline_info": {
+       "sessions": 67,
+       "sourceIps": null,
+       "learned_at": null
+      }
+     },
+     "shot": "<work>/m4/shots/F_B_server_after.png",
+     "errors": [],
+     "failed": []
+    },
+    "B_attacker": {
+     "fields_after_reopen": {
+      "baseline": "10.20.0.19",
+      "live": "10.20.0.19"
+     },
+     "before": {
+      "pills": [
+       "store IndexedDB",
+       "engine Web Worker",
+       "baseline 11 sessions \u00b7 1 source IPs",
+       "last run 12/25/2026, 12:40:36 PM",
+       "114 KB used"
+      ],
+      "baseline_kv": {
+       "Current baseline": "11 sessions \u00b7 1 source IP profiles \u00b7 built 12/25/2026, 12:39:50 PM",
+       "Covers": "2026-11-02 01:48:55Z \u2192 2026-11-06 21:49:16Z",
+       "Source IPs": "only 10.20.0.19with few source IPs, external peers look rarer than they are and other source IPs have no history: rebuild without a source IP filter for normal use",
+       "Read from": "events (raw or data model)"
+      }
+     },
+     "load": {
+      "df_before": 5997,
+      "wall_s": 9.786,
+      "call": {
+       "method": "loadSplunk",
+       "ms": 9234,
+       "ok": true
+      },
+      "sessions": 466,
+      "hosts": 466,
+      "events": 255402,
+      "sourceIps": null
+     },
+     "analyse": {
+      "call": {
+       "method": "detect",
+       "ms": 330,
+       "ok": true
+      },
+      "toasts": [
+       "warn: The baseline holds sessions from only 10.20.0.19 (1 source IP). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter.",
+       "info: 389 anomalies in 466 sessions"
+      ],
+      "logs": [
+       "warn: The baseline holds sessions from only 10.20.0.19 (1 source IP). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter.",
+       "info: Detection: 466 sessions, 389 anomalies, 77 clean sessions learned"
+      ],
+      "learned": 77
+     },
+     "fatal": "locator.uncheck: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.fp-card').nth(2).locator('label.fp-check:has-text(\"fold clean sessions\") input')\u001b[22m\n\n    at <work>/m4/f.cjs:49:100",
+     "errors": [],
+     "failed": [],
+     "after": {
+      "pills": [
+       "store IndexedDB",
+       "engine Web Worker",
+       "baseline 88 sessions \u00b7 78 source IPs",
+       "last run 12/25/2026, 12:46:56 PM",
+       "2.9 MB used"
+      ],
+      "baseline_kv": {
+       "Current baseline": "88 sessions \u00b7 78 source IP profiles \u00b7 built 12/25/2026, 12:39:50 PM",
+       "Covers": "2026-11-02 01:48:55Z \u2192 2026-11-06 21:49:16Z",
+       "Read from": "events (raw or data model)"
+      },
+      "baseline_info": {
+       "sessions": 88,
+       "sourceIps": null,
+       "learned_at": 1798202816256
+      },
+      "box_checked_before": true,
+      "shot": "<work>/m4/shots/F_B_attacker_after.png",
+      "errors": [],
+      "failed": []
+     }
+    }
+   },
+   "source": "<work>/m4/f_result.json"
+  }
+ },
+ "C_no_baseline": {
+  "load": {
+   "wall_s": 4.454,
+   "engine_ms": 3957,
+   "events_read": 149072,
+   "searches": 2,
+   "slices_s": [
+    0.8,
+    1.5
+   ],
+   "sessions": 2,
+   "source_ips": 1,
+   "edge_rows": 127,
+   "warnings": [],
+   "notes": [],
+   "sourceIps": [
+    "10.20.0.19"
+   ],
+   "df_before_mb": 6047
+  },
+  "started": "2026-12-25T12:13:13.445Z",
+  "open": {
+   "pills": [
+    "store IndexedDB",
+    "engine Web Worker",
+    "baseline 0 sessions \u00b7 0 source IPs",
+    "2.5 KB used"
+   ],
+   "tab": "Data & baseline",
+   "step_s": 2.1
+  },
+  "base_search": {
+   "value": "index=fortiprint_stress sourcetype=fortigate_traffic",
+   "step_s": 1.8
+  },
+  "analyse_before_load": {
+   "disabled": true,
+   "title": null,
+   "aria_disabled": null,
+   "row_text": "Analyse fold clean sessions into the baseline afterwards Build or import a baseline first.",
+   "step_s": 0.6
+  },
+  "data_tab": {
+   "analyse": {
+    "disabled": true,
+    "title": null,
+    "aria_disabled": null,
+    "row_text": "Analyse fold clean sessions into the baseline afterwards Build or import a baseline first."
+   },
+   "kv": {
+    "baseline": [
+     {
+      "Current baseline": "none yet"
+     }
+    ],
+    "detect": [
+     {
+      "Loaded": "2 sessions from 1 source IPs \u00b7 127 edges",
+      "Span": "2026-11-07 02:41:24Z \u2192 2026-11-07 08:10:55Z",
+      "Source": "Splunk raw events, 1794009600 \u2192 1794096000 (2 time-sliced searches, 149,072 events \u2192 127 rows)",
+      "Source IPs": "only 10.20.0.19"
+     }
+    ]
+   },
+   "thresholds_card": {
+    "text": "Outlier 0.9 \u00b7 Cluster 0.97 Auto-tune from baseline distribution charts \u2192",
+    "autotune_disabled": true,
+    "autotune_title": null,
+    "suggestion_title": null
+   },
+   "pills": [
+    "store IndexedDB",
+    "engine Web Worker",
+    "baseline 0 sessions \u00b7 0 source IPs",
+    "6.5 KB used"
+   ],
+   "tooltip_elements": [],
+   "shot": "<work>/m4/shots/C_data_after_load.png",
+   "step_s": 33.4
+  },
+  "view_overview": {
+   "main": "No baseline yet Start on Data & baseline: pull a week of FortiGate traffic from Splunk (or drop log files) and build the baseline. Everything runs in this browser tab.",
+   "toasts": [],
+   "calls": [],
+   "logs": [],
+   "shot": "<work>/m4/shots/C_view_overview.png",
+   "step_s": 3.1
+  },
+  "view_anomalies": {
+   "main": "No detection run yet Analyse recent traffic on Data & baseline.",
+   "toasts": [],
+   "calls": [],
+   "logs": [],
+   "shot": "<work>/m4/shots/C_view_anomalies.png",
+   "step_s": 3.1
+  },
+  "view_destinations": {
+   "main": "No detection run yet Analyse recent traffic on Data & baseline.",
+   "toasts": [],
+   "calls": [],
+   "logs": [],
+   "shot": "<work>/m4/shots/C_view_destinations.png",
+   "step_s": 3.1
+  },
+  "view_graph": {
+   "main": "No detection run yet The graph shows the last detection run. Analyse traffic on Data & baseline.",
+   "toasts": [],
+   "calls": [],
+   "logs": [],
+   "shot": "<work>/m4/shots/C_view_graph.png",
+   "step_s": 3.1
+  },
+  "view_map": {
+   "main": "Nothing to map yet Build a baseline on Data & baseline first.",
+   "toasts": [],
+   "calls": [],
+   "logs": [],
+   "shot": "<work>/m4/shots/C_view_map.png",
+   "step_s": 3.1
+  },
+  "view_vdb": {
+   "main": "Vector database Baseline Last run A sparse vector store written for this app: CSR rows plus an inverted index, exact cosine search with source IP and time filters, persisted as chunked typed arrays in IndexedDB (per Splunk user, in this browser). Nothing leaves the browser. Vectors 0 0 source IPs Dimensions 2,048 0 in use Non-zeros / vector 0.0 min 0 \u00b7 max 0 \u00b7 density 0.00% Vector bytes 4 B dense would be 0 B Longest posting list 0 vectors sharing one dimension Browser storage 6.5 KB of 10.0 GB quota \u00b7 IndexedDB Query by example Take one stored session's vector and search the database for its nearest neighbours, optionally filtered by source IP and time. Exact cosine search over the sparse inverted index - no approximation. Session id Search in baseline last run k Source IP filter any source IP only this source IP other source IPs Min similarity After (UTC) Before (UTC) Search Threshold tuning Each baseline session is removed in turn and searched against the rest. OUTLIER threshold = a low percentile of those scores minus a margin, from the sessions that do not start just after a session-cap boundary; those cap-boundary sessions get their own threshold the same way when the baseline has at least 50. Similarity across source IPs is shown for reference: every fleet has near-identical sessions on different source IPs, so it cannot set the CLUSTER threshold (clusters also need key signals and no near-exact baseline match). Outlier percentile Margin Run tuning Not tuned yet. Maintenance Bundles (.fpvdb) carry the baseline vectors, fingerprints, source IP profiles and thresholds, and your dispositions with their notes - share one with a colleague, or move a baseline between browsers. Importing a bundle adds its dispositions to yours: for a session in both, the newer one is kept. Export baseline bundle Import bundle\u2026 Clear last run Clear everything",
+   "toasts": [],
+   "calls": [
+    {
+     "method": "vdbStats",
+     "ms": 4,
+     "ok": true
+    }
+   ],
+   "logs": [],
+   "shot": "<work>/m4/shots/C_view_vdb.png",
+   "step_s": 3.1
+  },
+  "worker_result_responses_seen": 3,
+  "errors": [],
+  "failed": [],
+  "finished": "2026-12-25T12:14:17.079Z",
+  "source": "<work>/m4/c_result.json"
+ },
+ "D_fpuser": {
+  "D1_fpuser": {
+   "live_no_baseline": {
+    "wall_s": 3.66,
+    "engine_ms": 3143,
+    "events_read": 149072,
+    "searches": 2,
+    "slices_s": [
+     0.8,
+     1.5
+    ],
+    "sessions": 2,
+    "source_ips": 1,
+    "edge_rows": 127,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.20.0.19"
+    ],
+    "df_before_mb": 6007
+   },
+   "analyse_state_no_baseline": {
+    "disabled": true,
+    "title": null,
+    "aria_disabled": null,
+    "row_text": "Analyse fold clean sessions into the baseline afterwards Build or import a baseline first.",
+    "step_s": 0.5
+   },
+   "import_bundle": {
+    "call": {
+     "method": "loadFiles",
+     "ms": 1808,
+     "ok": true
+    },
+    "wall_s": 2.33,
+    "pills": [
+     "store IndexedDB",
+     "engine Web Worker",
+     "baseline 18,856 sessions \u00b7 2,288 source IPs",
+     "19.9 MB used"
+    ],
+    "baseline_kv": [
+     {
+      "Current baseline": "18,856 sessions \u00b7 2,288 source IP profiles \u00b7 built 12/25/2026, 12:28:14 PM",
+      "Covers": "2026-11-02 00:00:00Z \u2192 2026-11-06 23:30:02Z",
+      "Read from": "events (raw or data model)"
+     }
+    ],
+    "thresholds": {
+     "text": "Outlier 0.9062 \u00b7 Cap-boundary 0.8565 \u00b7 Cluster 0.97 Auto-tune from baseline suggested outlier 0.9062, cap-boundary 0.8565 Apply distribution charts \u2192",
+     "autotune_disabled": false,
+     "autotune_title": null,
+     "suggestion_title": "burst_distinct"
+    },
+    "toasts": [
+     "info: Imported baseline (18,856 sessions)"
+    ]
+   },
+   "live_with_imported_baseline": {
+    "wall_s": 3.678,
+    "engine_ms": 3131,
+    "events_read": 149072,
+    "searches": 2,
+    "slices_s": [
+     0.8,
+     1.5
+    ],
+    "sessions": 2,
+    "source_ips": 1,
+    "edge_rows": 127,
+    "warnings": [],
+    "notes": [],
+    "sourceIps": [
+     "10.20.0.19"
+    ],
+    "df_before_mb": 6006
+   },
+   "detect": {
+    "method": "detect",
+    "ms": 45,
+    "ok": true
+   },
+   "overview_tiles": [
+    "Sessions analysed 2 12/25/2026, 12:41:42 PM",
+    "Anomalous sessions 1 50.0% of sessions",
+    "Attack assessment 1 1 likely \u00b7 0 suspected \u00b7 0 possible",
+    "OUTLIER 1 NN similarity < 0.9062; cap-boundary < 0.8565",
+    "CLUSTER groups 0 \u2265 3 source IPs at \u2265 0.97",
+    "Source IPs affected 1 of 1 active",
+    "Baseline 18,856 2,288 source IP profiles"
+   ],
+   "dbs": [
+    "fortiprint:fpuser"
+   ],
+   "vs_A1": "identical: same session ids, nn, own-history, types, signals, level, label, exec class, quality, flows; aggregates identical (runs/D1.json vs runs/A1.json)",
+   "source": "<work>/m4/d1_result.json"
+  },
+  "D2_same_browser_profile": {
+   "admin_first": {
+    "pills": [
+     "store IndexedDB",
+     "engine Web Worker",
+     "baseline 18,856 sessions \u00b7 2,288 source IPs",
+     "last run 12/25/2026, 12:36:20 PM",
+     "29.9 MB used"
+    ],
+    "dbs": [
+     "fortiprint:admin"
+    ],
+    "step_s": 2
+   },
+   "fpuser_open": {
+    "pills": [
+     "store IndexedDB",
+     "engine Web Worker",
+     "baseline 0 sessions \u00b7 0 source IPs",
+     "29.9 MB used"
+    ],
+    "baseline_kv": [
+     {
+      "Current baseline": "none yet"
+     }
+    ],
+    "analyse": {
+     "disabled": true,
+     "title": null,
+     "aria_disabled": null,
+     "row_text": "Analyse fold clean sessions into the baseline afterwards Build or import a baseline first."
+    },
+    "dbs": [
+     "fortiprint:admin",
+     "fortiprint:fpuser"
+    ],
+    "shot": "<work>/m4/shots/D2_fpuser_in_admin_profile.png",
+    "step_s": 3.5
+   }
+  },
+  "D2_source": "<work>/m4/d2_result.json"
+ },
+ "E_python_cli": {
+  "method": "The edge rows Splunk returned during A's baseline load (12 result pages of the 10 edge jobs, captured from the page's network responses) were assembled with the app's own src/splunk/rows.js EdgeRowAssembler into a CLI sessions file, so no re-sessionizing of the 34 M events was needed; the A1 live sessions came from A1's stored aggregates. The CLI was therefore not fed raw logs: this checks build, tune, detect and triage parity, not Python's own sessionizer.",
+  "assembled": {
+   "edge_jobs": 10,
+   "rows": 257100,
+   "skipped": 0,
+   "baseline_sessions": 18856,
+   "baseline_hosts": 2288,
+   "baseline_truncated_open": 8610,
+   "live_A1_sessions": 2,
+   "live_A1_ids": [
+    "10.20.0.19@20261107T024124Z",
+    "10.20.0.19@20261107T075731Z"
+   ]
+  },
+  "python_baseline": "18,856 sessions from 2,288 source IPs, 22.7 s real; suggested outlier 0.9074, cap-boundary 0.8565 (e_py_baseline.out)",
+  "python_tune_suggestion": {
+   "outlier": 0.9074,
+   "cap_outlier": 0.8565,
+   "js_ui": {
+    "outlier": 0.9062,
+    "cap_outlier": 0.8565
+   },
+   "why": "Python tune takes the percentile over every 'other' row's leave-one-out similarity; the JS tune samples every floor(n/3000)-th row (3,366 of 16,826): m1/full_loo.json also gives 0.9074 for the full leave-one-out"
+  },
+  "detect_vs_A1": {
+   "cli_thr": {
+    "thresholds": {
+     "outlier": 0.9074,
+     "cluster": 0.97,
+     "cap_outlier": 0.8565
+    },
+    "cmp": [
+     {
+      "anomaly": "10.20.0.19@20261107T024124Z",
+      "py": {
+       "level": "likely",
+       "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+       "score": 10,
+       "exec": "likely_scripted",
+       "quality": "good",
+       "nn": 0.6054
+      },
+      "js": {
+       "level": "likely",
+       "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+       "score": 10,
+       "exec": "likely_scripted",
+       "quality": "good",
+       "nn": 0.6054
+      }
+     }
+    ]
+   },
+   "ui_thr": {
+    "thresholds": {
+     "outlier": 0.9062,
+     "cluster": 0.97,
+     "cap_outlier": 0.8565
+    },
+    "cmp": [
+     {
+      "anomaly": "10.20.0.19@20261107T024124Z",
+      "py": {
+       "level": "likely",
+       "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+       "score": 10,
+       "exec": "likely_scripted",
+       "quality": "good",
+       "nn": 0.6054
+      },
+      "js": {
+       "level": "likely",
+       "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+       "score": 10,
+       "exec": "likely_scripted",
+       "quality": "good",
+       "nn": 0.6054
+      }
+     }
+    ]
+   }
+  },
+  "sources": [
+   "<work>/m4/e_assemble.json",
+   "<work>/m4/e_py_baseline.out",
+   "<work>/m4/e_py_tune.out",
+   "<work>/m4/e_py_detect_cli_thr.out",
+   "<work>/m4/e_py_detect_ui_thr.out",
+   "<work>/m4/e_cmp.json"
+  ]
+ },
+ "filtered_job_spl": "'1798202555.513'\n'search (srcip=10.20.0.19 OR src_ip=10.20.0.19) index=fortiprint_stress sourcetype=fortigate_traffic\n| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))\n| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type==\"traffic\") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, \"\")!=\"start\" AND (cidrmatch(\"10.",
+ "not_run": [
+  "IPv6 entries, 100-entry limit, newline separators, entries that cannot be narrowed (hint/warning)",
+  "CIM data model (events) and accelerated summaries (tstats) sources: only raw events were loaded",
+  "the demo day's '85 of 90 live sessions truncated_open with one-hour slices' (demo day not loaded)",
+  "a base search with pipes (parser check refusing narrowing)",
+  "a single-IP baseline built from more than the 5 days 2026-11-02..07"
+ ],
+ "files_dir": "<work>/m4 (scripts, logs, result JSON, shots/)",
+ "doc_claims": [
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "122-124",
+   "claim": "Both Search Splunk panels take a list of source IPs/CIDR ranges (IPv4 or IPv6, up to 100, commas/spaces/new lines); the search keeps only sessions from those source IPs",
+   "still_true": "yes, as far as checked: one IPv4, a comma-separated list of 4 and two /24s gave exactly the m1 reference sessions restricted to the list, none outside (cmp_A.json). IPv6, the 100-entry limit and new-line separators not checked"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "124-126",
+   "claim": "The list replaces Settings -> Sources for that search; left empty, that setting applies",
+   "still_true": "yes: the filtered job keeps only cidrmatch(\"10.20.0.19/32\",src) (audit_filtered_job.txt); the field cleared gave the full run, 3,770 sessions, identical to m1 (A6)"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "126",
+   "claim": "Each panel remembers its list",
+   "still_true": "yes: both fields kept their lists after a fresh page in profiles B_server/B_attacker (f_result.json) and the Detect field after a reload in A (a_live_result_A1A2.json)"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "128-130",
+   "claim": "Detect: listed source IPs get the same sessions and scores as in a full search",
+   "still_true": "yes: nn, own-history and start max abs diff 0.0 vs the full run (A6) and vs m1 for A1-A5 and A7; types, signals, cap_boundary and threshold identical except CLUSTER (cmp_A.json)"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "131-132",
+   "claim": "CLUSTER needs alike sessions from at least 3 source IPs and sees only the listed ones",
+   "still_true": "yes: 10.20.1.85 alone is OUTLIER only (reference OUTLIER+CLUSTER C1); .85-.88 bring C1 back; 10.20.3.205 (10.20.3.0/24) and 10.20.1.48 (10.20.1.0/24) lose CLUSTER C3, whose other members are outside the list, and drop out of the anomaly list"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "133-135",
+   "claim": "A filtered search runs as fewer time slices; flows after the window are counted only to the end of the slice's search, so the count can differ; it is not part of the scores",
+   "still_true": "yes: 2 slices vs 3; truncated differed on 35 of 459 sessions (10.20.3.0/24) and 36 of 444 (10.20.1.0/24), all higher in the filtered load (up to 4.81x and 1.35x); scores identical; flows, edges and bursts identical"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "136-138",
+   "claim": "When the last flow is within the idle gap of that end the session may still be running; its details say so and its evidence quality is limited",
+   "still_true": "yes (A2's midnight session: 'Flows after window (not scored): 73 (counted to the end of a search slice; may be more)', evidence Limited). On the stress day the filtered loads had FEWER such sessions than the full load (5 vs 66 for 10.20.3.0/24, 2 vs 59 for 10.20.1.0/24), because their long second slice ends at the window's end",
+   "suggested_text": "... its evidence quality is rated limited. A filtered search usually has fewer such sessions than a full one, because its slices are longer: on the stress day 5 of a /24's 459 sessions against 66 in the full load."
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "138-140",
+   "claim": "With one-hour slices most sessions are marked this way: 85 of the demo's 90 live sessions (computed)",
+   "still_true": "not checked (demo day not loaded); for context the stress day's 3-slice full load marked 848 of 3,770 sessions"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "141-143",
+   "claim": "With the accelerated summaries a connection crossing a slice boundary can be one flow in one search and two in the other",
+   "still_true": "not checked (raw events only)"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "144-146",
+   "claim": "Baseline: leave the list empty; in a baseline of a few source IPs most external peers look rare and source IPs outside the list have no history",
+   "still_true": "yes in effect: a 1-hour unfiltered live run against 10.20.0.19's own 11-session baseline gave 389 anomalies in 466 sessions (f_result.json). The rare-peer effect did not add a signal for 10.20.0.19's attack (91.243.44.130 is unseen in the fleet baseline too), but its evidence quality fell from good to limited"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "146-147",
+   "claim": "The Data tab marks such a baseline, and detection warns about it",
+   "still_true": "yes: 'Source IPs: only 10.30.0.73 | with few source IPs, external peers look rarer than they are and other source IPs have no history: rebuild without a source IP filter for normal use'; detection toast, run warning, Overview and evidence quality carry 'The baseline holds sessions from only 10.30.0.73 (1 source IP) ... expect extra anomalies ...' (b_*_result.json)"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "147-148",
+   "claim": "Appending unfiltered data, or learning from an unfiltered run, makes it a full baseline again",
+   "still_true": "yes: appending 1 hour unfiltered (62 sessions) gave 67 sessions, the Source IPs line gone, baseline_info.sourceIps null; learning from a 1-hour unfiltered run added 77 clean sessions, sourceIps null (f_result.json)"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "152-158",
+   "claim": "Raw events: Splunk reads only events that contain the listed addresses (one-command base search; parser check; IPv6 /96 rules); data model events not narrowed; summaries widened to octets",
+   "still_true": "raw part yes: the job starts 'search (srcip=10.20.0.19 OR src_ip=10.20.0.19) index=fortiprint_stress ...' and read 149,072 of the full load's 5,805,922 events; parser refusal, IPv6 rules, data model and summaries not checked"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "159-162",
+   "claim": "One entry that cannot be narrowed leaves the whole list unnarrowed; hint and warning name it",
+   "still_true": "not checked"
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "164-167",
+   "claim": "Measured with 0.3.0: full 127 s (5.8 M read), one source IP 4 s (149,000 events), a /24 of 444 sessions 16 s (1.7 M), summaries 6/17 s, data model 62 s",
+   "still_true": "0.3.0 figures; still roughly true but not 0.4.0's",
+   "suggested_text": "Measured with 0.4.0 in Splunk Web on the stress day (5.8 million events read by the full load: 3 time slices, 176 seconds, 3,770 sessions), from raw events: one source IP loaded in 4 to 4.5 seconds (149,072 events read, 2 sessions) and a /24 of 444 sessions in 20 seconds (1.7 million events read), on a machine 1.2 to 1.5 times slower than for the 0.3.0 figures (127, 4 and 16 seconds). With 0.3.0, the accelerated summaries took 6 and 17 seconds and the data model's events 62 seconds for one source IP (not measured again)."
+  },
+  {
+   "file": "splunk_app/fortiprint/README.md",
+   "line": "407-412",
+   "claim": "0.3.0 changelog: the list is kept with the loaded data, the baseline and the run, and the Overview and Data tabs show it; detection warns when the baseline was built from a list",
+   "still_true": "yes, with one gap: the loaded data's 'Source IPs: only ...' line on the Data tab is gone after a page reload (the dataset lives in the worker), while the Overview keeps the run's line; the header pills never show the filter"
+  },
+  {
+   "file": "splunk_app/README.md",
+   "line": "144-145",
+   "claim": "To look at a few source IPs only, list them under the range; for the baseline, leave that field empty",
+   "still_true": "yes"
+  },
+  {
+   "file": "splunk_app/README.md",
+   "line": "408-410",
+   "claim": "At most 100 entries, normalised and validated; replaces cfg.sources; cut exactly with cidrmatch on src",
+   "still_true": "cidrmatch cut yes (audit_filtered_job.txt); 100 limit and validation not checked"
+  },
+  {
+   "file": "splunk_app/README.md",
+   "line": "410-418",
+   "claim": "Sessions and scores do not depend on which other source IPs were loaded; exceptions CLUSTER and slice boundaries; truncated counted to slice end; truncated_open rates evidence limited",
+   "still_true": "yes (cmp_A.json, A2 panel)"
+  },
+  {
+   "file": "splunk_app/README.md",
+   "line": "418",
+   "claim": "tstats merges a FortiOS session only within a job's range plus its margin",
+   "still_true": "not checked"
+  },
+  {
+   "file": "splunk_app/README.md",
+   "line": "422-427",
+   "claim": "appendpipe defeats the optimizer (0.3.0: a one-IP job read all 5,443,667 events with a trailing search); the raw source puts (srcip=V OR src_ip=V ...) first in the first search command",
+   "still_true": "form yes (audit_filtered_job.txt); the 0.3.0 optimizer measurement not repeated"
+  },
+  {
+   "file": "splunk_app/README.md",
+   "line": "428-460",
+   "claim": "Parser check for one-command base searches; CIDR superset reads; IPv6 /96 pushes; drill-down; datamodel and tstats narrowing",
+   "still_true": "not checked beyond the /24s (10.20.1.0/24 read 1,705,833 events for 444 sessions, exactly the /24's)"
+  },
+  {
+   "file": "splunk_app/README.md",
+   "line": "466-470",
+   "claim": "The list is kept on the dataset (source.sourceIps), the baseline (baseline_info.sourceIps, union when every part filtered, dropped when one was not) and the run; detection warns when the baseline was filtered",
+   "still_true": "yes: dataset and run sourceIps ['10.20.0.19']; baseline_info.sourceIps ['10.30.0.73'] dropped after an unfiltered append; warning seen. The union case not checked"
+  },
+  {
+   "file": "splunk_app/README.md",
+   "line": "472-480",
+   "claim": "Measured with 0.3.0: one source IP 4.2 s (148,519 events, 2 sessions), a /24 16.2 s (1.7 M, 444 sessions); tstats 5.9/16.9 s; datamodel 62 s; edges/flows/bursts identical; truncated differed on 36 raw /24 sessions, all higher, up to 2.6x",
+   "still_true": "0.3.0 figures; the raw-event findings hold in 0.4.0",
+   "suggested_text": "Measured with 0.4.0 in Splunk Web (stress/results/single_ip_040b.json; machine 1.2-1.5x slower than for 0.3.0): on the stress day (full 3-slice load 5,805,922 events, 175.7 s, 3,770 sessions), raw events: one source IP in 4.5 s (149,072 events read, 2 sessions), 10.20.1.0/24 in 20.4 s (1,705,833 events, 444 sessions), 10.20.3.0/24 in 12.1 s (540,345 events, 459 sessions). Sessions, edges, flow counts and bursts were identical to the full load, and nn and own-history scores identical to the full run. truncated differed on 36 of 10.20.1.0/24's sessions and 35 of 10.20.3.0/24's, all higher in the filtered load (up to 1.35 and 4.8 times); fewer sessions were truncated_open (2 vs 59, 5 vs 66). tstats and the datamodel command were not measured again."
+  },
+  {
+   "file": "splunk_app/stress/README.md",
+   "line": "32",
+   "claim": "Loading only some source IPs (0.3.0): one host 4.2 s, a /24 16.2 s, same edges as the full load; datamodel 62 s",
+   "still_true": "0.3.0 figures",
+   "suggested_text": "| Loading only some source IPs (0.4.0, Splunk Web) | On the stress day (176 s in full, raw events, on a machine 1.2-1.5x slower than for 0.3.0): one host in 4.5 s, a /24 in 20.4 s, with the same sessions, edges and scores as the full load. The data model's `datamodel` source cannot be narrowed (62 s for one host with 0.3.0) ([section 8](#8-loading-only-some-source-ips)). |"
+  },
+  {
+   "file": "splunk_app/stress/README.md",
+   "line": "1054-1062",
+   "claim": "Table: whole day raw 126.9 s / 5,769,232 / 3,363; one host raw 4.2 s / 148,519 / 2; /24 raw 16.2 s / 1,702,210 / 444; tstats and datamodel rows",
+   "still_true": "0.3.0 figures",
+   "suggested_text": "0.4.0 raw rows (Splunk Web, machine 1.2-1.5x slower): whole day 175.7 s / 5,805,922 / 3,770 (3 slices); one host (10.20.0.19) 4.5 s / 149,072 / 2; a /24 (10.20.1.0/24) 20.4 s / 1,705,833 / 444; tstats and datamodel not re-measured"
+  },
+  {
+   "file": "splunk_app/stress/README.md",
+   "line": "1064-1074",
+   "claim": "Listed hosts come out as in a full load; only truncated differed (36 raw /24 sessions), all higher by up to 2.6x; scores did not change; only the tstats /24 lost a CLUSTER",
+   "still_true": "mostly yes for 0.4.0: 36 sessions differ, all higher (up to 1.35x for 10.20.1.0/24); but from raw events too, 10.20.1.48 lost CLUSTER C3 in 10.20.1.0/24 (and 10.20.3.205 in 10.20.3.0/24)",
+   "suggested_text": "... On the stress day with 0.4.0, from raw events too, a host lost a CLUSTER whose other members were outside the list: 10.20.1.48 in 10.20.1.0/24."
+  },
+  {
+   "file": "splunk_app/stress/README.md",
+   "line": "1076-1104",
+   "claim": "Narrowing must be in the first search command (0.3.0 single-job timings); base searches with pipes; CIDR and IPv6 behaviour",
+   "still_true": "form confirmed (audit_filtered_job.txt); timings, piped base search, IPv6 not re-checked"
+  }
+ ],
+ "findings": [
+  "No product bug found in single-IP searches: results identical to the full run and to m1 except the documented CLUSTER and truncated differences.",
+  "UX gap (not fixed): with fewer than 10 baseline sessions the Auto-tune button is disabled with no tooltip or hint saying why (src/ui/views/data.jsx l.267: disabled={b.sessions < 10 || !!future} title={future || undefined}); seen with 10.30.0.73's own 5-session baseline (shots/B_server_thresholds.png). Analyse, disabled without a baseline, does show 'Build or import a baseline first.' as text next to it (no tooltip).",
+  "Minor: the Data tab's 'Source IPs: only ...' dataset line is gone after a page reload (dataset in worker memory); the Overview keeps 'This run analysed only source IP ...'. The header pills never show the filter.",
+  "Minor: after learning clean sessions from a run, the baseline card's Covers range is not extended (B_attacker: still 2026-11-02 01:48:55Z -> 2026-11-06 21:49:16Z after 77 sessions of 2026-11-07 00:00-01:00 were learned); Append extends it.",
+  "Minor: the storage pill is origin-wide: fpuser with an empty store shows '29.9 MB used' in a browser profile where admin's store exists (d2_result.json).",
+  "Python CLI tune suggests 0.9074 where the page suggests 0.9062 (full leave-one-out vs every 5th row); the detect result for 10.20.0.19 is identical either way."
+ ]
+}

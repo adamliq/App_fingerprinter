@@ -3,8 +3,11 @@
 //  * .fpvdb bundle             - a portable snapshot of the browser baseline
 //                                (config + host profiles + vector collection + docs)
 //                                so analysts can share a baseline without a server.
+//  * sessions JSON             - session aggregates from `fortiprint export`, checked
+//                                as the Python CLI checks them
 import { SparseVectorStore, TYPED } from "../vdb/sparse.js";
 import { parseHosts } from "../splunk/spl.js";
+import { FORMAT_VERSION, formatOf } from "../engine/version.js";
 
 export function parseNpy(buf) {
   const u8 = new Uint8Array(buf);
@@ -166,6 +169,11 @@ export function cleanBaselineInfo(info) {
   if (Array.isArray(info.sourceIps)) {
     const { hosts } = parseHosts(info.sourceIps.filter((h) => typeof h === "string").slice(0, 10000));
     if (hosts.length) out.sourceIps = hosts;
+    // the addresses accepts as normal added to that list (an undo takes them out again)
+    if (Array.isArray(info.accepted_source_ips) && hosts.length) {
+      const added = parseHosts(info.accepted_source_ips.filter((h) => typeof h === "string").slice(0, 10000)).hosts.filter((h) => hosts.includes(h));
+      if (added.length) out.accepted_source_ips = added;
+    }
   }
   if (plainObj(info.source)) {
     const src = [];
@@ -211,6 +219,13 @@ function cleanPercentiles(fp) {
   return out.length ? Object.fromEntries(out) : null;
 }
 
+// A tuning result's two groups with a session cap ({other, cap_boundary}: {sessions, sampled, loo_nn}), or null.
+function cleanGroups(g) {
+  if (!plainObj(g) || !plainObj(g.other) || !plainObj(g.cap_boundary)) return null;
+  const one = (x) => ({ sessions: numOrNull(x.sessions), sampled: numOrNull(x.sampled), loo_nn: numMap(x.loo_nn) });
+  return { other: one(g.other), cap_boundary: one(g.cap_boundary) };
+}
+
 /** A tuning result from a bundle, or null when its histograms are unusable. */
 export function cleanTune(t) {
   if (!plainObj(t)) return null;
@@ -222,6 +237,10 @@ export function cleanTune(t) {
     at: numOrNull(t.at), baseline_sessions: numOrNull(t.baseline_sessions), sampled: numOrNull(t.sampled),
     loo_nn: numMap(t.loo_nn), cross_host_nn: numMap(t.cross_host_nn),
     suggested_outlier_threshold: thr(t.suggested_outlier_threshold), suggested_cluster_threshold: thr(t.suggested_cluster_threshold),
+    // the cap-boundary sessions' own suggestion (null in tunes from before it, or without a session cap) and groups
+    suggested_cap_outlier_threshold: thr(t.suggested_cap_outlier_threshold),
+    ...(typeof t.cap_outlier_note === "string" ? { cap_outlier_note: t.cap_outlier_note.slice(0, 500) } : {}),
+    ...(cleanGroups(t.groups) ? { groups: cleanGroups(t.groups) } : {}),
     loo_hist, cross_hist,
     params: { outlierPct: finite(p.outlierPct) ? p.outlierPct : 0.5, margin: finite(p.margin) ? p.margin : 0.02 },
     // the baseline's own measures (tunes from before 0.4.0 have none)
@@ -285,4 +304,94 @@ export function mergeDispositions(mine, theirs) {
   }
   trimDispositions(mine);
   return n;
+}
+
+// ---- sessions files ---------------------------------------------------------
+// A JSON file of session aggregates ({"sessions": [...]}, written by `fortiprint export`) is checked as the Python CLI
+// checks it (cli.py _read_sessions, SessionAgg.from_dict), so both engines refuse the same files: every field the
+// engine reads must have its type ("number": finite, not true or false; "number?": also null), optional fields may be
+// left out (they get the aggregator's defaults), and a connection may have no other fields.
+const SESSION_FIELDS = { session_id: "text", entity: "text", start: "number", end: "number", flows: "number",
+                         truncated: "number optional", burst: "number optional", edges: "list" };
+const EDGE_FIELDS = { dst: "text", service: "text", internal: "bool", flows: "number optional", blocked: "number optional",
+                      sent: "number optional", rcvd: "number optional", first: "number optional", last: "number optional",
+                      iv_mean: "number optional", iv_cv: "number? optional" };
+const EDGE_DEFAULTS = { flows: 0, blocked: 0, sent: 0, rcvd: 0, first: 0, last: 0, iv_mean: 0, iv_cv: null };
+const TYPE_TEXT = { text: "text", number: "a number", "number?": "a number or null", bool: "true or false", list: "a list" };
+
+function fieldProblem(d, fields) {
+  for (const [k, t] of Object.entries(fields)) {
+    if (!Object.hasOwn(d, k)) {
+      if (t.endsWith(" optional")) continue;
+      return `"${k}" is missing`;
+    }
+    const v = d[k], type = t.replace(" optional", "");
+    const ok = type === "text" ? typeof v === "string" : type === "bool" ? typeof v === "boolean"
+      : type === "list" ? Array.isArray(v) : (v === null && type === "number?") || finite(v);
+    if (!ok) return `"${k}" is not ${TYPE_TEXT[type]}`;
+  }
+  return "";
+}
+
+/** Why a session aggregate from a sessions file cannot be used ("session 3: …"), or "". */
+export function sessionProblem(d, i) {
+  if (!plainObj(d)) return `session ${i + 1} is not an object`;
+  const own = fieldProblem(d, SESSION_FIELDS);
+  if (own) return `session ${i + 1}: ${own}`;
+  for (const [j, e] of d.edges.entries()) {
+    const at = `session ${i + 1}, connection ${j + 1}`;
+    if (!plainObj(e)) return `${at} is not an object`;
+    const extra = Object.keys(e).find((k) => !Object.hasOwn(EDGE_FIELDS, k));
+    if (extra !== undefined) return `${at}: unknown field "${extra}"`;
+    const p = fieldProblem(e, EDGE_FIELDS);
+    if (p) return `${at}: ${p}`;
+  }
+  return "";
+}
+
+/** A checked session aggregate with only the fields the engine reads, the left-out ones filled in (SessionAgg.from_dict). */
+function sessionAggOf(d, v) {
+  return {
+    v, session_id: d.session_id, entity: d.entity, start: d.start, end: d.end, flows: d.flows,
+    truncated: Object.hasOwn(d, "truncated") ? d.truncated : 0, burst: Object.hasOwn(d, "burst") ? d.burst : 0,
+    edges: d.edges.map((e) => ({ dst: e.dst, service: e.service, internal: e.internal,
+      ...Object.fromEntries(Object.entries(EDGE_DEFAULTS).map(([k, x]) => [k, Object.hasOwn(e, k) ? e[k] : x])) })),
+    ...(d.truncated_open === true ? { truncated_open: true } : {}),
+  };
+}
+
+/**
+ * Whether a loaded file is a sessions file rather than logs: its name ends in .json (in any case), or its text starts
+ * with { or [ (head: its first 2000 characters). The Python CLI decides the same way (cli.py is_sessions_file), so both
+ * refuse an empty or non-object .json file and both read a sessions file of another name.
+ */
+export const isSessionsFile = (name, head) => /\.json$/i.test(name) || /^\s*[{[]/.test(head);
+
+/**
+ * A sessions file, given its decoded text and its bytes: {data, sessions, formats} with each session's format (its v;
+ * none or 1: 0.3.0 or older). Throws, naming the first problem, for a file the Python CLI refuses: not UTF-8, not JSON,
+ * not {"sessions": [objects]}, written by a newer version (a session's v or the file's format_version), or a session of
+ * the wrong shape.
+ */
+export function readSessionsFile(name, text, bytes) {
+  const refuse = (why) => { throw new Error(`${name} is not a fortiprint sessions file: ${why}.`); };
+  // the page decodes leniently (logs may hold stray bytes); Python reads a sessions file as strict UTF-8
+  if (text.includes("\uFFFD")) {
+    try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { refuse("it is not UTF-8 text"); }
+  }
+  let data;
+  try { data = JSON.parse(text); } catch { refuse("it is not valid JSON"); }
+  if (!plainObj(data) || !Array.isArray(data.sessions)) refuse('expected {"sessions": [...]}');
+  const bad = data.sessions.findIndex((x) => !plainObj(x));
+  if (bad >= 0) refuse(`session ${bad + 1} is not an object`);
+  const formats = data.sessions.map((x) => (Number.isInteger(x.v) ? x.v : 1));
+  const newest = Math.max(formats.reduce((m, v) => Math.max(m, v), 0), Object.hasOwn(data, "format_version") ? formatOf(data) : 0);
+  if (newest > FORMAT_VERSION) {
+    throw new Error(`${name}: sessions written by a newer FortiPrint (format ${newest}); upgrade the app to read them.`);
+  }
+  for (const [i, d] of data.sessions.entries()) {
+    const p = sessionProblem(d, i);
+    if (p) refuse(p);
+  }
+  return { data, sessions: data.sessions.map((d, i) => sessionAggOf(d, formats[i])), formats };
 }

@@ -10,13 +10,20 @@ day. It covers the three places the work happens:
 The raw results are in [`results/`](results/). The scripts that produced them are in this
 folder and in [`experiments/`](experiments/).
 
-**Which version was measured.** Unless a section says otherwise, the figures here were
-measured with FortiPrint 0.3.0 or earlier, before the session cap and the 0.4.0 fingerprint.
-Version 0.4.0 starts a session at midnight UTC for every source IP that never goes 30 minutes
-quiet (*Session cap*, default 24 hours), so session and row counts, slice look-backs near midnight,
-detection times and flag rates differ from the figures below until they are measured again.
-[Session cap near midnight UTC](#session-cap-near-midnight-utc-040) describes what 0.4.0
-changes in slicing; its figures are computed and simulated, not measured in Splunk.
+**Which version was measured.** Sections 1 to 5 and 8 give FortiPrint 0.4.0 figures, measured
+on 2026-12-20 and 2026-12-25, next to the 0.3.0 figures they replace; each 0.4.0 figure names
+its results file. Version 0.4.0 starts a session at midnight UTC for every source IP that never
+goes 30 minutes quiet (*Session cap*, default 24 hours) and changes the fingerprint, so session
+and row counts, slice look-backs near midnight, detection times and flag rates changed. A
+baseline built with 0.3.0 must be rebuilt. Sections 6 and 7 (hundreds of millions of events,
+the CIM data model and `tstats`) and the tables of the 0.2.x fixes were not measured again and
+keep their 0.3.0 or earlier labels. The test machine ran 1.2–1.5× slower on 2026-12-25 than on
+2026-12-20, so timings are compared within one day; a comparison across days says so.
+
+Not covered here: Splunk AppInspect was not run on the package (only the package's own
+heuristic check). The time-of-day token in the fingerprint is not done, nor are the other
+planned changes that need new fields in the search or data that FortiGate traffic logs do not
+carry (apart from the session cap).
 
 ## Summary
 
@@ -26,16 +33,16 @@ attacks.
 
 | | Result |
 |---|---|
-| Splunk search | About 20 µs per event on one search-head core; a 5.4M-event day takes about 2 minutes. Memory was about 1.0–1.35 GB up to 16M events in a job (repeat runs vary), and 1.6 GB at 32.7M. |
-| Several hundred million events | A sliced batch load of hours, not an interactive one, and not at that volume per day without precomputed edge rows ([section 6](#6-hundreds-of-millions-of-events)). |
-| Reading through the CIM `Network_Traffic` data model | The model captures FortiGate traffic (with the Fortinet add-on), but it adds statistics and start logs as flows and maps `ip-conn` to allowed. Version 0.2.0 can read it, as events or from accelerated summaries (`tstats`), and keeps raw events as the default. On the live day, `tstats` found all 7 attack hosts with 12–13 benign flags (raw events: 11) but took 247 s against 194 s; it is not faster, because FortiPrint needs a row per connection ([section 7](#7-reading-through-the-cim-network_traffic-data-model)). |
-| Loading only some source IPs (0.3.0) | On the 5.4M-event stress day (127 s in full, raw events): one host in 4.2 s, a /24 in 16.2 s, with the same edges as the full load. The data model's `datamodel` source cannot be narrowed (62 s for one host) ([section 8](#8-loading-only-some-source-ips)). |
-| 5-day baseline through the real UI | 565 s across 10 time-sliced searches (28.9M events scanned for 27.3M in range). Building and saving to IndexedDB took 3.3 s, 24 MB. |
-| Live day through the real UI | 132 s in Splunk, then 3.1 s to detect and save. |
-| Interactive views | All under 1.5 s, except UMAP at 8 s. Reload from IndexedDB takes 1 s. The renderer peaked at 641 MB. |
-| Default Splunk `user` role (100 MB search disk quota) | One unsliced 2-day search was **cut short silently**: 7.6M of 10.9M events. Sliced loading is complete and identical to the admin run, but scans about 1.45× the events. |
-| Detection on the live day | **Before the fixes:** 400 of 3,351 benign sessions flagged (12%). **After:** 8–11 (0.3%), with all 7 attack hosts found and the botnet labelled CLUSTER. |
-| 20,000 hosts, 12M events a day (engine only) | A 5-day baseline of 212,000 sessions builds in 22 s. Detecting a 42,500-session day takes 165 s, which grows with live × baseline sessions. Peak heap 1.7 GB. All 7 attack hosts found, with 0.21–0.31% of sessions flagged ([section 4](#4-a-20000-host-fleet-engine-only)). |
+| Splunk search | About 18–20.5 µs per event on one search-head core with 0.4.0 (about 20 µs with 0.3.0); a 5.4M-event day takes about 2 minutes. Memory, sampled about every 10 seconds (a lower bound), was about 1.0–1.35 GB up to 16M events in a job with 0.3.0 (repeat runs vary), and 1.6 GB at 32.7M. Measured exactly, the 0.4.0 search peaked at 1,311–1,466 MiB on 5.4–5.5M-event days. |
+| Several hundred million events | A sliced batch load of hours, not an interactive one, and not at that volume per day without precomputed edge rows (0.3.0 figures, [section 6](#6-hundreds-of-millions-of-events)). |
+| Reading through the CIM `Network_Traffic` data model | The model captures FortiGate traffic (with the Fortinet add-on), but it adds statistics and start logs as flows and maps `ip-conn` to allowed. Version 0.2.0 can read it, as events or from accelerated summaries (`tstats`), and keeps raw events as the default. On the live day, `tstats` found all 7 attack hosts with 12–13 benign flags (raw events: 11) but took 247 s against 194 s; it is not faster, because FortiPrint needs a row per connection ([section 7](#7-reading-through-the-cim-network_traffic-data-model)). Measured with 0.3.0; not measured again with 0.4.0. |
+| Loading only some source IPs | With 0.4.0 in Splunk Web, on the 5.4M-event stress day (175.7 s in full): one source IP in 3.65–5.16 s, a /24 in 12.1–20.4 s. Listed source IPs get the same sessions and scores as in the full load, except that CLUSTER sees only listed source IPs. A list of 36 single addresses still read 82–84% of the events. The data model's `datamodel` source cannot be narrowed (62 s for one host with 0.3.0) ([section 8](#8-loading-only-some-source-ips)). |
+| 5-day baseline through the real UI | 766 s across 10 time-sliced searches (28,879,709 events scanned for 27,258,301 in range) on 2026-12-25. On 2026-12-20 it took 661.9–680.9 s, about 17–21% longer than 0.3.0's 565 s (measured on another day). Building and saving to IndexedDB took 5.2 s; IndexedDB then held 42 MiB (0.3.0: 24 MiB). |
+| Live day through the real UI | 178.9 s in Splunk, then 4.1 s to detect and save (2026-12-25). On 2026-12-20: 130.3–143.7 s and 3.4–3.7 s (0.3.0: 132 s and 3.1 s). |
+| Interactive views | All under 1.5 s, except UMAP at 9.8 s. Reload from IndexedDB takes 1 s. The renderer peaked at 662 MB. |
+| Default Splunk `user` role (100 MB search disk quota) | One unsliced 2-day search was **cut short silently**: 7,180,954 of 10,912,034 events with 0.4.0 (7,805,954 in a repeat). Sliced loading is complete, returns the same 7,573 sessions and 103,088 rows as one `admin` search, and scans 1.4479× the events. |
+| Detection on the live day | **Before the 0.2.x fixes:** 400 of 3,351 benign sessions flagged (12%). **0.4.0, auto-tuned:** 12 of 3,758 (0.319%), with all 7 attack hosts found and the botnet labelled CLUSTER. Sessions that the session cap starts just after midnight were flagged at 2 of 395 (0.506%), judged with their own threshold ([section 3](#3-detection-quality-at-scale)). |
+| 20,000 hosts, 12M events a day (engine only) | A 5-day baseline of 212,063 sessions builds in 39.04–42.86 s. Detecting a 42,549-session day takes 224.06–228.28 s, which grows with live × baseline sessions (2026-12-25; 0.3.0: 22 s and 165 s, on another day). Peak heap 2,363–2,365 MB; the process's resident memory, read after each stage, reached 3,547–3,574 MB. All 7 attack hosts found, with 100 sessions flagged (0.24%) after auto-tune, 2 of them among the 3,091 sessions that start just after midnight ([section 4](#4-a-20000-host-fleet-engine-only)). |
 
 The test found six problems, all now fixed. Every one depended on scale:
 
@@ -56,7 +63,7 @@ The test found six problems, all now fixed. Every one depended on scale:
    flagged sessions. Every flagged session is now drawn.
 6. **Slice planning at 19–30M events a day.** After one finalized slice, every later slice
    dropped to 15 minutes, which scanned about 4× the events. Short slices are now sized to the
-   quota itself, giving 2.0–2.5× at 19–25M a day. The fix also closed a loop: a finalized last
+   quota itself, giving 2.01–2.56× at 19–25M a day (simulated with 0.4.0). The fix also closed a loop: a finalized last
    slice of 15–25 minutes was "split" back into the same slice and retried for ever.
 
 An adversarial review of these fixes found two more ways slicing could lose sessions, also
@@ -97,6 +104,30 @@ mark baselines built in time order and warn about older ones, asking for a rebui
   * a 4-host botnet at 03:00;
   * a workstation doing admin work at 14:00;
   * an exfiltration at 09:00.
+* **Units:** a MiB is 1,048,576 bytes. Heap, resident-memory and renderer-memory figures were also
+  computed as bytes / 1,048,576 but are written MB, and their GB means 1,000 of those. Splunk's
+  memory samples are in MB as Splunk reports them.
+* **Provenance fields:** some results files say how they were made (fields such as `commands`,
+  `source`, `shot` or `files_dir`). The scripts, screenshots and raw outputs those fields name
+  were working files and are not in the repository; their paths start with `<work>/` (the
+  working folder) or `<shm>/` (a RAM disk used for large inputs).
+* **Other 0.4.0 results files** that the text below does not cite:
+  * `anomalies_final_040.jsonl`, `anomalies_final_040b.jsonl`, `anomalies_final_default_040.jsonl`
+    and `anomalies_final_default_040b.jsonl` list the anomalies of the engine runs in the
+    `engine_final_*.json` file of the same name (18, 19, 25 and 25).
+  * `sliced_baseline_5d_040d.json`, `sliced_live_040d.json` and `engine_final_040d.json` repeat
+    the 040b loads and engine run with the session-cap search reworked to reuse field names (see
+    *Exact search memory*): the same jobs, events, rows and sessions, and the same detection
+    (19 anomalies, thresholds 0.9062 and 0.8565). The loads took 727.3 s and 177.4 s, against
+    648.7 s and 159.2 s with the first search on another day. Splunk's speed changed from day
+    to day on this machine, so these times do not compare the two searches; *Exact search
+    memory* compares them side by side.
+  * `demo_splunk_parity_040.json` is the first 0.4.0 demo check in Splunk Web, which the
+    `demo_splunk_parity_040b.json` and `_040d.json` checks repeat.
+  * `engine_tuned_040.json` and `anomalies_tuned_040.jsonl` are an earlier auto-tuned engine run
+    (2026-12-20, threshold 0.8796, 18 anomalies), `sliced_live_040.json` the live day's load on
+    that day (121.7 s), `ui_bench_040_instrumented.json` a UI run of that day with the engine's
+    log, and `sessionize_20k_hosts_040.log` is the same as `sessionize_20k_hosts_040b.log`.
 
 To rerun (the Splunk password is read from a file; the scripts never print it):
 
@@ -125,25 +156,51 @@ The edge search ([`src/splunk/spl.js`](../src/splunk/spl.js)) has two parts:
 * **A time-ordered part:** `sort 0 t`, then the `streamstats` that cut sessions, then the
   `stats` per edge.
 
-| Range | Events scanned | Job run time | Result rows | Sessions | Peak search memory | Final dispatch size |
+| Range | Events scanned | Job run time | Result rows | Sessions | Search memory, sampled (lower bound) | Final dispatch size |
 |---|---|---|---|---|---|---|
-| 1 day | 5.46M | 113 s | 51,377 | 3,755 | 1.01 GB | 77 MB |
-| 2 days | 10.9M | 225 s | 99,277 | 7,163 | 1.07 GB | 163 MB |
-| 3 days | 16.4M | 331 s | 146,652 | 10,483 | 1.22 GB | 282 MB |
+| 1 day, 0.3.0 | 5.46M | 113 s | 51,377 | 3,755 | 1.01 GB | 77 MB |
+| 2 days, 0.3.0 | 10.9M | 225 s | 99,277 | 7,163 | 1.07 GB | 163 MB |
+| 3 days, 0.3.0 | 16.4M | 331 s | 146,652 | 10,483 | 1.22 GB | 282 MB |
+| 1 day, 0.4.0 | 5,461,281 | 106.259 s | 51,377 | 3,755 | 1,204.055 MB | 76.8 MB |
+| 2 days, 0.4.0 | 10,912,034 | 216.838 s | 103,088 | 7,573 | 1,266.762 MB | 163.434 MB |
+| 3 days, 0.4.0 | 16,358,040 | 331.568 s | 154,221 | 11,301 | 1,437.984 MB | 282.325 MB |
 
-The 2- and 3-day rows are in [`results/single_job_2d_3d.jsonl`](results/single_job_2d_3d.jsonl).
+The 0.3.0 2- and 3-day rows are in [`results/single_job_2d_3d.jsonl`](results/single_job_2d_3d.jsonl).
+The 0.4.0 rows, with the session cap on, are in
+[`results/single_job_040.jsonl`](results/single_job_040.jsonl) (2026-12-20). They ran the search
+as first written for 0.4.0, before its memory was reworked
+([Exact search memory](#exact-search-memory-040)); the rework returns the same rows.
+The memory column is the largest of `_introspection`'s samples of the search process, taken
+about every 10 seconds (`spl_bench.mjs` `peak.mem_mb`), so the true peak was higher. Measured
+exactly (the process's high-water mark), the 0.4.0 search peaked at 1,311–1,315 MiB on a
+5.46M-event day where the samples read 871–875 MB, at 1,464–1,466 MiB on a 5.44M-event day
+(samples 937–1,078 MB), and at 974–983 MiB on the demo's 0.47M-event baseline.
 
-* **Run time is linear at about 20 µs an event.** On a single instance, every command runs on
-  one search-head core. A day's search takes about 2 minutes at 5M events a day. Extrapolated,
-  one job would take about 17 minutes at 50M. Sliced loading also scans the overlap described
-  below: at 50M a day that is about 23 minutes with the recommended settings and about
-  30 minutes with the defaults.
-* **Memory grows slowly,** because `sort` spills to disk: about 1.0–1.35 GB up to 16M events
-  (repeat runs vary), and 1.6 GB for a 32.7M-event job ([section 6](#6-hundreds-of-millions-of-events)).
-* **The browser receives little.** Reading and reassembling 51,000 rows takes under half a
-  second.
+* **Run time is linear at about 18–20.5 µs an event with 0.4.0** (about 20 µs with 0.3.0): 19.46,
+  19.87 and 20.27 µs in the three runs above (`single_job_040.jsonl`), and from 18.0 to 20.5 µs in
+  repeat runs that day (not in a results file). On a single instance, every command runs on one
+  search-head core. A day's search takes about 2 minutes at 5M events a day. Extrapolated, one
+  job would take about 17 minutes at 50M (16.9 minutes at the 3-day job's 20.27 µs). Sliced
+  loading also scans the overlap described below: at 50M a day that is about 23 minutes with
+  the recommended settings and about 30 minutes with the defaults (extrapolated with 0.3.0; the
+  simulated 0.4.0 overlap at 50M is 1.36× and 1.76×, against 1.36× and 1.75×).
+* **The session cap adds sessions and some run time.** From the second day of a range on, it
+  starts one more session per always-on source IP at each midnight: +410 and +408 sessions
+  (+12.03% and +12.29%) on the second and third day, against the same days without the cap
+  ([`sliced_vs_single_cap_040.json`](results/sliced_vs_single_cap_040.json),
+  `js_engine_sessions_per_day_same_3_days`). A range's first day gets none, so the 2- and 3-day
+  totals above rose only 5.72% and 7.80%. The one-day job ran 106.259 s with the cap against
+  96.673 s without it, one after the other (`single_job_040.jsonl` lines 1 and 2); repeat pairs
+  that day ranged from about 5% to 16% longer with the cap.
+* **Memory grows slowly,** because `sort` spills to disk: sampled values (lower bounds) of
+  about 1.0–1.35 GB up to 16M events with 0.3.0 (repeat runs vary), and 1.6 GB for a 32.7M-event job
+  ([section 6](#6-hundreds-of-millions-of-events)). The exact peaks of the 0.4.0 search were
+  1,311–1,466 MiB at 5.4–5.5M events.
+* **The browser receives little.** Reading and reassembling the one-day job's 51,377 rows took
+  0.29–0.54 s with 0.4.0, under half a second in 3 of 4 runs (an instrumented copy of
+  `spl_bench.mjs`, 2026-12-20).
 
-The job's per-command profile for one day (5.46M events) showed where the time goes:
+The job's per-command profile for one day (5.46M events, 0.3.0) showed where the time goes:
 
 | Component | Time |
 |---|---|
@@ -160,6 +217,39 @@ the expressions themselves, not the number of passes.
 On a distributed deployment the streaming part runs on the indexers in parallel. Only `sort`
 and later run on the search head.
 
+### Exact search memory (0.4.0)
+
+`spl_bench.mjs`'s memory figure is the largest of Splunk's `_introspection` samples, taken
+about every 10 seconds. It is a lower bound that can miss the peak, or be empty: a `user`-role
+account cannot read `_introspection`. For 0.4.0 the search process's own high-water mark
+(`VmHWM`, reset between jobs) was read instead, in MiB
+([`results/spl_memory_040d.json`](results/spl_memory_040d.json), `summary_by_case`). 0.4.0's
+search was reworked to reuse field names in its session lines. "First 0.4.0 search" is the
+version the one-job table above measured. The sampled column is Splunk's own figure, in MB as
+Splunk reports it:
+
+| Job | Events | First 0.4.0 search | Current 0.4.0 search | Session cap off | Sampled (lower bound), current search |
+|---|---|---|---|---|---|
+| Stress live day (2026-11-07), one job | 5,443,667 | 1,840.1–1,847.1 MiB | 1,464.2–1,465.6 MiB | 1,427.0–1,428.6 MiB | 937.18 and 1,077.922 MB |
+| A day across midnight (11-02 12:00 to 11-03 12:00 UTC), one job | 5,460,561 | 1,694.8–1,696.7 MiB | 1,311.1–1,315.3 MiB | 1,271.4–1,272.5 MiB | 871.328 and 874.812 MB |
+| Demo baseline, one job | 471,211 | 1,581.2–1,594.4 MiB | 974.0–983.2 MiB | 949.3–955.8 MiB | null, 162.617 and 156.738 MB |
+| Demo live day, one job | 47,521 | 265.7–268.4 MiB | 195.4–209.1 MiB | 198.5–206.2 MiB | null |
+
+Every case returned the same rows from both versions (`row_parity`), also for sliced loads,
+whose largest job fell from 1,784.9 to 1,396.5 MiB (stress live day, 3 jobs) and from 1,830.1
+to 1,445.3 MiB (5-day baseline, 10 jobs) as admin, and from 1,676.5 to 1,263.2 MiB in a sliced
+load by a `user`-role account (14 jobs; the median job from 1,222.4 to 905.2 MiB). A first
+attempt at the live day's sliced load with the first search stopped when the kernel's
+out-of-memory killer ended one of its jobs at 1,757.5 MiB, while another test run used the
+machine's memory; the load was run again (`not_in_jobs`). The current search uses 20–39% less
+memory than the first one in every case except jobs limited to a few source IPs (about 100 MiB,
+equal); its run time is about the same, within noise. With the current search the session cap
+costs little memory: 1,464.2–1,465.6 MiB against 1,427.0–1,428.6 MiB without it on the stress
+live day. The data model and `tstats` sources were not run in Splunk with the current search
+(the test CIM app had been removed); their session lines are the same text and were checked
+against the old ones by an SPL semantics fuzz test (1,620 flow sets, 772,420 rows,
+0 differences).
+
 ### Time slicing
 
 A long range is cut into slices of session *start* times, and each slice is searched as its
@@ -174,21 +264,40 @@ what a single search returns for those sessions. The one exception is the count 
 after the window, which stops at the end of the slice's search (`b + 15 min`). Since 0.4.0
 that count feeds the evidence quality, so the app marks a session that may go on past that
 end (`truncated_open`, from the session's last flow `s_last`), and its evidence is rated
-limited.
+limited. In a 2-day load, 2,842 of 7,546 sessions (37.7%) were marked with the default slices
+and 6,004 (79.6%) with 500,000-event slices, and no count was higher than in one search
+([`sliced_slast_040.json`](results/sliced_slast_040.json), `notes`). One search already rates
+most long sessions limited (83 of the demo's 90 live sessions; 85 of 90 sliced; computed with
+an emulated Splunk at 1,500 events/s and one-hour slices, not run in Splunk), so slicing changes
+few ratings. Reading `s_last` cost 0.8% more job run time, less than the spread between
+two runs (`part2_cost_of_s_last`).
 
 Since 0.4.0, with the session cap, a slice that contains midnight UTC, or starts less than 30
 minutes after it, reads from 45 minutes before midnight at the latest, which is up to 75
 minutes before its own start (`lookFrom` in [`host.js`](../src/worker/host.js)), so that the
 sessions the cap starts at midnight come out as in a single search
-([below](#session-cap-near-midnight-utc-040)).
+([below](#session-cap-near-midnight-utc-040)). In Splunk, slices next to midnight read 30, 35,
+45, 60 and 74 minutes of look-back and returned the same sessions as one search
+([`quota_midnight_040.json`](results/quota_midnight_040.json),
+[`sliced_vs_single_cap_040.json`](results/sliced_vs_single_cap_040.json)).
 
 Slices are sized from the busiest event rate seen so far, aiming at *Settings → Events per
 Splunk search job* (default 4M). They use 1.5× headroom until a full day has been seen and
 1.25× after that.
 
-Through the real UI, the 5-day baseline ran as **10 jobs: 28.9M events scanned for 27.3M in
-range (6% overlap), 565 s.** The rows, 242,125 edge rows for 17,232 sessions, were identical to
-the Node benchmark's.
+Through the real UI with 0.4.0, the 5-day baseline ran as **10 jobs: 28,879,709 events scanned
+for 27,258,301 in range (5.9% overlap)**. It gave 257,100 edge rows for 18,856 sessions, the
+same counts, job by job, as the Node benchmark's
+([`ui_bench_040.json`](results/ui_bench_040.json),
+[`sliced_baseline_5d_040.json`](results/sliced_baseline_5d_040.json)). It took 680.9 s and
+661.9 s on 2026-12-20 (Node: 578.7 s), and 766 s on 2026-12-25
+([`ui_bench_040b.json`](results/ui_bench_040b.json); Node: 648.7 s,
+[`sliced_baseline_5d_040b.json`](results/sliced_baseline_5d_040b.json)). With 0.3.0 it took
+565 s (measured on another day), for 242,125 edge rows and 17,232 sessions: the 0.4.0 load took
+about 17–21% longer on 2026-12-20. The cap added one session per always-on source IP at each of
+the 4 midnights inside the range (1,624 = 4 × 406 sessions, +9.4%); the range's first day gets
+none. Each later day has about 12% more sessions, as the live day has (3,770 against
+3,363, +12.1%).
 
 ### Search disk quota (the default `user` role)
 
@@ -205,10 +314,13 @@ it has, with a warning. Measured as a `user`-role account:
 
 | | Jobs | Events scanned | Sessions | Rows | Result |
 |---|---|---|---|---|---|
-| One 2-day job | 1 | 7.59M of 10.9M | 6,616 | 91,611 | Finalized, **partial** ([`quota_unsliced.json`](results/quota_unsliced.json)) |
+| One 2-day job, 0.3.0 | 1 | 7.59M of 10.9M | 6,616 | 91,611 | Finalized, **partial** ([`quota_unsliced.json`](results/quota_unsliced.json)) |
+| One 2-day job, 0.4.0 | 1 | 7,180,954 of 10,912,034 (7,805,954 in a repeat) | 6,001 | 82,179 | Finalized, **partial** ([`quota_unsliced_040.json`](results/quota_unsliced_040.json), [`quota_unsliced_040_repeat.json`](results/quota_unsliced_040_repeat.json)) |
 | Sliced, before the fix | 6 | 11.8M | 7,163 | 99,277 | 3 of 6 slices finalized and accepted ([`quota_sliced_before_fix.json`](results/quota_sliced_before_fix.json)) |
 | Sliced, quota-aware, whole-hour slices | 40 | 17.8M | 7,163 | 99,277 | **Complete**: no finalized slices, peak 62 MB ([`quota_sliced.json`](results/quota_sliced.json)) |
-| Sliced, quota-aware, quarter-hour slices (current) | 29 | 15.8M | 7,163 | 99,277 | **Complete**: no finalized slices, peak 56 MB, 321 s ([`quota_sliced_quarter_hours.json`](results/quota_sliced_quarter_hours.json)) |
+| Sliced, quota-aware, quarter-hour slices, 0.3.0 | 29 | 15.8M | 7,163 | 99,277 | **Complete**: no finalized slices, peak 56 MB, 321 s ([`quota_sliced_quarter_hours.json`](results/quota_sliced_quarter_hours.json)) |
+| Sliced, quarter-hour slices, 0.4.0 (current) | 29 | 15,799,381 | 7,573 | 103,088 | **Complete**: no finalized slices, peak at least 69.7 MB; 471.6 s on 2026-12-25, 381.0 and 390.1 s on 2026-12-20 ([`sliced_slast_040.json`](results/sliced_slast_040.json) `part3_user_quota`, [`quota_sliced_040.json`](results/quota_sliced_040.json)) |
+| The same with the session cap off, 0.4.0 | 29 | 15,807,352 | 7,163 | 99,277 | **Complete**: peak at least 62.3 MB; 437.0 s on 2026-12-25, 326.8 s on 2026-12-20 ([`sliced_slast_040.json`](results/sliced_slast_040.json) `part3_user_quota`, [`quota_sliced_cap0_040.json`](results/quota_sliced_cap0_040.json)) |
 
 The finalized slices before the fix happened to be complete. Splunk hit the limit after the
 last event had been read, during the sort. Nothing guarantees that, and the one-job case shows
@@ -218,26 +330,46 @@ the opposite. The fix:
   import (`authentication/current-context` and `authorization/roles`, both readable by a
   `user`). It aims each job at half the quota, assuming 45 MB of peak dispatch disk per
   million events. When that would allow less than an hour of session starts, it uses the whole
-  quota instead (see below). 45 MB is near the top of the measured range: jobs of 500,000 events or more peaked
-  at 32–46 MB per million (48 jobs over three runs, for example
+  quota instead (see below). 45 MB is near the top of the measured range. With 0.4.0, jobs of
+  500,000 events or more peaked at 22.54–46.08 MB per million on 2026-12-25 (67 jobs,
+  [`sliced_slast_040.json`](results/sliced_slast_040.json)), and on 2026-12-20 at 16.9–45.8 MB
+  with the session cap and 33.0–46.8 MB without it (13 and 14 jobs,
+  [`quota_sliced_040.json`](results/quota_sliced_040.json),
+  [`quota_sliced_cap0_040.json`](results/quota_sliced_cap0_040.json)); one-job runs peaked at
+  33.40–45.47 MB per million with the cap and 43.28–46.42 MB without it (verification log; not in
+  a results file). All are lower bounds, because
+  splunkd refreshes a job's disk use only about every 10 seconds; the cap does not raise them,
+  and the constant stays 45. With 0.3.0, jobs of 500,000 events or more peaked at 32–46 MB per
+  million (48 jobs over three runs, for example
   [`quota_sliced_hourly_2_5x_headroom.json`](results/quota_sliced_hourly_2_5x_headroom.json)),
-  and smaller jobs at 10–26 MB. The sort spill files make the peak about three times the final
-  size.
+  and smaller jobs at 10–26 MB. The sort spill files make the peak 2.4–3.2 times the final size
+  (0.4.0 one-job runs).
 * **Retry instead of partial data.** A job that is finalized anyway is cancelled before any of
   its rows are read. The slice is retried at most half as long, sized to what the finalized
   job had scanned. Only a 15-minute slice that still cannot fit is accepted with its warning.
 
 The cost is overlap. Under a 100 MB quota the app aims a job at about 1.1M events. The first
-slices are sized before the busiest hours have been seen and can overshoot: the largest
-scanned 1.42M events and peaked at 56 MB. This data peaks at about 100 events a second,
-measured over each job's window; the daily average is 63. Every slice also searches 45 extra
-minutes for lookback and lookahead. With slices rounded to whole hours, that gave 1-hour
-slices and 17.8M events scanned for 10.9M (1.6×). Slices are now sized in quarter hours. The
-first three, sized from the quieter night-time rate, were 1, 6.25 and 4 hours. After that the
-planner used 1.25-hour slices for the rest of the first day, and 1.5-hour slices once it had
-seen a full day and dropped its headroom from 1.5× to 1.25×. In all, **15.8M events were
-scanned for 10.9M (1.45×)**, in 29 jobs and 321 s, about 2.7 minutes a day. As `admin` a day
-takes about 2 minutes.
+slices are sized before the busiest hours have been seen and can overshoot: with 0.4.0 the
+largest scanned 1,524,729 events and peaked at 69.7 MB or more
+([`sliced_slast_040.json`](results/sliced_slast_040.json); 0.3.0: 1.42M events, 56 MB). This
+data peaks at about 100 events a second, measured over each job's window; the daily average is
+63. Every slice also searches 45 extra minutes for lookback and lookahead. With slices rounded
+to whole hours (0.3.0), that gave 1-hour slices and 17.8M events scanned for 10.9M (1.6×).
+Slices are now sized in quarter hours. With 0.4.0 the first three, sized from the quieter
+night-time rate, were 1, 7.25 and 3.75 hours (0.3.0: 1, 6.25 and 4). The first slice starts at
+midnight and reads 45 minutes of look-back before the data begins, which lowers the first rate
+measured. After that the planner used 1.25-hour slices up to 00:30 on the second day, and
+1.5-hour slices once it had seen a full day and dropped its headroom from 1.5× to 1.25×. The
+slice over the second midnight, [23:15, 00:30), read from 22:45: its ordinary 30-minute
+look-back already reaches 75 minutes before midnight, so the cap cost nothing in this load. In
+all, **15,799,381 events were scanned for 10,912,034 (1.4479×)**, in 29 jobs, against
+1.4486× with the cap off and 1.45× with 0.3.0
+([`quota_sliced_040.json`](results/quota_sliced_040.json),
+[`quota_sliced_cap0_040.json`](results/quota_sliced_cap0_040.json)). The session cap made the
+load take 471.6 s against 437.0 s without it on 2026-12-25
+([`sliced_slast_040.json`](results/sliced_slast_040.json), `part3_user_quota`), and
+381.0–390.1 s against 326.8 s on 2026-12-20 (0.3.0: 321 s, about 2.7 minutes a day). As
+`admin` a day takes about 2 minutes.
 
 ### How the cost grows with volume
 
@@ -245,24 +377,32 @@ takes about 2 minutes.
 planner against this data's measured 15-minute event counts
 ([`event_profile_15m.csv`](results/event_profile_15m.csv)), scaled to other volumes. It counts
 the events each job would scan, and treats a job as finalized once it would pass 46.5 MB per
-million events, the top of the measured range. It reproduces the measured run: for the 2-day
-range above it gives 30 jobs and 1.47×, against 29 jobs and 1.45× measured. For a 5-day range
-([`quota_sizing_sim.txt`](results/quota_sizing_sim.txt)):
+million events, near the top of the measured range. It reproduces the measured run: for the
+2-day range above the 0.4.0 planner gives 30 jobs and 1.47×, against 29 jobs and 1.4479×
+measured. For a 5-day range with the 0.4.0 planner and the 24-hour session cap
+([`quota_sizing_sim_040.txt`](results/quota_sizing_sim_040.txt); 0.3.0 in
+[`quota_sizing_sim.txt`](results/quota_sizing_sim.txt)):
 
 | Events a day | Under 100 MB (`user`) | Under 500 MB (`power`) |
 |---|---|---|
-| 2M | 1.09× (slices of about 8 hours) | 1.02× |
+| 2M | 1.09× (slices of 7.75 hours) | 1.03× |
 | 5.4M | 1.49× (1.5 hours) | 1.07× (10.5 hours) |
-| 10M | 1.73× (1 hour) | 1.18× (4 hours) |
-| 20M | 2.04× (45 minutes) | 1.49× (1.5 hours) |
-| 25M | 2.52× (30 minutes) | 1.72× (1 hour) |
-| 30M | 3.95× (15 minutes) | 1.72× |
-| 35M and more | Some 15-minute slices still do not fit: 130 of 457 jobs at 35M a day. They are accepted with Splunk's "finalized" warning, which the app shows, because they cannot be split further. | 1.75× at 50M |
+| 10M | 1.74× (1 hour) | 1.18× (4 hours) |
+| 20M | 2.04× (45 minutes) | 1.5× (1.5 hours) |
+| 25M | 2.56× (30 minutes) | 1.72× (1 hour) |
+| 30M | 3.97× (15 minutes) | 1.73× |
+| 35M and more | Some 15-minute slices still do not fit: 130 of 457 jobs at 35M a day, 185 of 466 at 50M. They are accepted with Splunk's "finalized" warning, which the app shows, because they cannot be split further. | 1.76× at 50M |
+
+The session cap's share is small: against the same runs without the cap, it adds 0 to 4 jobs
+and 0.00 to 0.03× (the most at 25M a day under 100 MB: 2.5236× without, 2.5567× with). Its
+extra look-back is at most 60 minutes here, because the simulated slices start on quarter hours
+from midnight.
 
 The simulation also found a weakness in the planner, now fixed. After one finalized slice,
 every later slice dropped to 15 minutes, so at 19–25M events a day under 100 MB, loading
 scanned 3.9× the events. Below an hour, the planner now takes the longest slice that still fits
-under the quota itself, instead of under half of it, which gives 2.0–2.5× at those volumes.
+under the quota itself, instead of under half of it, which gives 2.01–2.56× at those volumes
+with 0.4.0.
 
 **Recommendation.** Overlap stops mattering at slices of about 2 hours. That needs a job to
 hold about a quarter of a day's events:
@@ -271,10 +411,11 @@ hold about a quarter of a day's events:
 * give the analysts who run FortiPrint a role with about 90 MB of `srchDiskQuota` per million
   of that, which is about 225 MB per 10M events a day.
 
-Simulated at 10M, 20M and 50M events a day, this gives 2-hour slices and 1.36× the events
-scanned. With the default 4M events per job, 50M a day runs in 1-hour slices and 1.75×, even
-as `admin`. Allow more if your busiest quarter hour is sharper than this data's 1.65× the daily
-average.
+Simulated with 0.4.0 at 10M, 20M and 50M events a day, this gives 2-hour slices and 1.36× the
+events scanned, as with 0.3.0. With the default 4M events per job, 50M a day runs in 1-hour
+slices and 1.76× (0.3.0: 1.75×), even as `admin`. Allow more if your busiest quarter hour is
+sharper than this data's 1.65× the daily average. The 90 MB per million follows from planning
+at 45 MB per million (above), which the 0.4.0 measurements did not change.
 
 ### Session cap near midnight UTC (0.4.0)
 
@@ -287,8 +428,12 @@ midnight read further back (`lookFrom` in [`host.js`](../src/worker/host.js)):
   midnight at the latest;
 * a slice that starts less than 30 minutes after midnight also reads from 45 minutes before
   midnight, that is up to 75 minutes before its own start;
-* the planner sizes each slice with its look-back, and ends a slice on midnight when midnight
-  falls in its last 30 minutes, so that the next slice starts there and needs only 45 minutes.
+* the planner sizes each slice with its look-back. It ends a slice `[a, b)` on midnight `G`
+  when the slice would otherwise end less than 30 minutes (`idle_gap`) after it, that is when
+  `b − G < idle_gap`, and the slice keeps at least 15 minutes. The next slice then starts at
+  midnight and needs only 45 minutes. A slice that would end exactly 30 minutes after midnight
+  is not cut: in the 2-day `user`-role load, [23:15, 00:30) read from 22:45, its ordinary
+  30-minute look-back.
 
 Slices are whole quarter hours, so however a range is cut, the slice that holds the session
 starts from 00:15 to 00:30 reads at least 90 minutes of events (60 minutes without the cap).
@@ -296,7 +441,7 @@ Under the default `user` quota (100 MB, planned at 45 MB per million events, so 
 events per job) that lowers the event rate around midnight UTC at which a load is still
 complete:
 
-| Source | Without the cap | With the 24-hour cap |
+| Source (computed, not measured) | Without the cap | With the 24-hour cap |
 |---|---|---|
 | Raw or data-model events | 617 events/s | about 411 events/s |
 | Accelerated summaries (`tstats`) | 570 events/s | about 390 events/s |
@@ -321,40 +466,101 @@ tests t7c and t9c; simulations, not Splunk runs):
   [00:15, 00:30) cannot fit (its job reads 6 times its length, 6.33 with `tstats`): it is
   finalized and read partially, with the warning.
 
-Not yet measured in Splunk.
+**Checked in Splunk with 0.4.0,** at this data's rate of about 40 events a second around
+midnight, as a `user`-role account with 100,000-event slices
+([`quota_midnight_040.json`](results/quota_midnight_040.json)). No slice was finalized. A slice
+planned as [23:10, 00:10) ended on midnight, and the next, [00:00, 01:00), read 45 minutes of
+look-back; a range starting at 00:29 read 74 minutes; a slice [23:50, 00:50) read 35 minutes.
+Each load returned the same sessions as one search over a longer range (814, 258 and 613
+sessions, and 788 in the 2-day load; 0 differences). The extra look-back read 4.8–42.0% more
+events for those slices. The same slices with only 30 minutes of look-back also gave the same
+sessions at this midnight, so this data shows the extra look-back is harmless, not that it is
+needed; that rests on the unit tests. Limits of the check:
+
+* The largest near-midnight job read 363,930 events, 16% of the 2.22M planned per job, so the
+  rate bounds in the table above are computed, not measured. In the 5-day simulation at 50M
+  events a day, this data runs at about 374 events/s around midnight, below the bound, and
+  the slice [00:15, 00:30) reads 2,004,722 events, under the 2.15M at which it would be
+  finalized (simulated with the 0.4.0 planner; these three figures are not in a results file).
+* The 75-minute look-back needs a range that starts between 00:15 and 00:30 off the
+  quarter-hour grid; the longest seen was 74 minutes.
+
+The always-on servers behave as intended. In a 2-day sliced load, each of the 375 servers had
+exactly one session a day, starting at its first flow after midnight, within 30 seconds of
+00:00 UTC ([`sliced_vs_single_cap_040.json`](results/sliced_vs_single_cap_040.json),
+`sessions_per_day_sliced`).
+
+**`tstats` and the cap cut at the same midnights.** With accelerated summaries, the rows of
+one FortiOS session are merged into one flow only within a UTC day
+(`fp_k = floor(_time/86400)` in [`spl.js`](../src/splunk/spl.js)), because FortiOS session ids
+wrap and are reused; a FortiOS session that runs across midnight becomes two flows, one on each
+side. The 24-hour cap starts its sessions on the same grid (`s_start = floor(t/session_cap) ×
+session_cap`), so a merged flow never spans a cap boundary, and the merge margin a `tstats`
+slice adds (`marginOf` in [`host.js`](../src/worker/host.js)) stops at midnight too. The
+shorter caps (4, 6, 8 and 12 hours) divide a day, so midnight is one of their boundaries as
+well; but a FortiOS session that runs across, say, 12:00 UTC is still one flow, at its latest
+time. This was checked in the code only: the `tstats` source was not run in Splunk with 0.4.0
+([section 7](#7-reading-through-the-cim-network_traffic-data-model)).
 
 ## 2. The in-browser engine
 
 [`engine_bench.mjs`](engine_bench.mjs) times the same `EngineHost` that runs in the Web Worker,
 in Node, with the in-memory storage backend. The input is the 5-day baseline and the live day
-as loaded from Splunk ([`results/engine_tuned.json`](results/engine_tuned.json)):
+as loaded from Splunk with 0.4.0, with the auto-tuned thresholds applied
+([`results/engine_final_040b.json`](results/engine_final_040b.json) and its `_repeat`, 2026-12-25;
+0.3.0 in [`results/engine_tuned.json`](results/engine_tuned.json), on another day):
 
-| Stage | Time | Heap after |
+| Stage | Time | Heap after | 0.3.0 |
+|---|---|---|---|
+| Baseline build: 18,856 sessions, 257,100 edges → 2048-d sparse vectors | 4.23 s and 4.34 s | 253 MB | 17,232 sessions, 242,125 edges: 2.1 s, 209 MB |
+| Auto-tune: leave-one-out queries for an even sample of 3,143 sessions, 3,366 other sessions and 2,030 cap-boundary sessions | 3.30 s and 2.93 s | 266 MB | 3,447 queries: 1.2 s, 127 MB |
+| Detect: 3,770 live sessions, nearest neighbours, own-history and cluster hunt | 2.40 s and 2.34 s | 309 MB | 3,363 sessions: 1.5 s, 177 MB |
+| Session detail / top-10 query | 2.26 ms / 0.38 ms | | 1.2 ms / 0.3 ms |
+| Graph of every session (capped at 2,500: 9,436 nodes, 39,547 edges), force layout | 6.07 s and 7.02 s | 561 MB | 5.0 s, 421 MB |
+| Embedding map, PCA / UMAP (an even sample of up to 4,000 baseline points, plus the live day) | 0.47 s / 11.6 s and 0.44 s / 11.23 s | 722 MB | 0.3 s / 11.4 s, 587 MB |
+| Export / import the `.fpvdb` bundle (37.6 MiB) | 0.48 s / 0.34 s | | 25 MiB: 0.3 s / 0.2 s |
+
+The process's resident memory, read after each stage, reached 1,063 MB after the export (978 MB
+in the repeat). The vector store holds
+18,856 vectors with an average of 32.66 non-zero dimensions each: 4,016,046 bytes, against
+154,468,352 bytes as dense float32 (0.3.0: 17,232 vectors, 33 dimensions, 3.7 MB against 141 MB).
+
+Auto-tune's leave-one-out queries are an even sample of the baseline: every
+`max(1, floor(n / 3000))`-th session, each searched against the whole baseline. With the session
+cap on, it also samples the cap-boundary sessions (those starting less than `idle_gap` after a
+multiple of the cap) and the other sessions each on their own, and tunes the outlier threshold
+from the others and a separate cap-boundary threshold from the cap-boundary ones (at least 50).
+The overall figures and histograms still come from the even sample. Each sampled session is
+searched once, so the queries are those of the three samples together, at most three times as
+many. That makes auto-tune slower: on the same day, under different machine load, it took
+2.93–3.30 s against 1.35–1.38 s without the separate samples
+([`engine_final_040.json`](results/engine_final_040.json) and its `_repeat`); at 20,000 hosts
+it took 45.50–48.93 s ([section 4](#4-a-20000-host-fleet-engine-only)). The Python `fortiprint`
+CLI takes the percentile over every baseline session instead of a sample, so its suggestion can
+differ slightly: 0.9074 against 0.9062 on this baseline, with the same result for the planted
+lateral-movement host ([`single_ip_040b.json`](results/single_ip_040b.json), `E_python_cli`).
+
+The real UI on the same day applied the same thresholds and found the same 19 anomalies
+([`results/ui_bench_040b.json`](results/ui_bench_040b.json); 0.3.0 in
+[`results/ui_bench.json`](results/ui_bench.json), on another day):
+
+| Step | Time | 0.3.0 |
 |---|---|---|
-| Baseline build: 17,232 sessions, 242,125 edges → 2048-d sparse vectors | 2.1 s | 209 MB |
-| Auto-tune: 3,447 leave-one-out queries | 1.2 s | 127 MB |
-| Detect: 3,363 live sessions, nearest neighbours, own-history and cluster hunt | 1.5 s | 177 MB |
-| Session detail / top-10 query | 1.2 ms / 0.3 ms | |
-| Graph of every session (capped at 2,500), force layout | 5.0 s | 421 MB |
-| Embedding map, PCA / UMAP (an even sample of up to 4,000 baseline points, 3,447 here, plus the live day) | 0.3 s / 11.4 s | 587 MB |
-| Export / import the `.fpvdb` bundle (25 MB) | 0.3 s / 0.2 s | |
+| Build and save to IndexedDB | 5.2 s | 3.3 s |
+| Auto-tune | 5.0 s | 1.8 s |
+| Detect and save | 4.1 s | 3.1 s |
+| Graph view | 1.3 s | 1.3 s |
+| Embedding map, PCA / UMAP | 0.8 s / 9.8 s | 0.5 s / 7.9 s |
+| Vector query | 0.9 ms | 0.8 ms |
+| Reload and restore from IndexedDB | 1 s | 1 s |
 
-The vector store holds 17,232 vectors with an average of 33 non-zero dimensions each: 3.7 MB,
-against 141 MB as dense float32.
-
-The real UI matched this ([`results/ui_bench.json`](results/ui_bench.json)):
-
-| Step | Time |
-|---|---|
-| Build and save to IndexedDB (24 MB) | 3.3 s |
-| Auto-tune | 1.8 s |
-| Detect and save | 3.1 s |
-| Graph view | 1.3 s |
-| Embedding map, PCA / UMAP | 0.5 s / 7.9 s |
-| Vector query | 0.8 ms |
-| Reload and restore from IndexedDB | 1 s |
-
-IndexedDB used 32 MB after the run, and the renderer peaked at 641 MB.
+IndexedDB used 42 MiB after the baseline and 60 MiB after the run (0.3.0: 24 and 32 MiB), and the
+renderer peaked at 662 MB (0.3.0: 641 MB). Storage grew faster than the session count: the
+baseline has 9.4% more sessions, but IndexedDB holds 75% more after it, and the bundle is
+37.6 MiB against 25 MiB. On 2026-12-20, before the cap-boundary threshold, the same benchmark took
+5.4 s to build, 3.9 s to auto-tune, 3.7 s to detect and 8.5 s for UMAP, with a 637 MB renderer
+peak ([`results/ui_bench_040.json`](results/ui_bench_040.json); its 5.4 s graph and PCA times
+are a wait in `ui_bench.cjs`, not the views).
 
 Two memory fixes came out of this:
 
@@ -365,7 +571,9 @@ Two memory fixes came out of this:
 ## 3. Detection quality at scale
 
 Scale changes what the detector sees. With 2,500 hosts, one day holds thousands of harmless
-"first times". Measured on the live day, with the auto-tuned outlier threshold unless noted:
+"first times". Measured on the live day, with the auto-tuned outlier threshold unless noted.
+The first four rows are 0.3.0 or earlier, with 3,351 benign live sessions; with 0.4.0 the live
+day has 3,758 benign sessions, because of the session cap:
 
 | | Benign sessions flagged | Attack hosts found | Botnet as CLUSTER |
 |---|---|---|---|
@@ -373,6 +581,74 @@ Scale changes what the detector sees. With 2,500 hosts, one day holds thousands 
 | Time-ordered baseline only | 54 (1.6%): 5 OUTLIER, 49 CLUSTER | 7 / 7 | no |
 | Plus `cluster_max_nn`, no cluster tuning ([`engine_tuned.json`](results/engine_tuned.json)) | **11** (5 OUTLIER, 6 CLUSTER) | 7 / 7 | yes |
 | Same, default thresholds 0.90 / 0.97 ([`engine_default.json`](results/engine_default.json)) | **8** (2 OUTLIER, 6 CLUSTER) | 7 / 7 | yes |
+| 0.4.0, one auto-tuned OUTLIER threshold, 0.8796 ([`engine_final_040.json`](results/engine_final_040.json)) | 11 of 3,758 (5 OUTLIER, 6 CLUSTER) | 7 / 7 | yes |
+| 0.4.0, auto-tuned 0.9062 and cap-boundary 0.8565 ([`engine_final_040b.json`](results/engine_final_040b.json)) | **12 of 3,758 (0.319%)**: 6 OUTLIER, 6 CLUSTER | 7 / 7 | yes |
+| 0.4.0, default thresholds 0.90 / 0.97, no cap-boundary threshold ([`engine_final_default_040b.json`](results/engine_final_default_040b.json)) | 18 of 3,758 (0.479%): 12 OUTLIER, 6 CLUSTER | 7 / 7 | yes |
+
+### Sessions that start just after midnight (0.4.0)
+
+With the session cap, every always-on source IP gets a session at its first flow after
+midnight UTC. Such a session starts in the middle of activity that was already running, so its
+first 15 minutes resemble other sessions less. With one auto-tuned threshold they were flagged
+more often than other sessions, above the 1% target, and they pulled that threshold down for
+every session. Since 0.4.0, a session that starts less than `idle_gap`
+(30 minutes) after a multiple of the cap is a *cap-boundary* session: with the default 24-hour
+cap, one that starts from 00:00:00 to 00:29:59 UTC. Auto-tune suggests a separate OUTLIER
+threshold for them, from the baseline's cap-boundary sessions when it has at least 50 (here
+2,030); without one they use the ordinary threshold. No session is left unscored.
+
+Measured on the live day ([`triage_final_040b.json`](results/triage_final_040b.json),
+`fp_rates`, `triage_default` and `comparison_with_c2`; the one-threshold column ran before the
+change):
+
+| Benign live sessions | One tuned threshold, 0.8796 | Two tuned thresholds, 0.9062 and 0.8565 | Default 0.90, not tuned |
+|---|---|---|---|
+| Starting within 120 s after midnight (395, of which 375 servers) | 5 (1.266%) | 2 (0.506%) | 10 (2.532%) |
+| Cap-boundary, 00:00:00 to 00:29:59 (407) | not counted | 2 (0.491%) | 10 (2.457%) |
+| All others (3,363: 3,351 workstation and 12 IoT sessions) | 6 (0.178%) | 10 (0.297%) | 8 (0.238%) |
+
+The two flagged midnight sessions are servers: 10.30.0.232 at 00:00:05 (nn 0.8471, no
+indication of attack-type activity, score 0) and 10.30.0.73 at 00:00:26 (nn 0.8439, possible new
+management-service access, score 3), both with mixed or unknown execution and limited evidence.
+The ordinary threshold rose from 0.8796 to 0.9062 once the midnight sessions no longer pulled it
+down. That flags 4 more workstation sessions (nn 0.8871–0.9016, between 09:52 and 17:12 UTC),
+the sensitivity the threshold is meant to have. With the default thresholds nothing changes:
+the separate threshold needs *Auto-tune* and *Apply*.
+
+What this does not show:
+
+* It is one day, with small counts. 2 of 395 and 5 of 395 overlap statistically (95% intervals
+  of about 0.06–1.8% and 0.4–2.9%). The 20,000-host result
+  ([section 4](#4-a-20000-host-fleet-engine-only)) is the stronger evidence.
+* In both data sets the cap-boundary sessions are servers and IoT devices only, and no planted
+  attack starts in them. The cap-boundary threshold is more lenient (0.8565 against 0.9062 here,
+  0.9033 against 0.9378 at 20,000 hosts), and it was never tested on an attack that starts just
+  after midnight. Such an attack is judged against the lower threshold: a known cost.
+* The margins are thin. The next midnight session scored 0.8617, just above 0.8565, and a
+  benign workstation session scored 0.90624 against 0.9062.
+
+### The planted hosts' assessments (0.4.0)
+
+Each planted host's triage on the live day, the same with the auto-tuned and the default
+thresholds ([`triage_final_040b.json`](results/triage_final_040b.json), `triage_tuned` and
+`triage_default`, `planted_triage`):
+
+| Source IP | Planted attack | Session start (UTC) | Flagged as | NN similarity | Level | Score | Execution class | Evidence |
+|---|---|---|---|---|---|---|---|---|
+| 10.20.0.19 | lateral movement | 02:41:24 | OUTLIER | 0.6054 | likely (firewall-only) | 10 | likely scripted automation | good |
+| 10.20.1.85 | botnet | 03:00:13 | OUTLIER, CLUSTER | 0.7563 | suspected | 6 | likely scripted automation | good |
+| 10.20.1.86 | botnet | 03:00:03 | OUTLIER, CLUSTER | 0.7695 | suspected | 6 | likely scripted automation | good |
+| 10.20.1.87 | botnet | 03:00:03 | OUTLIER, CLUSTER | 0.7765 | suspected | 6 | likely scripted automation | good |
+| 10.20.1.88 | botnet | 03:00:16 | OUTLIER, CLUSTER | 0.749 | suspected | 6 | likely scripted automation | good |
+| 10.20.3.163 | admin work | 14:00:56 | OUTLIER | 0.7406 | suspected | 6 | consistent with interactive activity | limited |
+| 10.20.4.202 | exfiltration | 09:03:21 | OUTLIER | 0.8376 | possible | 3 | consistent with interactive activity | limited |
+
+The lateral-movement host shows suspected horizontal scanning, possible lateral movement,
+possible exfiltration and 2 more patterns. The bots show possible command-and-control and
+possible new management-service access, and link at 0.9852–0.9956. The admin session shows
+possible lateral movement and possible new management-service access, and the exfiltration
+session possible exfiltration. Their evidence is limited because 711 and 1,654 flows came after
+the analysed window and were not scored.
 
 ### Why 12% were flagged
 
@@ -421,11 +697,15 @@ threshold split it into pairs below the 3-host minimum.
   * In an early run of the generator, a night-time update check at 02:19 opened a session, and
     the 02:41 lateral movement fell outside it and was missed.
   * The `flows_after_window` count shows that later activity exists, but it is not scored.
+  * Since 0.4.0 the session cap gives a source IP that never goes quiet a new window each day,
+    at its first flow after midnight UTC. Activity later in that day is still only counted.
 * **Quiet devices form no sessions.** IoT devices with a few beacons an hour never reach
   `min_flows` (5) in 15 minutes.
 * **The baseline needs history.** Hosts with fewer than `min_history` (3) sessions are marked
-  `new_host`, not judged on novelty against their own history (rare external peers still are). This data averages 1.5 sessions per host a day, so that
+  `new_host`, not judged on novelty against their own history (rare external peers still are). This data averaged 1.5 sessions per host a day with 0.3.0, so that
   covers about the first 2 days of a host's baseline.
+* **No time-of-day token.** The token for the time of day planned for the fingerprint is not
+  done.
 
 ## 4. A 20,000-host fleet (engine only)
 
@@ -434,32 +714,55 @@ Splunk. [`gen.mjs`](gen.mjs) generated 20,000 hosts (15,000 workstations, 3,000 
 2,000 IoT devices) at about 12M lines a day. [`sessionize_logs.mjs`](sessionize_logs.mjs)
 turned each day into the same session rows the SPL returns, using the engine's own parser and
 sessionizer: about 42,500 sessions from 17,400 hosts a day
-([`sessionize_20k_hosts.log`](results/sessionize_20k_hosts.log)). The baseline was 5 days
-(2026-11-02 to 11-06) and the live day 2026-11-07, with the same four planted attacks
-([`truth_20k_hosts_2026-11-07.json`](results/truth_20k_hosts_2026-11-07.json)). Results are in
-[`engine_20k_hosts.json`](results/engine_20k_hosts.json):
+([`sessionize_20k_hosts.log`](results/sessionize_20k_hosts.log); regenerated for 0.4.0 with the
+same per-day counts, [`sessionize_20k_hosts_040b.log`](results/sessionize_20k_hosts_040b.log)).
+The baseline was 5 days (2026-11-02 to 11-06) and the live day 2026-11-07, with the same four
+planted attacks ([`truth_20k_hosts_2026-11-07.json`](results/truth_20k_hosts_2026-11-07.json)).
+The 0.4.0 results, with the auto-tuned thresholds applied, are in
+[`engine_20k_hosts_040b.json`](results/engine_20k_hosts_040b.json) and its `_repeat`
+(2026-12-25); 0.3.0's in [`engine_20k_hosts.json`](results/engine_20k_hosts.json), on another
+day:
 
-| Stage | Time | Heap after |
-|---|---|---|
-| Read the baseline: 212,063 sessions from 18,230 hosts, 1.81M edge rows | 2.8 s | 538 MB |
-| Baseline build (fingerprint in time order, embed, index) | 22.4 s | 1.0 GB |
-| Auto-tune: 3,030 leave-one-out queries | 11.2 s | 1.0 GB |
-| Detect: 42,549 live sessions from 17,464 hosts | **165 s** (161 s of it nearest-neighbour search) | 1.4 GB |
-| Session detail / top-10 query | 7.2 ms / 2.4 ms | |
-| Graph of the anomalies / of every session (capped at 2,500: 8,266 nodes, 28,921 edges) | 1.2 s / 4.8 s | 1.5 GB |
-| Embedding map, PCA / UMAP (up to 4,000 points from each store) | 0.5 s / 13.1 s | 1.7 GB |
-| Export / import the `.fpvdb` bundle (250 MB) | 8.9 s / 3.6 s | 1.6 GB (process 2.4 GB) |
+| Stage | Time | Heap after | 0.3.0 |
+|---|---|---|---|
+| Read the baseline: 212,063 sessions from 18,230 hosts, 1,812,705 edge rows | 2.66 s and 2.5 s | 518 MB | 2.8 s, 538 MB |
+| Baseline build (fingerprint in time order, embed, index) | 42.86 s and 39.04 s | 1,639 MB | 22.4 s, 1.0 GB |
+| Auto-tune: leave-one-out queries for an even sample of 3,030 sessions, 3,018 other sessions and 3,191 of the 15,951 cap-boundary sessions | 48.93 s and 45.5 s | 1,650 MB | 3,030 queries: 11.2 s, 1.0 GB |
+| Detect: 42,549 live sessions from 17,464 hosts | **225.38 s and 228.28 s** (217.94 s and 220.93 s of it nearest-neighbour search) | 2,117 MB | 165 s (161 s), 1.4 GB |
+| Session detail / top-10 query | 8.48 ms / 2.7 ms | | 7.2 ms / 2.4 ms |
+| Graph of the anomalies / of every session (capped at 2,500: 8,266 nodes, 28,921 edges) | 0.03 s / 7.47 s | 2,189 MB | 1.2 s / 4.8 s, 1.5 GB |
+| Embedding map, PCA / UMAP (up to 4,000 points from each store) | 0.67 s / 16.95 s | 2,143 MB | 0.5 s / 13.1 s, 1.7 GB |
+| Export / import the `.fpvdb` bundle (367.4 MiB) | 11.99 s / 5.95 s | 2,363 MB (process 3,573 MB) | 250 MiB: 8.9 s / 3.6 s, 1.6 GB (process 2.4 GB) |
 
-The vector store holds 212,063 vectors with an average of 24 non-zero dimensions: 34 MB,
-against 1.74 GB as dense float32. This ran in Node with the in-memory store; it was not run
-through the UI at this size. At 2,500 hosts IndexedDB held about as much as the bundle (24 MB
-against 25 MB), so expect about 250 MB here.
+The machine ran 1.2–1.5× slower on 2026-12-25. On 2026-12-20, before the cap-boundary
+threshold, the 0.4.0 engine built the baseline in 28.96–29.09 s, auto-tuned in 10.2–11.73 s and
+detected in 167.07–170.19 s ([`engine_20k_hosts_040.json`](results/engine_20k_hosts_040.json)
+and its `_repeat`). Auto-tune is slower since then: with the separate samples
+([section 2](#2-the-in-browser-engine)) it searches 9,102 baseline rows instead of 3,030, about
+3 times as many ([`midnight_20k_hosts_040b.json`](results/midnight_20k_hosts_040b.json),
+`tune_queries`), and the day was slower. The heap is larger than 0.3.0's on both days: at most
+2,391–2,392 MB on 2026-12-20, and 2,363–2,365 MB on 2026-12-25 (the default run's file is
+[`engine_20k_hosts_default_040b.json`](results/engine_20k_hosts_default_040b.json)). The
+process's resident memory, read after each stage, reached 3,547–3,574 MB on 2026-12-25 and
+3,574–3,608 MB on 2026-12-20 (`rss_mb`).
+
+The vector store holds 212,063 vectors with an average of 24.14 non-zero dimensions:
+34,322,633 bytes, against 1,737,220,096 bytes as dense float32 (0.3.0: 24 dimensions, 34 MB
+against 1.74 GB). This ran in Node with the in-memory store; it was not run through the UI at
+this size. At 2,500 hosts IndexedDB held 42 MiB after the baseline, against a 37.6 MiB bundle
+(0.3.0: 24 MiB against 25 MiB), so expect at least about the bundle's 367.4 MiB here (not
+measured).
 
 ### Detection is the slow step
 
 Detection compares every live session with every baseline session, so its time grows with
-*live × baseline* sessions. Here that is 156 times the 2,500-host run, and detection took 110
-times as long (165 s against 1.5 s). Each query took about 3.8 ms. Most of that is the sparse
+*live × baseline* sessions. With 0.3.0 that was 156 times the 2,500-host run, and detection
+took 110 times as long (165 s against 1.5 s). With 0.4.0 it took 224.06–228.28 s on the day
+the 2,500-host detection took 2.33–2.40 s (three runs each, one of them with the default
+thresholds: [`engine_20k_hosts_default_040b.json`](results/engine_20k_hosts_default_040b.json),
+[`engine_final_default_040b.json`](results/engine_final_default_040b.json)). The rest of this
+section was measured with 0.3.0.
+Each query took about 3.8 ms. Most of that is the sparse
 dot products: a few hashed dimensions occur in most sessions (11 of the 2,048 are in more than
 half, and the longest posting list holds 200,286 of the 212,063 rows), so each query touches
 about 2.1M posting entries.
@@ -476,34 +779,57 @@ Detection runs in the Web Worker with a progress bar, so the page stays usable w
 To make it shorter:
 
 * **Detect more often, over shorter ranges.** A run's time is proportional to its live
-  sessions. An hour of this fleet takes about 7 s on average, and about 25 s for the busiest
-  hour (6,496 sessions).
+  sessions. With 0.3.0 an hour of this fleet took about 7 s on average, and about 25 s for the
+  busiest hour (6,496 sessions).
 * **Use a shorter baseline,** or narrow the `fortiprint_traffic` macro to the hosts you need.
 
 ### Detection quality
 
-141 sessions were flagged (0.33%), all as OUTLIER, one per host
-([`anomalies_20k_hosts.jsonl`](results/anomalies_20k_hosts.jsonl)). The tuned outlier
-threshold was 0.9371.
+With 0.4.0 and the auto-tuned thresholds (OUTLIER 0.9378, cap-boundary 0.9033), 100 sessions
+were flagged (0.24%), all as OUTLIER, one per host
+([`anomalies_20k_hosts_040b.jsonl`](results/anomalies_20k_hosts_040b.jsonl),
+[`midnight_20k_hosts_040b.json`](results/midnight_20k_hosts_040b.json)). Before the
+cap-boundary threshold, on 2026-12-20, 0.4.0 flagged 141 (0.33%) at one tuned threshold, 0.9371,
+as 0.3.0 had ([`anomalies_20k_hosts_040.jsonl`](results/anomalies_20k_hosts_040.jsonl); 0.3.0 in
+[`anomalies_20k_hosts.jsonl`](results/anomalies_20k_hosts.jsonl)). With the
+default 0.90, not tuned, 32 sessions were flagged (0.08%), the 7 attack hosts among them; 23 of
+39,343 benign sessions outside the cap-boundary ones were flagged (0.058%)
+([`engine_20k_hosts_default_040b.json`](results/engine_20k_hosts_default_040b.json)).
 
-* **All 7 attack hosts were found.** Their nearest-neighbour scores were 0.60–0.82; the 134
-  benign flags scored 0.83–0.937.
-* **43 of the benign flags were servers whose session started in the first 30 seconds after
-  midnight.** This benchmark (0.3.0, without the session cap) sessionized each day's file on
-  its own, so every session running across midnight was cut, and about 3,000 a day (7% of all
-  sessions) appeared to start at 00:00. The 0.3.0 Splunk search did not cut there: it looked
-  back 30 minutes before a range and dropped sessions that started earlier. Since 0.4.0 the
-  session cap (default 24 hours) does start a new session at the first flow after midnight UTC
-  for a source IP whose activity began at least 15 minutes before midnight, in the app too, so most
-  such sessions are now real ones. Their flag rate with 0.4.0 has not been measured yet.
-* **The other 91 (0.21%)** are workstations between 07:00 and 21:00, mostly with a first-time
-  internal peer or service, as at 2,500 hosts.
+* **All 7 attack hosts were found.** Their nearest-neighbour scores were 0.6012–0.8158; the
+  93 benign flags scored 0.8257–0.937.
+* **Sessions that start just after midnight are now real ones.** This benchmark sessionizes
+  each day's file on its own, so every session running across midnight is cut there, and about
+  3,000 a day (7% of all sessions) start at 00:00. The 0.3.0 Splunk search did not cut there,
+  so 0.3.0 treated them as a test artefact. Since 0.4.0 the session cap (default 24 hours)
+  starts a new session at the first flow after midnight UTC for a source IP whose activity
+  began at least 15 minutes before midnight, in the app too. On continuous data around the live
+  day's midnight, the app's sessionizer with the cap gave the same 3,627 sessions for 00:00–01:00
+  as the per-day file, and without the cap none in the first 120 seconds
+  ([`midnight_20k_hosts_040.json`](results/midnight_20k_hosts_040.json), `continuity_check`).
+* **2 of the 3,091 sessions that start in the first 120 seconds were flagged (0.065%).** These
+  are 3,000 servers and 91 IoT devices. The two flags are servers, at nn 0.862 and 0.8963. Of the
+  3,191 cap-boundary sessions (00:00:00 to 00:29:59; 3,000 servers and 191 IoT devices) the same
+  2 were flagged (0.063%). With the one tuned threshold, 43 were flagged (1.391%, all servers,
+  [`midnight_20k_hosts_040.json`](results/midnight_20k_hosts_040.json)). The 41 no longer
+  flagged are all cap-boundary servers with nn 0.905–0.937; no session was newly flagged, and
+  the 141 sessions flagged before kept their scores to 4 decimals (`vs_t4_040_tuned`).
+* **The other 91 benign flags (0.231% of 39,343 benign sessions outside the cap-boundary
+  ones)** are workstations between 07:00 and 21:00, as before. Their commonest signals were a
+  first-time internal peer (34) or service (15), as at 2,500 hosts.
+
+The same limits as at 2,500 hosts apply ([section 3](#3-detection-quality-at-scale)): one day;
+the cap-boundary sessions are servers and IoT devices only and no attack starts among them;
+the cap-boundary threshold is more lenient (0.9033 against 0.9378) and was never tested on an
+attack that starts just after midnight. The third-lowest cap-boundary score, 0.905, is just
+above 0.9033.
 
 **The botnet was flagged as four OUTLIERs, not as a CLUSTER.** A CLUSTER needs at least three
 hosts linked by similarity of at least 0.97. The four bots did the same thing at 03:00, but
 novelty is judged against each host's own history, so their signals differ
 ([`botnet_20k_hosts.txt`](results/botnet_20k_hosts.txt),
-[`experiments/botnet_similarity.mjs`](experiments/botnet_similarity.mjs)):
+[`experiments/botnet_similarity.mjs`](experiments/botnet_similarity.mjs); the 0.4.0 output,
+[`botnet_20k_hosts_040.txt`](results/botnet_20k_hosts_040.txt), is identical):
 
 | Host | Best baseline match | Signals besides novel service, beacon and rare external peer |
 |---|---|---|
@@ -514,8 +840,8 @@ novelty is judged against each host's own history, so their signals differ
 
 Their pairwise similarities are 0.946–0.9999. Only two pairs reach 0.97, .86 with .88 and .85
 with .87, and two pairs are below the 3-host minimum. At 2,500 hosts the bots' histories were
-alike and they linked at 0.985–0.996. A threshold of 0.94 would link all four here, but at
-2,500 hosts lowering it to 0.95 tripled the benign cluster flags, from 6 to 19
+alike and they linked at 0.985–0.996 (0.9852–0.9956 with 0.4.0). A threshold of 0.94 would
+link all four here, but at 2,500 hosts (0.3.0) lowering it to 0.95 tripled the benign cluster flags, from 6 to 19
 ([`cluster_rules.txt`](results/cluster_rules.txt)). The default stays at 0.97.
 
 To rerun:
@@ -536,9 +862,9 @@ node --max-old-space-size=8000 stress/experiments/botnet_similarity.mjs . d02.js
 
 | Events a day | Splunk | Browser |
 |---|---|---|
-| Up to about 6M | Works on default roles. A day loads in about 2 minutes on one search-head core. | A 1–2 week baseline is comfortable. |
-| 6–50M | Set *Events per Splunk search job* to about a quarter of a day's events, and give analysts about 225 MB of `srchDiskQuota` per 10M events a day (section 1). A day takes about 3–23 minutes on a single instance, overlap included; indexers parallelise the streaming half. | Tested up to 20,000 hosts and a 5-day baseline of 212,000 sessions: the baseline builds in 22 s, a day's detection takes about 3 minutes and the heap peaks at 1.7 GB (section 4). Detect over a few hours at a time. |
-| Over 50M | Narrow the `fortiprint_traffic` macro with index-time terms (one site's firewalls, or `TERM(srcip=…)` prefixes), or precompute the edge rows. A scheduled search can write them to a summary index, and the app's base search then reads that instead of raw events. That is not built yet; [section 6](#6-hundreds-of-millions-of-events) measures it. | Split baselines by site and detect an hour at a time: detection time grows with live × baseline sessions, and one tab holds about 1.1 million baseline sessions built in one go (2.1 million appended a day at a time). |
+| Up to about 6M | Works on default roles. A day loads in about 2–3 minutes on one search-head core (0.4.0: 130.3–178.9 s through the UI). | A 1–2 week baseline is comfortable. |
+| 6–50M | Set *Events per Splunk search job* to about a quarter of a day's events, and give analysts about 225 MB of `srchDiskQuota` per 10M events a day (section 1). A day takes about 3–23 minutes on a single instance, overlap included (extrapolated with 0.3.0); indexers parallelise the streaming half. | Tested up to 20,000 hosts and a 5-day baseline of 212,063 sessions: with 0.4.0 the baseline builds in about 40 s, a day's detection takes about 4 minutes and the heap peaks at about 2.4 GB (section 4, on the slower test day). Detect over a few hours at a time. |
+| Over 50M | Narrow the `fortiprint_traffic` macro with index-time terms (one site's firewalls, or `TERM(srcip=…)` prefixes), or precompute the edge rows. A scheduled search can write them to a summary index, and the app's base search then reads that instead of raw events. That is not built yet; [section 6](#6-hundreds-of-millions-of-events) measures it. | Split baselines by site and detect an hour at a time: detection time grows with live × baseline sessions, and one tab holds about 1.1 million baseline sessions built in one go (2.1 million appended a day at a time; 0.3.0). |
 
 ## 6. Hundreds of millions of events
 
@@ -546,6 +872,13 @@ Can FortiPrint read several hundred million events from an index? This was measu
 same 4-vCPU single instance and the same data, then extrapolated. Each part below says whether its
 figures are **measured** or **extrapolated**. Raw files are in [`results/scale_100m/`](results/scale_100m/);
 the scripts and SPL are in [`experiments/scale_100m/`](experiments/scale_100m/).
+
+This section was measured and extrapolated with 0.3.0 and not again with 0.4.0. With the 0.4.0
+session cap, a source IP that never goes quiet has one more session a day (on the stress data,
+about 12% more sessions on each day after the first, section 1), so the session counts below
+grow and the days of baseline a tab holds shrink by about as much. Memory figures from
+`spl_bench.mjs` here are sampled (lower bounds); the exact peaks of the 0.4.0 search are in
+[section 1](#exact-search-memory-040).
 
 ### Short answer
 
@@ -568,7 +901,7 @@ the scripts and SPL are in [`experiments/scale_100m/`](experiments/scale_100m/).
 
 ### Splunk: measured
 
-| Job | Events scanned | Run time | µs per event | Peak search memory | Dispatch disk, peak / final |
+| Job | Events scanned | Run time | µs per event | Search memory, sampled (lower bound) | Dispatch disk, peak / final |
 |---|---|---|---|---|---|
 | 1 day (before a host reboot) | 5.46M | 113 s | 20.7 | 1.01 GB | – / 77 MB |
 | 3 days (before) | 16.4M | 331 s | 20.2 | 1.22 GB | – / 282 MB |
@@ -580,9 +913,9 @@ The 6-day job returned 289,932 rows for 20,595 sessions from 2,281 hosts, with n
 * **Cost per event depends on the machine's state.** After a host reboot the same searches cost
   25–34 µs per event, and 1-hour jobs on an idle host cost 30 µs. The extrapolations use
   20.5–28.5 µs; on a slower or busier search head, scale them up.
-* **Memory is not flat at this size.** A straight line through the 1-, 2-, 3- and 6-day jobs is
-  about 0.86 GB plus 22 MB per million events in one job. Peak dispatch disk was 47 MB per million up
-  to 16M events and 53 MB per million at 32.7M.
+* **Memory is not flat at this size.** A straight line through the 1-, 2-, 3- and 6-day jobs'
+  sampled memory (lower bounds) is about 0.86 GB plus 22 MB per million events in one job. Peak
+  dispatch disk was 47 MB per million up to 16M events and 53 MB per million at 32.7M.
 * **The 6-day job pushed free disk below Splunk's minimum.** Free disk on the host fell below Splunk's
   `minFreeSpace` (5,000 MB) for about 8 minutes. In that time the scheduler refused every
   scheduled search. The app checks the role's quota but not the search head's free disk.
@@ -614,7 +947,7 @@ Single instance, with the recommended slicing (a quarter of a day per job, 1.3�
 |---|---|---|---|
 | 100M a day | 44–62 min per day of data | 2.25 GB | 31M events (planner replay) |
 | 300M a day | 2.2–3.1 h per day of data | 6.75 GB | 92M events |
-| 1,000M a day | 7.4–10.3 h per day of data | 22.5 GB, more than `admin`'s 10 GB default | 306M events: 16 GB dispatch, about 7.6 GB memory |
+| 1,000M a day | 7.4–10.3 h per day of data | 22.5 GB, more than `admin`'s 10 GB default | 306M events: 16 GB dispatch, at least 7.6 GB memory (from the sampled line) |
 | 300M over 14 days | 2.3–3.3 h in total | 0.5 GB | 6.6M events |
 
 On a distributed deployment the indexers take the streaming part, but the time-ordered part
@@ -661,8 +994,8 @@ Headless Chromium 158 on a 15.7 GiB machine (`jsHeapSizeLimit` 4,192 MB). The 20
 * A full live day of 42,549 sessions against the 212,063-session baseline took 210 s.
   Detection time is about live × baseline sessions × 24 ns, rising to about 30 ns above
   1.2 million.
-* At 212,063 sessions, IndexedDB held 131 MB, saving took 22 s, and the export bundle was
-  262 MB (about 1.2 GB per million sessions).
+* At 212,063 sessions, IndexedDB held 125 MiB, saving took 22 s, and the export bundle was
+  250.3 MiB (about 1.15 GiB per million sessions).
 * Sessions follow hosts, not events: 3.5 sessions per 1,000 events in the 20,000-host fleet,
   0.64 in the 2,500-host set. Both fleets had about 1.5–2.4 sessions and 21 edge rows per host
   per day.
@@ -756,7 +1089,11 @@ it from there, for example with `tstats` over an accelerated model, instead of f
 This section answers both. Its first part is the offline study made before version 0.2.0.
 Version 0.2.0 then added the data model as an option, and
 [the app's data model option, measured in Splunk](#the-apps-data-model-option-measured-in-splunk)
-at the end of this section tests it in a real Splunk instance. It draws on the CIM 8.9.0 documentation and the Fortinet add-on's
+at the end of this section tests it in a real Splunk instance. Everything in this section was
+measured with 0.3.0 or earlier. It was not measured again with 0.4.0, because the test-only CIM
+app had been removed: the 0.4.0 session lines are the same for every source and were checked on
+raw events in Splunk and by an SPL semantics fuzz test ([section 1](#exact-search-memory-040)).
+It draws on the CIM 8.9.0 documentation and the Fortinet add-on's
 configuration. The effect on detection was measured offline on the same synthetic data as
 sections 1–3. Raw files are in [`results/cim_datamodel/`](results/cim_datamodel/), and the
 scripts are in [`experiments/cim_datamodel/`](experiments/cim_datamodel/).
@@ -945,7 +1282,9 @@ with 6 planted hosts), loaded with `spl_bench.mjs --sliced` and checked with `en
     gained 1–5 flows);
   * ties in the burst count raised the burst from 2 to 3 in 20 sessions.
 * **No false merges.** The demo reuses 706 session-id-and-tuple pairs about 10 days apart; one
-  11-day job merged none of them, because a merge never crosses a UTC day.
+  11-day job merged none of them, because a merge never crosses a UTC day. The 0.4.0 session
+  cap cuts at the same UTC midnights, so the two agree
+  ([Session cap near midnight UTC](#session-cap-near-midnight-utc-040)).
 * **`tstats` was slower, not faster.** The job profile of the baseline search shows why:
   `tstats` itself took 6.0 s and emitted one row per event (471,211), because each connection
   is its own row, and merging FortiOS sessions took another 3.9 s. Raw events took 12.5 s in
@@ -978,7 +1317,7 @@ the planted attacks. The summaries covered only the live day, from midnight.
 All 7 attack hosts were found in every pairing.
 
 * **`tstats` was about 1.3 times as slow as raw events** and its largest job used 1.8 GB of
-  search memory against 1.0 GB. It read more events because the summaries cannot drop the
+  search memory against 1.0 GB (sampled values, lower bounds). It read more events because the summaries cannot drop the
   statistics logs (logid 20) that raw events skip, and each slice reads up to an hour more
   on each side to merge sessions that cross it.
 * **Summaries only, with a summary that starts at midnight, flagged 350 extra hosts.** The
@@ -1036,11 +1375,78 @@ this over one real hour:
 
 ## 8. Loading only some source IPs
 
-Version 0.3.0 can load only listed source IPs and CIDR ranges (the app's README has the
-details). The question here is whether Splunk then reads less, and whether the listed hosts
-come out as in a full load. Measured on 0.3.0, on the stress day (2026-11-07: 5.4 million events, 5.8
-million read by the full sliced load, whose slices overlap) and the demo day, on an otherwise
-idle Splunk 10.6, with `spl_bench.mjs --sliced --source-ips …`:
+Since version 0.3.0 a load can be limited to listed source IPs and CIDR ranges (the app's README
+has the details). The question here is whether Splunk then reads less, and whether the listed
+source IPs come out as in a full load.
+
+### 0.4.0, through the app's page in Splunk Web
+
+Measured on 2026-12-25 in headless Chromium, with raw events, on the stress live day
+(2026-11-07: 5,443,667 events; the full sliced load reads 5,805,922 because its slices
+overlap), against a fleet baseline of the 5 days before with the auto-tuned thresholds
+([`single_ip_040b.json`](results/single_ip_040b.json), `A_live`). Times are the page's load
+times:
+
+| Load | Time | Events read | Searches | Sessions | Anomalies |
+|---|---|---|---|---|---|
+| Whole day | 175.7 s | 5,805,922 | 3 | 3,770 | 19 |
+| One source IP (10.20.0.19, the lateral-movement host) | 4.455 s (3.65–5.16 s over 7 loads, the `user`-role and own-history runs included) | 149,072 | 2 | 2 | 1 |
+| One source IP (10.30.0.73, a server) | 2.862 s | 35,601 | 2 | 1 | 1 |
+| The four bots (10.20.1.85 to .88) | 3.66 s | 81,647 | 2 | 8 | 4 |
+| A /24 (10.20.3.0/24) | 12.088 s | 540,345 | 2 | 459 | 2 |
+| A /24 (10.20.1.0/24) | 20.409 s | 1,705,833 | 2 | 444 | 4 |
+
+The same day, `spl_bench.mjs` (a Node command-line client, not the page) loaded the whole day in
+159.2 s ([`sliced_live_040b.json`](results/sliced_live_040b.json)). The 0.3.0 figures below were
+measured with `spl_bench.mjs` on another day, so their times compare only roughly with these.
+
+**The listed source IPs come out as in the full load.** Across the 917 listed sessions of these
+loads and of the `user`-role load below, start times, nearest-neighbour and own-history
+scores equal those of the day's full run through the UI to the last digit, with none missing and none from outside the list
+(`vs_m1_reference`). Flows, edge counts and bursts equal the full load's (`vs_full_load_A6`;
+edges were compared as counts per session, and the full load's export was not kept, so that
+comparison cannot be repeated). The exceptions:
+
+* **CLUSTER sees only the listed source IPs.** 10.20.1.85 alone is an OUTLIER only; listed with
+  the other three bots it is in the botnet CLUSTER again. Each /24 lost one CLUSTER-only
+  anomaly whose cluster partners were outside it: 10.20.3.205 (2 anomalies instead of 3) and
+  10.20.1.48 (4 instead of 5).
+* **Flows after the window can be higher.** A filtered load reads fewer events, so it is cut
+  into fewer time slices, and a session running past a slice's end counts more of its later
+  flows. They were higher on 35 of 459 and 36 of 444 sessions (up to 4.81 and 1.35 times), and
+  fewer sessions were marked `truncated_open` (5 against 66, and 2 against 59). The number of
+  sessions with limited evidence did not change (2 and 0).
+
+**A long list of single addresses can read most events.** One or a few addresses read far
+fewer events, but a list of 36 single addresses (16 in 10.30.0.0/24 and 20 in 10.20.0.0/24) read
+23,676,008 events for the 5-day baseline, against 28,879,709 for the full load (82%), and
+4,865,016 for the live day, against 5,805,922 (84%)
+([`ui_check_040b.json`](results/ui_check_040b.json), `item4_stress_slice`). A range reads at
+least the events of every address in it.
+
+**Other baselines** (`B_own_history_baseline`, `C_no_baseline`, `D_fpuser`, `E_python_cli`):
+
+* A baseline built from one source IP's own history works, with a warning that external peers
+  then look rare and other source IPs have no history. Auto-tune needs at least 10 baseline
+  sessions; the server 10.30.0.73 had 5 and could not be tuned. Used for other source IPs, such
+  a baseline flags most of them: one hour of every source IP (00:00 to 01:00 UTC) against
+  10.20.0.19's own baseline flagged 389 of 466 sessions, where the fleet baseline flagged 2.
+  407 of those 466 are cap-boundary sessions, and the own-history baseline had too few for a
+  cap-boundary threshold.
+* Without a baseline a filtered load works, and *Analyse* is disabled with the reason
+  "Analyse needs a baseline: build or import one first." (The build measured in
+  `single_ip_040b.json` showed an older wording.)
+* As a `user`-role account the same one-IP load ran the same 2 searches in 3.66–3.68 s, and the
+  fleet baseline, exported as a 39,462,392-byte bundle, imported in 1.8 s with the same results.
+  Each Splunk user has a separate browser database (`fortiprint:<user>`). They are kept apart by
+  name only, so in a browser profile that several users share this is not access control.
+* The Python `fortiprint` CLI, given the same edge rows, gave the same detection for 10.20.0.19.
+
+### 0.3.0, with `spl_bench.mjs`
+
+Measured on 0.3.0, on the stress day (2026-11-07: 5.4 million events, 5.8 million read by the
+full sliced load, whose slices overlap) and the demo day, on an otherwise idle Splunk 10.6, with
+`spl_bench.mjs --sliced --source-ips …`:
 
 | Load | Source | Time | Events read | Sessions |
 |---|---|---|---|---|
@@ -1052,7 +1458,7 @@ idle Splunk 10.6, with `spl_bench.mjs --sliced --source-ips …`:
 | A /24 (10.20.1.0/24) | raw events | 16.2 s | 1,702,210 | 444 |
 | A /24 | `tstats` | 16.9 s | 1,713,442 | 456 |
 
-**The listed hosts come out as in a full load.** Every filtered load had the same sessions, edges,
+**The listed hosts came out as in a full load.** Every filtered load had the same sessions, edges,
 flow counts and bursts as the full load from the same source, restricted to those hosts. Only
 `truncated`, the flows after the window, differed: on 36 of the /24's raw-event sessions and 135
 of its `tstats` sessions. A filtered load reads fewer events, so it is cut into fewer time
@@ -1062,6 +1468,8 @@ shown in a session's details but is not part of its fingerprint vector, so score
 change. On the demo day, the engine flagged the same anomalies for the listed hosts as in the
 full run, CLUSTER included; on the stress day's /24 from `tstats`, one host lost a CLUSTER whose
 other six hosts were outside the list.
+
+The rest of this section was also measured with 0.3.0.
 
 **The narrowing has to be in the first search command.** The edge search's burst step uses
 `appendpipe`, which turns Splunk's search optimizer off for the whole search. A `| search

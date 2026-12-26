@@ -5,10 +5,11 @@ import Graph from "graphology";
 import Sigma from "sigma";
 import { sdfCircle, sdfDiamond, sdfTriangle, sdfSquare } from "sigma/rendering";
 import { Ctx } from "../app.jsx";
-import { Card, Empty, Seg, TypeBadges } from "../components.jsx";
+import { Card, Empty, Seg, TypeBadges, useViewOp } from "../components.jsx";
 import { themeVars, kindOf } from "../charts.jsx";
 import { fmtNum, fmtScore, fmtBytes } from "../format.js";
-import { sigLabel } from "./overview.jsx";
+import { sigLabel } from "../triage.js";
+import { waitingText } from "../busy.js";
 
 const SHAPE = { normal: "circle", OUTLIER: "diamond", CLUSTER: "triangle" };
 
@@ -47,10 +48,10 @@ function NodeInfo({ graph, node, onOpen, onHost, onClose }) {
     <div class="fp-graph-info" role="dialog" aria-label="Node details">
       <div class="fp-card-head"><b class="fp-mono">{a.kind === "session" ? a.session_id : a.label}</b><button class="fp-iconbtn" type="button" onClick={onClose} aria-label="Close">✕</button></div>
       <dl class="fp-kv" style={{ marginTop: "6px" }}>
-        <dt>Kind</dt><dd>{a.kind === "peer" ? `peer (${a.internal ? "internal" : "external"})` : a.kind}</dd>
+        <dt>Kind</dt><dd>{a.kind === "peer" ? `peer (${a.internal ? "internal" : "external"})` : a.kind === "host" ? "source IP" : a.kind}</dd>
         {a.kind === "host" && <><dt>Sessions shown</dt><dd>{a.sessions}</dd><dt>Anomalous</dt><dd>{a.anomalous ? "yes" : "no"}</dd></>}
         {a.kind === "session" && <>
-          <dt>Host</dt><dd>{a.entity}</dd>
+          <dt>Source IP</dt><dd>{a.entity}</dd>
           <dt>Result</dt><dd><TypeBadges types={a.types} /></dd>
           <dt>NN similarity</dt><dd>{fmtScore(a.nn_score)}</dd>
           <dt>Flows</dt><dd>{fmtNum(a.flows)}</dd>
@@ -59,39 +60,45 @@ function NodeInfo({ graph, node, onOpen, onHost, onClose }) {
         </>}
         {a.kind === "peer" && <>
           <dt>Sessions here</dt><dd>{a.fanIn}</dd>
-          <dt>Baseline sources</dt><dd>{a.popularity === null || a.popularity === undefined ? "–" : `${a.popularity} host${a.popularity === 1 ? "" : "s"} talked to it in the baseline`}</dd>
+          <dt>Baseline sources</dt><dd>{a.popularity === null || a.popularity === undefined ? "–" : `${a.popularity} source IP${a.popularity === 1 ? "" : "s"} talked to it in the baseline`}</dd>
         </>}
       </dl>
       <div class="fp-row" style={{ margin: "8px 0" }}>
         {a.kind === "session" && <button class="fp-btn sm primary" type="button" onClick={() => onOpen(a.session_id)}>Open session</button>}
-        {a.kind === "host" && <button class="fp-btn sm" type="button" onClick={() => onHost(a.entity)}>Only this host</button>}
-        {a.kind === "session" && <button class="fp-btn sm" type="button" onClick={() => onHost(a.entity)}>Only this host</button>}
+        {a.kind === "host" && <button class="fp-btn sm" type="button" onClick={() => onHost(a.entity)}>Only this source IP</button>}
+        {a.kind === "session" && <button class="fp-btn sm" type="button" onClick={() => onHost(a.entity)}>Only this source IP</button>}
       </div>
       {links.length > 0 && <>
         <div class="fp-small" style={{ fontWeight: 600 }}>Connections ({graph.degree(node)})</div>
-        <table class="fp-table" style={{ marginTop: "4px" }}>
-          <tbody>{links.map(({ e, other }) => {
-            const o = graph.getNodeAttributes(other).data;
-            return (
-              <tr key={other}>
-                <td class="fp-mono" style={{ wordBreak: "break-all" }}>{o.kind === "session" ? o.session_id : o.label}</td>
-                <td class="num">{e.kind === "flow" ? `${fmtNum(e.data.flows)} flows${e.data.blocked ? `, ${e.data.blocked} blocked` : ""}` : e.kind === "similar" ? "similar" : ""}</td>
-                <td class="fp-small fp-muted">{e.kind === "flow" ? `${e.data.services.slice(0, 3).join(" ")} · ${fmtBytes(e.data.bytes)}` : ""}</td>
-              </tr>
-            );
-          })}</tbody>
-        </table>
+        {/* addresses, session ids, counts and sizes never break inside: the cells wrap only between whole values, and a
+            row still too wide (a long IPv6 address) scrolls sideways inside the box */}
+        <div class="fp-graph-links">
+          <table class="fp-table">
+            <tbody>{links.map(({ e, other }) => {
+              const o = graph.getNodeAttributes(other).data;
+              return (
+                <tr key={other}>
+                  <td class="fp-mono nowrap">{o.kind === "session" ? o.session_id : o.label}</td>
+                  <td class="num">{e.kind === "flow" ? <><span class="fp-nw">{fmtNum(e.data.flows)} flows</span>{e.data.blocked ? <>, <span class="fp-nw">{fmtNum(e.data.blocked)} blocked</span></> : ""}</> : e.kind === "similar" ? "similar" : ""}</td>
+                  <td class="fp-small fp-muted">{e.kind === "flow" ? <>{e.data.services.slice(0, 3).map((sv) => <span key={sv}><span class="fp-nw">{sv}</span> </span>)}· <span class="fp-nw">{fmtBytes(e.data.bytes)}</span></> : ""}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
       </>}
     </div>
   );
 }
 
 export function GraphView() {
-  const { run, runOp, focus, setFocus, openSession, toast, setTab, theme } = useContext(Ctx);
+  const { run, runOp, busyNow, idle, focus, setFocus, openSession, toast, setTab, theme } = useContext(Ctx);
   const [scope, setScope] = useState(focus.graphEntity ? "entity" : "anomalies");
   const [entity, setEntity] = useState(focus.graphEntity || "");
   const [layout, setLayout] = useState("force");
-  const [maxSessions, setMaxSessions] = useState(1500);
+  // as typed, each keystroke (onInput: a re-render while the field has the focus must not put the older value back)
+  const [maxText, setMaxText] = useState("1500");
+  const maxSessions = Number(maxText) || 1500;
   const [data, setData] = useState(null);
   const [selected, setSelected] = useState(null);
   const [search, setSearch] = useState("");
@@ -109,18 +116,25 @@ export function GraphView() {
     return [...m.values()].sort((a, b) => b.anomalies - a.anomalies || (a.entity < b.entity ? -1 : 1));
   }, [run]);
 
-  const draw = async (opts = {}) => {
+  // the layout, by the engine: while another long operation runs (detection...), it waits for it (useViewOp), and the
+  // view says so; it then lays out with the scope, source IP, layout and limit shown then, unless the run was cleared
+  // meanwhile (Clear last run, Clear everything): the view then says there is none, and nothing is asked
+  const layOut = async (opts) => {
+    if (!run) return;
     const sc = opts.scope ?? scope, en = opts.entity ?? entity;
-    if (sc === "entity" && !en) { toast("Pick a host first", "warn"); return; }
-    try {
-      const d = await runOp("graph", { scope: sc, entity: en, layout: opts.layout ?? layout, maxSessions }, { refreshAfter: false });
-      setSelected(null);
-      setData(d);
-      if (d.dropped) toast(`Showing ${fmtNum(d.sessions)} sessions; ${fmtNum(d.dropped)} more were left out (raise the limit or narrow the scope)`, "warn");
-    } catch { /* toast already shown */ }
+    const d = await runOp("graph", { scope: sc, entity: en, layout: opts.layout ?? layout, maxSessions }, { refreshAfter: false, waits: true });
+    setSelected(null);
+    setData(d);
+    if (d.dropped) toast(`Showing ${fmtNum(d.sessions)} sessions; ${fmtNum(d.dropped)} more were left out (raise the limit or narrow the scope)`, "warn");
+  };
+  const layoutOp = useViewOp(busyNow, idle, layOut);
+  const draw = (opts = {}) => {
+    const sc = opts.scope ?? scope, en = opts.entity ?? entity;
+    if (sc === "entity" && !en) { toast("Pick a source IP first", "warn"); return; }
+    layoutOp.ask(opts);
   };
 
-  // follow "show host in graph" requests from other views
+  // follow "show source IP in graph" requests from other views
   useEffect(() => {
     if (!run) return;
     if (focus.graphEntity) { setScope("entity"); setEntity(focus.graphEntity); draw({ scope: "entity", entity: focus.graphEntity }); setFocus((f) => ({ ...f, graphEntity: null })); }
@@ -203,17 +217,17 @@ export function GraphView() {
 
   const counts = data ? data.nodes.reduce((m, n) => { m[n.kind] = (m[n.kind] || 0) + 1; return m; }, {}) : {};
   return (
-    <Card title="Network graph" sub="Hosts (squares) own sessions; sessions connect to the peers they talked to. OUTLIER sessions are diamonds, CLUSTER sessions triangles, joined to their look-alikes on other hosts. Hover to trace, click to pin, double-click a session to open it. Scroll zooms inside the graph.">
+    <Card title="Network graph" sub="Source IPs (squares) own sessions; sessions connect to the peers they talked to. OUTLIER sessions are diamonds, CLUSTER sessions triangles, joined to their look-alikes on other source IPs. Hover to trace, click to pin, double-click a session to open it. Scroll zooms inside the graph.">
       <div class="fp-row" style={{ marginBottom: "10px" }}>
-        <Seg value={scope} options={[["anomalies", "Anomalous hosts"], ["all", "All hosts"], ["entity", "One host"]]} onChange={(v) => { setScope(v); if (v !== "entity") draw({ scope: v }); else if (entity) draw({ scope: v }); }} />
+        <Seg value={scope} options={[["anomalies", "Anomalous source IPs"], ["all", "All source IPs"], ["entity", "One source IP"]]} onChange={(v) => { setScope(v); if (v !== "entity") draw({ scope: v }); else if (entity) draw({ scope: v }); }} />
         {scope === "entity" && (
-          <select class="fp-input" value={entity} aria-label="Host" onChange={(e) => { setEntity(e.target.value); draw({ scope: "entity", entity: e.target.value }); }}>
-            <option value="">Pick a host…</option>
+          <select class="fp-input" value={entity} aria-label="Source IP" onChange={(e) => { setEntity(e.target.value); draw({ scope: "entity", entity: e.target.value }); }}>
+            <option value="">Pick a source IP…</option>
             {hosts.map((h) => <option key={h.entity} value={h.entity}>{h.entity}{h.anomalies ? ` (${h.anomalies} anomalous)` : ""}</option>)}
           </select>
         )}
         <Seg value={layout} options={[["force", "Force"], ["columns", "Columns"]]} onChange={(v) => { setLayout(v); draw({ layout: v }); }} />
-        <label class="fp-check">max sessions <input class="fp-input" type="number" min="50" max="20000" step="50" value={maxSessions} style={{ width: "80px" }} onChange={(e) => setMaxSessions(Number(e.target.value) || 1500)} /></label>
+        <label class="fp-check">max sessions <input class="fp-input" type="number" min="50" max="20000" step="50" value={maxText} style={{ width: "80px" }} onInput={(e) => setMaxText(e.target.value)} onBlur={() => setMaxText(String(maxSessions))} /></label>
         <button class="fp-btn sm" type="button" onClick={() => draw()}>Redraw</button>
         <span style={{ flex: 1 }} />
         <form onSubmit={(e) => { e.preventDefault(); findNode(search); }} class="fp-row">
@@ -222,16 +236,17 @@ export function GraphView() {
         </form>
         <button class="fp-btn sm" type="button" onClick={() => sigma.current?.getCamera().animatedReset()}>Fit</button>
       </div>
+      {data && layoutOp.waiting && <p class="fp-small fp-muted" role="status" style={{ margin: "0 0 8px" }}>{waitingText(layoutOp.waiting)}</p>}
       <div class="fp-graph" ref={container}>
         {glError && <div class="fp-empty"><h2>The graph needs WebGL2</h2>{glError}</div>}
-        {!data && !glError && <div class="fp-empty">Laying out…</div>}
+        {!data && !glError && <div class="fp-empty" role="status">{layoutOp.waiting ? waitingText(layoutOp.waiting) : "Laying out…"}</div>}
         {graphRef.current && selected && <NodeInfo graph={graphRef.current} node={selected} onOpen={openSession}
           onClose={() => { selectedRef.current = null; setSelected(null); highlightRef.current?.(null); }}
           onHost={(h) => { setScope("entity"); setEntity(h); draw({ scope: "entity", entity: h }); }} />}
       </div>
       <div class="fp-row" style={{ justifyContent: "space-between", marginTop: "8px" }}>
         <div class="fp-legend">
-          <span class="k"><span class="sw sq" style={{ background: "var(--host-node)" }} />Host</span>
+          <span class="k"><span class="sw sq" style={{ background: "var(--host-node)" }} />Source IP</span>
           <span class="k"><span class="sw" style={{ background: "var(--series-1)" }} />Normal session</span>
           <span class="k"><span class="sw diamond" style={{ background: "var(--series-2)" }} />OUTLIER session</span>
           <span class="k"><span class="sw" style={{ background: "var(--series-3)", borderRadius: 0, clipPath: "polygon(50% 0, 100% 100%, 0 100%)" }} />CLUSTER session</span>
@@ -239,7 +254,7 @@ export function GraphView() {
           <span class="k"><span class="sw" style={{ background: "var(--peer-ext)", width: "8px", height: "8px" }} />External peer</span>
           <span class="k"><span class="sw line" style={{ background: "var(--series-3)" }} />Same cluster</span>
         </div>
-        {data && <span class="fp-small fp-muted">{fmtNum(counts.host || 0)} hosts · {fmtNum(counts.session || 0)} sessions · {fmtNum(counts.peer || 0)} peers · {fmtNum(data.edges.length)} edges</span>}
+        {data && <span class="fp-small fp-muted">{fmtNum(counts.host || 0)} source IPs · {fmtNum(counts.session || 0)} sessions · {fmtNum(counts.peer || 0)} peers · {fmtNum(data.edges.length)} edges</span>}
       </div>
     </Card>
   );

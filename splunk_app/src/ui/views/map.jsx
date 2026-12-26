@@ -1,41 +1,61 @@
 // 2-D map of the vector space: PCA (instant) or UMAP seeded with exact kNN
 // from the vector database. Baseline sessions give context; the last run's
 // sessions are drawn on top by type.
-import { useContext, useEffect, useMemo, useState } from "preact/hooks";
+import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
-import { Card, Empty, Seg, DataTable, TypeBadges, SessionPanel, analystActions } from "../components.jsx";
+import { Card, Empty, Seg, DataTable, TypeBadges, SessionPanel, analystActions, useViewOp } from "../components.jsx";
 import { Chart, mapOption } from "../charts.jsx";
 import { fmtNum, fmtScore, fmtTime } from "../format.js";
 import { futureText } from "../triage.js";
+import { waitingText } from "../busy.js";
 
 let cache = null; // survives tab switches: {key, params, data}
 
 export function MapView() {
-  const { engine, env, status, run, runOp, toast, openSession, showGraph, setTab, theme, dispositions, refreshDispositions } = useContext(Ctx);
-  const key = `${status.baseline.sessions}|${status.baseline.built_at || status.baseline.imported_at || ""}|${run?.at || ""}`;
+  const { engine, env, status, runOp, refuseBusy, busyNow, idle, toast, openSession, showGraph, setTab, theme, dispositions, refreshDispositions } = useContext(Ctx);
+  // what the map is drawn from: the baseline (its build or import) and the last run, both as the status names them. The page
+  // reads the status first and the run after it: a key with the time of the run itself changed once the run had come, and
+  // projected the map a second time when the page was loaded on this tab. A map kept from an earlier visit is shown for the
+  // same baseline, run and number of baseline sessions (key)
+  const drawing = `${status.baseline.built_at || status.baseline.imported_at || ""}|${status.run?.at || ""}`;
+  const key = `${status.baseline.sessions}|${drawing}`;
   const [method, setMethod] = useState(cache?.params.method || "pca");
-  const [maxBaseline, setMaxBaseline] = useState(cache?.params.maxBaseline || 3000);
-  const [k, setK] = useState(cache?.params.k || 15);
+  // as typed, each keystroke (onInput: a re-render while a field has the focus must not put the older value back)
+  const [baselineText, setBaselineText] = useState(String(cache?.params.maxBaseline || 3000));
+  const [kText, setKText] = useState(String(cache?.params.k || 15));
+  const maxBaseline = Number(baselineText) || 3000, k = Number(kText) || 15;
   const [data, setData] = useState(cache?.key === key ? cache.data : null);
+  // the baseline and run the map shown was drawn from (drawing)
+  const shownFrom = useRef(cache?.key === key ? drawing : null);
   const [picked, setPicked] = useState([]);
   const [detail, setDetail] = useState(null);
 
-  const compute = async (m = method) => {
-    try {
-      const d = await runOp("embeddingMap", { method: m, maxBaseline, maxLive: 6000, k }, { refreshAfter: false });
-      cache = { key, params: { method: m, maxBaseline, k }, data: d };
-      setData(d); setPicked([]);
-    } catch { /* toast shown */ }
+  // the projection, by the engine: while another long operation runs (detection...), it waits for it (useViewOp), and the
+  // view says so; it then projects with the sample sizes shown then, unless the baseline was cleared meanwhile (Clear
+  // everything): the view then says there is nothing to map, and nothing is asked
+  const project = async ({ m }) => {
+    if (status.baseline.sessions < 3) return;
+    const d = await runOp("embeddingMap", { method: m, maxBaseline, maxLive: 6000, k }, { refreshAfter: false, waits: true });
+    cache = { key, params: { method: m, maxBaseline, k }, data: d };
+    shownFrom.current = drawing;
+    setData(d); setPicked([]);
   };
-  useEffect(() => { if (!data && status.baseline.sessions >= 3) compute(); }, [key]);
+  const projection = useViewOp(busyNow, idle, project);
+  const compute = (m = method) => projection.ask({ m });
+  // projected when opened with no map kept for this baseline and run, and again when another run or baseline is stored while
+  // it is shown (detection ended: also a map kept from before it, shown meanwhile); not for one baseline session more or less
+  // (a session accepted as normal, or its undo)
+  useEffect(() => { if (status.baseline.sessions >= 3 && (!data || shownFrom.current !== drawing)) compute(); }, [key]);
 
   const option = useMemo(() => (data ? mapOption({ points: data.points, method: data.method }) : null), [data, theme]);
 
+  // opening a session reads the stored labels and notes again, those another browser tab saved included (views/anomalies.jsx)
   const showDetail = async (sid) => {
+    refreshDispositions().catch(() => {});
     try { setDetail(await engine.call("sessionDetail", { sessionId: sid })); } catch (e) { toast(e.message, "error"); }
   };
 
-  const actions = analystActions({ engine, runOp, toast, refreshDispositions, onChanged: () => detail && showDetail(detail.doc.session_id) });
+  const actions = analystActions({ engine, runOp, refuseBusy, toast, refreshDispositions, onChanged: () => detail && showDetail(detail.doc.session_id) });
 
   if (status.baseline.sessions < 3) return <Empty title="Nothing to map yet">Build a baseline on <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button> first.</Empty>;
 
@@ -53,15 +73,16 @@ export function MapView() {
             actions={<>
               <Seg value={method} options={[["pca", "PCA"], ["umap", "UMAP"]]} onChange={(m) => { setMethod(m); compute(m); }} />
             </>}>
+        {option && projection.waiting && <p class="fp-small fp-muted" role="status" style={{ margin: "0 0 8px" }}>{waitingText(projection.waiting)}</p>}
         <div class="fp-row" style={{ marginBottom: "8px" }}>
-          <label class="fp-check">baseline sample <input class="fp-input" type="number" min="100" max="50000" step="100" value={maxBaseline} style={{ width: "86px" }} onChange={(e) => setMaxBaseline(Number(e.target.value) || 3000)} /></label>
-          {method === "umap" && <label class="fp-check">neighbours <input class="fp-input" type="number" min="3" max="100" value={k} style={{ width: "60px" }} onChange={(e) => setK(Number(e.target.value) || 15)} /></label>}
+          <label class="fp-check">baseline sample <input class="fp-input" type="number" min="100" max="50000" step="100" value={baselineText} style={{ width: "86px" }} onInput={(e) => setBaselineText(e.target.value)} onBlur={() => setBaselineText(String(maxBaseline))} /></label>
+          {method === "umap" && <label class="fp-check">neighbours <input class="fp-input" type="number" min="3" max="100" value={kText} style={{ width: "60px" }} onInput={(e) => setKText(e.target.value)} onBlur={() => setKText(String(k))} /></label>}
           <button class="fp-btn sm" type="button" onClick={() => compute()}>Recompute</button>
           {data && <span class="fp-small fp-muted">baseline {fmtNum(data.sampled.baseline[0])} of {fmtNum(data.sampled.baseline[1])} · live {fmtNum(data.sampled.live[0])} of {fmtNum(data.sampled.live[1])}</span>}
         </div>
         {option ? <Chart height={560} option={option} label="Scatter plot of session embeddings" onBrush={onBrush} brushTools
                          onClick={(p) => { const pt = data.points[p.value?.[2]]; if (pt) showDetail(pt.session_id); }} />
-          : <div class="fp-empty" style={{ height: "560px" }}>Projecting…</div>}
+          : <div class="fp-empty" role="status" style={{ height: "560px" }}>{projection.waiting ? waitingText(projection.waiting) : "Projecting…"}</div>}
         {pickedSummary && (
           <div style={{ marginTop: "10px" }}>
             <div class="fp-row fp-small"><b>{fmtNum(picked.length)} selected:</b>{Object.entries(pickedSummary).map(([kk, n]) => <span key={kk} class="fp-pill">{kk} <b>{n}</b></span>)}</div>

@@ -91,7 +91,7 @@ export function compressV6(h) {
 }
 
 export function subnetOf(ip) {
-  const a = parseIP(ip);
+  const a = bareIP(ip); // as Python's subnet_of: an address with spaces around it is returned as it is
   if (!a) return ip;
   if (a.v === 4) {
     const n = a.n - (a.n % 256);
@@ -100,7 +100,10 @@ export function subnetOf(ip) {
   return `${compressV6(v6Bits(a.h, 64))}/64`;
 }
 
+// an internal network as NetClassifier reads it: only what internalNet accepts (no prefix length above 32 or 128, none
+// that is not digits), so a range the config check passed is never misread
 function parseCidr(c) {
+  if (!internalNet(c)) throw new Error(`bad CIDR ${c}`);
   const [addr, plenS] = c.split("/");
   const a = parseIP(addr);
   if (!a) throw new Error(`bad CIDR ${c}`);
@@ -123,8 +126,9 @@ export function trimSpace(s) {
   return s.slice(i, j);
 }
 
-// an address with nothing around it (parseIP trims; Python's ip_address refuses " 10.0.0.1")
-const bareIP = (ip) => (typeof ip === "string" && ip === ip.trim() ? parseIP(ip) : null);
+// an address with nothing around it (parseIP trims; Python's ip_address refuses " 10.0.0.1"). The engine reads
+// source and destination IPs with it, so a padded one (a quoted log field, a crafted file) is no address in either engine.
+function bareIP(ip) { return typeof ip === "string" && ip === ip.trim() ? parseIP(ip) : null; }
 
 /**
  * An approved-source or asset-role CIDR, written "address" or "address/length", as
@@ -151,6 +155,14 @@ export function cidrEntry(c) {
   return { v: 6, plen, contains: (ip) => { const a = bareIP(ip); return a?.v === 6 && v6Bits(a.h, plen).every((x, k) => x === net[k]); } };
 }
 
+/**
+ * An internal network (the config's internal_nets, Settings → Internal networks): a CIDR as cidrEntry reads it, with nothing
+ * around it, as fortiprint/config.py internal_network (Python's ip_network refuses the padding the annotation lists ignore).
+ */
+export function internalNet(c) {
+  return typeof c === "string" && c === trimSpace(c) ? cidrEntry(c) : null;
+}
+
 export class NetClassifier {
   constructor(nets) {
     this.nets = nets.map(parseCidr);
@@ -159,7 +171,7 @@ export class NetClassifier {
   isInternal(ip) {
     let r = this.cache.get(ip);
     if (r === undefined) {
-      const a = parseIP(ip);
+      const a = bareIP(ip); // not trimmed: with sources "internal" a padded source IP gets no session, as in Python
       r = false;
       if (a) {
         for (const n of this.nets) {

@@ -3,16 +3,7 @@ import { Ctx } from "../app.jsx";
 import { Card, Tile, Empty, DataTable, Seg, TypeBadges } from "../components.jsx";
 import { Chart, timelineOption, histogramOption, rankedBarsOption, heatmapOption } from "../charts.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtWhen, fmtDur } from "../format.js";
-import { LEGACY_RUN_BANNER, isLegacyRun, runMarkPhrase, analystValidation, ratePct } from "../triage.js";
-
-export const SIGNAL_LABEL = {
-  new_host: "new host", novel_service: "novel service", novel_internal_peer: "novel internal peer",
-  novel_internal_subnet: "novel subnet", rare_external_peer: "rare external peer", machine_speed_fanout: "machine-speed fan-out",
-  periodic_beacon: "periodic beacon", horizontal_sweep: "horizontal sweep", vertical_scan: "vertical scan",
-  lateral_admin_fanout: "permitted admin-port fan-out", high_deny_ratio: "high blocked share", large_upload: "large upload",
-  persistent_retry: "repeated blocked attempts", blocked_admin_fanout: "blocked admin-port attempts",
-  broad_discovery: "broad discovery", auth_service_repeat: "repeated auth-port connections",
-};
+import { LEGACY_RUN_BANNER, isLegacyRun, runMarkPhrase, analystValidation, ratePct, outlierTileNote, runCapThreshold, sigLabel } from "../triage.js";
 
 const CLUSTER_SUB = "Near-identical sessions from different source IPs: consistent with automation, sanctioned or not (deployment, "
   + "backup, monitoring, or a worm or bot); the operator cannot be determined from firewall logs.";
@@ -39,7 +30,6 @@ function ValidationTable({ name, rows }) {
     </div>
   );
 }
-export const sigLabel = (k) => SIGNAL_LABEL[k] || k.replace(/_/g, " ");
 
 export function OverviewView() {
   const { status, run, dispositions, openSession, showGraph, setTab } = useContext(Ctx);
@@ -117,7 +107,7 @@ export function OverviewView() {
         <Tile label="Anomalous sessions" value={fmtNum(s.anomalies)} note={`${s.sessions ? ((100 * s.anomalies) / s.sessions).toFixed(1) : 0}% of sessions`} />
         <Tile label="Attack assessment" value={legacy ? "–" : fmtNum(lv.likely + lv.suspected)}
               note={legacy ? "not available for runs made by an older version" : `${fmtNum(lv.likely)} likely · ${fmtNum(lv.suspected)} suspected · ${fmtNum(lv.possible)} possible`} />
-        <Tile label="OUTLIER" value={fmtNum(s.outliers)} note={`NN similarity < ${s.thresholds.outlier}`} />
+        <Tile label="OUTLIER" value={fmtNum(s.outliers)} note={outlierTileNote(run)} />
         <Tile label="CLUSTER groups" value={fmtNum(s.clusters)} note={`≥ ${status.cfg.cluster_min_hosts} source IPs at ≥ ${s.thresholds.cluster}`} />
         <Tile label="Source IPs affected" value={fmtNum(s.hosts)} note={`of ${fmtNum(derived.hosts.length)} active`} />
         <Tile label="Baseline" value={fmtNum(status.baseline.sessions)} note={`${fmtNum(status.baseline.hosts)} source IP profiles${s.learned ? ` · +${s.learned} learned` : ""}`} />
@@ -134,12 +124,12 @@ export function OverviewView() {
               { key: "types", label: "Result", render: (r) => <TypeBadges types={r.types} />, sort: (r) => r.types.length },
             ]} />
           ) : (
-            <Chart height={300} label="Scatter of session similarity over time" option={timelineOption({ results: run.results, thresholds: s.thresholds })}
+            <Chart height={300} label="Scatter of session similarity over time" option={timelineOption({ results: run.results, thresholds: { ...s.thresholds, cap_outlier: runCapThreshold(run) } })}
                    onClick={(p) => p.data?.session_id && openSession(p.data.session_id)} />
           )}
         </Card>
         <Card title="Similarity to the baseline" sub="Nearest-neighbour cosine similarity of every analysed session. The long left tail is what OUTLIER detection looks at.">
-          <Chart height={300} label="Histogram of nearest-neighbour similarity" option={histogramOption({ hist: run.score_hist, thresholds: { outlier: s.thresholds.outlier }, logY: true })} />
+          <Chart height={300} label="Histogram of nearest-neighbour similarity" option={histogramOption({ hist: run.score_hist, thresholds: { outlier: s.thresholds.outlier, cap_outlier: runCapThreshold(run) }, logY: true })} />
         </Card>
       </div>
 

@@ -43,14 +43,17 @@ export class EdgeRowAssembler {
    * Whether the flows after the window of a session from a sliced job are only counted so far: the job's
    * flows stop at cut.hi, before the end of the requested range (cut.end), and the session's last flow
    * (s_last) is at most idle_gap before hi, so its activity may go on past hi. Not when the session cap
-   * ends the session by hi: its next grid point at least the window after its start (one cap after the
-   * grid point at or before its start, if that is later) starts a new session.
+   * ends the session by hi: its next grid point at least the window after the start of its activity
+   * (sAct; one cap after the grid point at or before its own start, if that is later) starts a new
+   * session. A session the cap started inside an older activity thus ends at its cap bucket's next grid
+   * point. Without sAct (a job that did not return it) the session's own start stands in for it, which
+   * can only leave a session marked open, never clear one that may go on.
    */
-  open(start, sLast, cut) {
+  open(start, sLast, cut, sAct = NaN) {
     if (!cut || !(cut.hi < cut.end) || !Number.isFinite(sLast) || cut.hi - sLast > this.idle) return false;
     if (this.cap > 0) {
-      const C = this.cap;
-      const ends = Math.max(Math.floor(start / C) * C + C, Math.ceil((start + this.win) / C) * C);
+      const C = this.cap, act = Number.isFinite(sAct) && sAct <= start ? sAct : start;
+      const ends = Math.max(Math.floor(start / C) * C + C, Math.ceil((act + this.win) / C) * C);
       if (ends <= cut.hi) return false;
     }
     return true;
@@ -68,7 +71,7 @@ export class EdgeRowAssembler {
         v: SCHEMA_VERSION, session_id: `${src}@${compactUtc(start)}`, entity: src,
         start, end: num(r.s_end, start), flows: num(r.s_flows), truncated: num(r.truncated),
         // a lower bound: the session may have more flows after the window than the job saw
-        ...(this.open(start, num(r.s_last, NaN), cut) ? { truncated_open: true } : {}),
+        ...(this.open(start, num(r.s_last, NaN), cut, num(r.s_act, NaN)) ? { truncated_open: true } : {}),
         burst: num(r.burst), edges: [],
       };
       this.sessions.set(key, s);

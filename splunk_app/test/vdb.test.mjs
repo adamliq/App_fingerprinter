@@ -123,6 +123,83 @@ test("VectorDB: a commit from a tab holding an older copy fails and changes noth
   await assert.rejects(tabA.save("baseline"), ConflictError);
 });
 
+test("VectorDB: a commit's function value updates the stored value in the same step; a throwing one changes nothing", async () => {
+  const backend = new MemoryBackend();
+  const dim = 16, V = randomVectors(4, dim, 3, 5);
+  const db = new VectorDB(backend), other = new VectorDB(backend);
+  const c = await db.collection("baseline", { dim });
+  c.add(V.slice(0, 2), [{ session_id: "a", entity: "h" }, { session_id: "b", entity: "h" }]);
+  // no stored value: the update gets undefined
+  const seen = [];
+  await db.save("baseline", { values: { config: (v) => { seen.push(v); return { cfg: { x: 1 }, settings: { flag: true, keep: "mine" } }; } } });
+  assert.deepEqual(seen, [undefined]);
+  // another tab saves the value (as Settings does, outside a commit): the next commit's update sees that, not this tab's copy
+  await other.setValue("config", { cfg: { x: 2 }, settings: { flag: true, keep: "theirs" } });
+  await db.save("baseline", { values: { config: (v) => ({ ...v, settings: { ...v.settings, flag: false } }), tune: undefined } });
+  assert.deepEqual(await db.getValue("config"), { cfg: { x: 2 }, settings: { flag: false, keep: "theirs" } });
+  // returning undefined deletes the key
+  await db.save("baseline", { values: { config: () => undefined } });
+  assert.equal(await db.getValue("config"), undefined);
+  // an update that throws: no manifest switch, no value written, the commit fails
+  await db.setValue("config", { cfg: { x: 3 } });
+  const before = await backend.get("kv", "collection:baseline");
+  c.add(V.slice(2, 3), [{ session_id: "c", entity: "h" }]);
+  await assert.rejects(db.save("baseline", { values: { profiles: "P", config: () => { throw new Error("bad update"); } } }), /bad update/);
+  assert.equal(await backend.get("kv", "collection:baseline"), before);
+  assert.deepEqual([await db.getValue("config"), await db.getValue("profiles")], [{ cfg: { x: 3 } }, undefined]);
+});
+
+test("VectorDB updateValue: a read-modify-write of the stored value, in one step; a throwing update writes nothing", async () => {
+  const backend = new MemoryBackend();
+  const tab = new VectorDB(backend), other = new VectorDB(backend);
+  // no stored value: the update gets undefined, and its result is stored and returned
+  const seen = [];
+  assert.deepEqual(await tab.updateValue("config", (v) => { seen.push(v); return { cfg: { x: 1 }, settings: { a: 1 } }; }), { cfg: { x: 1 }, settings: { a: 1 } });
+  assert.deepEqual(seen, [undefined]);
+  // another tab's write since: the update starts from it, not from a copy this tab holds
+  await other.setValue("config", { cfg: { x: 2 }, settings: { a: 1, b: "theirs" } });
+  await tab.updateValue("config", (v) => ({ ...v, settings: { ...v.settings, a: 2 } }));
+  assert.deepEqual(await other.getValue("config"), { cfg: { x: 2 }, settings: { a: 2, b: "theirs" } });
+  // a throw: rejected with the update's own error, nothing written
+  await assert.rejects(tab.updateValue("config", () => { throw new Error("Invalid settings: x"); }), /Invalid settings: x/);
+  assert.deepEqual(await tab.getValue("config"), { cfg: { x: 2 }, settings: { a: 2, b: "theirs" } });
+  // undefined deletes it
+  assert.equal(await tab.updateValue("config", () => undefined), undefined);
+  assert.equal(await tab.getValue("config"), undefined);
+});
+
+test("VectorDB updateValueWith: the update sees, in the same step, whether another tab saved or removed a collection since this tab knew it", async () => {
+  const backend = new MemoryBackend();
+  const dim = 16, V = randomVectors(4, dim, 3, 7);
+  const tabA = new VectorDB(backend), tabB = new VectorDB(backend);
+  // neither tab has a baseline: unchanged; then A saves one: unchanged for A, changed for B
+  const seen = [];
+  const note = (tab) => tab.updateValueWith("tune", "baseline", (v, changed) => { seen.push(changed); return { v: (v?.v || 0) + 1 }; });
+  await note(tabA);
+  assert.deepEqual([await tabA.changedElsewhere("baseline"), await tabB.changedElsewhere("baseline")], [false, false]);
+  const a = await tabA.collection("baseline", { dim });
+  await tabB.collection("baseline", { dim });
+  a.add(V.slice(0, 2), [{ session_id: "a", entity: "h" }, { session_id: "b", entity: "h" }]);
+  await tabA.save("baseline");
+  assert.deepEqual([await tabA.changedElsewhere("baseline"), await tabB.changedElsewhere("baseline")], [false, true]);
+  await note(tabA);
+  await note(tabB);
+  assert.deepEqual(seen, [false, false, true]);
+  // a throw on "changed" writes nothing
+  await assert.rejects(tabB.updateValueWith("tune", "baseline", (v, changed) => { if (changed) throw new ConflictError("baseline"); return { v: 99 }; }),
+    ConflictError);
+  assert.deepEqual(await tabB.getValue("tune"), { v: 3 });
+  // once B loads the stored copy it is no longer behind; a drop by A makes B behind again
+  const fresh = new VectorDB(backend);
+  await fresh.collection("baseline");
+  assert.equal(await fresh.changedElsewhere("baseline"), false);
+  await tabA.drop("baseline");
+  assert.deepEqual([await tabA.changedElsewhere("baseline"), await fresh.changedElsewhere("baseline")], [false, true]);
+  // the backend's update with a second key: both read in the same step
+  assert.deepEqual(await backend.update("kv", "value:x", (v, w) => ({ v, w }), "value:tune"), { v: undefined, w: { v: 3 } });
+  assert.deepEqual(await backend.update("kv", "value:x", (v, w) => ({ n: v.w.v, w })), { n: 3, w: undefined });
+});
+
 test("VectorDB: missing or truncated chunks are reported as corrupt", async () => {
   const backend = new MemoryBackend();
   const db = new VectorDB(backend);

@@ -7,7 +7,8 @@ import pytest
 from fortiprint import cli
 from fortiprint.analyst import analyse_all
 from fortiprint.config import Config
-from fortiprint.engine import detect, tune
+from fortiprint.engine import State, detect, tune
+from fortiprint.version import format_number
 from fortiprint.parser import Flow, parse_line, read_flows
 from fortiprint.sessionize import sessionize
 from fortiprint.synth import flow_line
@@ -287,6 +288,12 @@ def test_state_format(demo_data, tmp_path, capsys):
     (d / "config.json").write_text(json.dumps({**conf, "format_version": 3}))
     code, err = detect_cli(str(tmp_path / "unused.log"))
     assert (code, err) == (1, f"error: {d} was built by a newer fortiprint (fingerprint format 3); upgrade fortiprint to use it.\n")
+    # a float marker is read as its integer, as the browser reads it (JSON.parse gives 2 for 2.0)
+    (d / "config.json").write_text(json.dumps({**conf, "format_version": 3.0}))
+    assert detect_cli(str(tmp_path / "unused.log")) == (1, err)
+    (d / "config.json").write_text(json.dumps({**conf, "format_version": 2.0}))
+    assert len(State.load(d).store) == len(state.store)
+    assert [format_number(v) for v in (2, 2.0, 2.5, "2", True, None, float("inf"), float("nan"))] == [2, 2, 1, 1, 1, 1, 1, 1]
     (d / "config.json").write_text(json.dumps(conf))
 
     # sessions written by 0.3.0: loaded, with a warning that is also a minor run warning

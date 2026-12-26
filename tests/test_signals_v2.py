@@ -284,9 +284,38 @@ def test_edge_sequence_is_first_contact_order():
     assert [(r["dst"], r["service"], r["offset_s"]) for r in seq] == \
         [("10.10.0.77", "3389/tcp", 0.0), ("10.10.0.90", "5985/tcp", 5.0), ("10.10.0.91", "5985/tcp", 8.0)]
     assert len(edge_sequence(agg)) == 7 and not any("note" in r for r in edge_sequence(agg, 2))
-    # the table sorts blocked first and notes what it leaves out
+    # the table puts the timed edge first, then the blocked ones by flows and destination, and notes what it leaves out
     table = edge_table(agg, 2)
-    assert [r.get("blocked") for r in table[:2]] == [1, 1] and table[2] == {"note": "5 more edges omitted"}
+    assert [(r["dst"], r["service"], r["blocked"]) for r in table[:2]] == [("10.10.0.77", "3389/tcp", 0), ("10.10.0.90", "5985/tcp", 1)]
+    assert table[2] == {"note": "5 more edges omitted"}
+
+
+def test_connection_table_order():
+    """Edges with measurable timing first (permitted ones by bytes, then blocked ones by flows), then the other permitted
+    edges by bytes, then the fully blocked ones by flows; ties by destination, then service. A scan's one-flow blocked
+    probes do not push a large transfer or a timed connection out of the table."""
+    agg = fixture_agg("table_order")
+    rows = edge_table(agg, 8, 5)
+    # the three 1,400-byte edges: by destination, then service (by service first, 10.10.0.21 139/tcp would be second)
+    assert [(r["dst"], r["service"]) for r in rows[:-1]] == [
+        ("10.10.0.10", "53/udp"), ("198.51.100.7", "8443/tcp"), ("203.0.113.9", "443/tcp"), ("10.10.0.20", "139/tcp"),
+        ("10.10.0.20", "445/tcp"), ("10.10.0.21", "139/tcp"), ("10.20.1.1", "3389/tcp"), ("10.20.0.1", "445/tcp")]
+    assert rows[-1] == {"note": f"{len(agg.edges) - 8} more edges omitted"}
+    # when 6 intervals are needed, the 6-flow DNS edge has no timing and sorts with the permitted edges by bytes
+    assert [r["dst"] for r in edge_table(agg, 3, 6)[:3]] == ["198.51.100.7", "203.0.113.9", "10.10.0.10"]
+
+
+def test_scan_with_one_permitted_rdp_flow_per_host_stays_scanning(profiles):
+    """R11: a sweep with exactly one permitted RDP flow per host (half of them also one blocked retry) is scanning, not
+    permitted admin-port fan-out: a scan's single permitted probe of a host is not admin-port use. A second permitted
+    flow to a swept host is."""
+    cfg = Config()
+    kinds = [s.kind for s in fp_of("scan_one_rdp", profiles).signals]
+    assert "horizontal_sweep" in kinds and "lateral_admin_fanout" not in kinds and "blocked_admin_fanout" not in kinds
+    entity, flows, _ = FIXTURES["scan_one_rdp"]
+    again = mk_agg(entity, T0, flows + [(60 + i * 0.5, f"10.20.0.{i + 1}", "3389/tcp", False, 60, 40) for i in range(5)], cfg)
+    lateral = {s.kind: s.text for s in fingerprint_agg(again, profiles, cfg).signals}.get("lateral_admin_fanout")
+    assert lateral == "Permitted admin-port fan-out (RDP ports) to 5 internal hosts"
 
 
 def test_profile_subnet_index(demo6, tmp_path):

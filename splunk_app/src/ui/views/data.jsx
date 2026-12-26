@@ -3,30 +3,38 @@ import { Ctx } from "../app.jsx";
 import { Card, CopyButton, DataTable } from "../components.jsx";
 import { fmtNum, fmtTime, fmtWhen, fmtBytes, download } from "../format.js";
 import { csrfFromCookie } from "../../splunk/rest.js";
-import { parseHosts, hostPushdownNote } from "../../splunk/spl.js";
+import { parseHosts } from "../../splunk/spl.js";
 import { pressHold, attachPressHold } from "../presshold.js";
-import { cutPhrase, percentileRows, percentilesNote, futureText, LEGACY_BASELINE, LEGACY_RESCORE } from "../triage.js";
+import { cutPhrase, percentileRows, percentilesNote, futureText, capSuggestion, LEGACY_BASELINE, dataBlocks, blockedNote, thresholdsNotice,
+  hostHint, KEEP_THRESHOLDS, KEEP_THRESHOLDS_HELP, RESCORE_HELP, applyBlock } from "../triage.js";
+import { appliedThresholds } from "../../engine/config.js";
+import { CAP_TUNE_MIN } from "../../engine/detect.js";
+import { dataFields, DATA_SAME } from "../drafts.js";
+import { useDraft } from "../usedraft.js";
 
 const PRESETS = {
   baseline: [["-8d@d|-1d@d", "Previous 7 days"], ["-15d@d|-1d@d", "Previous 14 days"], ["-31d@d|-1d@d", "Previous 30 days"]],
   live: [["-4h@m|now", "Last 4 hours"], ["-24h@h|now", "Last 24 hours"], ["-1d@d|@d", "Yesterday"], ["-7d@d|now", "Last 7 days"]],
 };
 
-function TimeRange({ purpose, earliest, latest, onChange }) {
+// onEdit({earliest, latest}) with what changed. Each keystroke goes into the form's state (onInput): with onChange a field
+// took its text only when it lost the focus, and a re-render before that (a toast going, a refresh) put the older value
+// back into it (drafts.js)
+function TimeRange({ purpose, earliest, latest, onEdit }) {
   const key = `${earliest}|${latest}`;
   const presets = PRESETS[purpose];
   return (
     <div class="fp-row">
       <label class="fp-field">Range
         <select class="fp-input" value={presets.some(([k]) => k === key) ? key : "custom"} onChange={(e) => {
-          if (e.target.value !== "custom") { const [a, b] = e.target.value.split("|"); onChange(a, b); }
+          if (e.target.value !== "custom") { const [a, b] = e.target.value.split("|"); onEdit({ earliest: a, latest: b }); }
         }}>
           {presets.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           <option value="custom">Custom…</option>
         </select>
       </label>
-      <label class="fp-field">Earliest<input value={earliest} onChange={(e) => onChange(e.target.value, latest)} style={{ width: "120px" }} /></label>
-      <label class="fp-field">Latest<input value={latest} onChange={(e) => onChange(earliest, e.target.value)} style={{ width: "120px" }} /></label>
+      <label class="fp-field">Earliest<input value={earliest} onInput={(e) => onEdit({ earliest: e.target.value })} style={{ width: "120px" }} /></label>
+      <label class="fp-field">Latest<input value={latest} onInput={(e) => onEdit({ latest: e.target.value })} style={{ width: "120px" }} /></label>
     </div>
   );
 }
@@ -44,31 +52,6 @@ function DropZone({ label, onFiles, multiple = true, accept }) {
       <input ref={input} type="file" multiple={multiple} accept={accept} style={{ display: "none" }} onChange={(e) => { onFiles([...e.target.files]); e.target.value = ""; }} />
     </div>
   );
-}
-
-// what Splunk reads when the search is narrowed to the list (spl.js hostPushdown)
-const NARROWED = {
-  raw: "Splunk reads only the events that contain these addresses anywhere (for a range, the parts of the address it fixes; for an "
-    + "IPv6 entry, at most its first 96 bits), so the search is usually much faster.",
-  tstats: "Splunk reads only these addresses' summary rows (a range widened to its whole octets), so the search is usually much faster.",
-};
-
-// The hint under a source IP field: what an empty list means, what a list changes, and how fast it is with this
-// source. oneSearch: whether the base search is one search command (undefined until the engine has checked).
-function hostHint(purpose, value, { source, clusterMin, oneSearch }) {
-  const { hosts, errors } = parseHosts(value);
-  const head = hosts.length || errors.length ? "Replaces Settings → Sources for this search."
-    : "Empty: the sources picked in Settings → Sources (internal only by default). A list replaces that setting for this search.";
-  const what = purpose === "baseline"
-    ? " Leave it empty for a baseline: FortiPrint judges an external peer by how many baseline source IPs reached it, so a baseline of a few "
-      + "source IPs makes most external peers look rare, and other source IPs have no history."
-    : ` Listed source IPs get the same sessions and scores as in a full search, except that CLUSTER (alike sessions from ${clusterMin} or more `
-      + "source IPs) sees only the listed source IPs. A filtered search is cut into fewer time slices. A session's flows after the window "
-      + "are counted only to the end of its slice's search, so the count can differ from a full search. When the session's last flow "
-      + "comes no more than the idle gap before that end, it may still be running, and its evidence quality is rated limited."
-      + (source === "tstats" ? " A long connection crossing a slice boundary can also count as one flow or two, which can change scores slightly." : "");
-  if (!hosts.length || errors.length || (source === "raw" && oneSearch === undefined)) return head + what;
-  return `${head}${what} ${hostPushdownNote(source, hosts, { oneSearch }) || NARROWED[source] || ""}`;
 }
 
 // Errors show once the field is left invalid or its search is clicked, in a polite live region outside the label
@@ -144,23 +127,36 @@ function Percentiles({ tune, cfg }) {
 }
 
 export function DataView() {
-  const { engine, env, status, runOp, toast, refresh, setTab } = useContext(Ctx);
+  const { engine, env, status, setStatus, runOp, refuseBusy, toast, refresh, setTab, drafts } = useContext(Ctx);
   const s = status.settings;
-  const [range, setRange] = useState({ be: s.baselineEarliest, bl: s.baselineLatest, de: s.detectEarliest, dl: s.detectLatest });
-  const [hostText, setHostText] = useState({ baseline: (s.baselineSourceIps || []).join(", "), live: (s.detectSourceIps || []).join(", ") });
+  // the time ranges, source IP lists and learn box: filled from the settings (saved at each search and Analyse), they follow
+  // them until edited; an edit is kept until it is used (a refresh, a late answer or another tab's search does not replace
+  // it), and between visits of this tab (drafts.js)
+  const { draft, edit } = useDraft(dataFields(s), DATA_SAME, drafts.current.data);
+  // kept at each render, not in an effect: a tab chosen right after a keystroke unmounts the view before its effects run
+  drafts.current.data = draft;
+  const form = draft.values;
+  const range = { be: form.baselineEarliest, bl: form.baselineLatest, de: form.detectEarliest, dl: form.detectLatest };
+  const hostText = { baseline: form.baselineSourceIps, live: form.detectSourceIps };
+  const learn = !!form.learn;
   const hostsOf = (purpose) => parseHosts(hostText[purpose]);
   // a field's errors show once it has been left or its search clicked, until its list is valid again
   const [hostChecked, setHostChecked] = useState({ baseline: false, live: false });
   const checkHosts = (purpose) => setHostChecked((c) => (c[purpose] ? c : { ...c, [purpose]: true }));
   const setHosts = (purpose, v) => {
-    setHostText((h) => ({ ...h, [purpose]: v }));
+    edit(purpose === "baseline" ? "baselineSourceIps" : "detectSourceIps", v);
     if (!parseHosts(v).errors.length) setHostChecked((c) => (c[purpose] ? { ...c, [purpose]: false } : c));
+  };
+  const setRange = (purpose, { earliest, latest }) => {
+    const [e, l] = purpose === "baseline" ? ["baselineEarliest", "baselineLatest"] : ["detectEarliest", "detectLatest"];
+    if (earliest !== undefined) edit(e, earliest);
+    if (latest !== undefined) edit(l, latest);
   };
   const [oneSearch, setOneSearch] = useState(undefined); // the base search is one search command (engine's check)
   const lastLive = useRef(parseHosts(hostText.live).hosts); // the last valid Detect list, which the SPL card shows
-  const [learn, setLearn] = useState(!!s.learn);
   const [spl, setSpl] = useState(null);
   const tuned = status.tune; // the stored result: a Replace build or an import drops or replaces it
+  const capTuned = capSuggestion(tuned); // its cap-boundary part, when the baseline was cut with a session cap
   // back to this window or tab: the base search may have changed meanwhile, so the SPL card asks again (the engine
   // keeps the parser's answer for a minute)
   const [shown, setShown] = useState(0);
@@ -188,8 +184,11 @@ export function DataView() {
   }, [status.cfg, status.settings, hostText.live, shown]);
   const hint = { source: s.source, clusterMin: status.cfg.cluster_min_hosts, oneSearch };
 
-  const saveRanges = (patch) => engine.call("setConfig", { settings: patch });
+  // the page shows the saved values at once: the fields used are then no longer edited, and follow the settings again
+  const saveRanges = async (patch) => setStatus(await engine.call("setConfig", { settings: patch }));
   const loadSplunk = async (purpose) => {
+    // another operation runs: the engine would refuse the save of the range and the search (app.jsx refuseBusy says why)
+    if (refuseBusy()) return;
     const [earliest, latest] = purpose === "baseline" ? [range.be, range.bl] : [range.de, range.dl];
     const { hosts, errors } = hostsOf(purpose);
     if (errors.length) { // shown under the field; focus it so the error is read out
@@ -197,8 +196,11 @@ export function DataView() {
       document.getElementById(`fp-hosts-${purpose}`)?.focus();
       return;
     }
-    await saveRanges(purpose === "baseline" ? { baselineEarliest: earliest, baselineLatest: latest, baselineSourceIps: hosts }
-      : { detectEarliest: earliest, detectLatest: latest, detectSourceIps: hosts });
+    // a save the engine refuses says so, and nothing is searched (before, it failed without a word)
+    try {
+      await saveRanges(purpose === "baseline" ? { baselineEarliest: earliest, baselineLatest: latest, baselineSourceIps: hosts }
+        : { detectEarliest: earliest, detectLatest: latest, detectSourceIps: hosts });
+    } catch (e) { toast(e.message, "error"); return; }
     const csrf = csrfFromCookie(document.cookie, env.port); // fresh: it changes when the user logs in again
     const r = await runOp("loadSplunk", { purpose, earliest, latest, csrf, sourceIps: hosts }).catch(() => null);
     if (r && !r.sessions && hosts.length) {
@@ -218,8 +220,17 @@ export function DataView() {
   const legacyBaseline = b.format === "legacy";
   // data written by a newer version: only a Replace build or an import may write (the engine refuses the rest)
   const future = futureText(status);
-  // re-scoring needs a run and a baseline from this version (the engine refuses otherwise)
-  const noRescore = future || (status.run?.legacy ? LEGACY_RESCORE : legacyBaseline ? LEGACY_BASELINE : null);
+  // why each action is disabled (null: it is not): the button's title, and the note under its row. Re-scoring needs a run
+  // and a baseline from this version (the engine refuses otherwise)
+  const blocks = dataBlocks(status);
+  const noRescore = blocks.rescore;
+  const notTuned = thresholdsNotice(status);
+  // another tab changed the baseline: the engine refuses Apply (the Auto-tune note says why)
+  const noApply = applyBlock(status);
+  const baselineNote = blockedNote(blocks.build, blocks.append, blocks.export);
+  // the Detect row's note leaves out what its warnings beside the buttons already say (a newer version's data, a legacy baseline)
+  const warned = [future, legacyBaseline ? LEGACY_BASELINE : null];
+  const detectNote = blockedNote(...[blocks.analyse, status.run && blocks.rescore].filter((r) => !warned.includes(r)));
 
   return (
     <div class="fp-steps">
@@ -234,7 +245,7 @@ export function DataView() {
           <div>
             <h3>From Splunk</h3>
             {env.inSplunk ? <>
-              <TimeRange purpose="baseline" earliest={range.be} latest={range.bl} onChange={(a, z) => setRange((r) => ({ ...r, be: a, bl: z }))} />
+              <TimeRange purpose="baseline" earliest={range.be} latest={range.bl} onEdit={(x) => setRange("baseline", x)} />
               <HostFilter purpose="baseline" value={hostText.baseline} onInput={(v) => setHosts("baseline", v)}
                           checked={hostChecked.baseline} onCheck={() => checkHosts("baseline")} hint={hint} />
               <div class="fp-row" style={{ marginTop: "8px" }}><button class="fp-btn" type="button" onClick={() => loadSplunk("baseline")}>Search Splunk</button></div>
@@ -248,29 +259,48 @@ export function DataView() {
         </div>
         <DatasetSummary ds={dsB} />
         <div class="fp-row" style={{ marginTop: "8px" }}>
-          <button class="fp-btn primary" type="button" disabled={!dsB?.sessions} onClick={() => runOp("buildBaseline", { mode: "replace" }).then(() => { toast("Baseline built"); askPersist(); }).catch(() => {})}>Build baseline</button>
-          <button class="fp-btn" type="button" disabled={!dsB?.sessions || !b.sessions || !!future} title={future || undefined} onClick={() => runOp("buildBaseline", { mode: "append" }).then(() => toast("Baseline extended")).catch(() => {})}>Append to baseline</button>
+          <button class="fp-btn primary" type="button" disabled={!!blocks.build} title={blocks.build || undefined} onClick={() => runOp("buildBaseline", { mode: "replace" }).then(() => { toast("Baseline built"); askPersist(); }).catch(() => {})}>Build baseline</button>
+          <button class="fp-btn" type="button" disabled={!!blocks.append} title={blocks.append || undefined} onClick={() => runOp("buildBaseline", { mode: "append" }).then(() => toast("Baseline extended")).catch(() => {})}>Append to baseline</button>
           <span style={{ flex: 1 }} />
-          <button class="fp-btn sm" type="button" disabled={!b.sessions} onClick={async () => {
+          <button class="fp-btn sm" type="button" disabled={!!blocks.export} title={blocks.export || undefined} onClick={async () => {
             const r = await runOp("exportBundle", {}, { refreshAfter: false }).catch(() => null);
             if (r) download(`fortiprint-baseline-${new Date().toISOString().slice(0, 10)}.fpvdb`, r.data);
           }}>Export baseline (.fpvdb)</button>
         </div>
+        {baselineNote && <p class="fp-small fp-muted" style={{ margin: "6px 0 0" }}>{baselineNote}</p>}
       </Card>
 
-      <Card title="Thresholds" sub={`OUTLIER = nearest baseline session less similar than the outlier threshold. CLUSTER = sessions from ${status.cfg.cluster_min_hosts}+ different source IPs more similar to each other than the cluster threshold. Auto-tune derives the outlier threshold from the baseline's own leave-one-out similarities; clusters also need key signals and no near-exact baseline match (cluster_max_nn), so their threshold is set by hand.`}>
+      <Card title="Thresholds" sub={`OUTLIER = nearest baseline session less similar than the outlier threshold. CLUSTER = sessions from ${status.cfg.cluster_min_hosts}+ different source IPs more similar to each other than the cluster threshold. Auto-tune derives the outlier threshold from the baseline's own leave-one-out similarities, with a separate one for cap-boundary sessions (those starting less than the idle gap after a multiple of the session cap) when the baseline has at least ${CAP_TUNE_MIN} of them; clusters also need key signals and no near-exact baseline match (cluster_max_nn), so their threshold is set by hand.`}>
         <div class="fp-row">
-          <span>Outlier <b>{status.cfg.outlier_threshold}</b> · Cluster <b>{status.cfg.cluster_threshold}</b></span>
-          <button class="fp-btn" type="button" disabled={b.sessions < 10 || !!future} title={future || undefined} onClick={() => runOp("tune", {}).catch(() => {})}>Auto-tune from baseline</button>
+          {/* the cap-boundary threshold whenever one is set: sessions cut with a cap use it even while the cap is off */}
+          <span>Outlier <b>{status.cfg.outlier_threshold}</b>{typeof status.cfg.cap_outlier_threshold === "number" && <> · Cap-boundary <b>{status.cfg.cap_outlier_threshold}</b></>} · Cluster <b>{status.cfg.cluster_threshold}</b></span>
+          <button class="fp-btn" type="button" disabled={!!blocks.tune} title={blocks.tune || undefined} onClick={() => runOp("tune", {}).catch(() => {})}>Auto-tune from baseline</button>
+          {blocks.tune && <span class="fp-small fp-muted">{blocks.tune}</span>}
           {tuned && <>
-            <span class="fp-muted">suggested outlier <b>{tuned.suggested_outlier_threshold}</b></span>
-            <button class="fp-btn sm" type="button" onClick={async () => {
-              await engine.call("setConfig", { cfg: { outlier_threshold: tuned.suggested_outlier_threshold } });
+            <span class="fp-muted">suggested outlier <b>{tuned.suggested_outlier_threshold}</b>{capTuned && (capTuned.value !== null
+              ? <>, cap-boundary <b>{capTuned.value}</b></>
+              : <span title={capTuned.note || undefined}>, cap-boundary: none (too few)</span>)}</span>
+            <button class="fp-btn sm" type="button" disabled={!!noApply} title={noApply || undefined} onClick={async () => {
+              if (refuseBusy()) return;
+              try {
+                await engine.call("setConfig", { cfg: appliedThresholds(tuned) });
+              } catch (e) { toast(e.message, "error"); await refresh(); return; }
               await refresh(); toast("Thresholds applied");
             }}>Apply</button>
           </>}
           <button class="fp-link" type="button" onClick={() => setTab("vdb")}>distribution charts →</button>
         </div>
+        {/* until this baseline's tune result is applied, the thresholds are set by hand or kept (engine settings.thresholdsSet) */}
+        {notTuned && <div class="fp-row" style={{ marginTop: "6px", alignItems: "flex-start" }}>
+          <p class="fp-note" role="status" style={{ margin: 0, flex: "1 1 320px" }}>{notTuned}</p>
+          <button class="fp-btn sm" type="button" title={KEEP_THRESHOLDS_HELP} onClick={async () => {
+            if (refuseBusy()) return;
+            try {
+              await engine.call("setConfig", { settings: { thresholdsSet: true } });
+            } catch (e) { toast(e.message, "error"); await refresh(); return; }
+            await refresh(); toast("Current thresholds kept for this baseline");
+          }}>{KEEP_THRESHOLDS}</button>
+        </div>}
         <Percentiles tune={tuned} cfg={status.cfg} />
       </Card>
 
@@ -279,7 +309,7 @@ export function DataView() {
           <div>
             <h3>From Splunk</h3>
             {env.inSplunk ? <>
-              <TimeRange purpose="live" earliest={range.de} latest={range.dl} onChange={(a, z) => setRange((r) => ({ ...r, de: a, dl: z }))} />
+              <TimeRange purpose="live" earliest={range.de} latest={range.dl} onEdit={(x) => setRange("live", x)} />
               <HostFilter purpose="live" value={hostText.live} onInput={(v) => setHosts("live", v)}
                           checked={hostChecked.live} onCheck={() => checkHosts("live")} hint={hint} />
               <div class="fp-row" style={{ marginTop: "8px" }}><button class="fp-btn" type="button" onClick={() => loadSplunk("live")}>Search Splunk</button></div>
@@ -292,18 +322,23 @@ export function DataView() {
         </div>
         <DatasetSummary ds={dsL} />
         <div class="fp-row" style={{ marginTop: "8px" }}>
-          <button class="fp-btn primary" type="button" disabled={!dsL?.sessions || !b.sessions || legacyBaseline || !!future} onClick={async () => {
-            await engine.call("setConfig", { settings: { learn } });
+          <button class="fp-btn primary" type="button" disabled={!!blocks.analyse} title={blocks.analyse || undefined} onClick={async () => {
+            // another operation runs (detection itself, a load...): the engine would refuse the save of the box and detection
+            if (refuseBusy()) return;
+            // a save of the box the engine refuses says so, and nothing is detected (before, it failed without a word)
+            try { setStatus(await engine.call("setConfig", { settings: { learn } })); } catch (e) { toast(e.message, "error"); return; }
             const r = await runOp("detect", { learn }).catch(() => null);
-            if (r) { toast(`${r.summary.anomalies} anomalies in ${fmtNum(r.summary.sessions)} sessions`); setTab("overview"); }
+            // to Overview only from this tab: a user who opened another tab while detection ran stays there (leaving
+            // Settings dropped its unsaved edits, and the jump took them from what they were doing)
+            if (r) { toast(`${r.summary.anomalies} anomalies in ${fmtNum(r.summary.sessions)} sessions`); setTab((t) => (t === "data" ? "overview" : t)); }
           }}>Analyse</button>
-          <label class="fp-check"><input type="checkbox" checked={learn} onChange={(e) => setLearn(e.target.checked)} /> fold clean sessions into the baseline afterwards</label>
-          {!b.sessions && <span class="fp-muted fp-small">Build or import a baseline first.</span>}
+          <label class="fp-check"><input type="checkbox" checked={learn} onChange={(e) => edit("learn", e.target.checked)} /> fold clean sessions into the baseline afterwards</label>
+          {detectNote && <span class="fp-muted fp-small">{detectNote}</span>}
           {status.run?.warnings?.map((w) => <span key={w} class="fp-warntext fp-small" role="status">Last run: {w}</span>)}
           {future ? <span class="fp-warntext fp-small" role="status">{future}</span>
             : legacyBaseline ? <span class="fp-warntext fp-small" role="status">{LEGACY_BASELINE}</span>
             : b.outdated && <span class="fp-warntext fp-small">This baseline was built by an older version and flags too much: rebuild it above.</span>}
-          {status.run && <button class="fp-btn sm" type="button" disabled={!!noRescore} title={noRescore || undefined}
+          {status.run && <button class="fp-btn sm" type="button" disabled={!!noRescore} title={noRescore || RESCORE_HELP}
                                  onClick={() => runOp("detect", { rescore: true }).then(() => toast("Last run re-scored with the current thresholds")).catch(() => {})}>Re-score last run</button>}
         </div>
       </Card>

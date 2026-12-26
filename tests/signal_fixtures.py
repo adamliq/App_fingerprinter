@@ -100,6 +100,20 @@ FIXTURES = {
     "irregular_edge": (PROBE_HOST, [(t, "10.10.0.10", "53/udp", False, 80, 200) for t in (0, 1, 10, 11, 40, 41, 90, 91)], {}),
     # blocked flows that carried no bytes: the byte shares have no total to divide by
     "zero_bytes": (PROBE_HOST, [(i * 2.0, "10.10.0.20", "445/tcp", True, 0, 0) for i in range(3)], {}),
+    # the Connections table order: 80 one-flow blocked probes, a large upload, a timed permitted and a timed blocked
+    # edge, three permitted edges with the same bytes (ties by destination, then service, which here is not the
+    # service-then-destination order) and a blocked 3-flow edge
+    "table_order": (PROBE_HOST, [(i * 0.5, f"10.20.0.{i + 1}", "445/tcp", True, 60, 0) for i in range(80)]
+                    + [(50.0, "203.0.113.9", "443/tcp", False, 760_000_000, 9000)]
+                    + [(60.0 + 30 * k, "10.10.0.10", "53/udp", False, 80, 200) for k in range(6)]
+                    + [(61.0 + 30 * k, "198.51.100.7", "8443/tcp", True, 60, 0) for k in range(7)]
+                    + [(70.0, "10.10.0.21", "139/tcp", False, 500, 900), (71.0, "10.10.0.20", "445/tcp", False, 500, 900),
+                       (72.0, "10.10.0.20", "139/tcp", False, 500, 900)]
+                    + [(80.0 + k, "10.20.1.1", "3389/tcp", True, 60, 0) for k in range(3)], {}),
+    # R11: a sweep of 20 hosts on 3389/tcp with exactly one permitted flow per host, the last 10 also with one blocked
+    # retry: a scan's single permitted probe of a host is no admin-port use, so this stays scanning, not lateral fan-out
+    "scan_one_rdp": (PROBE_HOST, [(i * 0.5, f"10.20.0.{i + 1}", "3389/tcp", False, 60, 40) for i in range(20)]
+                     + [(30 + i * 0.5, f"10.20.0.{i + 1}", "3389/tcp", True, 60, 0) for i in range(10, 20)], {}),
 }
 
 

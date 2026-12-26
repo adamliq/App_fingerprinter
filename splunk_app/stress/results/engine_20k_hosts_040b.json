@@ -1,0 +1,187 @@
+{
+ "stages": {
+  "baseline_ingest": {
+   "s": 2.66,
+   "heap_mb": 518,
+   "array_buffers_mb": 0,
+   "rss_mb": 596
+  },
+  "baseline_build": {
+   "s": 42.86,
+   "heap_mb": 1639,
+   "array_buffers_mb": 118,
+   "rss_mb": 2793
+  },
+  "tune": {
+   "s": 48.93,
+   "heap_mb": 1650,
+   "array_buffers_mb": 160,
+   "rss_mb": 2823
+  },
+  "live_ingest": {
+   "s": 1.6,
+   "heap_mb": 1699,
+   "array_buffers_mb": 127,
+   "rss_mb": 2814
+  },
+  "detect": {
+   "s": 225.38,
+   "heap_mb": 2117,
+   "array_buffers_mb": 152,
+   "rss_mb": 2615
+  },
+  "graph_anomalies": {
+   "s": 0.03,
+   "heap_mb": 2163,
+   "array_buffers_mb": 145,
+   "rss_mb": 2636
+  },
+  "graph_all_capped": {
+   "s": 7.47,
+   "heap_mb": 2189,
+   "array_buffers_mb": 142,
+   "rss_mb": 2814
+  },
+  "map_pca": {
+   "s": 0.67,
+   "heap_mb": 2202,
+   "array_buffers_mb": 146,
+   "rss_mb": 2818
+  },
+  "map_umap": {
+   "s": 16.95,
+   "heap_mb": 2143,
+   "array_buffers_mb": 141,
+   "rss_mb": 2699
+  },
+  "export_bundle": {
+   "s": 11.99,
+   "heap_mb": 1876,
+   "array_buffers_mb": 876,
+   "rss_mb": 3401
+  },
+  "import_bundle": {
+   "s": 5.95,
+   "heap_mb": 2363,
+   "array_buffers_mb": 607,
+   "rss_mb": 3573
+  }
+ },
+ "baseline": {
+  "sessions": 212063,
+  "hosts": 18230,
+  "edge_rows": 1812705,
+  "input_rows": 1812705
+ },
+ "store": {
+  "name": "baseline",
+  "dim": 2048,
+  "rows": 212063,
+  "deleted": 0,
+  "entities": 18230,
+  "nnz": 5119593,
+  "avg_nnz": 24.141849356087576,
+  "min_nnz": 9,
+  "max_nnz": 71,
+  "density": 0.011788012380902137,
+  "dims_used": 2048,
+  "longest_posting": 200286,
+  "vector_bytes": 34322633,
+  "dense_equivalent_bytes": 1737220096
+ },
+ "tune": {
+  "sampled": 3030,
+  "outlier": 0.9378,
+  "cluster": null,
+  "cap_outlier": 0.9033,
+  "cap_boundary_sessions": 15951,
+  "loo_nn": {
+   "1": 0.9697699971559078,
+   "5": 0.9942576655750092,
+   "50": 0.9981032342640791,
+   "0.5": 0.9570751208642967
+  },
+  "groups": {
+   "other": {
+    "sessions": 196112,
+    "sampled": 3018,
+    "loo_nn": {
+     "1": 0.9676062984170767,
+     "5": 0.9947219215041971,
+     "50": 0.9980089838959378,
+     "0.5": 0.9577912254682805
+    }
+   },
+   "cap_boundary": {
+    "sessions": 15951,
+    "sampled": 3191,
+    "loo_nn": {
+     "1": 0.9346430743454089,
+     "5": 0.9685716369020969,
+     "50": 0.9999999623966058,
+     "0.5": 0.9232600443128186
+    }
+   }
+  }
+ },
+ "live": {
+  "sessions": 42549,
+  "hosts": 17464
+ },
+ "detect_phases": {
+  "nearest neighbours": 217.94,
+  "cluster": 0.94,
+  "startup": "6.49"
+ },
+ "detection": {
+  "anomalies": 100,
+  "outliers": 100,
+  "clusters": 0,
+  "hosts": 100,
+  "rate": 0.0024,
+  "thresholds": {
+   "outlier": 0.9378,
+   "cluster": 0.97,
+   "cap_outlier": 0.9033
+  }
+ },
+ "truth": [
+  {
+   "name": "lateral",
+   "found": [
+    "10.20.0.19 OUTLIER@02:41"
+   ]
+  },
+  {
+   "name": "cluster",
+   "found": [
+    "10.20.1.85 OUTLIER@03:00",
+    "10.20.1.86 OUTLIER@03:00",
+    "10.20.1.87 OUTLIER@03:00",
+    "10.20.1.88 OUTLIER@03:00"
+   ]
+  },
+  {
+   "name": "admin",
+   "found": [
+    "10.20.3.163 OUTLIER@14:00"
+   ]
+  },
+  {
+   "name": "exfil",
+   "found": [
+    "10.20.4.202 OUTLIER@09:03"
+   ]
+  }
+ ],
+ "latency_ms": {
+  "sessionDetail": 8.48,
+  "query_k10": 2.7,
+  "query_k10_other_hosts": 3.62
+ },
+ "graph_all": {
+  "nodes": 8266,
+  "edges": 28921
+ },
+ "bundle_mb": 367.4
+}

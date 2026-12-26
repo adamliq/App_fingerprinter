@@ -1,0 +1,1664 @@
+{
+ "what": "M3 (2026-12-25): FortiPrint 0.4.0 build 400 (fix round 040b) in Splunk Web 10.6.2.5, headless Chromium via Playwright. Items 2-9 of the M3 task; item 1 is demo_splunk_parity_040b.json. Fresh browser profile per script; settings restored and the IndexedDB database deleted at the end of each. Timings: the machine runs 1.2-1.5x slower than on 2026-12-20; compare only with runs of the same day.",
+ "scripts": "<work>/m3: demo.cjs, settings.cjs, stress.cjs, toasts.cjs, layout.cjs, fpuser.cjs, evidence.cjs, words.cjs, lib.cjs; screenshots <work>/m3/shots",
+ "item2_autotune_demo": {
+  "thresholds_card_before_tune": "Thresholds OUTLIER = nearest baseline session less similar than the outlier threshold. CLUSTER = sessions from 3+ different source IPs more similar to each other than the cluster threshold. Auto-tune derives the outlier threshold from the baseline's own leave-one-out similarities, with a separate one for cap-boundary sessions (those starting less than the idle gap after a multiple of the session cap) when the baseline has at least 50 of them; clusters also need key signals and no near-exact baseline match (cluster_max_nn), so their threshold is set by hand. Outlier 0.9 · Cluster 0.97 Auto-tune from baseline distribution charts →",
+  "suggested": "0.9313",
+  "cap_suggestion_text": "cap-boundary: none (too few) ",
+  "tune_result": {
+   "sampled": 825,
+   "outlier": 0.9313,
+   "cap_outlier": null,
+   "cap_outlier_note": "Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold.",
+   "groups": {
+    "other": {
+     "sessions": 825,
+     "sampled": 825,
+     "loo_nn": {
+      "1": 0.9606358818896358,
+      "5": 0.9932847836040918,
+      "50": 0.9965633064181755,
+      "0.5": 0.9513247387833252
+     }
+    },
+    "cap_boundary": {
+     "sessions": 0,
+     "sampled": 0,
+     "loo_nn": {}
+    }
+   }
+  },
+  "vdb_tune_text": "Tuned 12/25/2026, 10:51:43 AM on 825 of 825 sessions. Suggested OUTLIER 0.9313 (current 0.9); CLUSTER stays at 0.97. Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold.",
+  "apply_sent_cfg": {
+   "outlier_threshold": 0.9313,
+   "cap_outlier_threshold": null
+  },
+  "thresholds_line_after_apply": "Outlier 0.9313 · Cluster 0.97 Auto-tune from baseline suggested outlier 0.9313, cap-boundary: none (too few) Apply distribution charts →",
+  "settings_outlier_field_after_apply": "0.9313",
+  "outlier_tile": "OUTLIER 6 NN similarity < 0.9313",
+  "thresholds_line": "Thresholds for this run: OUTLIER < 0.9313, CLUSTER ≥ 0.97",
+  "cap_suggestion_tooltip": [
+   [
+    ", cap-boundary: none (too few)",
+    "Not enough cap-boundary sessions in the baseline for a threshold of their own (0 of the 50 needed): applying this result clears the cap-boundary threshold, so they use the outlier threshold."
+   ]
+  ],
+  "settings_cap_field_after_apply": {
+   "value": "",
+   "placeholder": "same as OUTLIER",
+   "disabled": false
+  }
+ },
+ "item3_settings_cap_field": {
+  "default": {
+   "value": "",
+   "placeholder": "same as OUTLIER",
+   "disabled": false
+  },
+  "help_cap_on": "For sessions that start less than the idle gap after a multiple of the session cap (UTC): 00:00–00:30 UTC with the 24-hour cap and the default idle gap. Most are an always-on source IP's activity cut at the boundary, usually a server's, and look less like other sessions than a real start does. Auto-tune suggests it from the baseline's own such sessions and Apply sets it; empty: they use the OUTLIER threshold.",
+  "try_1.5": {
+   "toasts": [
+    "Settings not saved: Invalid settings: cap_outlier_threshold must be empty or a number between -1 and 1 (got 1.5)"
+   ],
+   "setConfig": {
+    "method": "setConfig",
+    "ok": false,
+    "err": "Invalid settings: cap_outlier_threshold must be empty or a number between -1 and 1 (got 1.5)"
+   }
+  },
+  "try_-2": {
+   "toasts": [
+    "Settings not saved: Invalid settings: cap_outlier_threshold must be empty or a number between -1 and 1 (got -2)"
+   ],
+   "setConfig": {
+    "method": "setConfig",
+    "ok": false,
+    "err": "Invalid settings: cap_outlier_threshold must be empty or a number between -1 and 1 (got -2)"
+   }
+  },
+  "after_refused_reload": {
+   "value": "",
+   "placeholder": "same as OUTLIER",
+   "disabled": false
+  },
+  "valid_0.85": {
+   "toasts": [
+    "Settings saved"
+   ],
+   "after_reload": {
+    "value": "0.85",
+    "placeholder": "same as OUTLIER",
+    "disabled": false
+   },
+   "data_thresholds_line": "Outlier 0.9 · Cap-boundary 0.85 · Cluster 0.97 Auto-tune from baseline distribution charts →"
+  },
+  "help_cap_off": "For sessions that start less than the idle gap after a multiple of the session cap (UTC): 00:00–00:30 UTC with the 24-hour cap and the default idle gap. Most are an always-on source IP's activity cut at the boundary, usually a server's, and look less like other sessions than a real start does. Auto-tune suggests it from the baseline's own such sessions and Apply sets it; empty: they use the OUTLIER threshold. With the session cap off, it applies only to sessions cut with one: a re-score of a run made with the cap, or files exported with it.",
+  "cap_off_field": {
+   "value": "0.85",
+   "placeholder": "same as OUTLIER",
+   "disabled": false
+  },
+  "restored": {
+   "field": {
+    "value": "",
+    "placeholder": "same as OUTLIER",
+    "disabled": false
+   },
+   "session_cap": "86400",
+   "outlier": "0.9",
+   "data_thresholds_line": "Outlier 0.9 · Cluster 0.97 Auto-tune from baseline distribution charts →"
+  },
+  "errors": [],
+  "failed": []
+ },
+ "item4_stress_slice": {
+  "filter": "10.30.0.2, 10.30.0.3, 10.30.0.4, 10.30.0.5, 10.30.0.6, 10.30.0.7, 10.30.0.8, 10.30.0.9, 10.30.0.10, 10.30.0.11, 10.30.0.12, 10.30.0.13, 10.30.0.14, 10.30.0.15, 10.30.0.16, 10.30.0.17, 10.20.0.2, 10.20.0.3, 10.20.0.4, 10.20.0.5, 10.20.0.6, 10.20.0.7, 10.20.0.8, 10.20.0.9, 10.20.0.10, 10.20.0.11, 10.20.0.12, 10.20.0.13, 10.20.0.14, 10.20.0.15, 10.20.0.16, 10.20.0.17, 10.20.0.18, 10.20.0.19, 10.20.0.20, 10.20.0.21",
+  "baseline_load_s": 196.53,
+  "baseline_dataset": "Loaded 270 sessions from 36 source IPs · 3,258 edges Span 2026-11-02 00:00:02Z → 2026-11-06 22:49:00Z Source Splunk raw events, 1793577600 → 1794009600 (9 time-sliced searches, 23,676,008 events → 3,258 rows) Source IPs only 10.30.0.2, 10.30.0.3, 10.30.0.4, 10.30.0.5, 10.30.0.6 and 31 more ",
+  "build_s": 0.645,
+  "tune_s": 0.975,
+  "tune_result": {
+   "sampled": 270,
+   "outlier": 0.7688,
+   "cap_outlier": 0.7432,
+   "cap_outlier_note": null,
+   "groups": {
+    "other": {
+     "sessions": 190,
+     "sampled": 190,
+     "loo_nn": {
+      "1": 0.8116647957963743,
+      "5": 0.8713736007403139,
+      "50": 0.9811759013318362,
+      "0.5": 0.7888157628997438
+     }
+    },
+    "cap_boundary": {
+     "sessions": 80,
+     "sampled": 80,
+     "loo_nn": {
+      "1": 0.7663164226034441,
+      "5": 0.8044426291417455,
+      "50": 0.9692234576843264,
+      "0.5": 0.7632113565764982
+     }
+    }
+   }
+  },
+  "thresholds_after_tune": "Outlier 0.9 · Cluster 0.97 Auto-tune from baseline suggested outlier 0.7688, cap-boundary 0.7432 Apply distribution charts →",
+  "vdb_tune_text": "Tuned 12/25/2026, 10:59:58 AM on 270 of 270 sessions. Suggested OUTLIER 0.7688 (current 0.9); CLUSTER stays at 0.97. Cap-boundary sessions (80 in the baseline): suggested 0.7432 (current the OUTLIER threshold).",
+  "apply_sent_cfg": {
+   "outlier_threshold": 0.7688,
+   "cap_outlier_threshold": 0.7432
+  },
+  "thresholds_after_apply": "Outlier 0.7688 · Cap-boundary 0.7432 · Cluster 0.97 Auto-tune from baseline suggested outlier 0.7688, cap-boundary 0.7432 Apply distribution charts →",
+  "settings_after_apply": {
+   "outlier": "0.7688",
+   "cap": "0.7432"
+  },
+  "live_load_s": 42.415,
+  "live_dataset": "Loaded 54 sessions from 34 source IPs · 756 edges Span 2026-11-07 00:00:01Z → 2026-11-07 22:57:30Z Source Splunk raw events, 1794009600 → 1794096000 (3 time-sliced searches, 4,865,016 events → 756 rows) Source IPs only 10.30.0.2, 10.30.0.3, 10.30.0.4, 10.30.0.5, 10.30.0.6 and 31 more ",
+  "detect_s": 0.638,
+  "detect_toasts": [
+   "The baseline holds sessions from only 10.30.0.2, 10.30.0.3, 10.30.0.4, 10.30.0.5, 10.30.0.6 and 31 more (36 source IPs). FortiPrint judges an external peer by how many baseline source IPs reached it, so with few source IPs most external peers look rare, and source IPs outside the list have no history: expect extra anomalies. For normal use, build the baseline without a source IP filter.",
+   "1 anomalies in 54 sessions"
+  ],
+  "detect_result": {
+   "thresholds": {
+    "outlier": 0.7688,
+    "cluster": 0.97,
+    "cap_outlier": 0.7432
+   },
+   "sessions": 54,
+   "anomalies": [
+    {
+     "entity": "10.20.0.19",
+     "session_id": "10.20.0.19@20261107T024124Z",
+     "start": 1794019284.56629,
+     "types": [
+      "OUTLIER"
+     ],
+     "nn": 0.6008,
+     "cap_boundary": false
+    }
+   ]
+  },
+  "outlier_tile": "OUTLIER 1 NN similarity < 0.7688; cap-boundary < 0.7432",
+  "thresholds_line": "Thresholds for this run: OUTLIER < 0.7688, cap-boundary sessions < 0.7432, CLUSTER ≥ 0.97",
+  "anomalies": [
+   [
+    "Likely (firewall-only) Suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+    "10",
+    "Likely scripted",
+    "Limited",
+    "OUTLIER",
+    "10.20.0.19",
+    "2026-11-07 02:41:24Z",
+    "0.601",
+    "novel service +7",
+    "–"
+   ]
+  ],
+  "all_sessions": 54,
+  "cohort_rows": 16,
+  "cohort_examples": [
+   [
+    "–",
+    "–",
+    "–",
+    "–",
+    "normal",
+    "10.30.0.3",
+    "2026-11-07 00:00:01Z",
+    "0.936",
+    "–",
+    "–"
+   ],
+   [
+    "–",
+    "–",
+    "–",
+    "–",
+    "normal",
+    "10.30.0.17",
+    "2026-11-07 00:00:02Z",
+    "0.990",
+    "–",
+    "–"
+   ],
+   [
+    "–",
+    "–",
+    "–",
+    "–",
+    "normal",
+    "10.30.0.13",
+    "2026-11-07 00:00:02Z",
+    "0.966",
+    "–",
+    "–"
+   ],
+   [
+    "–",
+    "–",
+    "–",
+    "–",
+    "normal",
+    "10.30.0.9",
+    "2026-11-07 00:00:03Z",
+    "0.982",
+    "–",
+    "–"
+   ],
+   [
+    "–",
+    "–",
+    "–",
+    "–",
+    "normal",
+    "10.30.0.5",
+    "2026-11-07 00:00:06Z",
+    "0.992",
+    "–",
+    "–"
+   ]
+  ],
+  "panel_cap_boundary_normal": {
+   "title": "10.30.0.3@20261107T000001Z",
+   "result": {
+    "text": "normal Starts just after a session-cap boundary: compared with the cap-boundary threshold (OUTLIER below 0.7432).",
+    "title": null
+   },
+   "window": {
+    "text": "2026-11-07 00:00:01Z → 2026-11-07 00:14:59Z",
+    "title": null
+   },
+   "nn": {
+    "text": "0.936 (own history 0.936)",
+    "title": null
+   },
+   "text_head": "10.30.0.3@20261107T000001Z\nEvents in Search\nShow source IP in graph\nSource IP\n10.30.0.3\nWindow\n2026-11-07 00:00:01Z → 2026-11-07 00:14:59Z\nCollection\nlast detection run\nResult\nnormal\nStarts just after a session-cap boundary: compared with the cap-boundary threshold (OUTLIER below 0.7432).\nNN similarity\n0.936 (own history 0.936)\nKEY SIGNALS\nNone - the session matched this source IP's history.\nSESSION MEASURES\nFlows in window\n44\nFlows after window (not scored)\n168 (counted to the end of a search slice; may be more)\nBlocked share ?\n1 of 44 (2%)\nMean gap between flows\n20.889 s\nEarlier sessions of "
+  },
+  "panel_non_cohort_anomaly": {
+   "title": "10.20.0.19@20261107T024124Z",
+   "result": {
+    "text": "OUTLIER",
+    "title": null
+   },
+   "window": {
+    "text": "2026-11-07 02:41:24Z → 2026-11-07 02:56:13Z",
+    "title": null
+   },
+   "nn": {
+    "text": "0.601 (own history 0.423)",
+    "title": null
+   },
+   "text_head": "10.20.0.19@20261107T024124Z\nEvents in Search\nCopy LLM prompt (optional second opinion)\nShow source IP in graph\nSource IP\n10.20.0.19\nWindow\n2026-11-07 02:41:24Z → 2026-11-07 02:56:13Z\nCollection\nlast detection run\nResult\nOUTLIER\nNN similarity\n0.601 (own history 0.423)\nTRIAGE (HEURISTIC)\nAttack assessment\nLikely (firewall-only)\nLikely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns\n10\nsuspected horizontal scanning\nHorizontal sweep: 81 hosts on 445/tcp\nValidate: Validate ownership, authorisation and asset context; compare with m"
+  },
+  "panel_non_cohort_normal": {
+   "title": "10.20.0.3@20261107T010406Z",
+   "result": {
+    "text": "normal",
+    "title": null
+   },
+   "window": {
+    "text": "2026-11-07 01:04:06Z → 2026-11-07 01:04:35Z",
+    "title": null
+   },
+   "nn": {
+    "text": "0.998 (own history 0.998)",
+    "title": null
+   },
+   "text_head": "10.20.0.3@20261107T010406Z\nEvents in Search\nShow source IP in graph\nSource IP\n10.20.0.3\nWindow\n2026-11-07 01:04:06Z → 2026-11-07 01:04:35Z\nCollection\nlast detection run\nResult\nnormal\nNN similarity\n0.998 (own history 0.998)\nKEY SIGNALS\nNone - the session matched this source IP's history.\nSESSION MEASURES\nFlows in window\n7\nFlows after window (not scored)\n0\nBlocked share ?\n0 of 7 (0%)\nMean gap between flows\n4.956 s\nEarlier sessions of this source IP\n15\nDestinations\n7 (2 internal / 5 external)\nServices\n3\nDestination/service pairs\n7\nMax TCP ports on one destination\n1\nMax UDP ports on one destinatio"
+  },
+  "df": [
+   {
+    "what": "stress baseline load",
+    "avail_mb": 6155,
+    "at": "2026-12-25T10:56:40.967Z"
+   },
+   {
+    "what": "after baseline load",
+    "avail_mb": 6149
+   },
+   {
+    "what": "stress live load",
+    "avail_mb": 6150,
+    "at": "2026-12-25T11:00:04.554Z"
+   }
+  ],
+  "after_reset": {
+   "base": "`fortiprint_traffic`",
+   "outlier": "0.9",
+   "cap": "",
+   "session_cap": "86400"
+  },
+  "errors": [],
+  "failed": [],
+  "engine_call_failures": [],
+  "cap_boundary_anomalies": [],
+  "live_day_lines_in_index_truth": 5443667
+ },
+ "item5_startup_toasts": {
+  "A_legacy": {
+   "toasts": [
+    {
+     "text": "The stored baseline was built by an older version (fingerprint format 1). This version cuts sessions at the session cap and uses new signals, so old and new fingerprints cannot be compared. Rebuild the baseline (Data & baseline → Build baseline) before running detection.",
+     "cls": "fp-toast warn",
+     "lines": 1
+    }
+   ],
+   "pills": [
+    "store IndexedDB",
+    "engine Web Worker"
+   ],
+   "errors": [],
+   "failed": []
+  },
+  "A2_legacy_and_config_note": {
+   "toasts": [
+    {
+     "text": "approved_sources: 1 invalid entry was dropped.\nThe stored baseline was built by an older version (fingerprint format 1). This version cuts sessions at the session cap and uses new signals, so old and new fingerprints cannot be compared. Rebuild the baseline (Data & baseline → Build baseline) before running detection.",
+     "cls": "fp-toast warn",
+     "lines": 2
+    }
+   ],
+   "pills": [
+    "store IndexedDB",
+    "engine Web Worker"
+   ],
+   "errors": [],
+   "failed": []
+  },
+  "B_future_format3": {
+   "toasts": [
+    {
+     "text": "This browser's data was written by a newer FortiPrint (format 3). Update the app, or replace it with a new baseline.",
+     "cls": "fp-toast warn",
+     "lines": 1
+    }
+   ],
+   "pills": [
+    "store IndexedDB",
+    "engine Web Worker"
+   ],
+   "errors": [],
+   "failed": []
+  },
+  "C_future_and_worker_blocked": {
+   "toasts": [
+    {
+     "text": "Engine worker unavailable (worker failed to load); running on the page thread\nThis browser's data was written by a newer FortiPrint (format 3). Update the app, or replace it with a new baseline.",
+     "cls": "fp-toast warn",
+     "lines": 2
+    }
+   ],
+   "pills": [
+    "store IndexedDB",
+    "engine page thread"
+   ],
+   "errors": [],
+   "failed": [
+    "failed: GET http://localhost:8000/en-US/static/@883DFA07B82A1F300D41C9ABF3E8342DF485473B37E54F946E5DA00225F14D07.30:400/app/fortiprint/pages/engine.worker.mjs net::ERR_ABORTED"
+   ],
+   "about_engine": "page thread (Web Worker unavailable)"
+  },
+  "C2_after_unroute_future_still": {
+   "toasts": [
+    {
+     "text": "This browser's data was written by a newer FortiPrint (format 3). Update the app, or replace it with a new baseline.",
+     "cls": "fp-toast warn",
+     "lines": 1
+    }
+   ],
+   "pills": [
+    "store IndexedDB",
+    "engine Web Worker"
+   ],
+   "errors": [],
+   "failed": []
+  },
+  "D_clean_and_worker_blocked": {
+   "toasts": [
+    {
+     "text": "Engine worker unavailable (worker failed to load); running on the page thread",
+     "cls": "fp-toast warn",
+     "lines": 1
+    }
+   ],
+   "pills": [
+    "store IndexedDB",
+    "engine page thread"
+   ],
+   "errors": [],
+   "failed": [
+    "failed: GET http://localhost:8000/en-US/static/@883DFA07B82A1F300D41C9ABF3E8342DF485473B37E54F946E5DA00225F14D07.30:400/app/fortiprint/pages/engine.worker.mjs net::ERR_ABORTED"
+   ],
+   "about_engine": "page thread (Web Worker unavailable)"
+  },
+  "E_clean_worker_ok": {
+   "toasts": [],
+   "pills": [
+    "store IndexedDB",
+    "engine Web Worker"
+   ],
+   "errors": [],
+   "failed": []
+  },
+  "cleanup": {
+   "before": [
+    "fortiprint:admin"
+   ],
+   "result": "deleted",
+   "after": [
+    "localforage"
+   ]
+  },
+  "evidence_x2_merged_toast": [
+   "Engine worker unavailable (worker failed to load); running on the page thread\nThis browser's data was written by a newer FortiPrint (format 3). Update the app, or replace it with a new baseline."
+  ],
+  "evidence_cleanup": {
+   "result": "deleted",
+   "after": [
+    "localforage"
+   ]
+  }
+ },
+ "item6_words_host": {
+  "demo_run": {
+   "Overview": [],
+   "Anomalies": [
+    "/tcp Permitted admin-port fan-out (RDP ports) to 6 internal hosts Lopsided outbound transfer: 760MB to 185.220.101.47 No",
+    "8 distinct internal peers within 10s | Horizontal sweep: 88 hosts on 445/tcp, 88 hosts on 3389/tcp | Permitted admin-por",
+    "88 distinct internal peers within 10s Horizontal sweep: 88 hosts on 445/tcp, 88 hosts on 3389/tcp Permitted admin-port",
+    "External peers no host in the baseline has used: 185.220.101.47",
+    "Horizontal sweep: 88 hosts on 445/tcp, 88 hosts on 3389/tcp",
+    "Key Signals: External peers no host in the baseline has used: 142.250.70.40, 52.96.3.12, 52",
+    "Key Signals: External peers no host in the baseline has used: 142.250.74.44, 52.96.2.11, 52",
+    "Key Signals: None. Session Summary: Host 10.10.1.23 active from 2026-11-30 08:38 UTC for 877s. 1",
+    "Key Signals: None. Session Summary: Host 10.10.1.23 active from 2026-12-01 08:35 UTC for 894s. 1",
+    "Key Signals: None. Session Summary: Host 10.10.1.23 active from 2026-12-01 13:45 UTC for 859s. 1",
+    "Key Signals: Novel services for this host: 3389/tcp | Machine-speed internal fan-out: 88 distinct",
+    "Key Signals: Novel services for this host: 5985/tcp. Session Summary: Host 10.10.2.5 active from",
+    "Novel services for this host: 3389/tcp",
+    "Novel services for this host: 3389/tcp Machine-speed internal fan-out: 88 distinct i",
+    "Novel services for this host: 3389/tcp Novel internal peers: 3 (10.10.0.32, 10.10.0.",
+    "Novel services for this host: 5985/tcp, 8443/tcp Metronomic periodic connections: 45",
+    "Permitted admin-port fan-out (RDP ports) to 6 internal hosts",
+    "Systematic scanning: 88 hosts on 445/tcp, 88 hosts on 3389/tcp",
+    "act with internal subnets: 10.10.2.0/24 | External peers no host in the baseline has used: 185.220.101.47. Session Summa",
+    "admin-port fan-out (Kerberos/LDAP/SMB ports) to 5 internal hosts. Session Summary: Host 10.10.2.5 active from 2026-11-3",
+    "beros/LDAP/SMB ports) to 5 internal hosts. Session Summary: Host 10.10.2.5 active from 2026-11-30 13:50 UTC for 860s. 17",
+    "cp | Permitted admin-port fan-out (RDP ports) to 6 internal hosts | Lopsided outbound transfer: 760MB to 185.220.101.47",
+    "ed: 142.250.70.40, 52.96.3.12, 52.96.6.36. Session Summary: Host 10.10.1.16 active from 2026-11-30 08:06 UTC for 890s. 9",
+    "ed: 142.250.74.44, 52.96.2.11, 52.96.6.29. Session Summary: Host 10.10.1.50 active from 2026-11-30 08:05 UTC for 895s. 1",
+    "eers within 10s | Horizontal sweep: 88 hosts on 445/tcp, 88 hosts on 3389/tcp | Permitted admin-port fan-out (RDP ports)",
+    "ggest services: confirm with application identification and host logs.",
+    "in the baseline has used: 185.220.101.47. Session Summary: Host 10.10.1.23 active from 2026-12-10 08:41 UTC for 592s. 2",
+    "in-port fan-out (Kerberos/LDAP/RDP/SMB ports) to 5 internal hosts. Session Summary: Host 10.10.2.5 active from 2026-11-3",
+    "ntact with internal subnets: 10.10.2.0/24 External peers no host in the baseline has used: 185.220.101.47",
+    "peers within 10s Horizontal sweep: 88 hosts on 445/tcp, 88 hosts on 3389/tcp Permitted admin-port fan-out (RDP ports) t",
+    "s/LDAP/RDP/SMB ports) to 5 internal hosts. Session Summary: Host 10.10.2.5 active from 2026-11-30 08:52 UTC for 898s. 13",
+    "s: Novel services for this host: 5985/tcp. Session Summary: Host 10.10.2.5 active from 2026-12-02 08:58 UTC for 891s. 84",
+    "tcp every 60s (cv 0.01 over 12 intervals) External peers no host in the baseline has used: 45.77.12.9",
+    "tcp every 60s (cv 0.01 over 12 intervals) External peers no host in the baseline has used: 45.77.12.9 Novel internal pee"
+   ],
+   "Destinations": [],
+   "Network graph": [],
+   "Network graph: node details (source IP)": [],
+   "Network graph: node details (session)": [],
+   "Embedding map": [],
+   "Vector DB": [
+    "45, 142.250.71.36, 52.96.4.20, 52.96.7.16. Session Summary: Host 10.10.1.40 active from 2026-11-30 08:01 UTC for 881s. 1",
+    "5, 142.250.71.46, 142.250.72.32 (+7 more). Session Summary: Host 10.10.1.55 active from 2026-11-30 08:00 UTC for 880s. 1",
+    "Key Signals: External peers no host in the baseline has used: 142.250.70.20, 142.250.70.25,",
+    "Key Signals: External peers no host in the baseline has used: 142.250.70.40, 52.96.3.12, 52",
+    "Key Signals: External peers no host in the baseline has used: 142.250.70.45, 142.250.71.36,",
+    "Key Signals: External peers no host in the baseline has used: 142.250.71.21, 52.96.5.14, 52",
+    "Key Signals: External peers no host in the baseline has used: 142.250.71.26. Session Summar",
+    "Key Signals: External peers no host in the baseline has used: 142.250.74.34. Session Summar",
+    "Key Signals: External peers no host in the baseline has used: 142.250.74.44, 52.96.2.11, 52",
+    "Key Signals: Novel services for this host: 5985/tcp. Session Summary: Host 10.10.2.5 active from",
+    "admin-port fan-out (Kerberos/LDAP/SMB ports) to 5 internal hosts. Session Summary: Host 10.10.2.5 active from 2026-11-3",
+    "beros/LDAP/SMB ports) to 5 internal hosts. Session Summary: Host 10.10.2.5 active from 2026-11-30 13:50 UTC for 860s. 17",
+    "ed: 142.250.70.40, 52.96.3.12, 52.96.6.36. Session Summary: Host 10.10.1.16 active from 2026-11-30 08:06 UTC for 890s. 9",
+    "ed: 142.250.71.21, 52.96.5.14, 52.96.7.37. Session Summary: Host 10.10.1.41 active from 2026-11-30 08:04 UTC for 838s. 1",
+    "ed: 142.250.74.44, 52.96.2.11, 52.96.6.29. Session Summary: Host 10.10.1.50 active from 2026-11-30 08:05 UTC for 895s. 1",
+    "in-port fan-out (Kerberos/LDAP/RDP/SMB ports) to 5 internal hosts. Session Summary: Host 10.10.2.5 active from 2026-11-3",
+    "s/LDAP/RDP/SMB ports) to 5 internal hosts. Session Summary: Host 10.10.2.5 active from 2026-11-30 08:52 UTC for 898s. 13",
+    "s: Novel services for this host: 5985/tcp. Session Summary: Host 10.10.2.5 active from 2026-12-02 08:58 UTC for 891s. 84",
+    "t in the baseline has used: 142.250.71.26. Session Summary: Host 10.10.1.26 active from 2026-11-30 08:08 UTC for 887s. 1",
+    "t in the baseline has used: 142.250.74.34. Session Summary: Host 10.10.1.46 active from 2026-11-30 08:09 UTC for 886s. 1"
+   ],
+   "Data & baseline": [
+    "Broad discovery hosts",
+    "Hosts with 5+ services",
+    "Sweep hosts"
+   ],
+   "Settings": [
+    "Broad discovery hosts",
+    "Hosts on one service that make a horizontal sweep. Baseline",
+    "Internal hosts that each get several services, for broad discovery. B",
+    "Internal hosts the firewall permitted admin-port connections to (also",
+    "Lateral hosts",
+    "Services (port/protocol, any protocol) on one host that make a vertical scan. Baseline p99: 4.",
+    "Services per host that count towards broad discovery.",
+    "Sweep hosts"
+   ]
+  },
+  "stress_run": {
+   "Overview": [],
+   "Anomalies": [
+    "/24 | Novel internal peers: 1 (10.0.3.10). Session Summary: Host 10.20.0.16 active from 2026-11-06 08:55 UTC for 892s. 3",
+    "/24 | Novel internal peers: 1 (10.0.3.10). Session Summary: Host 10.20.0.17 active from 2026-11-06 07:28 UTC for 650s. 2",
+    "/24 | Novel internal peers: 1 (10.0.3.12). Session Summary: Host 10.20.0.4 active from 2026-11-06 08:05 UTC for 725s. 25",
+    "/24, 10.20.2.0/24, 10.20.3.0/24 (+4 more) External peers no host in the baseline has used: 91.243.44.130",
+    "135 | Novel internal peers: 1 (10.0.2.37). Session Summary: Host 10.20.0.3 active from 2026-11-03 08:55 UTC for 892s. 29",
+    "216 | Novel internal peers: 1 (10.0.3.14). Session Summary: Host 10.20.0.21 active from 2026-11-04 12:55 UTC for 877s. 4",
+    "4, 10.20.2.0/24, 10.20.3.0/24 (+4 more) | External peers no host in the baseline has used: 91.243.44.130. Session Summar",
+    "External peers no host in the baseline has used: 91.243.44.130",
+    "Horizontal sweep: 81 hosts on 445/tcp",
+    "Key Signals: External peers no host in the baseline has used: 104.222.35.203. Session Summa",
+    "Key Signals: External peers no host in the baseline has used: 128.93.204.202, 157.195.138.1",
+    "Key Signals: External peers no host in the baseline has used: 162.9.114.151, 74.24.163.173.",
+    "Key Signals: Novel services for this host: 3389/tcp, 5985/tcp | Metronomic periodic connections:",
+    "Key Signals: Novel services for this host: 5432/tcp | First contact with internal subnets: 10.0.2",
+    "Key Signals: Novel services for this host: 9100/tcp | First contact with internal subnets: 10.0.3",
+    "Novel services for this host: 3389/tcp, 5985/tcp",
+    "Novel services for this host: 3389/tcp, 5985/tcp Metronomic periodic connections: 91",
+    "Systematic scanning: 81 hosts on 445/tcp",
+    "every 60s (cv 0.01 over 13 intervals) Horizontal sweep: 81 hosts on 445/tcp Permitted admin-port fan-out (RDP/WinRM por",
+    "ggest services: confirm with application identification and host logs.",
+    "has used: 128.93.204.202, 157.195.138.110. Session Summary: Host 10.20.0.19 active from 2026-11-05 08:21 UTC for 656s. 2",
+    "in the baseline has used: 104.222.35.203. Session Summary: Host 10.20.0.19 active from 2026-11-06 08:34 UTC for 607s. 2",
+    "ne has used: 162.9.114.151, 74.24.163.173. Session Summary: Host 10.20.0.19 active from 2026-11-02 08:48 UTC for 871s. 4",
+    "rmitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts",
+    "rmitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts Lopsided outbound transfer: 143MB to 91.243.44.130 Nov",
+    "rmitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts | Lopsided outbound transfer: 143MB to 91.243.44.130 |",
+    "t in the baseline has used: 91.243.44.130. Session Summary: Host 10.20.0.19 active from 2026-11-07 02:41 UTC for 889s. 1",
+    "tact with internal subnets: 10.0.2.0/24 | External peers no host in the baseline has used: 62.118.227.135 | Novel intern",
+    "tact with internal subnets: 10.0.3.0/24 | External peers no host in the baseline has used: 104.197.182.211, 20.210.182.1",
+    "very 60s (cv 0.01 over 13 intervals) | Horizontal sweep: 81 hosts on 445/tcp | Permitted admin-port fan-out (RDP/WinRM p"
+   ],
+   "Destinations": [],
+   "Network graph": [],
+   "Network graph: node details (source IP)": [],
+   "Network graph: node details (session)": [],
+   "Embedding map": [],
+   "Vector DB": [
+    "/24 | Novel internal peers: 1 (10.0.3.10). Session Summary: Host 10.20.0.16 active from 2026-11-06 08:55 UTC for 892s. 3",
+    "/24 | Novel internal peers: 1 (10.0.3.10). Session Summary: Host 10.20.0.17 active from 2026-11-06 07:28 UTC for 650s. 2",
+    "/24 | Novel internal peers: 1 (10.0.3.10). Session Summary: Host 10.20.0.6 active from 2026-11-04 09:09 UTC for 877s. 53",
+    "/24 | Novel internal peers: 1 (10.0.3.11). Session Summary: Host 10.20.0.14 active from 2026-11-05 13:18 UTC for 574s. 2",
+    "/24 | Novel internal peers: 1 (10.0.3.11). Session Summary: Host 10.20.0.15 active from 2026-11-06 07:10 UTC for 898s. 7",
+    "/24 | Novel internal peers: 1 (10.0.3.12). Session Summary: Host 10.20.0.4 active from 2026-11-06 08:05 UTC for 725s. 25",
+    "/24 | Novel internal peers: 1 (10.0.3.13). Session Summary: Host 10.20.0.13 active from 2026-11-06 08:46 UTC for 900s. 9",
+    "135 | Novel internal peers: 1 (10.0.2.37). Session Summary: Host 10.20.0.3 active from 2026-11-03 08:55 UTC for 892s. 29",
+    "216 | Novel internal peers: 1 (10.0.3.14). Session Summary: Host 10.20.0.21 active from 2026-11-04 12:55 UTC for 877s. 4",
+    "Key Signals: Novel services for this host: 1433/tcp, 3306/tcp | First contact with internal subne",
+    "Key Signals: Novel services for this host: 5432/tcp | First contact with internal subnets: 10.0.2",
+    "Key Signals: Novel services for this host: 80/tcp, 9100/tcp | First contact with internal subnets",
+    "Key Signals: Novel services for this host: 9100/tcp | First contact with internal subnets: 10.0.3",
+    "internal peers: 2 (10.0.2.52, 10.0.2.59). Session Summary: Host 10.20.0.5 active from 2026-11-04 09:24 UTC for 884s. 28",
+    "tact with internal subnets: 10.0.2.0/24 | External peers no host in the baseline has used: 62.118.227.135 | Novel intern",
+    "tact with internal subnets: 10.0.3.0/24 | External peers no host in the baseline has used: 104.197.182.211, 20.210.182.1"
+   ],
+   "Data & baseline": [
+    "Broad discovery hosts",
+    "Hosts with 5+ services",
+    "Sweep hosts"
+   ],
+   "Settings": [
+    "Broad discovery hosts",
+    "Hosts on one service that make a horizontal sweep. Baseline",
+    "Internal hosts that each get several services, for broad discovery. B",
+    "Internal hosts the firewall permitted admin-port connections to (also",
+    "Lateral hosts",
+    "Services (port/protocol, any protocol) on one host that make a vertical scan. Baseline p99: 4.",
+    "Services per host that count towards broad discovery.",
+    "Sweep hosts"
+   ]
+  },
+  "graph_node_details_demo": {
+   "source_ip": "10.10.1.23\n✕\nKind\nsource IP\nSessions shown\n1\nAnomalous\nyes\nOnly this source IP\nConnections (1)\n10.10.1.23@20261210T084100Z\t\t",
+   "session": "10.10.1.23@20261210T084100Z\n✕\nKind\nsession\nSource IP\n10.10.1.23\nResult\nOUTLIER\nNN similarity\n0.547\nFlows\n234\nSignals\nnovel service, machine-speed fan-out, horizontal sweep, permitted admin-port fan-out, large upload, novel internal peer, novel subnet, rare external peer\nOpen session\nOnly this source IP\nConnections (105)\n10.10.0.11\t17 flows\t53/udp 88/tcp 389/tcp · 309 KB\n142.250.71.26\t5 flows\t443/t"
+  }
+ },
+ "item7_layout": {
+  "x1": {
+   "1280": {
+    "source_ip_in_view": true,
+    "columns_in_view": [
+     "Assessment",
+     "Score",
+     "Execution",
+     "Evidence",
+     "Type",
+     "Source IP"
+    ],
+    "table_card_px": 693,
+    "panel_card_px": 533,
+    "header_links_in_view": true,
+    "header": [
+     [
+      "☾",
+      1070,
+      1099
+     ],
+     [
+      "Search ↗",
+      1105,
+      1180
+     ],
+     [
+      "Splunk ↗",
+      1186,
+      1260
+     ]
+    ],
+    "anomalies_table_words_broken": [
+     "command-and-control"
+    ],
+    "panel23_words_broken": [
+     "Machine-speed"
+    ],
+    "panel40_words_broken": [
+     "threat-intelligence",
+     "0.988–1.000):"
+    ],
+    "panel23_direction_cells": [
+     "east-west",
+     "outbound"
+    ],
+    "graph_node_session_ips_broken": [
+     "10.10.0.11",
+     "142.250.71.26",
+     "10.10.0.20",
+     "10.10.0.30",
+     "52.96.3.19",
+     "185.220.101.47",
+     "52.96.1.24",
+     "142.250.74.39",
+     "52.96.1.17",
+     "10.10.0.31",
+     "10.10.0.32",
+     "10.10.0.33",
+     "10.10.0.34",
+     "10.10.0.35",
+     "10.10.0.36",
+     "52.96.2.18",
+     "10.10.0.1",
+     "10.10.0.2",
+     "10.10.0.3",
+     "10.10.0.4",
+     "10.10.0.5",
+     "10.10.0.6",
+     "10.10.0.7",
+     "10.10.0.8",
+     "10.10.0.9"
+    ],
+    "graph_node_session_first_col": [
+     [
+      {
+       "text": "10.10.0.11",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "17 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "53/udp 88/tcp 389/tcp · 309 KB",
+       "lines": 2,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "142.250.71.26",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "5 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp · 83.2 KB",
+       "lines": 1,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "10.10.0.20",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "445/tcp 3389/tcp · 114 KB",
+       "lines": 2,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "10.10.0.30",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp 445/tcp 3389/tcp · 84.1 KB",
+       "lines": 2,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "52.96.3.19",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp · 101 KB",
+       "lines": 1,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "185.220.101.47",
+       "lines": 3,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp · 760 MB",
+       "lines": 1,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ]
+    ],
+    "graph_node_session_third_col_wrapping_rows": 18,
+    "graph_node_peer_first_col_multi_line": [
+     "10.10.1.23@20261210T084100Z"
+    ],
+    "graph_node_peer_ips_broken": []
+   },
+   "1366": {
+    "source_ip_in_view": true,
+    "columns_in_view": [
+     "Assessment",
+     "Score",
+     "Execution",
+     "Evidence",
+     "Type",
+     "Source IP"
+    ],
+    "table_card_px": 742,
+    "panel_card_px": 570,
+    "header_links_in_view": true,
+    "header": [
+     [
+      "☾",
+      1156,
+      1185
+     ],
+     [
+      "Search ↗",
+      1191,
+      1266
+     ],
+     [
+      "Splunk ↗",
+      1272,
+      1346
+     ]
+    ],
+    "anomalies_table_words_broken": [
+     "command-and-control"
+    ],
+    "panel23_words_broken": [
+     "admin-port"
+    ],
+    "panel40_words_broken": [
+     "0.988–1.000):",
+     "threat-intelligence",
+     "2026-12-10"
+    ],
+    "panel23_direction_cells": [
+     "east-west",
+     "outbound"
+    ],
+    "graph_node_session_ips_broken": [
+     "10.10.0.11",
+     "142.250.71.26",
+     "10.10.0.20",
+     "10.10.0.30",
+     "52.96.3.19",
+     "185.220.101.47",
+     "52.96.1.24",
+     "142.250.74.39",
+     "52.96.1.17",
+     "10.10.0.31",
+     "10.10.0.32",
+     "10.10.0.33",
+     "10.10.0.34",
+     "10.10.0.35",
+     "10.10.0.36",
+     "52.96.2.18",
+     "10.10.0.1",
+     "10.10.0.2",
+     "10.10.0.3",
+     "10.10.0.4",
+     "10.10.0.5",
+     "10.10.0.6",
+     "10.10.0.7",
+     "10.10.0.8",
+     "10.10.0.9"
+    ],
+    "graph_node_session_first_col": [
+     [
+      {
+       "text": "10.10.0.11",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "17 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "53/udp 88/tcp 389/tcp · 309 KB",
+       "lines": 2,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "142.250.71.26",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "5 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp · 83.2 KB",
+       "lines": 1,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "10.10.0.20",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "445/tcp 3389/tcp · 114 KB",
+       "lines": 2,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "10.10.0.30",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp 445/tcp 3389/tcp · 84.1 KB",
+       "lines": 2,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "52.96.3.19",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp · 101 KB",
+       "lines": 1,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "185.220.101.47",
+       "lines": 3,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp · 760 MB",
+       "lines": 1,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ]
+    ],
+    "graph_node_session_third_col_wrapping_rows": 18,
+    "graph_node_peer_first_col_multi_line": [
+     "10.10.1.23@20261210T084100Z"
+    ],
+    "graph_node_peer_ips_broken": []
+   },
+   "1480": {
+    "source_ip_in_view": true,
+    "columns_in_view": [
+     "Assessment",
+     "Score",
+     "Execution",
+     "Evidence",
+     "Type",
+     "Source IP"
+    ],
+    "table_card_px": 747,
+    "panel_card_px": 679,
+    "header_links_in_view": true,
+    "header": [
+     [
+      "☾",
+      1270,
+      1299
+     ],
+     [
+      "Search ↗",
+      1305,
+      1380
+     ],
+     [
+      "Splunk ↗",
+      1386,
+      1460
+     ]
+    ],
+    "anomalies_table_words_broken": [
+     "command-and-control"
+    ],
+    "panel23_words_broken": [],
+    "panel40_words_broken": [],
+    "panel23_direction_cells": [
+     "east-west",
+     "outbound"
+    ],
+    "graph_node_session_ips_broken": [
+     "10.10.0.11",
+     "142.250.71.26",
+     "10.10.0.20",
+     "10.10.0.30",
+     "52.96.3.19",
+     "185.220.101.47",
+     "52.96.1.24",
+     "142.250.74.39",
+     "52.96.1.17",
+     "10.10.0.31",
+     "10.10.0.32",
+     "10.10.0.33",
+     "10.10.0.34",
+     "10.10.0.35",
+     "10.10.0.36",
+     "52.96.2.18",
+     "10.10.0.1",
+     "10.10.0.2",
+     "10.10.0.3",
+     "10.10.0.4",
+     "10.10.0.5",
+     "10.10.0.6",
+     "10.10.0.7",
+     "10.10.0.8",
+     "10.10.0.9"
+    ],
+    "graph_node_session_first_col": [
+     [
+      {
+       "text": "10.10.0.11",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "17 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "53/udp 88/tcp 389/tcp · 309 KB",
+       "lines": 2,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "142.250.71.26",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "5 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp · 83.2 KB",
+       "lines": 1,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "10.10.0.20",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "445/tcp 3389/tcp · 114 KB",
+       "lines": 2,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "10.10.0.30",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp 445/tcp 3389/tcp · 84.1 KB",
+       "lines": 2,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "52.96.3.19",
+       "lines": 2,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp · 101 KB",
+       "lines": 1,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ],
+     [
+      {
+       "text": "185.220.101.47",
+       "lines": 3,
+       "w": 69,
+       "ws": "normal",
+       "wb": "break-all"
+      },
+      {
+       "text": "4 flows",
+       "lines": 1,
+       "w": 90,
+       "ws": "normal",
+       "wb": "normal"
+      },
+      {
+       "text": "443/tcp · 760 MB",
+       "lines": 1,
+       "w": 135,
+       "ws": "normal",
+       "wb": "normal"
+      }
+     ]
+    ],
+    "graph_node_session_third_col_wrapping_rows": 18,
+    "graph_node_peer_first_col_multi_line": [
+     "10.10.1.23@20261210T084100Z"
+    ],
+    "graph_node_peer_ips_broken": []
+   }
+  },
+  "x2_1280": {
+   "source_ip_in_view": true,
+   "columns_in_view": [
+    "Assessment",
+    "Score",
+    "Execution",
+    "Evidence",
+    "Type",
+    "Source IP"
+   ],
+   "table_card_px": 693,
+   "panel_card_px": 533,
+   "header_links_in_view": true,
+   "header": [
+    [
+     "☾",
+     1070,
+     1099
+    ],
+    [
+     "Search ↗",
+     1105,
+     1180
+    ],
+    [
+     "Splunk ↗",
+     1186,
+     1260
+    ]
+   ],
+   "anomalies_table_words_broken": [
+    "command-and-control"
+   ],
+   "panel23_words_broken": [
+    "Machine-speed"
+   ],
+   "panel40_words_broken": [
+    "threat-intelligence",
+    "0.988–1.000):"
+   ],
+   "panel23_direction_cells": [
+    "east-west",
+    "outbound"
+   ],
+   "graph_node_session_ips_broken": [
+    "10.10.0.11",
+    "142.250.71.26",
+    "10.10.0.20",
+    "10.10.0.30",
+    "52.96.3.19",
+    "185.220.101.47",
+    "52.96.1.24",
+    "142.250.74.39",
+    "52.96.1.17",
+    "10.10.0.31",
+    "10.10.0.32",
+    "10.10.0.33",
+    "10.10.0.34",
+    "10.10.0.35",
+    "10.10.0.36",
+    "52.96.2.18",
+    "10.10.0.1",
+    "10.10.0.2",
+    "10.10.0.3",
+    "10.10.0.4",
+    "10.10.0.5",
+    "10.10.0.6",
+    "10.10.0.7",
+    "10.10.0.8",
+    "10.10.0.9"
+   ],
+   "graph_node_session_first_col": [
+    [
+     {
+      "text": "10.10.0.11",
+      "lines": 2,
+      "w": 69,
+      "ws": "normal",
+      "wb": "break-all"
+     },
+     {
+      "text": "17 flows",
+      "lines": 1,
+      "w": 90,
+      "ws": "normal",
+      "wb": "normal"
+     },
+     {
+      "text": "53/udp 88/tcp 389/tcp · 309 KB",
+      "lines": 2,
+      "w": 135,
+      "ws": "normal",
+      "wb": "normal"
+     }
+    ],
+    [
+     {
+      "text": "142.250.71.26",
+      "lines": 2,
+      "w": 69,
+      "ws": "normal",
+      "wb": "break-all"
+     },
+     {
+      "text": "5 flows",
+      "lines": 1,
+      "w": 90,
+      "ws": "normal",
+      "wb": "normal"
+     },
+     {
+      "text": "443/tcp · 83.2 KB",
+      "lines": 1,
+      "w": 135,
+      "ws": "normal",
+      "wb": "normal"
+     }
+    ],
+    [
+     {
+      "text": "10.10.0.20",
+      "lines": 2,
+      "w": 69,
+      "ws": "normal",
+      "wb": "break-all"
+     },
+     {
+      "text": "4 flows",
+      "lines": 1,
+      "w": 90,
+      "ws": "normal",
+      "wb": "normal"
+     },
+     {
+      "text": "445/tcp 3389/tcp · 114 KB",
+      "lines": 2,
+      "w": 135,
+      "ws": "normal",
+      "wb": "normal"
+     }
+    ],
+    [
+     {
+      "text": "10.10.0.30",
+      "lines": 2,
+      "w": 69,
+      "ws": "normal",
+      "wb": "break-all"
+     },
+     {
+      "text": "4 flows",
+      "lines": 1,
+      "w": 90,
+      "ws": "normal",
+      "wb": "normal"
+     },
+     {
+      "text": "443/tcp 445/tcp 3389/tcp · 84.1 KB",
+      "lines": 2,
+      "w": 135,
+      "ws": "normal",
+      "wb": "normal"
+     }
+    ],
+    [
+     {
+      "text": "52.96.3.19",
+      "lines": 2,
+      "w": 69,
+      "ws": "normal",
+      "wb": "break-all"
+     },
+     {
+      "text": "4 flows",
+      "lines": 1,
+      "w": 90,
+      "ws": "normal",
+      "wb": "normal"
+     },
+     {
+      "text": "443/tcp · 101 KB",
+      "lines": 1,
+      "w": 135,
+      "ws": "normal",
+      "wb": "normal"
+     }
+    ],
+    [
+     {
+      "text": "185.220.101.47",
+      "lines": 3,
+      "w": 69,
+      "ws": "normal",
+      "wb": "break-all"
+     },
+     {
+      "text": "4 flows",
+      "lines": 1,
+      "w": 90,
+      "ws": "normal",
+      "wb": "normal"
+     },
+     {
+      "text": "443/tcp · 760 MB",
+      "lines": 1,
+      "w": 135,
+      "ws": "normal",
+      "wb": "normal"
+     }
+    ]
+   ],
+   "graph_node_session_third_col_wrapping_rows": 18,
+   "graph_node_peer_first_col_multi_line": [
+    "10.10.1.23@20261210T084100Z"
+   ],
+   "graph_node_peer_ips_broken": []
+  },
+  "errors": [],
+  "failed": []
+ },
+ "item8_panel23_connections": {
+  "heads": [
+   "Peer",
+   "Service",
+   "Scope",
+   "Flows",
+   "Allowed ?",
+   "Blocked ?",
+   "Sent",
+   "Rcvd",
+   "+s first",
+   "+s last",
+   "Every (s)",
+   "CV",
+   "n"
+  ],
+  "first5": [
+   [
+    "10.10.0.11",
+    "53/udp",
+    "internal",
+    "10",
+    "10",
+    "0",
+    "8.0 KB",
+    "77.8 KB",
+    "0.0",
+    "185.5",
+    "20.6",
+    "0.71",
+    "9"
+   ],
+   [
+    "185.220.101.47",
+    "443/tcp",
+    "external",
+    "4",
+    "4",
+    "0",
+    "760 MB",
+    "170 KB",
+    "366.4",
+    "591.8",
+    "–",
+    "–",
+    "3"
+   ],
+   [
+    "10.10.0.31",
+    "3389/tcp",
+    "internal",
+    "2",
+    "2",
+    "0",
+    "945 B",
+    "112 KB",
+    "202.0",
+    "235.9",
+    "–",
+    "–",
+    "1"
+   ],
+   [
+    "10.10.0.11",
+    "445/tcp",
+    "internal",
+    "2",
+    "2",
+    "0",
+    "5.5 KB",
+    "105 KB",
+    "0.9",
+    "200.6",
+    "–",
+    "–",
+    "1"
+   ],
+   [
+    "52.96.1.17",
+    "443/tcp",
+    "external",
+    "3",
+    "3",
+    "0",
+    "6.3 KB",
+    "102 KB",
+    "63.9",
+    "134.5",
+    "–",
+    "–",
+    "2"
+   ]
+  ],
+  "rows": 60,
+  "h3": [
+   "CONNECTIONS (TOP 60)"
+  ]
+ },
+ "item9_errors_and_fpuser": {
+  "fortiprint_page_errors_per_script": {
+   "demo": [],
+   "settings": [],
+   "stress": [],
+   "toasts_phases": 0,
+   "toasts_failed_phases": [
+    "failed: GET http://localhost:8000/en-US/static/@883DFA07B82A1F300D41C9ABF3E8342DF485473B37E54F946E5DA00225F14D07.30:400/app/fortiprint/pages/engine.worker.mjs net::ERR_ABORTED",
+    "failed: GET http://localhost:8000/en-US/static/@883DFA07B82A1F300D41C9ABF3E8342DF485473B37E54F946E5DA00225F14D07.30:400/app/fortiprint/pages/engine.worker.mjs net::ERR_ABORTED"
+   ],
+   "layout_x1": [],
+   "layout_x2": [],
+   "fpuser_in_app": [],
+   "evidence_in_app": [
+    "failed: GET http://localhost:8000/en-US/static/@883DFA07B82A1F300D41C9ABF3E8342DF485473B37E54F946E5DA00225F14D07.30:400/app/fortiprint/pages/engine.worker.mjs net::ERR_ABORTED"
+   ]
+  },
+  "splunk_launcher_page_errors_during_cleanup": {
+   "toasts": [
+    "console: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console: Failed to load resource: the server responded with a status of 404 (Not Found)"
+   ],
+   "fpuser": [
+    "console: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console: Failed to load resource: the server responded with a status of 404 (Not Found)"
+   ],
+   "fpuser_failed": [
+    "HTTP 404 GET http://localhost:8000/en-US/splunkd/__raw/services/configs/conf-limits/structured_data_service?output_mode=json",
+    "HTTP 404 GET http://localhost:8000/en-US/splunkd/__raw/services/dmc-conf/settings/settings?output_mode=json",
+    "HTTP 404 GET http://localhost:8000/en-US/splunkd/__raw/services/configs/conf-limits/structured_data_service?output_mode=json",
+    "HTTP 404 GET http://localhost:8000/en-US/splunkd/__raw/servicesNS/nobody/splunk_instrumentation/fpuser/telemetry/general?output_mode=json"
+   ]
+  },
+  "fpuser": {
+   "initial_toasts": [],
+   "pills": [
+    "store IndexedDB",
+    "engine Web Worker",
+    "baseline 0 sessions · 0 source IPs",
+    "72.0 KB used"
+   ],
+   "about": "About this page Everything below the Splunk search runs in this browser tab. Splunk 10.6.2.5 · user fpuser · app fortiprint Engine module Web Worker Vector store IndexedDB (this browser profile only) Static files http://localhost:8000/en-US/static/@883DFA07B82A1F300D41C9ABF3E8342DF485473B37E54F946E5DA00225F14D07.30:400/app/fortiprint/pages/ Libraries Preact, ECharts, sigma.js + graphology (ForceAtlas2, noverlap), umap-js - all bundled with the app",
+   "settings_toasts": [
+    "Settings saved"
+   ],
+   "load_s": 3.664,
+   "load_toasts": [
+    "Loaded 90 sessions from Splunk"
+   ],
+   "live_dataset": "Loaded 90 sessions from 50 source IPs · 2,577 edges Span 2026-12-10 03:00:00Z → 2026-12-10 16:09:12Z Source Splunk raw events, 1796860800 → 1796947200 (2 time-sliced searches, 47,521 events → 2,577 rows) ",
+   "reset_toasts": [
+    "Loaded 90 sessions from Splunk",
+    "Defaults restored"
+   ],
+   "base_after": "`fortiprint_traffic`",
+   "cleanup": {
+    "before": [
+     "fortiprint:fpuser",
+     "localforage"
+    ],
+    "result": "deleted",
+    "after": [
+     "localforage"
+    ]
+   }
+  }
+ }
+}

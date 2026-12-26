@@ -8,13 +8,24 @@ import {
   splitRows, DIRECTIONS, sessionMeasures, timingCells, analystValidation, ratePct,
   DISPOSITION_OPTIONS, NOTE_PLACEHOLDER, ACCEPT_HELP, UNDO_ACCEPT_TOAST, destinationsLimits, PERCENTILE_ROWS, percentileRows, percentilesNote, p99Help,
   blockedPct, objectsOf, runMarkPhrase, NO_SIGNALS, BUNDLE_SUB, SESSION_CAP_HELP, RARE_PEER_HELP, AUTH_REPEAT_HELP,
-  textsOf, analysisOf, futureText,
+  textsOf, analysisOf, futureText, labelAfterLevel, textOf, numberOf, panelDoc, neighbourView, triageView, legacyTriageView,
+  CAP_OUTLIER_HELP, CAP_OUTLIER_OFF, runCapOn, runThresholdsText, thresholdsChanged, capBoundaryLine, capSuggestion, capTuneText,
+  runCapThreshold, outlierTileNote, startupToast,
+  SESSION_CAP_OPTIONS, optionsWith, SIGNAL_LABEL, sigLabel,
+  dataBlocks, tuneBlock, maintenanceBlocks, blockedNote, MIN_TUNE_SESSIONS, NO_BASELINE_DATA, THRESHOLDS_NOT_TUNED, thresholdsNotice,
+  STORAGE_HELP, storagePill, NARROWED, hostHint, LEGACY_APPEND, KEEP_THRESHOLDS, KEEP_THRESHOLDS_HELP, capName, capNotice, RESCORE_HELP,
+  BASELINE_CHANGED, applyBlock,
 } from "../src/ui/triage.js";
+import { GROUPS, FIELD_LABEL, checkSettingsForm, refusedText, engineRefusal, labelled, changedOnly, settingsFields, pickSource, FORM_LABEL,
+  shownValue, savedElsewhereNote, UNSAVED_SETTINGS } from "../src/ui/settingsform.js";
+import { sameValue, draftOf, editDraft, followStored, savedElsewhere, takeStored, dataFields, DATA_SAME } from "../src/ui/drafts.js";
+import { CAP_TUNE_MIN } from "../src/engine/detect.js";
 import { PERCENTILE_FEATURES } from "../src/worker/formats.js";
-import { fmtBytes } from "../src/ui/format.js";
-import { makeConfig } from "../src/engine/config.js";
+import { fmtBytes, fmtNum, fmtScore, fmtDur } from "../src/ui/format.js";
+import { makeConfig, validateConfig } from "../src/engine/config.js";
 import { pyFixed } from "../src/engine/pyfmt.js";
 import { readFileSync } from "node:fs";
+import { FINISHING, lateCancelText } from "../src/ui/busy.js";
 
 // a view's source (the JSX views run in a browser; these checks pin which helper or text they use)
 const view = (name) => readFileSync(new URL(`../src/ui/${name}`, import.meta.url), "utf8");
@@ -232,7 +243,7 @@ test("dispositions (§6.7): the panel's options and texts", () => {
     ["expected", "Expected"], ["unknown", "Unknown"], ["clear", "Clear"]]);
   assert.equal(DISPOSITION_OPTIONS[2][2].title, "Expected (authorised activity)");
   assert.equal(NOTE_PLACEHOLDER, "Why? (optional; kept in this browser and in bundles or run exports you make)");
-  assert.equal(BUNDLE_SUB, "Bundles (.fpvdb) carry the baseline vectors, fingerprints, host profiles and thresholds, and your dispositions "
+  assert.equal(BUNDLE_SUB, "Bundles (.fpvdb) carry the baseline vectors, fingerprints, source IP profiles and thresholds, and your dispositions "
     + "with their notes - share one with a colleague, or move a baseline between browsers. Importing a bundle adds its dispositions to "
     + "yours: for a session in both, the newer one is kept.");
   assert.ok(view("views/vdb.jsx").includes("sub={BUNDLE_SUB}"), "the Maintenance card says what a bundle carries");
@@ -346,10 +357,17 @@ test("session panel (§6.2): crafted or damaged documents do not break it", () =
   // the panel maps only objects from the document's lists, and says so when there are no signals
   assert.equal(NO_SIGNALS, "None - the session matched this source IP's history.");
   const panel = view("components.jsx");
-  for (const s of ["objectsOf(doc.signals)", "objectsOf(doc.edges)", "{NO_SIGNALS}", "objectsOf(aa.patterns)", "objectsOf(a.risk_factors)"]) {
+  // the panel reads the document and its analysis through the view helpers (tested below with such a document)
+  for (const s of ["const d = panelDoc(doc);", "{NO_SIGNALS}", "triageView(a)", "legacyTriageView(a)", "neighbourView(hits)"]) {
     assert.ok(panel.includes(s), s);
   }
-  for (const s of ["doc.signals?.", "doc.edges.", "(doc.edges ||", "aa.patterns ||"]) assert.ok(!panel.includes(s), s);
+  // Query by example lists the same stored documents
+  assert.ok(view("views/vdb.jsx").includes("rows={neighbourView(res.hits)}") && !view("views/vdb.jsx").includes("h.meta"), "vdb hits");
+  for (const s of ["doc.signals", "doc.edges", "doc.text", "doc.entity", "doc.session_id", "aa.patterns", "a.risk_factors", "h.meta"]) {
+    assert.ok(!panel.includes(s), s);
+  }
+  const helpers = view("triage.js");
+  for (const s of ["objectsOf(d.signals)", "objectsOf(d.edges)", "objectsOf(aa.patterns)", "objectsOf(a.risk_factors)"]) assert.ok(helpers.includes(s), s);
   // the header pill counts source IPs
   assert.ok(view("app.jsx").includes("</b> source IPs</span>") && !view("app.jsx").includes("</b> hosts</span>"));
 });
@@ -373,19 +391,50 @@ test("settings help (§6.9): the session cap, rare peer and authentication repea
   assert.equal(SESSION_CAP_HELP, "Activity that began at least the window before a multiple of this period (UTC) gets a new session there "
     + "(24 hours: just after midnight), so always-on source IPs are fingerprinted too. Off = only silence starts a session. Shorter caps "
     + "give always-on source IPs more looks a day but cost more: 6 hours makes about 1.8× the sessions and 3–4× the detection time on "
-    + "large estates.");
+    + "large estates (estimated, not measured).");
   assert.equal(RARE_PEER_HELP, "An external peer is rare when this source IP had no permitted traffic to it in the baseline and fewer than "
     + "this many other baseline source IPs had. 1: no other source IP. 0 turns the signal off.");
   assert.equal(AUTH_REPEAT_HELP, "Permitted flows to an authentication port (SSH, RDP, SMB, Kerberos, LDAP, WinRM ports) on a destination "
     + "this source IP had no permitted traffic to on that port before.");
-  const settings = view("views/settings.jsx");
+  const settings = view("settingsform.js"); // the form's fields (views/settings.jsx renders them)
   for (const [key, name] of [["session_cap", "SESSION_CAP_HELP"], ["rare_peer_max_sources", "RARE_PEER_HELP"], ["auth_repeat_flows", "AUTH_REPEAT_HELP"]]) {
     assert.match(settings, new RegExp(`\\["${key}", "[^"]+", ${name},`), key);
   }
-  // the label says "fewer than", as the help and the code (< rare_peer_max_sources), not "max" (at most)
-  assert.ok(settings.includes('["rare_peer_max_sources", "Rare peer: fewer source IPs than", RARE_PEER_HELP,'));
+  // the label names a limit, not "max" (at most): the help under it says "fewer than", as the code (< rare_peer_max_sources).
+  // It no longer ends in "than", which read wrongly before "must ..." in a refused save's text
+  assert.ok(settings.includes('["rare_peer_max_sources", "Rare peer limit (source IPs)", RARE_PEER_HELP,'));
   // rare_external_peer is judged without history (fingerprint.js), the other novelty signals once min_history is reached
   assert.ok(settings.includes('"Sessions a source IP needs before novelty signals other than rare external peers fire."'));
+});
+
+test("settings (§2.3): the session cap is off or 4, 6, 8, 12 or 24 hours; another value in use is shown in seconds", () => {
+  assert.deepEqual(SESSION_CAP_OPTIONS, [[0, "off"], [14400, "4 hours"], [21600, "6 hours"], [28800, "8 hours"], [43200, "12 hours"], [86400, "24 hours"]]);
+  // each choice is a value the engine accepts
+  for (const [v] of SESSION_CAP_OPTIONS) assert.deepEqual(validateConfig(makeConfig({ session_cap: v })), [], String(v));
+  assert.equal(optionsWith(SESSION_CAP_OPTIONS, 86400), SESSION_CAP_OPTIONS);
+  assert.equal(optionsWith(SESSION_CAP_OPTIONS, "21600"), SESSION_CAP_OPTIONS, "the select hands back text");
+  // a cap set with the Python CLI and imported (fortiprint baseline --session-cap 7200)
+  assert.deepEqual(optionsWith(SESSION_CAP_OPTIONS, 7200), [...SESSION_CAP_OPTIONS, [7200, "7200 s"]]);
+  assert.ok(view("settingsform.js").includes('["session_cap", "Session cap", SESSION_CAP_HELP, "select", { numeric: true, options: SESSION_CAP_OPTIONS }],'));
+  assert.ok(view("views/settings.jsx").includes("{optionsWith(o.options, cfg[k]).map(([v, l]) => <option key={v} value={v}>{l}</option>)}"));
+});
+
+test("signal names (§6.12): every signal the engine emits has a label; others read as their words", () => {
+  assert.deepEqual(SIGNAL_LABEL, {
+    new_host: "new source IP", novel_service: "novel service", novel_internal_peer: "novel internal peer", novel_internal_subnet: "novel subnet",
+    rare_external_peer: "rare external peer", machine_speed_fanout: "machine-speed fan-out", periodic_beacon: "periodic beacon",
+    horizontal_sweep: "horizontal sweep", vertical_scan: "vertical scan", lateral_admin_fanout: "permitted admin-port fan-out",
+    high_deny_ratio: "high blocked share", large_upload: "large upload", persistent_retry: "repeated blocked attempts",
+    blocked_admin_fanout: "blocked admin-port attempts", broad_discovery: "broad discovery", auth_service_repeat: "repeated auth-port connections",
+  });
+  // the kinds fingerprint.js emits (sig(pillar, kind, …)), so none shows as its raw key
+  const kinds = [...readFileSync(new URL("../src/engine/fingerprint.js", import.meta.url), "utf8").matchAll(/\bsig\("[a-z]+", "([a-z_]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(Object.keys(SIGNAL_LABEL).sort(), [...new Set(kinds)].sort());
+  assert.equal(sigLabel("persistent_retry"), "repeated blocked attempts");
+  assert.equal(sigLabel("high_deny_ratio"), "high blocked share");
+  // a kind from a newer version, a name of Object.prototype and a value that is no text (an imported run can hold anything)
+  assert.deepEqual(["dns_tunnel_guess", "constructor", "__proto__", 7, null].map(sigLabel), ["dns tunnel guess", "constructor", "  proto  ", "–", "–"]);
+  for (const v of ["views/overview.jsx", "views/anomalies.jsx", "views/graph.jsx"]) assert.ok(view(v).includes("sigLabel } from \"../triage.js\";"), v);
 });
 
 test("session panel: lists and the analysis keep only what they can show (an imported bundle's documents can hold anything)", () => {
@@ -398,9 +447,11 @@ test("session panel: lists and the analysis keep only what they can show (an imp
   // the panel reads these through the helpers: a string where a list belongs renders nothing instead of throwing
   assert.ok(comp.includes("const ts = textsOf(types);"), "TypeBadges");
   assert.ok(comp.includes("const Bullets = ({ items }) => {\n  const xs = textsOf(items);"), "Bullets");
+  const helpers = view("triage.js");
   for (const k of ["context", "attack_techniques", "recommended_actions"]) {
-    const uses = comp.match(new RegExp(`\\ba\\.${k}\\b`, "g")).length;
-    assert.equal(comp.split(`textsOf(a.${k})`).length - 1, uses, `every a.${k} goes through textsOf`);
+    const uses = helpers.match(new RegExp(`\\ba\\.${k}\\b`, "g")).length;
+    assert.ok(uses > 0 && !comp.includes(`a.${k}`), k);
+    assert.equal(helpers.split(`textsOf(a.${k})`).length - 1, uses, `every a.${k} goes through textsOf`);
   }
   assert.ok(comp.includes("const a = analysisOf(raw);"), "the analysis");
   assert.ok(!/\btexts\(/.test(comp) && !/items\.map|types\.map/.test(comp));
@@ -417,21 +468,33 @@ test("a store written by a newer version: every control whose write the engine r
     assert.equal(ls.length, 1, marker);
     return ls[0];
   };
+  // Data & baseline: each action's reason (dataBlocks) is the text first, so its button is disabled with it as the title
+  const st = { future: { format: 3, text }, baseline: { sessions: 500, format: "future" }, datasets: { baseline: { sessions: 9 }, live: { sessions: 9 } },
+               run: { at: 1 } };
+  const blocks = dataBlocks(st);
+  for (const k of ["append", "tune", "analyse", "rescore"]) assert.equal(blocks[k], text, k);
+  assert.deepEqual([blocks.build, blocks.export], [null, null], "a Replace build and an export stay open");
+  assert.equal(tuneBlock(st, "Run tuning"), text);
   const data = view("views/data.jsx");
-  assert.ok(data.includes("const future = futureText(status);"));
-  for (const marker of [">Append to baseline</button>", ">Auto-tune from baseline</button>"]) {
+  assert.ok(data.includes("const future = futureText(status);") && data.includes("const blocks = dataBlocks(status);"));
+  for (const [marker, k] of [[">Append to baseline</button>", "append"], [">Auto-tune from baseline</button>", "tune"], [">Build baseline</button>", "build"]]) {
     const l = line(data, marker);
-    assert.ok(l.includes(" || !!future}") && l.includes("title={future || undefined}"), marker);
+    assert.ok(l.includes(`disabled={!!blocks.${k}} title={blocks.${k} || undefined}`), marker);
   }
-  assert.ok(line(data, "disabled={!dsL?.sessions").includes(" || !!future}"), "Analyse");
-  assert.ok(data.includes("const noRescore = future || ("), "Re-score");
+  assert.match(data, /disabled=\{!!blocks\.export\} title=\{blocks\.export \|\| undefined\}[^<]*\n[^]*?>Export baseline \(\.fpvdb\)<\/button>/, "Export");
+  assert.ok(data.includes("disabled={!!blocks.analyse} title={blocks.analyse || undefined}"), "Analyse");
+  assert.ok(data.includes("const noRescore = blocks.rescore;") && data.includes("disabled={!!noRescore} title={noRescore || RESCORE_HELP}"), "Re-score");
   const vdb = view("views/vdb.jsx");
-  assert.ok(vdb.includes("const future = futureText(status);"));
+  assert.ok(vdb.includes('const blocked = tuneBlock(status, "Run tuning");'));
   const tuning = line(vdb, ">Run tuning</button>");
-  assert.ok(tuning.includes("disabled={status.baseline.sessions < 10 || !!future} title={future || undefined}"), "Run tuning");
+  assert.ok(tuning.includes("disabled={!!blocked} title={blocked || undefined}"), "Run tuning");
   const comp = view("components.jsx");
   assert.ok(comp.includes("[v, l, future ? { disabled: true, title: future }"), "disposition buttons");
-  assert.ok(comp.includes("disabled={!!future || !label || note === saved}") && comp.includes('title={future || (label ? undefined : "Choose a disposition first")}'), "Save note");
+  // every reason it can be disabled for has a title: no disposition yet, or a note that has not changed (the box's text as
+  // shown; what it does is checked rendered, forms.test.mjs)
+  assert.ok(comp.includes("disabled={!!future || !label || text === saved}")
+    && comp.includes('title={future || (!label ? "Choose a disposition first" : text === saved ? "The note has not changed" : undefined)}'), "Save note");
+  assert.ok(comp.includes('{ disabled: !label, title: label ? "Remove the disposition and its note" : "No disposition to clear" }'), "Clear");
   assert.ok(line(comp, ">Accept as normal</button>").includes("disabled={!!future} title={future || ACCEPT_HELP}"), "Accept as normal");
   assert.ok(line(comp, ">Undo</button>").includes("disabled={!!future} title={future || undefined}"), "Undo");
   assert.equal(comp.split("future={future}").length - 1, 3, "the panel passes it to the disposition and both undo lines");
@@ -444,4 +507,826 @@ test("Data and Overview views: the tune result and a newer store's text come fro
   assert.ok(!/useState\(status\.tune\)/.test(data) && !data.includes("setTuned"));
   assert.ok(data.includes("futureText(status)"));
   for (const v of ["views/overview.jsx", "views/anomalies.jsx"]) assert.ok(view(v).includes("status.future.text"), v);
+});
+
+test("anomalies table: the assessment cell shows the badge and the patterns, not the level twice", () => {
+  // the analyst's labels (analyst.js): several patterns after the level text, one pattern after the level
+  assert.equal(labelAfterLevel({ level: "likely", label: "likely (firewall-only): suspected horizontal scanning, possible lateral movement" }),
+    "Suspected horizontal scanning, possible lateral movement");
+  assert.equal(labelAfterLevel({ level: "suspected", label: "suspected: possible command-and-control and possible new management-service access" }),
+    "Possible command-and-control and possible new management-service access");
+  assert.equal(labelAfterLevel({ level: "suspected", label: "suspected horizontal scanning" }), "Horizontal scanning");
+  assert.equal(labelAfterLevel({ level: "possible", label: "possible restricted-service targeting" }), "Restricted-service targeting");
+  // the badge says it all
+  assert.equal(labelAfterLevel({ level: "no_indication", label: "no indication of attack-type activity" }), "");
+  assert.equal(labelAfterLevel({ level: "unknown", label: "unknown: insufficient evidence" }), "");
+  // anything else is kept whole; odd data shows nothing
+  assert.equal(labelAfterLevel({ level: "possible", label: "an analyst's own label" }), "An analyst's own label");
+  assert.equal(labelAfterLevel({ level: "likely", label: 7 }), "");
+  assert.equal(labelAfterLevel(null), "");
+  assert.equal(labelAfterLevel({ level: "suspected", label: "suspected" }), "Suspected");
+  // the view uses it, with the whole label on hover, and the cell is clamped to two lines
+  const view = readFileSync(new URL("../src/ui/views/anomalies.jsx", import.meta.url), "utf8");
+  assert.ok(view.includes("labelAfterLevel(aa)") && view.includes('class="fp-assess"') && view.includes("title={aa.label ? capitalise(aa.label)"));
+  const css = readFileSync(new URL("../src/ui/style.css", import.meta.url), "utf8");
+  assert.match(css, /\.fp-assess \{[^}]*min-width: 13em/);
+  assert.match(css, /\.fp-assess-rest \{[^}]*-webkit-line-clamp: 2/);
+});
+
+test("cap-boundary threshold: Settings help, the run's thresholds, the session panel and the auto-tune suggestion", () => {
+  assert.equal(CAP_OUTLIER_HELP, "For sessions that start less than the idle gap after a multiple of the session cap (UTC): 00:00–00:30 UTC "
+    + "with the 24-hour cap and the default idle gap. Most are an always-on source IP's activity cut at the boundary, usually a server's, "
+    + "and look less like other sessions than a real start does. Auto-tune suggests it from the baseline's own such sessions and Apply "
+    + "sets it; empty: they use the OUTLIER threshold.");
+  assert.equal(CAP_OUTLIER_OFF, " With the session cap off, it applies only to sessions cut with one: a re-score of a run made with the "
+    + "cap, or files exported with it.");
+  const settings = view("views/settings.jsx");
+  assert.ok(view("settingsform.js").includes('["cap_outlier_threshold", "Cap-boundary OUTLIER threshold", CAP_OUTLIER_HELP, "optional", { min: -1, max: 1, step: 0.005, needsCap: true }]'));
+  // empty saves null; with the session cap chosen above off it stays editable (a stored run or a file cut with the cap
+  // still uses it) and its help says when it applies
+  const formOf = (cap) => ({ cfg: { ...makeConfig(), cap_outlier_threshold: cap }, nets: makeConfig().internal_nets.join("\n"), sliceEvents: "4000000" });
+  for (const empty of ["", "  ", null, undefined]) {
+    const c = checkSettingsForm(formOf(empty), makeConfig());
+    assert.deepEqual([c.problems, c.cfg.cap_outlier_threshold], [[], null], String(empty));
+  }
+  assert.equal(checkSettingsForm(formOf("0.85"), makeConfig()).cfg.cap_outlier_threshold, 0.85);
+  assert.ok(settings.includes("const capOff = !!o.needsCap && Number(cfg.session_cap) === 0;") && settings.includes("(capOff ? CAP_OUTLIER_OFF : \"\")"));
+  assert.ok(!/disabled=\{(off|capOff)\}/.test(settings), "never greyed out");
+  // the Data tab's Thresholds row names it whenever it is set, whatever the current cap
+  assert.ok(view("views/data.jsx").includes('{typeof status.cfg.cap_outlier_threshold === "number" && <> · Cap-boundary <b>{status.cfg.cap_outlier_threshold}</b></>}'));
+
+  // the Anomalies tab: "Thresholds for this run", and whether re-scoring would change it
+  const params = { idle_gap: 1800, window: 900, min_flows: 5, session_cap: 86400, sources: "internal", internal_nets: [] };
+  const run = { format_version: 2, session_params: params, thresholds: { outlier: 0.9, cluster: 0.97, cap_outlier: 0.8561 } };
+  const cfg = makeConfig({ outlier_threshold: 0.9, cap_outlier_threshold: 0.8561 });
+  assert.equal(runCapOn(run), true);
+  assert.equal(runThresholdsText(run), "OUTLIER < 0.9, cap-boundary sessions < 0.8561, CLUSTER ≥ 0.97");
+  assert.equal(thresholdsChanged(run, cfg), false);
+  assert.equal(thresholdsChanged(run, { ...cfg, cap_outlier_threshold: null }), true);
+  assert.equal(thresholdsChanged(run, { ...cfg, cap_outlier_threshold: 0.85 }), true);
+  assert.equal(thresholdsChanged(run, { ...cfg, outlier_threshold: 0.91 }), true);
+  // none set, a run from before the key, a run cut without the cap or by an older version: the cap-boundary part is left out
+  const unset = { ...run, thresholds: { outlier: 0.9, cluster: 0.97, cap_outlier: null } };
+  assert.equal(runThresholdsText(unset), "OUTLIER < 0.9, CLUSTER ≥ 0.97");
+  const before = { ...run, thresholds: { outlier: 0.9, cluster: 0.97 } };
+  assert.equal(runThresholdsText(before), "OUTLIER < 0.9, CLUSTER ≥ 0.97");
+  assert.equal(thresholdsChanged(before, { ...cfg, cap_outlier_threshold: null }), false);
+  const noCap = { ...run, session_params: { ...params, session_cap: 0 } };
+  assert.equal(runThresholdsText(noCap), "OUTLIER < 0.9, CLUSTER ≥ 0.97");
+  assert.equal(thresholdsChanged(noCap, { ...cfg, cap_outlier_threshold: 0.5 }), false, "no cap-boundary sessions: re-scoring changes nothing");
+  assert.equal(runCapOn({ ...run, format_version: 1 }), false);
+  // files cut in different ways: the run's session_params are the settings of the time, and one of its cuts had the cap
+  const mixed = { ...noCap, session_cuts: [{ ...params, session_cap: 0 }, params] };
+  assert.equal(runCapOn(mixed), true);
+  assert.equal(runThresholdsText(mixed), "OUTLIER < 0.9, cap-boundary sessions < 0.8561, CLUSTER ≥ 0.97");
+  assert.equal(runCapOn({ ...noCap, session_cuts: [{ ...params, session_cap: 0 }, { ...params, session_cap: 0, min_flows: 3 }] }), false);
+  // the Overview's OUTLIER tile and charts: the run's thresholds, the cap-boundary one only when the run used it
+  assert.deepEqual([runCapThreshold(run), runCapThreshold(unset), runCapThreshold(noCap), runCapThreshold(mixed), runCapThreshold(null)],
+    [0.8561, null, null, 0.8561, null]);
+  assert.equal(outlierTileNote(run), "NN similarity < 0.9; cap-boundary < 0.8561");
+  for (const r of [unset, before, noCap]) assert.equal(outlierTileNote(r), "NN similarity < 0.9");
+  const overview = view("views/overview.jsx");
+  assert.ok(overview.includes("note={outlierTileNote(run)}") && !overview.includes("note={`NN similarity < ${s.thresholds.outlier}`}"));
+  assert.ok(overview.includes("thresholds: { ...s.thresholds, cap_outlier: runCapThreshold(run) }")
+    && overview.includes("thresholds: { outlier: s.thresholds.outlier, cap_outlier: runCapThreshold(run) }"));
+  const charts = view("charts.jsx");
+  assert.ok(charts.includes("name: `cap-boundary < ${thresholds.cap_outlier}`") && charts.includes("name: `cap-boundary threshold ${thresholds.cap_outlier}`"));
+  const anomalies = view("views/anomalies.jsx");
+  assert.ok(anomalies.includes("Thresholds for this run: {runThresholdsText(run)}") && anomalies.includes("thresholdsChanged(run, status.cfg) &&"));
+
+  // the session panel's Result line for a cap-boundary session
+  assert.equal(capBoundaryLine({ cap_boundary: true }, run.thresholds),
+    "Starts just after a session-cap boundary: compared with the cap-boundary threshold (OUTLIER below 0.8561).");
+  assert.equal(capBoundaryLine({ cap_boundary: true }, unset.thresholds),
+    "Starts just after a session-cap boundary; no cap-boundary threshold was set, so the OUTLIER threshold applied (below 0.9).");
+  assert.equal(capBoundaryLine({ cap_boundary: true }, before.thresholds), capBoundaryLine({ cap_boundary: true }, unset.thresholds));
+  for (const [doc, thr] of [[{}, run.thresholds], [{ cap_boundary: "yes" }, run.thresholds], [{ cap_boundary: true }, null], [null, run.thresholds]]) {
+    assert.equal(capBoundaryLine(doc, thr), "");
+  }
+  assert.ok(view("components.jsx").includes("const capLine = capBoundaryLine(doc, detail.thresholds);"));
+
+  // auto-tune's cap-boundary suggestion (Data & baseline, Vector DB); Apply sets both thresholds
+  const groups = { other: { sessions: 18000, sampled: 3000, loo_nn: {} }, cap_boundary: { sessions: 1900, sampled: 1900, loo_nn: {} } };
+  const tune = { suggested_outlier_threshold: 0.8974, suggested_cap_outlier_threshold: 0.8561, groups };
+  assert.deepEqual(capSuggestion(tune), { value: 0.8561, note: null, sessions: 1900, sampled: 1900 });
+  assert.equal(capTuneText(tune, cfg), `Cap-boundary sessions (${L(1900)} in the baseline): suggested 0.8561 (current 0.8561).`);
+  assert.equal(capTuneText(tune, makeConfig()), `Cap-boundary sessions (${L(1900)} in the baseline): suggested 0.8561 (current the OUTLIER threshold).`);
+  const note = "Not enough cap-boundary sessions in the baseline for a threshold of their own (12 of the 50 needed): applying this result "
+    + "clears the cap-boundary threshold, so they use the outlier threshold.";
+  const few = { suggested_outlier_threshold: 0.93, suggested_cap_outlier_threshold: null, cap_outlier_note: note,
+                groups: { ...groups, cap_boundary: { sessions: 12, sampled: 12, loo_nn: {} } } };
+  assert.deepEqual(capSuggestion(few), { value: null, note, sessions: 12, sampled: 12 });
+  assert.equal(capTuneText(few, cfg), note);
+  // no session cap when tuned, or a result from before the split: nothing to show
+  for (const t of [{ suggested_outlier_threshold: 0.93, suggested_cap_outlier_threshold: null }, { suggested_outlier_threshold: 0.93 }, null]) {
+    assert.equal(capSuggestion(t), null);
+    assert.equal(capTuneText(t, cfg), "");
+  }
+  for (const v of ["views/data.jsx", "views/vdb.jsx"]) {
+    assert.ok(view(v).includes('engine.call("setConfig", { cfg: appliedThresholds('), v);
+    assert.ok(!view(v).includes("cfg: { outlier_threshold:"), `${v} applies both thresholds`);
+  }
+  assert.ok(view("views/data.jsx").includes("const capTuned = capSuggestion(tuned);") && view("views/vdb.jsx").includes("{capTuneText(t, status.cfg)}"));
+});
+
+test("start-up warnings: those the engine sent before the page listened become one toast, a line each", () => {
+  // three at once (Splunk Web check): the stack keeps two toasts, so one by one the first was never seen
+  const worker = "Engine worker unavailable (blocked by the page's CSP); running on the page thread.";
+  const list = "approved_sources: 1 invalid entry was dropped.";
+  const events = [{ type: "log", level: "warn", message: worker }, { type: "log", level: "info", message: "Loaded" },
+                  { type: "log", level: "warn", message: list }, { type: "progress", op: "x" }, { type: "log", level: "warn", message: LEGACY_BASELINE }];
+  assert.deepEqual(startupToast(events), { message: [worker, list, LEGACY_BASELINE].join("\n"), level: "warn", lines: 3 });
+  assert.equal(startupToast([...events, { type: "log", level: "error", message: "x" }]).level, "error");
+  for (const none of [[], [{ type: "log", level: "info", message: "Loaded" }], null, undefined]) assert.equal(startupToast(none), null);
+  // the page collects what the engine client replays during on() and toasts it once; its lines stay lines
+  const app = view("app.jsx");
+  assert.ok(app.includes("const start = startupToast(early);") && app.includes("if (early) early.push(ev);"));
+  assert.match(readFileSync(new URL("../src/ui/style.css", import.meta.url), "utf8"), /\.fp-toast \{[^}]*white-space: pre-line/);
+});
+
+test("table cells: only those that ask for it keep to one line", () => {
+  const css = readFileSync(new URL("../src/ui/style.css", import.meta.url), "utf8");
+  assert.ok(css.includes(".fp-table td.nowrap { white-space: nowrap; }"));
+  assert.ok(!/td\.num[^{]*\{[^}]*white-space: nowrap/.test(css), "no rule for every numeric cell");
+  const comps = view("components.jsx");
+  assert.ok(comps.includes('class={[c.num && "num", (c.num || c.nowrap) && "nowrap"].filter(Boolean).join(" ")}'), "DataTable's numbers");
+  assert.ok(comps.includes('<td class="num nowrap">{fmtNum(r.flows)}</td>'), "the By direction / By protocol tables");
+});
+
+test("network graph node box: addresses, session ids, counts and sizes stay whole (Splunk Web check: '185.22/0.101.4/7')", () => {
+  const css = readFileSync(new URL("../src/ui/style.css", import.meta.url), "utf8");
+  const graph = view("views/graph.jsx");
+  // no value is broken inside: no break-all anywhere in the views or the styles
+  for (const [name, src] of [["style.css", css], ["graph.jsx", graph]]) assert.ok(!/break-all|wordBreak/.test(src), name);
+  // the box is wide enough for a session id, a count and a size side by side, within the graph at any width
+  assert.match(css, /\.fp-graph-info \{[^}]*width: min\(440px, calc\(100% - 20px\)\)/);
+  assert.ok(!/\.fp-graph-info \{[^}]*width: 320px/.test(css));
+  // the Connections table: the address or session id cell never wraps; counts, services and sizes wrap only between whole
+  // values; a row still too wide scrolls sideways inside the box
+  assert.match(css, /\.fp-graph-links \{[^}]*overflow-x: auto/);
+  assert.ok(css.includes(".fp-nw { white-space: nowrap; }"));
+  assert.ok(graph.includes('<div class="fp-graph-links">'));
+  assert.ok(graph.includes('<td class="fp-mono nowrap">{o.kind === "session" ? o.session_id : o.label}</td>'), "address / session id");
+  assert.ok(graph.includes('<span class="fp-nw">{fmtNum(e.data.flows)} flows</span>') && graph.includes('<span class="fp-nw">{fmtNum(e.data.blocked)} blocked</span>'), "counts");
+  assert.ok(graph.includes('<span class="fp-nw">{sv}</span>') && graph.includes('<span class="fp-nw">{fmtBytes(e.data.bytes)}</span>'), "services and sizes");
+});
+
+test("settings refusals: the toast and the field's note name the field as the form labels it; the refused field is marked", () => {
+  // every field the form shows has its label; the engine's keys are never shown
+  const formKeys = GROUPS.flatMap(([, , fields]) => fields.map(([k]) => k));
+  for (const k of [...formKeys, "sliceEvents", "internal_nets", "approved_sources", "asset_roles"]) assert.ok(FIELD_LABEL[k], k);
+  assert.equal(FIELD_LABEL.cap_outlier_threshold, "Cap-boundary OUTLIER threshold");
+  const base = makeConfig();
+  const form = (cfg = {}, more = {}) => ({ cfg: { ...base, ...cfg }, nets: base.internal_nets.join("\n"), sliceEvents: "4000000", approved: "", roles: "", ...more });
+  // the Splunk Web check's case
+  const c = checkSettingsForm(form({ cap_outlier_threshold: "-2" }), base);
+  assert.deepEqual(c.problems, [{ key: "cap_outlier_threshold", text: "Cap-boundary OUTLIER threshold must be empty or a number between -1 and 1 (got -2)",
+    note: "Must be empty or a number between -1 and 1 (got -2)" }]);
+  assert.equal(refusedText(c.problems), "Settings not saved: Cap-boundary OUTLIER threshold must be empty or a number between -1 and 1 (got -2)");
+  // the engine's own text is unchanged (the CLI and its tests use it)
+  assert.deepEqual(validateConfig(makeConfig({ cap_outlier_threshold: -2 })), ["cap_outlier_threshold must be empty or a number between -1 and 1 (got -2)"]);
+  // every number field, out of range: its label, never its key
+  for (const [, , fields] of GROUPS) {
+    for (const [k, label, , type] of fields) {
+      if (type === "checkbox") continue;
+      const v = type === "select" && k === "sources" ? "neither" : "-1000";
+      const ps = checkSettingsForm(form({ [k]: v }), base).problems;
+      assert.equal(ps.length, 1, k);
+      assert.equal(ps[0].key, k);
+      assert.ok(ps[0].text.startsWith(`${label} must `) && !ps[0].text.includes(k), ps[0].text);
+      assert.ok(ps[0].note.startsWith("Must "), ps[0].note);
+    }
+  }
+  // a range without an upper end reads "of at least N", and a label is never followed by a word that cannot start a clause
+  // (the Splunk Web check's "Rare peer: fewer source IPs than must be a whole number between 0 and ∞ (got -1)")
+  const one = (cfg) => checkSettingsForm(form(cfg), base).problems.map((p) => [p.key, p.text, p.note]);
+  assert.deepEqual(one({ rare_peer_max_sources: "-1" }), [["rare_peer_max_sources",
+    "Rare peer limit (source IPs) must be a whole number of at least 0 (got -1)", "Must be a whole number of at least 0 (got -1)"]]);
+  assert.deepEqual(one({ rare_peer_max_sources: "1.5" }).map((p) => p[1]), ["Rare peer limit (source IPs) must be a whole number of at least 0 (got 1.5)"]);
+  assert.deepEqual(one({ upload_bytes: "-5" }).map((p) => p[1]), ["Upload bytes must be a number of at least 0 (got -5)"]);
+  assert.deepEqual(one({ cluster_min_hosts: "1" }).map((p) => p[1]), ["CLUSTER min source IPs must be a whole number of at least 2 (got 1)"]);
+  for (const [, , fields] of GROUPS) {
+    for (const [k, label, , type] of fields) {
+      if (type === "checkbox" || type === "select") continue;
+      for (const p of checkSettingsForm(form({ [k]: "-1000" }), base).problems) assert.ok(!p.text.includes("∞") && !p.note.includes("∞"), p.text);
+      assert.ok(!/\b(than|of|to|from|and|or)$/.test(label), `${k}: "${label}" cannot come before "must"`);
+    }
+  }
+  // between fields: the session cap against the window marks both fields, says it once in the toast, and names the cap as
+  // the select shows it (the Splunk Web check's case)
+  const clash = checkSettingsForm(form({ window: "21600", session_cap: "14400" }), base).problems;
+  const CLASH = "The window (21600 s) is longer than the session cap (4 hours): shorten the window, or choose a longer cap or off";
+  assert.deepEqual(clash, [{ key: "window", text: CLASH, note: "Longer than the session cap (4 hours)" },
+                           { key: "session_cap", text: CLASH, note: "Shorter than the window (21600 s)" }]);
+  assert.equal(refusedText(clash), `Settings not saved: ${CLASH}`);
+  assert.deepEqual(checkSettingsForm(form({ window: "14400", session_cap: "14400" }), base).problems, [], "a window as long as the cap");
+  assert.deepEqual(checkSettingsForm(form({ window: "21600", session_cap: "0" }), base).problems, [], "no cap");
+  // a cap the form does not offer (imported from the CLI) that does not divide 24 hours: only the cap
+  assert.deepEqual(one({ session_cap: "1000", window: "600" }), [["session_cap",
+    "Session cap must be off, or divide 24 hours evenly and be at least 15 minutes (got 1000 s)",
+    "Must be off, or divide 24 hours evenly and be at least 15 minutes (got 1000 s)"]]);
+  // a window refused on its own is not also reported against the cap
+  assert.deepEqual(one({ window: "-5", session_cap: "14400" }).map((p) => p[0]), ["window"]);
+  assert.deepEqual(capName(86400), "24 hours");
+  assert.deepEqual(capName("7200"), "7200 s");
+  // a number left empty is refused (it used to save as 0: Number("") is 0), and the stored value is not overwritten
+  const empty = checkSettingsForm(form({ window: "", outlier_threshold: " " }), base);
+  assert.deepEqual(empty.problems.map((p) => [p.key, p.text, p.note]),
+    [["window", "Window (s) must be filled in", "Must be filled in"], ["outlier_threshold", "OUTLIER threshold must be filled in", "Must be filled in"]]);
+  assert.deepEqual([empty.cfg.window, empty.cfg.outlier_threshold], [base.window, base.outlier_threshold]);
+  // the Data source card's and the lists' fields, in the form's order; more than three problems are counted
+  const many = checkSettingsForm(form({ min_flows: "0" }, { sliceEvents: "5000", nets: "10.0.0.0/8\nlan", approved: "nope", roles: "10.0.0.0/8" }), base);
+  assert.deepEqual(many.problems.map((p) => p.key), ["sliceEvents", "internal_nets", "min_flows", "approved_sources", "asset_roles"]);
+  assert.deepEqual(many.problems.map((p) => p.note), ["Must be at least 100,000 (got 5000)", "Not a CIDR range: lan",
+    "Must be a whole number of at least 1 (got 0)", "Line 1: not a CIDR: nope", "Line 1: a role is required"]);
+  assert.equal(refusedText(many.problems), "Settings not saved: Events per Splunk search job must be at least 100,000 (got 5000); "
+    + "Internal networks: not a CIDR range: lan; Minimum flows must be a whole number of at least 1 (got 0); and 2 more");
+  // internal networks: the engine's CIDR rule (net.js internalNet), so a save is never followed by loads that fail with "bad
+  // CIDR"; the release review's three cases, a padded or netmask form, and a single address (the form wants a range)
+  for (const n of ["192.168.1.256/24", "10.0.0.0/33", "10.0.0.0/999", "fd00::/129", "10.0.0.0/255.0.0.0", "10.1.2.3"]) {
+    assert.deepEqual(checkSettingsForm(form({}, { nets: `10.0.0.0/8\n172.16.0.0/12, ${n}` }), base).problems.map((p) => [p.key, p.text]),
+      [["internal_nets", `Internal networks: not a CIDR range: ${n}`]], n);
+  }
+  assert.deepEqual(checkSettingsForm(form({}, { nets: "10.0.0.0/8\n fd00::/8 ,\t192.168.1.0/24\n::/0" }), base).problems, []);
+  assert.deepEqual(checkSettingsForm(form({}, { nets: "10.0.0.0/8\n fd00::/8 ,\t192.168.1.0/24\n::/0" }), base).cfg.internal_nets,
+    ["10.0.0.0/8", "fd00::/8", "192.168.1.0/24", "::/0"]);
+  // a valid form: nothing refused, and the values the engine stores
+  const ok = checkSettingsForm(form({ outlier_threshold: "0.85", cap_outlier_threshold: "" }), base);
+  assert.deepEqual([ok.problems, ok.cfg.outlier_threshold, ok.cfg.cap_outlier_threshold, ok.slice], [[], 0.85, null, 4000000]);
+  assert.deepEqual(validateConfig(makeConfig({ ...base, ...ok.cfg })), []);
+  // a refusal from the engine itself (rpc_setConfig) is labelled too, and names the fields to mark
+  assert.deepEqual(engineRefusal("Invalid settings: cap_outlier_threshold must be empty or a number between -1 and 1 (got 1.5); session_cap must be 0 or a whole divisor of 86400 seconds, at least 900 and at least the window (got 600)"),
+    { text: "Cap-boundary OUTLIER threshold must be empty or a number between -1 and 1 (got 1.5); Session cap must be 0 or a whole divisor of 86400 seconds, at least 900 and at least the window (got 600)",
+      keys: ["cap_outlier_threshold", "session_cap"] });
+  assert.deepEqual(engineRefusal("busy with tune"), { text: "busy with tune", keys: [] });
+  assert.equal(labelled("cluster_max_nn", "cluster_max_nn must be a number between -1 and 1 (got 2)"), "cluster_max_nn must be a number between -1 and 1 (got 2)",
+    "a key the form does not show keeps its name");
+  // the page: the save checks first, the refused fields stay marked (aria-invalid and the note beside them) until corrected or reset
+  const settings = view("views/settings.jsx");
+  assert.ok(settings.includes("const s = settingsToSave(v, status);") && settings.includes("toast(refusedText(s.problems), \"error\");"));
+  assert.ok(view("settingsform.js").includes("const checked = checkSettingsForm({ cfg, nets: values.internal_nets, sliceEvents: values.sliceEvents, approved: values.approved_sources,"));
+  assert.ok(settings.includes("const r = engineRefusal(e.message || e);") && settings.includes("toast(`Settings not saved: ${r.text}`, \"error\");"));
+  // an input's name is its label alone: the note and the help are outside the <label> and describe it (aria-describedby);
+  // the note has no live role (the toast, role=alert, announces the refusal once), so each keystroke announces nothing
+  assert.ok(settings.includes("const ids = [marks[k] && `fp-set-${k}-err`, help && `fp-set-${k}-help`].filter(Boolean);"));
+  assert.ok(settings.includes('return { id: `fp-set-${k}`, ...(ids.length ? { "aria-describedby": ids.join(" ") } : {}), ...(marks[k] ? { "aria-invalid": "true" } : {}) };'));
+  assert.ok(settings.includes('<span id={`fp-set-${k}-err`} class="fp-small fp-errtext">{marks[k].note}</span>'));
+  assert.ok(!/role="alert"[^>]*>\{marks/.test(settings) && !settings.includes('fp-errtext" role="alert">{marks'));
+  assert.equal(settings.split("{...field(k)}").length - 1, 4, "the checkbox, the select, the optional and the number inputs");
+  assert.equal(settings.split("{markNote(k)}").length - 1, 1);
+  assert.ok(settings.includes("<label for={`fp-set-${k}`}>{label}</label>") && settings.includes('<span id={`fp-set-${k}-help`} class="fp-small"'));
+  for (const [k, help] of [["sliceEvents", false], ["internal_nets", false], ["approved_sources", true], ["asset_roles", true]]) {
+    assert.ok(settings.includes(`{...field("${k}"${help ? "" : ", false"})}`) && settings.includes(`{markNote("${k}")}`), k);
+    assert.ok(settings.includes(`<label for="fp-set-${k}">`), k);
+    if (help) assert.ok(settings.includes(`<span id="fp-set-${k}-help"`), k);
+  }
+  // no note or help inside a field's label: every <label ...>...</label> of the page holds no markNote and no help span
+  for (const m of settings.matchAll(/<label\b[^>]*>([^]*?)<\/label>/g)) {
+    assert.ok(!m[1].includes("markNote(") && !m[1].includes("-help") && !m[1].includes("{helpText}"), m[0].slice(0, 120));
+  }
+  // corrected: a refused field whose value passes again is unmarked; reset (and a saved or reloaded form) clears them all.
+  // (Fix round 040e: a refresh or another tab's save no longer refills the form, so it no longer clears the marks either:
+  // the form's save and Reset to defaults fill it again, and clear them.)
+  assert.ok(settings.includes("const keep = Object.keys(refused).filter((k) => marks[k]);"));
+  // (fix round 040h: refused, with the edits kept, while another operation runs: refuseBusy says why)
+  assert.ok(settings.includes('if (!refuseBusy() && confirm("Reset all settings to the defaults?")) { setRefused({});'));
+  assert.ok(settings.includes("setRefused({});\n    // the form shows what was saved, at once (its fields are no longer edited)\n    setStatus(saved);\n    reset(settingsFields(saved.cfg, saved.settings));"));
+  assert.match(readFileSync(new URL("../src/ui/style.css", import.meta.url), "utf8"), /\.fp-root \.fp-field \[aria-invalid="true"\] \{ border-color: var\(--critical\); \}/);
+});
+
+test("disabled buttons say why: Data & baseline (title and a visible note), Vector DB, the session panel", () => {
+  const st = (o = {}) => ({ baseline: { sessions: 0 }, datasets: { baseline: null, live: null }, run: null, settings: {}, ...o });
+  // a fresh start
+  assert.deepEqual(dataBlocks(st()), {
+    build: NO_BASELINE_DATA, append: NO_BASELINE_DATA, export: "Export needs a baseline: build or import one first.",
+    tune: "Auto-tune needs a baseline of at least 10 sessions: build or import one first.",
+    analyse: "Analyse needs a baseline: build or import one first.", rescore: null,
+  });
+  assert.equal(NO_BASELINE_DATA, "Build baseline and Append need baseline data: search Splunk or choose files above.");
+  assert.equal(MIN_TUNE_SESSIONS, 10);
+  // the Splunk Web check's case: a baseline of 5 sessions
+  assert.equal(dataBlocks(st({ baseline: { sessions: 5 } })).tune, "Auto-tune needs at least 10 baseline sessions; this baseline has 5.");
+  assert.equal(tuneBlock(st({ baseline: { sessions: 5 } }), "Run tuning"), "Run tuning needs at least 10 baseline sessions; this baseline has 5.");
+  // a baseline, nothing loaded (as after every build): Build and Append need data, Analyse needs data to analyse
+  const built = dataBlocks(st({ baseline: { sessions: 825 } }));
+  assert.deepEqual(built, { build: NO_BASELINE_DATA, append: NO_BASELINE_DATA, export: null, tune: null,
+    analyse: "Analyse needs data: search Splunk or choose files above.", rescore: null });
+  // everything loaded: nothing is disabled
+  assert.deepEqual(Object.values(dataBlocks(st({ baseline: { sessions: 825 }, datasets: { baseline: { sessions: 3 }, live: { sessions: 3 } }, run: { at: 1 } }))),
+    [null, null, null, null, null, null]);
+  // data to append to nothing; a baseline from an older version; a run from an older version
+  assert.equal(dataBlocks(st({ datasets: { baseline: { sessions: 3 } } })).append, "Append needs a baseline to add to: use Build baseline.");
+  const legacy = dataBlocks(st({ baseline: { sessions: 825, format: "legacy" }, datasets: { live: { sessions: 3 } }, run: { at: 1, legacy: true } }));
+  assert.deepEqual([legacy.tune, legacy.analyse, legacy.rescore],
+    ["Auto-tune needs a baseline built by this version: rebuild the baseline first.", LEGACY_BASELINE, LEGACY_RESCORE]);
+  // Append to a baseline from an older version: refused by the engine (host.js "Cannot add to a baseline built by an older
+  // version"), so disabled with its reason once baseline data is loaded; Build (Replace) stays open
+  const legacyB = dataBlocks(st({ baseline: { sessions: 825, format: "legacy" }, datasets: { baseline: { sessions: 3 } } }));
+  assert.deepEqual([legacyB.build, legacyB.append], [null, LEGACY_APPEND]);
+  assert.equal(LEGACY_APPEND, "Append needs a baseline built by this version: use Build baseline to replace it.");
+  assert.equal(legacy.append, NO_BASELINE_DATA, "no data loaded: that reason first");
+  // the note beside a row says each reason once
+  assert.equal(blockedNote(NO_BASELINE_DATA, NO_BASELINE_DATA, null, "", undefined, "Export needs a baseline: build or import one first."),
+    `${NO_BASELINE_DATA} Export needs a baseline: build or import one first.`);
+  assert.equal(blockedNote(null, null), "");
+  assert.deepEqual(maintenanceBlocks(st(), null), { export: "Export needs a baseline: build or import one first.", clearRun: "There is no detection run to clear." });
+  assert.deepEqual(maintenanceBlocks(st({ baseline: { sessions: 1 } }), { at: 1 }), { export: null, clearRun: null });
+  // the views: the reasons are shown beside the rows, not only in titles
+  const data = view("views/data.jsx"), vdb = view("views/vdb.jsx");
+  assert.ok(data.includes("const baselineNote = blockedNote(blocks.build, blocks.append, blocks.export);")
+    && data.includes('{baselineNote && <p class="fp-small fp-muted" style={{ margin: "6px 0 0" }}>{baselineNote}</p>}'));
+  assert.ok(data.includes('{blocks.tune && <span class="fp-small fp-muted">{blocks.tune}</span>}'));
+  assert.ok(data.includes('{detectNote && <span class="fp-muted fp-small">{detectNote}</span>}') && !data.includes("Build or import a baseline first."));
+  assert.ok(vdb.includes('{blocked && <span class="fp-small fp-muted" style={{ alignSelf: "flex-end" }}>{blocked}</span>}'));
+  assert.ok(vdb.includes("{blockedNote(maint.export, maint.clearRun) && "));
+  // every control a view disables has a title in the same element
+  for (const name of ["components.jsx", "views/data.jsx", "views/vdb.jsx", "views/overview.jsx", "views/anomalies.jsx", "views/graph.jsx", "views/map.jsx",
+    "views/destinations.jsx", "views/settings.jsx"]) {
+    const src = view(name);
+    for (let i = src.indexOf("disabled={"); i >= 0; i = src.indexOf("disabled={", i + 1)) {
+      const open = src.lastIndexOf("<", i), end = src.indexOf("onClick=", i);
+      const tag = src.slice(open, end < 0 ? i + 300 : Math.min(end, i + 300));
+      assert.ok(tag.includes("title="), `${name}: ${tag.slice(0, 120)}`);
+    }
+  }
+});
+
+test("storage pill: the browser's figure is the whole Splunk site's, every user of this browser", () => {
+  assert.equal(STORAGE_HELP, "Browser storage used by this Splunk site, all users of this browser: everything the site stores in this "
+    + "browser profile counts, including every Splunk user's FortiPrint data, not only yours.");
+  assert.equal(storagePill(33030144), `${fmtBytes(33030144)} browser storage (all users)`);
+  const app = view("app.jsx");
+  assert.ok(app.includes('{status.storage && <span class="fp-pill" title={STORAGE_HELP}>{storagePill(status.storage.usage)}</span>}'));
+  assert.ok(!app.includes("Browser storage used by this origin") && !app.includes(" used</span>"));
+  assert.ok(view("views/vdb.jsx").includes('<div title={STORAGE_HELP}><Tile label="Browser storage (this site, all users)"'));
+});
+
+test("source IP filter hint: what Splunk's index scan reads, as measured (2.6% for one address, 84% of a day for 36, a /24 21 times its 4 addresses)", () => {
+  // a range reads at least the events of every address in it (it fixes fewer numbers): it is never advice to read less
+  assert.equal(NARROWED.raw, "Splunk then reads only the events that hold an entry's numbers anywhere (for a range, the numbers it fixes; "
+    + "for IPv6, at most its first 96 bits). One or a few addresses usually read far fewer events than a full search. A range reads at "
+    + "least the events of every address in it, and often many more. Each entry adds its own events, so a long list can read most "
+    + "events in the time range.");
+  assert.ok(!/use a range|most of the index|or a range, usually/.test(NARROWED.raw));
+  const hint = { source: "raw", clusterMin: 3, oneSearch: true };
+  const live = hostHint("live", "10.20.0.19", hint), base = hostHint("baseline", "10.20.3.0/24", hint);
+  assert.ok(live.endsWith(` ${NARROWED.raw}`) && base.endsWith(` ${NARROWED.raw}`));
+  // the other parts are kept: Sources replaced, the baseline warning, the CLUSTER exception
+  assert.ok(live.startsWith("Replaces Settings → Sources for this search. Listed source IPs get the same sessions and scores as in a full "
+    + "search, except that CLUSTER (alike sessions from 3 or more source IPs) sees only the listed source IPs."));
+  assert.ok(base.startsWith("Replaces Settings → Sources for this search. Leave it empty for a baseline: FortiPrint judges an external peer"));
+  assert.ok(hostHint("live", "", hint).startsWith("Empty: the sources picked in Settings → Sources (internal only by default)."));
+  assert.ok(hostHint("live", "10.1.2.3", { ...hint, source: "tstats" }).endsWith(` ${NARROWED.tstats}`));
+  // not narrowed: the note says why, and no longer calls a narrowed search "much faster"
+  assert.match(hostHint("live", "10.1.2.3", { ...hint, oneSearch: false }), /keeps the listed source IPs afterwards: slower than a narrowed search of one or a few addresses, though faster than a full one\./);
+  // the old wording is gone from the views, the hint, the SPL notes and the user guide (its table and release notes)
+  const guide = readFileSync(new URL("../fortiprint/README.md", import.meta.url), "utf8");
+  const OLD = /much slower than a narrowed|contain(s)? (these|the listed) addresses anywhere|the parts of the address it fixes|listed hosts|use a range when|a few addresses or a range|most of the index/;
+  for (const name of ["views/data.jsx", "triage.js", "../splunk/spl.js"]) assert.ok(!OLD.test(view(name)) && !/much faster/.test(view(name)), name);
+  assert.ok(!OLD.test(guide), "fortiprint/README.md");
+  // the guide's table says what the hint says
+  assert.ok(guide.includes("A range reads at least the events of every address in it, and often many more."));
+  assert.ok(guide.includes("slower than a narrowed search of one or a few addresses, though faster than a full one."));
+  assert.ok(view("views/data.jsx").includes("hostHint(purpose, value, hint)") && !view("views/data.jsx").includes("const NARROWED"));
+});
+
+test("thresholds notice: shown after a build until this baseline's tune result is applied, the thresholds are set by hand or kept", () => {
+  assert.equal(THRESHOLDS_NOT_TUNED, "Thresholds not tuned for this baseline: run Auto-tune and Apply, or keep the current ones.");
+  const st = (o = {}) => ({ baseline: { sessions: 825 }, settings: { thresholdsSet: false }, datasets: {}, ...o });
+  assert.equal(thresholdsNotice(st()), THRESHOLDS_NOT_TUNED, "no settings known: nothing on the session cap");
+  // with the session cap on: every multiple of the cap from 00:00 UTC, which threshold those sessions use now, and that
+  // Apply gives them their own only with at least 50 of them (it clears one otherwise); one can be set by hand
+  const cap = (session_cap, cap_outlier_threshold = null) => thresholdsNotice(st({ cfg: { ...makeConfig(), session_cap, cap_outlier_threshold } }));
+  assert.equal(cap(0), THRESHOLDS_NOT_TUNED, "cap off");
+  assert.equal(cap(86400), `${THRESHOLDS_NOT_TUNED} With the session cap on, sessions that start just after a cap boundary (every 24 hours `
+    + "from 00:00 UTC) use the OUTLIER threshold. Apply gives them their own when the baseline holds at least 50 of them. You can also "
+    + "set one in Settings → Detection.");
+  assert.ok(cap(21600).includes("(every 6 hours from 00:00 UTC)"));
+  assert.ok(cap(7200).includes("(every 7200 s from 00:00 UTC)"), "a cap set with the CLI");
+  assert.equal(cap(14400, 0.85), `${THRESHOLDS_NOT_TUNED} With the session cap on, sessions that start just after a cap boundary (every `
+    + "4 hours from 00:00 UTC) use the cap-boundary threshold 0.85. Apply replaces it, or clears it when the baseline holds fewer than 50 of them.");
+  assert.equal(capNotice(undefined), "");
+  for (const t of [cap(86400), cap(14400, 0.85)]) assert.ok(!/midnight|only after tuning/.test(t), t);
+  // the button that keeps the thresholds in use, beside the notice
+  assert.equal(KEEP_THRESHOLDS, "Keep current thresholds");
+  assert.equal(KEEP_THRESHOLDS_HELP, "Use the thresholds shown here for this baseline without tuning. The notice goes away.");
+  assert.equal(RESCORE_HELP, "Judge the last run again with the current thresholds. It adds no sessions to the baseline, even with "
+    + "\"fold clean sessions into the baseline\" ticked: only Analyse does that.");
+  assert.equal(thresholdsNotice(st({ settings: { thresholdsSet: true } })), null, "applied or set by hand");
+  assert.equal(thresholdsNotice(st({ settings: {} })), null, "an engine that does not track it");
+  assert.equal(thresholdsNotice(st({ baseline: { sessions: 0 } })), null, "no baseline");
+  assert.equal(thresholdsNotice(st({ baseline: { sessions: 5 } })), null, "too small to tune: the Auto-tune note says why");
+  assert.equal(thresholdsNotice(st({ baseline: { sessions: 825, format: "legacy" } })), null);
+  assert.equal(thresholdsNotice(st({ future: { format: 3, text: "newer" } })), null);
+  const data = view("views/data.jsx");
+  assert.ok(data.includes("const notTuned = thresholdsNotice(status);")
+    && data.includes('<p class="fp-note" role="status" style={{ margin: 0, flex: "1 1 320px" }}>{notTuned}</p>'));
+  const keep = data.slice(data.indexOf("{notTuned && "), data.indexOf("{KEEP_THRESHOLDS}</button>"));
+  assert.ok(keep.includes('title={KEEP_THRESHOLDS_HELP}') && keep.includes('await engine.call("setConfig", { settings: { thresholdsSet: true } });'));
+});
+
+
+test("session panel: a document of odd field types shows only its own strings and numbers, never NaN", () => {
+  // what a crafted bundle could hold (Splunk Web check C3): Preact renders an object child as an element and keeps the
+  // previous session's text in its place, so every value the panel shows comes through these helpers as text or a number
+  const odd = {
+    session_id: "10.10.2.6@20261202T085459Z", entity: "10.10.2.6", start: 1796201699, end: "x",
+    types: [1, "OUTLIER", null, { x: 1 }], text: { not: "a string" }, analysis: "a string", nn_score: "0.5", own_history_score: {},
+    signals: [null, 5, "str", { kind: 7, text: { a: 1 }, severity: "high", pillar: [], details: "not a list" },
+      { kind: "horizontal_sweep", text: "ok", details: [1, null, "x"] }],
+    edges: [null, 5, "x", { dst: 3, service: {}, internal: "yes", flows: "many", allowed: [], blocked: null, sent: "1", rcvd: {}, offset_s: "a",
+      every_s: "b", cv: [], n_iv: {} }, { note: 12 }],
+    features: { flows: "many", blocked_flows: {}, deny_ratio: "x", by_direction: "x", by_protocol: [1, 2], top_dst_flow_share: "q",
+      top_dst_byte_share: 0.5, mean_delta_s: "1", distinct_peers: [3], internal_peers: "2", external_peers: null, seq_dst_share: {},
+      subnet_coverage: [null, "a", { subnet: 5, dsts: "x", of_254: "y", known: {} }, [1]], after_block: 7, retry_flows: "r",
+      fully_blocked_edges: [2], regular_edges: {}, irregular_edges: "i" },
+  };
+  const analysis = {
+    backend: {}, summary: 5, impact: [], ai_involvement: 3, context: "c", attack_techniques: [null, "T1046"], recommended_actions: {},
+    attack_assessment: { level: {}, label: 5, score: "9", patterns: [{ key: 1, name: {}, evidence: "x", validate: [] }, null] },
+    execution: "x", evidence_quality: { rating: "constructor", reasons: [1, "r"], not_checked: {} },
+  };
+  const legacy = { verdict: {}, risk_score: "7", summary: [], risk_factors: [{ score_modifier: {}, explanation: 4 }, "x"], attack_techniques: "x" };
+  const hits = [{ meta: { session_id: {} }, score: "1", text: {} }, { meta: { session_id: "10.10.2.6@20261207T134424Z", start: "x" }, score: 0.9, text: { a: 1 } },
+    null, { meta: null }, { meta: { session_id: "10.10.2.6@20261209T080946Z", start: 1796802586 }, score: 0.944, text: "Key Signals: None." }];
+  // every value is a string, a finite number, a boolean, null or undefined, in lists and plain objects only
+  const leaves = (v, at = "") => {
+    if (v === null || v === undefined || typeof v === "boolean" || typeof v === "string" || (typeof v === "number" && Number.isFinite(v))) {
+      assert.ok(typeof v !== "string" || !/NaN|\[object /.test(v), `${at}: ${v}`);
+      return;
+    }
+    assert.ok(Array.isArray(v) || Object.getPrototypeOf(v) === Object.prototype, `${at} is ${typeof v}`);
+    for (const [k, x] of Object.entries(v)) leaves(x, `${at}.${k}`);
+  };
+  const d = panelDoc(odd), t = triageView(analysis), lt = legacyTriageView(legacy), nb = neighbourView(hits);
+  const measures = sessionMeasures(odd.features).map(({ label, text, lines, table, note }) => ({ label, text, lines, table, note }));
+  for (const [name, v] of Object.entries({ d, t, lt, nb, measures })) leaves(v, name);
+  // the document's own values where they are usable, nothing (shown as "–") where not
+  assert.deepEqual([d.sid, d.entity, d.start, d.end, d.text], ["10.10.2.6@20261202T085459Z", "10.10.2.6", 1796201699, null, ""]);
+  assert.deepEqual(d.signals, [
+    { pillar: "signal", severity: "high", text: "7", details: [], more: false },
+    { pillar: "signal", severity: "?", text: "ok", details: ["1", "x"], more: true },
+  ]);
+  assert.deepEqual(d.edges, [{ dst: "3", service: "", internal: false, flows: undefined, allowed: undefined, blocked: null, sent: undefined,
+    rcvd: undefined, offset_s: undefined, last_s: undefined, every_s: undefined, cv: undefined, n_iv: undefined }]);
+  assert.equal(d.edgeNote, "12");
+  assert.deepEqual(timingCells(d.edges[0], 5), { every: "–", everyTitle: undefined, cv: "–", cvTitle: undefined });
+  assert.deepEqual(nb, [{ sid: "10.10.2.6@20261207T134424Z", score: 0.9, start: null, text: "" },
+    { sid: "10.10.2.6@20261209T080946Z", score: 0.944, start: 1796802586, text: "Key Signals: None." }]);
+  assert.deepEqual([t.backend, t.level, t.label, t.score, t.none, t.notable], ["LLM", "", "", null, false, ""]);
+  assert.deepEqual(t.patterns, [{ key: "1", name: "", evidence: [], validate: "" }]);
+  // a rating that is no QUALITY key (here an Object.prototype name) shows as the document's text, not as a property of the map
+  assert.deepEqual([t.execution, t.quality, t.impact, t.ai], [{ label: "", reasons: [], note: "" }, { text: "constructor", reasons: ["r"], notChecked: "" }, "", "3"]);
+  assert.deepEqual([t.context, t.techniques, t.actions], [[], ["T1046"], []]);
+  assert.deepEqual(lt, { verdict: "", risk: null, summary: "", factors: [{ modifier: "", text: "4" }], techniques: [], actions: [] });
+  const m = Object.fromEntries(measures.map((r) => [r.label, r.text ?? r.lines ?? r.table]));
+  assert.deepEqual(m, {
+    "Flows in window": "–", "Blocked share": "– of – (–)", "Mean gap between flows": "–", "Destinations": "– (– internal / – external)",
+    "Top destination share": `– of flows, ${L(50, 1)}% of bytes`, "By direction": [], "By protocol": [], "Sequential destinations": "–",
+    "Subnet coverage": ["5: – addresses targeted; no addresses with permitted traffic in the baseline"],
+    "Retries": "– repeat flows, – fully blocked connections", "Timing": "– regular, – irregular connections (≥ 5 intervals)",
+    "First contacts after the first fully blocked connection": "–",
+  });
+  // the number formats show a dash for anything but a number
+  for (const x of ["0.5", {}, [], "many", NaN, null, undefined]) {
+    assert.deepEqual([fmtNum(x), fmtScore(x), fmtDur(x), fmtBytes(x)], ["–", "–", "–", "–"], String(x));
+  }
+  assert.deepEqual([fmtScore(0.5), fmtNum(1234), fmtDur(30), textOf(0), textOf(""), numberOf(0), numberOf(Infinity)], ["0.500", L(1234), "30s", "0", "", 0, null]);
+  // a well-formed document comes through as it is
+  const ok = panelDoc({ session_id: "a@b", entity: "a", start: 10, end: 20, text: "Key Signals: x.",
+    signals: [{ kind: "horizontal_sweep", pillar: "structure", severity: 3, text: "Horizontal sweep: 88 hosts on 445/tcp", details: ["445/tcp"] }],
+    edges: [{ dst: "10.0.0.1", service: "445/tcp", internal: true, flows: 1, allowed: 0, blocked: 1, sent: 60, rcvd: 0, offset_s: 200, last_s: 200,
+      every_s: null, cv: null, n_iv: 0 }, { note: "136 more edges omitted" }] });
+  assert.deepEqual([ok.text, ok.signals, ok.edges[0].service, ok.edges[0].every_s, ok.edgeNote], ["Key Signals: x.",
+    [{ pillar: "structure", severity: "3", text: "Horizontal sweep: 88 hosts on 445/tcp", details: ["445/tcp"], more: false }], "445/tcp", null, "136 more edges omitted"]);
+});
+
+// ---- fix round 040d ----
+
+test("thresholds notice: the cap sentence follows the session cap the baseline was cut with, and the engine's 50-session minimum", () => {
+  const st = (cfg, session_params) => ({ baseline: { sessions: 825, ...(session_params ? { session_params } : {}) }, settings: { thresholdsSet: false },
+    datasets: {}, cfg: { ...makeConfig(), ...cfg } });
+  const cut = (cap) => ({ idle_gap: 1800, window: 900, min_flows: 3, session_cap: cap, sources: "internal", internal_nets: [] });
+  // the cap turned off after a 24-hour build: the baseline's sessions were cut with it, so the sentence stays
+  assert.ok(thresholdsNotice(st({ session_cap: 0 }, cut(86400))).includes("(every 24 hours from 00:00 UTC) use the OUTLIER threshold."));
+  // a 6-hour build with the 24-hour cap chosen since
+  assert.ok(thresholdsNotice(st({ session_cap: 86400 }, cut(21600))).includes("(every 6 hours from 00:00 UTC)"));
+  // a baseline cut without the cap: none, whatever the current setting
+  assert.equal(thresholdsNotice(st({ session_cap: 86400 }, cut(0))), THRESHOLDS_NOT_TUNED);
+  // a baseline that recorded no session settings: the current ones
+  assert.ok(thresholdsNotice(st({ session_cap: 14400, cap_outlier_threshold: 0.85 })).includes("(every 4 hours from 00:00 UTC) use the cap-boundary threshold 0.85."));
+  assert.equal(capNotice(makeConfig(), { session_params: { idle_gap: 1800 } }), capNotice(makeConfig()), "no cap recorded: the current one");
+  // the minimum is the engine's (detect.js), not a copy of it
+  assert.equal(CAP_TUNE_MIN, 50);
+  assert.ok(capNotice({ session_cap: 86400 }).includes(`holds at least ${CAP_TUNE_MIN} of them`));
+  assert.ok(capNotice({ session_cap: 86400, cap_outlier_threshold: 0.8 }).includes(`holds fewer than ${CAP_TUNE_MIN} of them`));
+  for (const name of ["triage.js", "views/data.jsx", "views/vdb.jsx"]) {
+    assert.ok(!/(at least|fewer than) 50\b/.test(view(name)), name);
+    assert.ok(view(name).includes("${CAP_TUNE_MIN}"), name);
+  }
+});
+
+test("Keep current thresholds shows the error when the save fails, as the other handlers do", () => {
+  const data = view("views/data.jsx");
+  const keep = data.slice(data.indexOf("{notTuned && "), data.indexOf("{KEEP_THRESHOLDS}</button>"));
+  // (and refreshes the page, which then shows why the buttons are disabled when another tab changed the baseline)
+  assert.match(keep, /try \{\s*await engine\.call\("setConfig", \{ settings: \{ thresholdsSet: true \} \}\);\s*\} catch \(e\) \{ toast\(e\.message, "error"\); await refresh\(\); return; \}\s*await refresh\(\); toast\("Current thresholds kept for this baseline"\);/);
+});
+
+test("Settings save sends only the values changed on the page (another tab's save keeps the rest)", () => {
+  const base = makeConfig();
+  assert.deepEqual(changedOnly({ ...base }, base), {});
+  assert.deepEqual(changedOnly({ ...base, cluster_threshold: 0.95, internal_nets: ["10.0.0.0/8"] }, base),
+    { cluster_threshold: 0.95, internal_nets: ["10.0.0.0/8"] });
+  // the same lists and objects, whatever the order of their keys
+  assert.deepEqual(changedOnly({ approved_sources: [{ cidr: "10.1.2.3/32", purpose: "scanner", owner: "SecOps", expiry: null }] },
+    { approved_sources: [{ purpose: "scanner", cidr: "10.1.2.3/32", expiry: null, owner: "SecOps" }] }), {});
+  assert.deepEqual(changedOnly({ approved_sources: [] }, { approved_sources: [{ cidr: "10.1.2.3/32" }] }), { approved_sources: [] });
+  assert.deepEqual(changedOnly({ cap_outlier_threshold: null, sliceEvents: 4000000 }, { cap_outlier_threshold: 0.85, sliceEvents: 4000000 }), { cap_outlier_threshold: null });
+  // the whole form is checked (checkSettingsForm), and the changed part sent (settingsform.js settingsToSave; what it sends
+  // with each data source, and the Settings tab's mark counting the same, is checked rendered in forms.test.mjs)
+  const ui = view("views/settings.jsx"), form = view("settingsform.js");
+  assert.ok(ui.includes('saved = await engine.call("setConfig", { cfg: s.cfg, settings: s.settings });'));
+  assert.ok(form.includes("cfg: changedOnly(checked.cfg, st.cfg),") && form.includes("}, st.settings),"));
+});
+
+test("user guide: \"far fewer\" only for one or a few addresses; the thresholds notice is described with its conditions", () => {
+  const guide = readFileSync(new URL("../fortiprint/README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  // every sentence that says a filtered search reads far fewer events says for what (a range or a long list can read most)
+  const sentences = guide.split(/(?<=[.!?])\s+(?=[A-Z*|])/).filter((x) => /far fewer/i.test(x));
+  assert.ok(sentences.length >= 3, `${sentences.length}`);
+  for (const x of sentences) assert.match(x, /one or a few addresses/i, x);
+  assert.ok(guide.includes("then read fewer events: far fewer for one or a few addresses, but a range reads at least the events of every "
+    + "address in it, and a long list can read most events in the time range"));
+  // the notice: after a Replace build, or an import without tuned thresholds; not for a baseline too small to tune
+  assert.ok(guide.includes("After *Build baseline* replaces the baseline, or an import brings one whose thresholds were not tuned for it, "
+    + "the *Thresholds* card says that the thresholds are not tuned for it."));
+  assert.ok(guide.includes(`The note is not shown for a baseline of fewer than ${MIN_TUNE_SESSIONS} sessions, which auto-tune cannot use`));
+  assert.ok(!guide.includes("After a baseline is built with *Build baseline* or imported"));
+});
+
+// ---- fix round 040d, second review ----
+
+test("a page whose baseline another tab changed: Auto-tune, Run tuning, Apply and Apply suggestion say why they are disabled; no Keep", () => {
+  assert.equal(BASELINE_CHANGED, "The baseline was changed in another browser tab: reload this page before tuning or setting thresholds.");
+  const st = (o = {}) => ({ baseline: { sessions: 825 }, settings: { thresholdsSet: false }, datasets: {}, ...o });
+  assert.deepEqual([applyBlock(st()), tuneBlock(st()), thresholdsNotice(st())], [null, null, THRESHOLDS_NOT_TUNED]);
+  const changed = st({ baselineChanged: true });
+  assert.deepEqual([applyBlock(changed), tuneBlock(changed), tuneBlock(changed, "Run tuning"), dataBlocks(changed).tune],
+    [BASELINE_CHANGED, BASELINE_CHANGED, BASELINE_CHANGED, BASELINE_CHANGED]);
+  assert.equal(thresholdsNotice(changed), null, "the notice and its Keep button: Keep would be refused");
+  assert.equal(applyBlock(st({ baselineChanged: false })), null);
+  // the views: Apply (Data) and Apply suggestion (Vector DB) are disabled with it as their title and show a refusal
+  const data = view("views/data.jsx"), vdb = view("views/vdb.jsx");
+  assert.ok(data.includes("const noApply = applyBlock(status);"));
+  // (fix round 040h: each first refused while another operation runs, refuseBusy saying why)
+  assert.ok(data.includes('<button class="fp-btn sm" type="button" disabled={!!noApply} title={noApply || undefined} onClick={async () => {\n'
+    + "              if (refuseBusy()) return;\n              try {\n                await engine.call(\"setConfig\", { cfg: appliedThresholds(tuned) });\n"
+    + '              } catch (e) { toast(e.message, "error"); await refresh(); return; }'));
+  assert.ok(data.includes('} catch (e) { toast(e.message, "error"); await refresh(); return; }\n            await refresh(); toast("Current thresholds kept for this baseline");'),
+    "a refused Keep refreshes the page, which then disables the buttons");
+  assert.ok(vdb.includes("const noApply = applyBlock(status);"));
+  assert.ok(vdb.includes('disabled={!!noApply} title={noApply || undefined} onClick={async () => {\n          if (refuseBusy()) return;\n          try {\n'
+    + '            await engine.call("setConfig", { cfg: appliedThresholds(t) });\n          } catch (e) { toast(e.message, "error"); await refresh(); return; }'));
+});
+
+test("the page takes the engine's status patches: another tab's settings it now uses, and a baseline another tab changed", () => {
+  const app = view("app.jsx");
+  assert.ok(app.includes('if (ev.type === "status" && ev.patch && typeof ev.patch === "object") setStatus((s) => (s ? { ...s, ...ev.patch } : s));'));
+  // in the engine's event listener, before the log events
+  const on = app.slice(app.indexOf("const off = engine.on((ev) => {"), app.indexOf('if (ev.type === "log") {'));
+  assert.ok(on.includes('ev.type === "status"'));
+  const host = readFileSync(new URL("../src/worker/host.js", import.meta.url), "utf8");
+  assert.ok(host.includes('this.emit({ type: "status", patch: { cfg: this.cfg, settings: this.settings } });'));
+  assert.ok(host.includes('this.emit({ type: "status", patch: { stale: true, baselineChanged: changed } });'));
+});
+
+test("docs: search memory figures say whether they are samples (a lower bound) or exact peaks; the 0.3.0 note and the thresholds notice say what they cover", () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const guide = read("../fortiprint/README.md").replace(/\s+/g, " ");
+  const dev = read("../README.md").replace(/\s+/g, " ");
+  const stress = read("../stress/README.md");
+  // the shipped guide: no sampled figure given as the peak; the exact peaks of the 0.4.0 search
+  assert.ok(!guide.includes("flat at about 1–1.2 GB"));
+  assert.ok(guide.includes("The search's memory was measured exactly with 0.4.0 (the search process's own peak, not a sample): it peaked "
+    + "at 1,311–1,466 MiB on test days of 5.4–5.5 million events, and at 974–983 MiB on half a million events."));
+  assert.ok(dev.includes("Search-head memory, sampled about every 10 seconds (a lower bound), was 1.0–1.35 GB for jobs up to 16M events "
+    + "and 1.6 GB at 32.7M with 0.3.0. Measured exactly with 0.4.0 (the search process's own peak), it peaked at 1,311–1,466 MiB on "
+    + "5.4–5.5M-event days"));
+  // the developer README says how spl_bench's figure is taken and how to get an exact peak
+  assert.ok(dev.includes("`stress/spl_bench.mjs` reports the largest `_introspection` sample of the job (about one every 10 s): a sampled "
+    + "lower bound, null when no sample was indexed yet, and always null for a user who cannot read `_introspection`. For an exact peak, "
+    + "read `VmHWM` from `/proc/<pid>/status`"));
+  assert.ok(!stress.includes("Peak search memory"));
+  assert.equal(stress.split("| Search memory, sampled (lower bound) |").length - 1, 2, "both tables' columns");
+  // each sentence or table cell that gives a sampled figure says so
+  const parts = stress.replace(/\s+/g, " ").split(/\||(?<=\.) (?=[A-Z*])/).filter((x) => /1\.0–1\.35 GB|1\.6 GB (at|for a) 32\.7M|1\.8 GB of|0\.86 GB|7\.6 GB/.test(x));
+  assert.ok(parts.length >= 5, `${parts.length}`);
+  for (const x of parts) assert.match(x, /sampled|lower bound/, x);
+  assert.ok(stress.replace(/\s+/g, " ").includes("Measured exactly (the process's high-water mark), the 0.4.0 search peaked at 1,311–1,315 MiB on a "
+    + "5.46M-event day where the samples read 871–875 MB"));
+  // exact peaks (VmHWM, kB / 1024) are MiB in every doc; Splunk's samples stay MB
+  const docs = ["../../README.md", "../../DESIGN.md", "../README.md", "../fortiprint/README.md", "../stress/README.md"]
+    .map((p) => read(p).replace(/\s+/g, " "));
+  for (const d of docs) {
+    assert.ok(!/\b(1,311–1,466|1,311–1,315|1,464–1,466|974–983|1,427–1,429|1,397|1,445|1,263) MB\b/.test(d));
+    assert.ok(!d.includes("about the same, about 100 MB"));
+  }
+  assert.ok(guide.includes("sampled (lower bound) 937–1,078 MB for jobs whose exact peak was 1,464–1,466 MiB."));
+  // the 0.3.0 note: a long list reading most events is said of raw events, not of the summaries
+  const note = guide.slice(guide.indexOf("* **0.3.0:**"), guide.indexOf("The hint under the field says how each source narrows."));
+  assert.ok(note.includes("Raw events (with a base search that is a single search command) then read fewer events: far fewer for one or a "
+    + "few addresses, but a range reads at least the events of every address in it, and a long list can read most events in the time range "
+    + "(measured in 0.4.0, in that section). The accelerated summaries read only the listed addresses' summary rows, with ranges widened to whole octets."));
+  assert.ok(!note.includes("and the accelerated summaries then read fewer events"));
+  // the thresholds notice: only the OUTLIER thresholds of a Python state or an older bundle count
+  assert.ok(guide.includes("for a Python state or an older bundle, OUTLIER thresholds that differ from the defaults count as tuned (a CLUSTER threshold does not)."));
+  assert.ok(!guide.includes("older bundle, thresholds that differ from the defaults"));
+});
+
+// ---- fix round 040e: a value typed in a form is never replaced by a stored value ----
+
+// the engine's settings as the status gives them (the Data tab's part)
+const SETTINGS0 = { baselineEarliest: "-8d@d", baselineLatest: "-1d@d", detectEarliest: "-24h@h", detectLatest: "now",
+  baselineSourceIps: [], detectSourceIps: [], learn: false, sliceEvents: 4000000, source: "raw", baseSearch: "`fortiprint_traffic`" };
+
+test("Data tab fields: a typed time range survives a refresh, a status patch and another tab's search; untouched fields follow", () => {
+  // filled from the settings
+  const d0 = draftOf(dataFields(SETTINGS0));
+  assert.deepEqual(d0.values, { baselineEarliest: "-8d@d", baselineLatest: "-1d@d", detectEarliest: "-24h@h", detectLatest: "now",
+    baselineSourceIps: "", detectSourceIps: "", learn: false });
+  assert.deepEqual(dataFields({}), { baselineEarliest: "", baselineLatest: "", detectEarliest: "", detectLatest: "", baselineSourceIps: "",
+    detectSourceIps: "", learn: false });
+  // Splunk Web, after a baseline Build: Earliest typed, then the refresh (the same settings, new objects) and a re-render
+  const typed = editDraft(d0, "detectEarliest", "1796860800", DATA_SAME);
+  assert.deepEqual(typed.edited, { detectEarliest: { from: "-24h@h" } });
+  assert.equal(followStored(typed, dataFields({ ...SETTINGS0 }), DATA_SAME), typed, "nothing stored changed: the same state, no render");
+  // ...and Latest typed after Auto-tune and Apply (whose refresh stores thresholdsSet, not a Data tab field)
+  const both = editDraft(typed, "detectLatest", "1796947200", DATA_SAME);
+  const afterApply = followStored(both, dataFields({ ...SETTINGS0, thresholdsSet: true }), DATA_SAME);
+  assert.deepEqual([afterApply.values.detectEarliest, afterApply.values.detectLatest], ["1796860800", "1796947200"]);
+  // another tab searched (its range and source IPs saved; the engine takes them over and patches the page's status): the
+  // typed fields are kept, the untouched ones follow
+  const other = { ...SETTINGS0, detectEarliest: "-3d@d", detectLatest: "-1d@d", detectSourceIps: ["10.1.2.3"], baselineEarliest: "-15d@d" };
+  const patched = followStored(afterApply, dataFields(other), DATA_SAME);
+  assert.deepEqual(patched.values, { baselineEarliest: "-15d@d", baselineLatest: "-1d@d", detectEarliest: "1796860800", detectLatest: "1796947200",
+    baselineSourceIps: "", detectSourceIps: "10.1.2.3", learn: false });
+  // a late status from before (an earlier operation's) does not take them back either
+  assert.deepEqual(followStored(patched, dataFields(SETTINGS0), DATA_SAME).values.detectEarliest, "1796860800");
+  // the search uses and saves them: no longer edited, so the next search in another tab is followed
+  const used = followStored(patched, dataFields({ ...other, detectEarliest: "1796860800", detectLatest: "1796947200" }), DATA_SAME);
+  assert.deepEqual(used.edited, {});
+  assert.equal(followStored(used, dataFields({ ...other, detectEarliest: "-2d@d" }), DATA_SAME).values.detectEarliest, "-2d@d");
+  // typed back to the stored value: not edited
+  assert.deepEqual(editDraft(typed, "detectEarliest", "-24h@h", DATA_SAME).edited, {});
+});
+
+test("Data tab fields: a source IP list is the stored one however it is typed; the learn box follows the settings until clicked", () => {
+  const d = draftOf(dataFields({ ...SETTINGS0, detectSourceIps: ["10.1.2.3", "10.1.5.0/24"] }));
+  assert.equal(d.values.detectSourceIps, "10.1.2.3, 10.1.5.0/24");
+  assert.deepEqual(editDraft(d, "detectSourceIps", "10.1.2.3,10.1.5.0/24", DATA_SAME).edited, {}, "the same list");
+  assert.deepEqual(editDraft(d, "detectSourceIps", "10.1.2.3  10.1.5.0/24 ", DATA_SAME).edited, {});
+  assert.deepEqual(Object.keys(editDraft(d, "detectSourceIps", "10.1.5.0/24, 10.1.2.3", DATA_SAME).edited), ["detectSourceIps"], "another order");
+  assert.deepEqual(Object.keys(editDraft(d, "detectSourceIps", "10.1.2.3, 10.1.5.", DATA_SAME).edited), ["detectSourceIps"], "unfinished");
+  // a list being typed that is still the stored one keeps its text when another field's stored value changes
+  const comma = editDraft(d, "detectSourceIps", "10.1.2.3, 10.1.5.0/24,", DATA_SAME);
+  assert.deepEqual(comma.edited, {});
+  assert.equal(followStored(comma, dataFields({ ...SETTINGS0, detectSourceIps: ["10.1.2.3", "10.1.5.0/24"], detectLatest: "-1h" }), DATA_SAME)
+    .values.detectSourceIps, "10.1.2.3, 10.1.5.0/24,");
+  // a search stores the list it parsed from what was typed: the field is then no longer edited, and keeps its text
+  const typed = editDraft(draftOf(dataFields(SETTINGS0)), "detectSourceIps", "10.9.9.9;10.8.0.0/16", DATA_SAME);
+  const used = followStored(typed, dataFields({ ...SETTINGS0, detectSourceIps: ["10.9.9.9", "10.8.0.0/16"] }), DATA_SAME);
+  assert.deepEqual([used.edited, used.values.detectSourceIps], [{}, "10.9.9.9;10.8.0.0/16"]);
+  // learn: the box follows another tab's Analyse until clicked here
+  const d0 = draftOf(dataFields(SETTINGS0));
+  assert.equal(followStored(d0, dataFields({ ...SETTINGS0, learn: true })).values.learn, true);
+  const clicked = editDraft(d0, "learn", true);
+  assert.equal(followStored(clicked, dataFields({ ...SETTINGS0, learn: false, detectLatest: "-1h" })).values.learn, true);
+  assert.equal(sameValue(0.9, "0.9") && sameValue(null, "") && sameValue(true, "true") && !sameValue("0.90", 0.9), true);
+});
+
+test("Settings form: unsaved edits survive a late refresh and another tab's save; the saved values that differ are listed", () => {
+  const cfg0 = makeConfig({ internal_nets: ["10.0.0.0/8", "192.168.0.0/16"] });
+  const fields0 = settingsFields(cfg0, SETTINGS0);
+  // every field the form shows, by its key (the data source card's, the lists' as text)
+  assert.deepEqual(Object.keys(fields0).sort(), [...GROUPS.flatMap(([, , f]) => f.map(([k]) => k)), "internal_nets", "sliceEvents", "baseSearch",
+    "source", "dataModel", "dmFilter", "dmSummariesOnly", "approved_sources", "asset_roles"].sort());
+  assert.equal(fields0.internal_nets, "10.0.0.0/8\n192.168.0.0/16");
+  assert.deepEqual(pickSource(SETTINGS0), { source: "raw", dataModel: "Network_Traffic.All_Traffic", dmFilter: "`fortiprint_dm_filter`", dmSummariesOnly: false });
+  for (const k of Object.keys(fields0)) assert.ok(FORM_LABEL[k], k);
+  // edits: Minimum flows and the CLUSTER threshold
+  let d = editDraft(editDraft(draftOf(fields0), "min_flows", "7"), "cluster_threshold", "0.96");
+  // a Build started on the Data tab ends while the page is open: its refresh (the same values) changes nothing
+  assert.equal(followStored(d, settingsFields({ ...cfg0 }, { ...SETTINGS0, thresholdsSet: false })), d);
+  // another tab saves OUTLIER 0.8 and CLUSTER 0.93; this tab's engine takes them over (the status patch)
+  const cfg1 = makeConfig({ ...cfg0, outlier_threshold: 0.8, cluster_threshold: 0.93 });
+  d = followStored(d, settingsFields(cfg1, SETTINGS0));
+  assert.deepEqual([d.values.min_flows, d.values.cluster_threshold, d.values.outlier_threshold], ["7", "0.96", 0.8]);
+  assert.deepEqual(savedElsewhere(d), ["cluster_threshold"], "Minimum flows was not saved elsewhere; OUTLIER was not edited here");
+  assert.equal(savedElsewhereNote(savedElsewhere(d), d.stored), "The saved settings changed while you were editing (saved in another "
+    + "browser tab, or set by an operation such as a baseline import). Your unsaved changes are kept; the saved values differ for CLUSTER "
+    + "threshold (saved: 0.93). Save settings keeps your values, Use the saved values takes the saved ones.");
+  // Save sends this page's edits only: the other tab's OUTLIER stays
+  const form = { cfg: d.values, nets: d.values.internal_nets, sliceEvents: d.values.sliceEvents, approved: d.values.approved_sources, roles: d.values.asset_roles };
+  const checked = checkSettingsForm(form, cfg1);
+  assert.deepEqual(checked.problems, []);
+  assert.deepEqual(changedOnly(checked.cfg, cfg1), { min_flows: 7, cluster_threshold: 0.96 });
+  // Use the saved values: the listed fields take them, the other edits stay
+  const took = takeStored(d, savedElsewhere(d));
+  assert.deepEqual([took.values.cluster_threshold, took.values.min_flows, savedElsewhere(took)], [0.93, "7", []]);
+  // saved elsewhere with the user's own value: no longer edited, nothing to list; and back to the value it was edited from: nothing either
+  assert.deepEqual(followStored(d, settingsFields({ ...cfg1, cluster_threshold: 0.96 }, SETTINGS0)).edited, { min_flows: { from: 5 } });
+  assert.deepEqual(savedElsewhere(followStored(d, settingsFields(cfg0, SETTINGS0))), []);
+  // the values as the note shows them
+  assert.deepEqual([shownValue("session_cap", 14400), shownValue("sources", "all"), shownValue("cluster_require_signals", false),
+    shownValue("cap_outlier_threshold", null), shownValue("source", "tstats"), shownValue("internal_nets", "10.0.0.0/8\n172.16.0.0/12"),
+    shownValue("baseSearch", "x".repeat(70))], ["4 hours", "all", "off", "empty", "accelerated summaries (tstats)", "10.0.0.0/8; 172.16.0.0/12",
+    `${"x".repeat(59)}…`]);
+});
+
+test("views: typed text goes into the form's state at each keystroke; no refresh, status patch or late answer refills a form", () => {
+  const data = view("views/data.jsx"), settings = view("views/settings.jsx"), app = view("app.jsx");
+  const hook = view("usedraft.js"), components = view("components.jsx"), graph = view("views/graph.jsx"), map = view("views/map.jsx");
+  // Data tab: the time fields take each keystroke (onInput); with onChange they took their text on leaving the field, and a
+  // re-render before that (a toast going, a refresh, a status patch) wrote the older value back into them (Preact)
+  const tr = data.slice(data.indexOf("function TimeRange("), data.indexOf("function DropZone("));
+  assert.ok(tr.includes('<input value={earliest} onInput={(e) => onEdit({ earliest: e.target.value })}'));
+  assert.ok(tr.includes('<input value={latest} onInput={(e) => onEdit({ latest: e.target.value })}'));
+  assert.ok(!/<input[^>]*onChange/.test(tr));
+  // ...filled from the settings through the draft (kept between visits of the tab), not seeded once into local state
+  assert.ok(data.includes("const { draft, edit } = useDraft(dataFields(s), DATA_SAME, drafts.current.data);"));
+  assert.ok(data.includes("\n  drafts.current.data = draft;\n")); // kept at each render (what it does is checked rendered, forms.test.mjs: a key typed, then another tab chosen before the effects ran)
+  assert.ok(!data.includes("useState({ be: s.baselineEarliest") && !data.includes("useState(!!s.learn)"));
+  // a search and Analyse show the saved status at once (the fields used then follow the settings again)
+  assert.ok(data.includes('const saveRanges = async (patch) => setStatus(await engine.call("setConfig", { settings: patch }));'));
+  assert.ok(data.includes('setStatus(await engine.call("setConfig", { settings: { learn } }));'));
+  assert.ok(app.includes("const drafts = useRef({});") && /const ctx = \{[^}]*\bsetStatus\b[^}]*\bdrafts\b/.test(app));
+  // Settings: no effect refills the fields when the status changes; the draft does, for the fields not edited
+  assert.ok(settings.includes("const { draft, edit, take, reset } = useDraft(settingsFields(status.cfg, status.settings), SETTINGS_SAME, drafts.current.settings);"));
+  assert.ok(!settings.includes("[status.cfg, status.settings]"), "the old refill effect");
+  assert.ok(!/useState\(status\.(cfg|settings)/.test(settings));
+  // (what the note and its button do is checked rendered, in forms.test.mjs)
+  assert.ok(settings.includes("{elsewhere.length > 0 && ") && settings.includes("{savedElsewhereNote(elsewhere, draft.stored)}")
+    && settings.includes("const elsewhere = savedElsewhere(draft, SETTINGS_SAME).filter((k) => pending.includes(k));"));
+  assert.ok(settings.includes("setStatus(st); reset(settingsFields(st.cfg, st.settings));"), "Reset to defaults fills every field");
+  // the hook: the draft follows the stored values from the render on; state updates are update functions on the latest state
+  assert.ok(hook.includes("const draft = followStored(state, stored, same);"));
+  assert.ok(hook.includes("useEffect(() => { setState((d) => followStored(d, latest.current, same)); });"));
+  assert.ok(hook.includes("edit: (k, v) => setState((d) => editDraft(followStored(d, latest.current, same), k, v, same)),"));
+  // the disposition note: the saved note replaces it only while it was not edited (or for another session)
+  assert.ok(components.includes("setNote((n) => (was.sid !== sid || n === was.saved ? saved : n));"));
+  assert.ok(!components.includes("useEffect(() => { setNote(saved); }, [sid, saved]);"));
+  // the graph's and the map's number fields: each keystroke too
+  assert.ok(graph.includes("onInput={(e) => setMaxText(e.target.value)} onBlur={() => setMaxText(String(maxSessions))}"));
+  assert.ok(map.includes("onInput={(e) => setBaselineText(e.target.value)}") && map.includes("onInput={(e) => setKText(e.target.value)}"));
+  for (const src of [data, settings, graph, map]) assert.ok(!/<input(?![^>]*type="(checkbox|file)")[^>]*onChange=/.test(src));
+});
+
+// fix round 040g, the review's F3: the 0.4.0 note says what the Settings tab's dot counts as the page counts it (settingsform.js
+// pendingFields; checked rendered in forms.test.mjs: an edit Save would send, one it would refuse, none the source hides)
+test("user guide: the 0.4.0 note says the Settings tab's dot shows changes not saved, those Save would refuse too, not those of hidden fields", () => {
+  const guide = readFileSync(new URL("../fortiprint/README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  assert.ok(!guide.includes("shows that it has changes *Save settings* would save"), "the dot also shows a change Save refuses");
+  assert.ok(guide.includes("a dot on the *Settings* tab then shows that it has changes you have not saved, until you save them or reset to "
+    + "the defaults. The dot counts the changes *Save settings* would save, and those it would refuse and name, such as a number field "
+    + "left empty. Fields that the source chosen under *Read traffic from* hides keep their saved values when you save, as before, so "
+    + "the dot does not count a change to one of them; *Accelerated summaries only* now keeps its saved value too while *CIM data model: "
+    + "events* is chosen (before, a change made to it with the accelerated summaries source chosen was saved then)."));
+  // the tab's own title says the same
+  assert.ok(UNSAVED_SETTINGS.startsWith("Settings has changes you have not saved."));
+});
+
+// fix round 040h: the 0.4.0 note on a long operation's progress box (checked rendered in forms.test.mjs "while detection runs")
+test("user guide: the 0.4.0 note says detection's progress and Cancel stay while another tab is opened, the graph and the map wait, and other actions say why they do not run; the same for the other long operations and calls, Cancel offered where it works, the clear, the map kept", () => {
+  const guide = readFileSync(new URL("../fortiprint/README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  // the 040h note and its review's F3-F8, in one bullet (checked rendered in forms.test.mjs: "while a file load, a baseline
+  // build...", "while the run's export or a settings save runs", "the words refusing an action offer Cancel...",
+  // "...Clear last run or Clear everything...", "an Embedding map kept from an earlier visit...", "loaded on the Embedding
+  // map...", "actions asked for while detection runs")
+  assert.ok(guide.includes("While detection or another long operation runs (a Splunk search, a file load, a baseline build, tuning, an "
+    + "import), its progress box and *Cancel* button stay shown when you open another tab of the page. *Network graph* and *Embedding map* "
+    + "wait for it by name, for example \"Waiting for detection to finish…\", and draw themselves once it has ended or been cancelled; they "
+    + "also wait for a settings save or the run's export (\"Waiting for the run's export to finish…\"). Other actions that cannot run "
+    + "meanwhile, such as *Save settings*, *Run tuning* or another **Analyse**, say which one is still running and are not sent; *Accept "
+    + "as normal* says so without asking you to confirm first. The message offers *Cancel* only for a Splunk search, a baseline build and "
+    + "detection; not for a graph layout or tuning, which run to their end, nor for a file load or the map, which it stops only in some cases."));
+  assert.ok(!guide.includes("always stops"), "the note does not say Cancel always stops them");
+  // fix round 040i (checked rendered in forms.test.mjs "...in their last step..." and "Cancel pressed while ... already in its
+  // last step...", and with the engine in host.test.mjs "a cancel sent as a Splunk load..."); its review: a cancel is seen
+  // between batches only
+  assert.ok(guide.includes("*Cancel* stops a Splunk search, a baseline build or detection until their last step, which it does not stop, "
+    + "so that a cancel never leaves half a baseline or half a run stored: putting together the sessions the searches returned, saving "
+    + "the new baseline, and detection's triage and saves (the run, and the clean sessions folded into the baseline). In that step the "
+    + "progress box shows \"Finishing: too late to cancel\" in place of *Cancel*, and the message for other actions does not offer "
+    + "*Cancel*. A cancel is seen only between batches of work, so a small detection, such as the demo's 90 sessions in one batch, can be "
+    + "past it at once. If you press *Cancel* too late, the page says \"Too late to cancel: … was already finishing, and has ended. Its "
+    + "result is kept.\""));
+  // the words the note quotes are the page's (busy.js)
+  assert.equal(FINISHING, "Finishing: too late to cancel");
+  assert.equal(lateCancelText("buildBaseline"), "Too late to cancel: the baseline build was already finishing, and has ended. Its result is kept.");
+  assert.ok(guide.includes("After *Clear last run* or *Clear everything*, a *Network graph* or *Embedding map* that waited for the clear "
+    + "says that there is nothing to show, without a red error. The progress box reads *Clearing local data*."));
+  assert.ok(guide.includes("An *Embedding map* drawn earlier is shown again at once when you come back to its tab, and is drawn again once "
+    + "detection stores another run, also when you opened it while detection ran. Loading the page on the *Embedding map* tab projects the "
+    + "map once."));
 });

@@ -1,0 +1,5734 @@
+{
+ "what": "FortiPrint 0.4.0 after fix round 040b (cap-boundary OUTLIER threshold) on the 2,500-host stress set (spec 8.2 item 5, R3): sliced loads from Splunk (index fortiprint_stress), engine_bench tuned and default, false-positive rates of midnight sessions by two definitions, and the analyst triage of every flagged session. Re-measurement M1 of C2 (2026-12-25, before 040b).",
+ "measured_on": "2026-12-25 (UTC) 10:06-10:24 (loads, engine, triage); working tree at 65f1962 plus uncommitted 0.4.0/040b changes; deployed bundle fortiprint.js sha256 44fdfdb7a00a...; Node v22.23.5; 4 vCPU, 15.7 GB. This machine runs 1.2-1.5x slower today than on 2026-12-20: compare timings only with today's runs (C2).",
+ "commands": {
+  "loads": [
+   "<work>/m1/run_loads.sh: node stress/spl_bench.mjs --sliced --base 'index=fortiprint_stress sourcetype=fortigate_traffic' --earliest 2026-11-02 --latest 2026-11-07 --rows <shm>/m1/aggs_baseline5.json (admin, default config: session_cap 86400)",
+   "the same with --earliest 2026-11-07 --latest 2026-11-08 --rows <shm>/m1/aggs_live.json"
+  ],
+  "engine": "<work>/m1/run_bench.sh: node stress/engine_bench.mjs --baseline aggs_baseline5.json --live aggs_live.json --truth stress/results/truth_2026-11-07.json [--tune] --anomalies A.jsonl --results R.jsonl (tuned x2, default x1)",
+  "fp_rates": "node <work>/m1/fp_rates.mjs --tuned results_tuned.jsonl --default results_default.jsonl --truth truth_2026-11-07.json --engine-tuned engine_tuned.json --engine-default engine_default.json",
+  "triage": "node <work>/m1/triage.mjs --baseline aggs_baseline5.json --live aggs_live.json --truth truth_2026-11-07.json [--tune] (EngineHost buildBaseline, tune apply, detect learn:false, as engine_bench; same anomalies as engine_bench, checked)",
+  "anomalies_with_triage": "node <work>/m1/anoms_triage.mjs --baseline ... --live ... [--tune]"
+ },
+ "loads": {
+  "baseline5": {
+   "mode": "sliced",
+   "source": "raw",
+   "base": "index=fortiprint_stress sourcetype=fortigate_traffic",
+   "session_cap": 86400,
+   "earliest": "2026-11-02",
+   "latest": "2026-11-07",
+   "wall_s": 648.7,
+   "jobs": 10,
+   "events": 28879709,
+   "sessions": 18856,
+   "hosts": 2288,
+   "rows": 257100,
+   "max_job_mem_mb": 1825.684,
+   "max_job_disk_mb": 221.8,
+   "retried": 0,
+   "warnings": [],
+   "per_job_run_s": [
+    3.7,
+    120.8,
+    73.4,
+    55.7,
+    72.7,
+    53.9,
+    73.7,
+    56.3,
+    67.4,
+    64.0
+   ],
+   "finalized": 0
+  },
+  "live": {
+   "mode": "sliced",
+   "source": "raw",
+   "base": "index=fortiprint_stress sourcetype=fortigate_traffic",
+   "session_cap": 86400,
+   "earliest": "2026-11-07",
+   "latest": "2026-11-08",
+   "wall_s": 159.2,
+   "jobs": 3,
+   "events": 5805922,
+   "sessions": 3770,
+   "hosts": 2194,
+   "rows": 51568,
+   "max_job_mem_mb": 1130.188,
+   "max_job_disk_mb": 169.7,
+   "retried": 0,
+   "warnings": [],
+   "per_job_run_s": [
+    6.4,
+    127.3,
+    22.6
+   ],
+   "finalized": 0
+  },
+  "c2_same_day_before_040b": {
+   "baseline5": {
+    "mode": "sliced",
+    "source": "raw",
+    "base": "index=fortiprint_stress sourcetype=fortigate_traffic",
+    "session_cap": 86400,
+    "earliest": "2026-11-02",
+    "latest": "2026-11-07",
+    "wall_s": 827.6,
+    "jobs": 10,
+    "events": 28879709,
+    "sessions": 18856,
+    "hosts": 2288,
+    "rows": 257100,
+    "max_job_mem_mb": 1575.633,
+    "max_job_disk_mb": 218.3,
+    "retried": 0,
+    "warnings": [],
+    "per_job_run_s": [
+     5.0,
+     163.8,
+     98.2,
+     67.3,
+     93.9,
+     75.2,
+     94.1,
+     72.7,
+     70.0,
+     69.5
+    ],
+    "finalized": 0
+   },
+   "live": {
+    "mode": "sliced",
+    "source": "raw",
+    "base": "index=fortiprint_stress sourcetype=fortigate_traffic",
+    "session_cap": 86400,
+    "earliest": "2026-11-07",
+    "latest": "2026-11-08",
+    "wall_s": 157.5,
+    "jobs": 3,
+    "events": 5805922,
+    "sessions": 3770,
+    "hosts": 2194,
+    "rows": 51568,
+    "max_job_mem_mb": 1265.27,
+    "max_job_disk_mb": 169.7,
+    "retried": 0,
+    "warnings": [],
+    "per_job_run_s": [
+     10.4,
+     118.1,
+     21.9
+    ],
+    "finalized": 0
+   }
+  },
+  "equal_to_c2": {
+   "baseline5": {
+    "events": true,
+    "sessions": true,
+    "rows": true,
+    "hosts": true
+   },
+   "live": {
+    "events": true,
+    "sessions": true,
+    "rows": true,
+    "hosts": true
+   }
+  },
+  "note": "the session files themselves were not compared with C2's (C2's <shm>/c2b files no longer exist); equal counts only"
+ },
+ "engine": {
+  "tuned": {
+   "tune": {
+    "sampled": 3143,
+    "outlier": 0.9062,
+    "cluster": null,
+    "cap_outlier": 0.8565,
+    "cap_boundary_sessions": 2030,
+    "loo_nn": {
+     "1": 0.9233262465348382,
+     "5": 0.9631705481259543,
+     "50": 0.9960162956419341,
+     "0.5": 0.8995665958393463
+    },
+    "groups": {
+     "other": {
+      "sessions": 16826,
+      "sampled": 3366,
+      "loo_nn": {
+       "1": 0.9388482153203421,
+       "5": 0.9696635057377665,
+       "50": 0.9961630362187041,
+       "0.5": 0.9261796240232808
+      }
+     },
+     "cap_boundary": {
+      "sessions": 2030,
+      "sampled": 2030,
+      "loo_nn": {
+       "1": 0.882385669946015,
+       "5": 0.930625560118071,
+       "50": 0.9885348695214303,
+       "0.5": 0.876544174882598
+      }
+     }
+    }
+   },
+   "thresholds": {
+    "outlier": 0.9062,
+    "cluster": 0.97,
+    "cap_outlier": 0.8565
+   },
+   "detection": {
+    "anomalies": 19,
+    "outliers": 13,
+    "clusters": 3,
+    "hosts": 19,
+    "rate": 0.005
+   },
+   "truth": [
+    {
+     "name": "lateral",
+     "found": [
+      "10.20.0.19 OUTLIER@02:41"
+     ]
+    },
+    {
+     "name": "cluster",
+     "found": [
+      "10.20.1.85 OUTLIER+CLUSTER@03:00",
+      "10.20.1.86 OUTLIER+CLUSTER@03:00",
+      "10.20.1.87 OUTLIER+CLUSTER@03:00",
+      "10.20.1.88 OUTLIER+CLUSTER@03:00"
+     ]
+    },
+    {
+     "name": "admin",
+     "found": [
+      "10.20.3.163 OUTLIER@14:00"
+     ]
+    },
+    {
+     "name": "exfil",
+     "found": [
+      "10.20.4.202 OUTLIER@09:03"
+     ]
+    }
+   ]
+  },
+  "default": {
+   "thresholds": {
+    "outlier": 0.9,
+    "cluster": 0.97,
+    "cap_outlier": null
+   },
+   "detection": {
+    "anomalies": 25,
+    "outliers": 19,
+    "clusters": 3,
+    "hosts": 25,
+    "rate": 0.0066
+   },
+   "truth": [
+    {
+     "name": "lateral",
+     "found": [
+      "10.20.0.19 OUTLIER@02:41"
+     ]
+    },
+    {
+     "name": "cluster",
+     "found": [
+      "10.20.1.85 OUTLIER+CLUSTER@03:00",
+      "10.20.1.86 OUTLIER+CLUSTER@03:00",
+      "10.20.1.87 OUTLIER+CLUSTER@03:00",
+      "10.20.1.88 OUTLIER+CLUSTER@03:00"
+     ]
+    },
+    {
+     "name": "admin",
+     "found": [
+      "10.20.3.163 OUTLIER@14:00"
+     ]
+    },
+    {
+     "name": "exfil",
+     "found": [
+      "10.20.4.202 OUTLIER@09:03"
+     ]
+    }
+   ]
+  }
+ },
+ "fp_rates": {
+  "tuned": {
+   "live_sessions": 3770,
+   "planted_sessions": 12,
+   "benign_sessions": 3758,
+   "flagged_all": 19,
+   "flagged_planted": 7,
+   "flagged_benign": 12,
+   "benign_rate_pct": 0.319,
+   "thresholds_applied": {
+    "cap_outlier 0.8565": 407,
+    "outlier 0.9062": 3363
+   },
+   "outlier_rule_mismatches": 0,
+   "cap_boundary_flag_vs_arithmetic_mismatches": 0,
+   "capped_120s": {
+    "definition": "start in [2026-11-07T00:00:00.000Z, 2026-11-07T00:02:00.000Z)",
+    "cohort": {
+     "all": {
+      "sessions": 395,
+      "flagged": 2,
+      "rate_pct": 0.506,
+      "outlier_flagged": 2,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8471
+      ]
+     },
+     "servers_10_30": {
+      "sessions": 375,
+      "flagged": 2,
+      "rate_pct": 0.533,
+      "outlier_flagged": 2,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8471
+      ]
+     },
+     "non_servers": {
+      "sessions": 20,
+      "flagged": 0,
+      "rate_pct": 0,
+      "outlier_flagged": 0,
+      "cluster_flagged": 0,
+      "flagged_nn_range": null
+     },
+     "benign": {
+      "sessions": 395,
+      "flagged": 2,
+      "rate_pct": 0.506,
+      "outlier_flagged": 2,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8471
+      ]
+     },
+     "planted_sessions": 0,
+     "thresholds_applied": {
+      "cap_outlier 0.8565": 395
+     },
+     "acceptance_le_1pct": true
+    },
+    "others": {
+     "all": {
+      "sessions": 3375,
+      "flagged": 17,
+      "rate_pct": 0.504,
+      "outlier_flagged": 11,
+      "cluster_flagged": 10,
+      "flagged_nn_range": [
+       0.6054,
+       0.9772
+      ]
+     },
+     "servers_10_30": {
+      "sessions": 0,
+      "flagged": 0,
+      "rate_pct": null,
+      "outlier_flagged": 0,
+      "cluster_flagged": 0,
+      "flagged_nn_range": null
+     },
+     "benign": {
+      "sessions": 3363,
+      "flagged": 10,
+      "rate_pct": 0.297,
+      "outlier_flagged": 4,
+      "cluster_flagged": 6,
+      "flagged_nn_range": [
+       0.8871,
+       0.9772
+      ]
+     },
+     "planted_sessions": 12,
+     "benign_flagged_by_host_kind": {
+      "workstation_10.20": 10
+     }
+    }
+   },
+   "cap_boundary": {
+    "definition": "the run's cap_boundary flag (start - floor(start/86400)*86400 < 1800 s)",
+    "cohort": {
+     "all": {
+      "sessions": 407,
+      "flagged": 2,
+      "rate_pct": 0.491,
+      "outlier_flagged": 2,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8471
+      ]
+     },
+     "servers_10_30": {
+      "sessions": 375,
+      "flagged": 2,
+      "rate_pct": 0.533,
+      "outlier_flagged": 2,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8471
+      ]
+     },
+     "non_servers": {
+      "sessions": 32,
+      "flagged": 0,
+      "rate_pct": 0,
+      "outlier_flagged": 0,
+      "cluster_flagged": 0,
+      "flagged_nn_range": null
+     },
+     "benign": {
+      "sessions": 407,
+      "flagged": 2,
+      "rate_pct": 0.491,
+      "outlier_flagged": 2,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8471
+      ]
+     },
+     "planted_sessions": 0,
+     "thresholds_applied": {
+      "cap_outlier 0.8565": 407
+     },
+     "acceptance_le_1pct": true
+    },
+    "others": {
+     "all": {
+      "sessions": 3363,
+      "flagged": 17,
+      "rate_pct": 0.506,
+      "outlier_flagged": 11,
+      "cluster_flagged": 10,
+      "flagged_nn_range": [
+       0.6054,
+       0.9772
+      ]
+     },
+     "servers_10_30": {
+      "sessions": 0,
+      "flagged": 0,
+      "rate_pct": null,
+      "outlier_flagged": 0,
+      "cluster_flagged": 0,
+      "flagged_nn_range": null
+     },
+     "benign": {
+      "sessions": 3351,
+      "flagged": 10,
+      "rate_pct": 0.298,
+      "outlier_flagged": 4,
+      "cluster_flagged": 6,
+      "flagged_nn_range": [
+       0.8871,
+       0.9772
+      ]
+     },
+     "planted_sessions": 12,
+     "benign_flagged_by_host_kind": {
+      "workstation_10.20": 10
+     }
+    }
+   },
+   "cap_boundary_minus_capped_120s": {
+    "definition": "cap_boundary and start >= 00:02:00Z",
+    "sessions": 12,
+    "flagged": 0,
+    "rate_pct": 0,
+    "outlier_flagged": 0,
+    "cluster_flagged": 0,
+    "flagged_nn_range": null,
+    "servers_10_30": 0
+   }
+  },
+  "default": {
+   "live_sessions": 3770,
+   "planted_sessions": 12,
+   "benign_sessions": 3758,
+   "flagged_all": 25,
+   "flagged_planted": 7,
+   "flagged_benign": 18,
+   "benign_rate_pct": 0.479,
+   "thresholds_applied": {
+    "outlier 0.9": 3770
+   },
+   "outlier_rule_mismatches": 0,
+   "cap_boundary_flag_vs_arithmetic_mismatches": 0,
+   "capped_120s": {
+    "definition": "start in [2026-11-07T00:00:00.000Z, 2026-11-07T00:02:00.000Z)",
+    "cohort": {
+     "all": {
+      "sessions": 395,
+      "flagged": 10,
+      "rate_pct": 2.532,
+      "outlier_flagged": 10,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8998
+      ]
+     },
+     "servers_10_30": {
+      "sessions": 375,
+      "flagged": 10,
+      "rate_pct": 2.667,
+      "outlier_flagged": 10,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8998
+      ]
+     },
+     "non_servers": {
+      "sessions": 20,
+      "flagged": 0,
+      "rate_pct": 0,
+      "outlier_flagged": 0,
+      "cluster_flagged": 0,
+      "flagged_nn_range": null
+     },
+     "benign": {
+      "sessions": 395,
+      "flagged": 10,
+      "rate_pct": 2.532,
+      "outlier_flagged": 10,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8998
+      ]
+     },
+     "planted_sessions": 0,
+     "thresholds_applied": {
+      "outlier 0.9": 395
+     },
+     "acceptance_le_1pct": false
+    },
+    "others": {
+     "all": {
+      "sessions": 3375,
+      "flagged": 15,
+      "rate_pct": 0.444,
+      "outlier_flagged": 9,
+      "cluster_flagged": 10,
+      "flagged_nn_range": [
+       0.6054,
+       0.9772
+      ]
+     },
+     "servers_10_30": {
+      "sessions": 0,
+      "flagged": 0,
+      "rate_pct": null,
+      "outlier_flagged": 0,
+      "cluster_flagged": 0,
+      "flagged_nn_range": null
+     },
+     "benign": {
+      "sessions": 3363,
+      "flagged": 8,
+      "rate_pct": 0.238,
+      "outlier_flagged": 2,
+      "cluster_flagged": 6,
+      "flagged_nn_range": [
+       0.8871,
+       0.9772
+      ]
+     },
+     "planted_sessions": 12,
+     "benign_flagged_by_host_kind": {
+      "workstation_10.20": 8
+     }
+    }
+   },
+   "cap_boundary": {
+    "definition": "the run's cap_boundary flag (start - floor(start/86400)*86400 < 1800 s)",
+    "cohort": {
+     "all": {
+      "sessions": 407,
+      "flagged": 10,
+      "rate_pct": 2.457,
+      "outlier_flagged": 10,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8998
+      ]
+     },
+     "servers_10_30": {
+      "sessions": 375,
+      "flagged": 10,
+      "rate_pct": 2.667,
+      "outlier_flagged": 10,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8998
+      ]
+     },
+     "non_servers": {
+      "sessions": 32,
+      "flagged": 0,
+      "rate_pct": 0,
+      "outlier_flagged": 0,
+      "cluster_flagged": 0,
+      "flagged_nn_range": null
+     },
+     "benign": {
+      "sessions": 407,
+      "flagged": 10,
+      "rate_pct": 2.457,
+      "outlier_flagged": 10,
+      "cluster_flagged": 0,
+      "flagged_nn_range": [
+       0.8439,
+       0.8998
+      ]
+     },
+     "planted_sessions": 0,
+     "thresholds_applied": {
+      "outlier 0.9": 407
+     },
+     "acceptance_le_1pct": false
+    },
+    "others": {
+     "all": {
+      "sessions": 3363,
+      "flagged": 15,
+      "rate_pct": 0.446,
+      "outlier_flagged": 9,
+      "cluster_flagged": 10,
+      "flagged_nn_range": [
+       0.6054,
+       0.9772
+      ]
+     },
+     "servers_10_30": {
+      "sessions": 0,
+      "flagged": 0,
+      "rate_pct": null,
+      "outlier_flagged": 0,
+      "cluster_flagged": 0,
+      "flagged_nn_range": null
+     },
+     "benign": {
+      "sessions": 3351,
+      "flagged": 8,
+      "rate_pct": 0.239,
+      "outlier_flagged": 2,
+      "cluster_flagged": 6,
+      "flagged_nn_range": [
+       0.8871,
+       0.9772
+      ]
+     },
+     "planted_sessions": 12,
+     "benign_flagged_by_host_kind": {
+      "workstation_10.20": 8
+     }
+    }
+   },
+   "cap_boundary_minus_capped_120s": {
+    "definition": "cap_boundary and start >= 00:02:00Z",
+    "sessions": 12,
+    "flagged": 0,
+    "rate_pct": 0,
+    "outlier_flagged": 0,
+    "cluster_flagged": 0,
+    "flagged_nn_range": null,
+    "servers_10_30": 0
+   }
+  },
+  "denominators": "live sessions of 2026-11-07 (3,770 = 3,758 benign + 12 sessions of the 7 planted source IPs in the truth file). 'flagged' = any type (OUTLIER or CLUSTER). 'benign' excludes every session of a planted source IP. capped_120s: start in [00:00:00Z, 00:02:00Z) (C2's definition); cap_boundary: the run's own cap_boundary flag (start within idle_gap 1800 s after 00:00Z), checked against the arithmetic (0 mismatches)."
+ },
+ "comparison_with_c2": {
+  "source": "<work>/c2b/capped_analysis_tuned.json, engine_tuned.json, triage_tuned.json, triage_default.json (results/triage_final_040.json)",
+  "c2_tuned_threshold": 0.8796,
+  "c2_capped_120s_tuned": "5/395 = 1.266% (servers 5/375 = 1.333%)",
+  "c2_capped_120s_default": "10/395 = 2.532%",
+  "c2_other_tuned": "13/3375 = 0.385%, benign 6/3363 = 0.178%",
+  "c2_other_default": "15/3375 = 0.444%, benign 8/3363 = 0.238%",
+  "c2_tune_stage_s": 1.38,
+  "c2_baseline_loo_nn_all_rows": {
+   "grid_start": {
+    "n": 1948,
+    "below_threshold": 17,
+    "below_threshold_pct": 0.873,
+    "p01": 0.8823,
+    "p05": 0.9298,
+    "p50": 0.9879
+   },
+   "other": {
+    "n": 16908,
+    "below_threshold": 20,
+    "below_threshold_pct": 0.118,
+    "p01": 0.941,
+    "p05": 0.9697,
+    "p50": 0.9963
+   },
+   "server_grid_start": {
+    "n": 1875,
+    "below_threshold": 17,
+    "below_threshold_pct": 0.907,
+    "p01": 0.8815,
+    "p05": 0.9285,
+    "p50": 0.9873
+   },
+   "server_other": {
+    "n": 0,
+    "below_threshold": 0,
+    "below_threshold_pct": null,
+    "p01": null,
+    "p05": null,
+    "p50": null
+   }
+  }
+ },
+ "triage_tuned": {
+  "inputs": {
+   "baseline": "<shm>/m1/aggs_baseline5.json",
+   "live": "<shm>/m1/aggs_live.json",
+   "truth": "splunk_app/stress/results/truth_2026-11-07.json",
+   "tune": true,
+   "day": "2026-11-07",
+   "capped_window_s": 120
+  },
+  "baseline": {
+   "sessions": 18856,
+   "grid_start_120s_sessions": 1948
+  },
+  "live": {
+   "sessions": 3770,
+   "hosts": 2194
+  },
+  "tune": {
+   "sampled": 3143,
+   "outlier": 0.9062,
+   "cluster": null,
+   "cap_outlier": 0.8565,
+   "cap_outlier_note": null,
+   "loo_nn": {
+    "1": 0.9233262465348382,
+    "5": 0.9631705481259543,
+    "50": 0.9960162956419341,
+    "0.5": 0.8995665958393463
+   },
+   "groups": {
+    "other": {
+     "sessions": 16826,
+     "sampled": 3366,
+     "loo_nn": {
+      "1": 0.9388482153203421,
+      "5": 0.9696635057377665,
+      "50": 0.9961630362187041,
+      "0.5": 0.9261796240232808
+     }
+    },
+    "cap_boundary": {
+     "sessions": 2030,
+     "sampled": 2030,
+     "loo_nn": {
+      "1": 0.882385669946015,
+      "5": 0.930625560118071,
+      "50": 0.9885348695214303,
+      "0.5": 0.876544174882598
+     }
+    }
+   }
+  },
+  "thresholds": {
+   "outlier": 0.9062,
+   "cluster": 0.97,
+   "cap_outlier": 0.8565
+  },
+  "cfg": {
+   "outlier_threshold": 0.9062,
+   "cap_outlier_threshold": 0.8565,
+   "cluster_threshold": 0.97,
+   "cluster_max_nn": 0.98,
+   "session_cap": 86400,
+   "idle_gap": 1800,
+   "window": 900
+  },
+  "run_session_params": {
+   "idle_gap": 1800,
+   "window": 900,
+   "min_flows": 5,
+   "session_cap": 86400,
+   "sources": "internal",
+   "internal_nets": [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "100.64.0.0/10",
+    "fc00::/7"
+   ]
+  },
+  "levels": {
+   "all": {
+    "likely": 1,
+    "suspected": 5,
+    "possible": 5,
+    "no_indication": 8
+   },
+   "planted": {
+    "likely": 1,
+    "suspected": 5,
+    "possible": 1
+   },
+   "benign": {
+    "possible": 4,
+    "no_indication": 8
+   },
+   "benign_level_x_exec": {
+    "possible / mixed_unknown": 1,
+    "possible / likely_scripted": 3,
+    "no_indication / mixed_unknown": 5,
+    "no_indication / likely_scripted": 3
+   },
+   "all_exec": {
+    "likely_scripted": 11,
+    "consistent_with_interactive": 2,
+    "mixed_unknown": 6
+   },
+   "all_quality": {
+    "good": 5,
+    "limited": 14
+   },
+   "all_score": {
+    "0": 8,
+    "3": 5,
+    "6": 5,
+    "10": 1
+   },
+   "benign_labels": {
+    "possible new management-service access": 4,
+    "no indication of attack-type activity": 8
+   }
+  },
+  "benign_signal_kinds": {
+   "novel_service": 7,
+   "novel_internal_peer": 6
+  },
+  "no_signal_benign": 3,
+  "summary": {
+   "anomalies": 19,
+   "outliers": 13,
+   "clusters": 3,
+   "hosts": 19,
+   "levels": {
+    "likely": 1,
+    "suspected": 5,
+    "possible": 5,
+    "unknown": 0,
+    "no_indication": 8
+   }
+  },
+  "flags": {
+   "planted": {
+    "sessions": 7,
+    "by_kind": {
+     "OUTLIER": 3,
+     "OUTLIER+CLUSTER": 4
+    }
+   },
+   "benign": {
+    "sessions": 12,
+    "by_kind": {
+     "OUTLIER": 6,
+     "CLUSTER": 6
+    },
+    "by_host_kind": {
+     "server_10.30": 2,
+     "workstation_10.20": 10
+    },
+    "outlier_only": 6,
+    "cluster_any": 6,
+    "list": [
+     {
+      "entity": "10.30.0.73",
+      "start": "2026-11-07T00:00:26.293Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8439,
+      "own": 0.7552,
+      "cluster": null,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ],
+      "level": "possible",
+      "label": "possible new management-service access",
+      "score": 3,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.8565
+     },
+     {
+      "entity": "10.20.6.250",
+      "start": "2026-11-07T12:33:46.434Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9593,
+      "own": 0.6651,
+      "cluster": "C3",
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ],
+      "level": "possible",
+      "label": "possible new management-service access",
+      "score": 3,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9062
+     },
+     {
+      "entity": "10.20.1.48",
+      "start": "2026-11-07T13:10:20.219Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9725,
+      "own": 0.78,
+      "cluster": "C3",
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ],
+      "level": "possible",
+      "label": "possible new management-service access",
+      "score": 3,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9062
+     },
+     {
+      "entity": "10.20.3.205",
+      "start": "2026-11-07T13:25:36.573Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9772,
+      "own": 0.7817,
+      "cluster": "C3",
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ],
+      "level": "possible",
+      "label": "possible new management-service access",
+      "score": 3,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9062
+     },
+     {
+      "entity": "10.30.0.232",
+      "start": "2026-11-07T00:00:05.339Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8471,
+      "own": 0.841,
+      "cluster": null,
+      "signals": [],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.8565
+     },
+     {
+      "entity": "10.20.0.166",
+      "start": "2026-11-07T07:11:50.370Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.969,
+      "own": 0.8289,
+      "cluster": "C2",
+      "signals": [
+       "novel_service"
+      ],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9062
+     },
+     {
+      "entity": "10.20.0.180",
+      "start": "2026-11-07T08:24:25.482Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.969,
+      "own": 0.8742,
+      "cluster": "C2",
+      "signals": [
+       "novel_service"
+      ],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9062
+     },
+     {
+      "entity": "10.20.6.232",
+      "start": "2026-11-07T09:08:16.499Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9684,
+      "own": 0.8328,
+      "cluster": "C2",
+      "signals": [
+       "novel_service"
+      ],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9062
+     },
+     {
+      "entity": "10.20.0.216",
+      "start": "2026-11-07T09:52:40.842Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.9016,
+      "own": 0.6496,
+      "cluster": null,
+      "signals": [],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9062
+     },
+     {
+      "entity": "10.20.4.46",
+      "start": "2026-11-07T09:53:02.253Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.9014,
+      "own": 0.6558,
+      "cluster": null,
+      "signals": [
+       "novel_internal_peer"
+      ],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9062
+     },
+     {
+      "entity": "10.20.3.22",
+      "start": "2026-11-07T16:10:38.728Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8871,
+      "own": 0.7825,
+      "cluster": null,
+      "signals": [],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9062
+     },
+     {
+      "entity": "10.20.0.214",
+      "start": "2026-11-07T17:11:49.664Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8872,
+      "own": 0.6439,
+      "cluster": null,
+      "signals": [
+       "novel_internal_peer"
+      ],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9062
+     }
+    ]
+   },
+   "planted_hosts_found": 7,
+   "planted_hosts_total": 7
+  },
+  "planted_triage": [
+   {
+    "entity": "10.20.0.19",
+    "attack": "lateral",
+    "session_id": "10.20.0.19@20261107T024124Z",
+    "start": "2026-11-07T02:41:24.566Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9062,
+    "nn_score": 0.6054,
+    "nn_session": "10.20.5.209@20261106T124057Z",
+    "own_history_score": 0.407,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "novel_service",
+     "periodic_beacon",
+     "horizontal_sweep",
+     "lateral_admin_fanout",
+     "large_upload",
+     "novel_internal_peer",
+     "novel_internal_subnet",
+     "rare_external_peer"
+    ],
+    "level": "likely",
+    "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+    "score": 10,
+    "patterns": [
+     "suspected horizontal scanning",
+     "possible lateral movement",
+     "possible exfiltration",
+     "possible command-and-control",
+     "possible new management-service access"
+    ],
+    "execution_class": "likely_scripted",
+    "execution_label": "Likely scripted automation",
+    "execution_reasons": [
+     "Systematic scanning: 81 hosts on 445/tcp",
+     "Regular timing: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)",
+     "Does not identify who created or controlled the tool."
+    ],
+    "adaptive_note": "Adaptive behaviour candidate: 2 new services were first contacted after the first fully blocked connection (at +14.1s), the first of them 57.3s later. Observed changes in targeting after unsuccessful connections are consistent with adaptive behaviour. Firewall telemetry cannot distinguish human adjustment, conventional automation and AI-assisted control. A blocked attempt may be invisible to the initiating tool except as a timeout, and a later change in traffic does not demonstrate that the operator observed the firewall's logged decision: correlation is not proof of response-driven adaptation.",
+    "evidence_quality": "good",
+    "evidence_quality_reasons": [
+     "Enough history and flows, and no warnings for this run."
+    ],
+    "attack_techniques": [
+     "T1021 Remote Services (possible)",
+     "T1046 Network Service Discovery (possible)",
+     "T1048 Exfiltration Over Alternative Protocol / T1041 Exfiltration Over C2 Channel (possible)",
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 3389/tcp, 5985/tcp",
+     "periodic_beacon: Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)",
+     "horizontal_sweep: Horizontal sweep: 81 hosts on 445/tcp",
+     "lateral_admin_fanout: Permitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts",
+     "large_upload: Lopsided outbound transfer: 143MB to 91.243.44.130",
+     "novel_internal_peer: Novel internal peers: 68 (10.0.2.13, 10.0.2.18, 10.0.2.24, 10.0.2.28 (+64 more))",
+     "novel_internal_subnet: First contact with internal subnets: 10.20.0.0/24, 10.20.1.0/24, 10.20.2.0/24, 10.20.3.0/24 (+4 more)",
+     "rare_external_peer: External peers no host in the baseline has used: 91.243.44.130"
+    ],
+    "summary": "Likely automated network activity from 10.20.0.19 targeting 109 IPs and 7 services. Attack assessment: likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns. Evidence: Horizontal sweep: 81 hosts on 445/tcp; Permitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts; Lopsided outbound transfer: 143MB to 91.243.44.130; Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals); External peers no host in the baseline has used: 91.243.44.130; New admin services permitted for this source IP: 3389/tcp (RDP port), 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.1.85",
+    "attack": "cluster",
+    "session_id": "10.20.1.85@20261107T030013Z",
+    "start": "2026-11-07T03:00:13.207Z",
+    "types": [
+     "OUTLIER",
+     "CLUSTER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9062,
+    "nn_score": 0.7563,
+    "nn_session": "10.20.6.5@20261105T130611Z",
+    "own_history_score": 0.5236,
+    "cluster": "C1",
+    "cluster_hosts": [
+     "10.20.1.85",
+     "10.20.1.86",
+     "10.20.1.87",
+     "10.20.1.88"
+    ],
+    "cluster_similarity": [
+     0.9852,
+     0.9956
+    ],
+    "signals": [
+     "novel_service",
+     "periodic_beacon",
+     "rare_external_peer",
+     "novel_internal_peer"
+    ],
+    "level": "suspected",
+    "label": "suspected: possible command-and-control and possible new management-service access",
+    "score": 6,
+    "patterns": [
+     "possible command-and-control",
+     "possible new management-service access"
+    ],
+    "execution_class": "likely_scripted",
+    "execution_label": "Likely scripted automation",
+    "execution_reasons": [
+     "Regular timing: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "Near-identical sessions from 4 source IPs (similarity 0.985\u20130.996): consistent with one tool, script or schedule, sanctioned or not.",
+     "Does not identify who created or controlled the tool."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "good",
+    "evidence_quality_reasons": [
+     "Enough history and flows, and no warnings for this run."
+    ],
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 5985/tcp, 8443/tcp",
+     "periodic_beacon: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "rare_external_peer: External peers no host in the baseline has used: 185.220.101.47",
+     "novel_internal_peer: Novel internal peers: 2 (10.0.2.11, 10.0.2.12)"
+    ],
+    "summary": "Likely automated network activity from 10.20.1.85 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.1.86",
+    "attack": "cluster",
+    "session_id": "10.20.1.86@20261107T030003Z",
+    "start": "2026-11-07T03:00:03.502Z",
+    "types": [
+     "OUTLIER",
+     "CLUSTER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9062,
+    "nn_score": 0.7695,
+    "nn_session": "10.20.6.5@20261105T130611Z",
+    "own_history_score": 0.6181,
+    "cluster": "C1",
+    "cluster_hosts": [
+     "10.20.1.85",
+     "10.20.1.86",
+     "10.20.1.87",
+     "10.20.1.88"
+    ],
+    "cluster_similarity": [
+     0.9852,
+     0.9956
+    ],
+    "signals": [
+     "novel_service",
+     "periodic_beacon",
+     "novel_internal_peer",
+     "rare_external_peer"
+    ],
+    "level": "suspected",
+    "label": "suspected: possible command-and-control and possible new management-service access",
+    "score": 6,
+    "patterns": [
+     "possible command-and-control",
+     "possible new management-service access"
+    ],
+    "execution_class": "likely_scripted",
+    "execution_label": "Likely scripted automation",
+    "execution_reasons": [
+     "Regular timing: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "Near-identical sessions from 4 source IPs (similarity 0.985\u20130.996): consistent with one tool, script or schedule, sanctioned or not.",
+     "Does not identify who created or controlled the tool."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "good",
+    "evidence_quality_reasons": [
+     "Enough history and flows, and no warnings for this run."
+    ],
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 5985/tcp, 8443/tcp",
+     "periodic_beacon: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "novel_internal_peer: Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13)",
+     "rare_external_peer: External peers no host in the baseline has used: 185.220.101.47"
+    ],
+    "summary": "Likely automated network activity from 10.20.1.86 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.1.87",
+    "attack": "cluster",
+    "session_id": "10.20.1.87@20261107T030003Z",
+    "start": "2026-11-07T03:00:03.551Z",
+    "types": [
+     "OUTLIER",
+     "CLUSTER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9062,
+    "nn_score": 0.7765,
+    "nn_session": "10.20.6.5@20261105T130611Z",
+    "own_history_score": 0.5558,
+    "cluster": "C1",
+    "cluster_hosts": [
+     "10.20.1.85",
+     "10.20.1.86",
+     "10.20.1.87",
+     "10.20.1.88"
+    ],
+    "cluster_similarity": [
+     0.9852,
+     0.9956
+    ],
+    "signals": [
+     "novel_service",
+     "periodic_beacon",
+     "novel_internal_peer",
+     "rare_external_peer"
+    ],
+    "level": "suspected",
+    "label": "suspected: possible command-and-control and possible new management-service access",
+    "score": 6,
+    "patterns": [
+     "possible command-and-control",
+     "possible new management-service access"
+    ],
+    "execution_class": "likely_scripted",
+    "execution_label": "Likely scripted automation",
+    "execution_reasons": [
+     "Regular timing: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "Near-identical sessions from 4 source IPs (similarity 0.985\u20130.996): consistent with one tool, script or schedule, sanctioned or not.",
+     "Does not identify who created or controlled the tool."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "good",
+    "evidence_quality_reasons": [
+     "Enough history and flows, and no warnings for this run."
+    ],
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 5985/tcp, 8443/tcp",
+     "periodic_beacon: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "novel_internal_peer: Novel internal peers: 3 (10.0.1.10, 10.0.2.11, 10.0.2.13)",
+     "rare_external_peer: External peers no host in the baseline has used: 185.220.101.47"
+    ],
+    "summary": "Likely automated network activity from 10.20.1.87 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.1.88",
+    "attack": "cluster",
+    "session_id": "10.20.1.88@20261107T030016Z",
+    "start": "2026-11-07T03:00:16.432Z",
+    "types": [
+     "OUTLIER",
+     "CLUSTER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9062,
+    "nn_score": 0.749,
+    "nn_session": "10.20.6.5@20261105T130611Z",
+    "own_history_score": 0.5777,
+    "cluster": "C1",
+    "cluster_hosts": [
+     "10.20.1.85",
+     "10.20.1.86",
+     "10.20.1.87",
+     "10.20.1.88"
+    ],
+    "cluster_similarity": [
+     0.9852,
+     0.9956
+    ],
+    "signals": [
+     "novel_service",
+     "periodic_beacon",
+     "rare_external_peer",
+     "novel_internal_peer"
+    ],
+    "level": "suspected",
+    "label": "suspected: possible command-and-control and possible new management-service access",
+    "score": 6,
+    "patterns": [
+     "possible command-and-control",
+     "possible new management-service access"
+    ],
+    "execution_class": "likely_scripted",
+    "execution_label": "Likely scripted automation",
+    "execution_reasons": [
+     "Regular timing: 185.220.101.47 443/tcp every 61s (cv 0.01 over 13 intervals)",
+     "Near-identical sessions from 4 source IPs (similarity 0.985\u20130.996): consistent with one tool, script or schedule, sanctioned or not.",
+     "Does not identify who created or controlled the tool."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "good",
+    "evidence_quality_reasons": [
+     "Enough history and flows, and no warnings for this run."
+    ],
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 5985/tcp, 8443/tcp",
+     "periodic_beacon: Metronomic periodic connections: 185.220.101.47 443/tcp every 61s (cv 0.01 over 13 intervals)",
+     "rare_external_peer: External peers no host in the baseline has used: 185.220.101.47",
+     "novel_internal_peer: Novel internal peers: 2 (10.0.1.10, 10.0.2.12)"
+    ],
+    "summary": "Likely automated network activity from 10.20.1.88 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 61s (cv 0.01 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.3.163",
+    "attack": "admin",
+    "session_id": "10.20.3.163@20261107T140056Z",
+    "start": "2026-11-07T14:00:56.559Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9062,
+    "nn_score": 0.7406,
+    "nn_session": "10.20.1.207@20261105T075023Z",
+    "own_history_score": 0.4849,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "novel_service",
+     "lateral_admin_fanout",
+     "novel_internal_peer"
+    ],
+    "level": "suspected",
+    "label": "suspected: possible lateral movement and possible new management-service access",
+    "score": 6,
+    "patterns": [
+     "possible lateral movement",
+     "possible new management-service access"
+    ],
+    "execution_class": "consistent_with_interactive",
+    "execution_label": "Consistent with interactive activity",
+    "execution_reasons": [
+     "Irregular timing: 2 connections with a timing CV of 0.5 or more over 5 or more intervals.",
+     "No machine-speed fan-out, systematic scanning or fixed-interval connections.",
+     "Low certainty from firewall logs alone: tools can emulate these patterns."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "711 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [
+     "T1021 Remote Services (possible)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 1433/tcp, 22/tcp, 3389/tcp",
+     "lateral_admin_fanout: Permitted admin-port fan-out (MSSQL/RDP/SSH ports) to 16 internal hosts",
+     "novel_internal_peer: Novel internal peers: 14 (10.0.2.11, 10.0.2.18, 10.0.2.24, 10.0.2.25 (+10 more))"
+    ],
+    "summary": "Network activity from 10.20.3.163 consistent with interactive use (low certainty), targeting 32 IPs and 12 services. Attack assessment: suspected: possible lateral movement and possible new management-service access. Evidence: Permitted admin-port fan-out (MSSQL/RDP/SSH ports) to 16 internal hosts; New admin services permitted for this source IP: 1433/tcp (MSSQL port), 22/tcp (SSH port), 3389/tcp (RDP port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.4.202",
+    "attack": "exfil",
+    "session_id": "10.20.4.202@20261107T090321Z",
+    "start": "2026-11-07T09:03:21.309Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9062,
+    "nn_score": 0.8376,
+    "nn_session": "10.20.3.151@20261103T072849Z",
+    "own_history_score": 0.7153,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "large_upload",
+     "rare_external_peer",
+     "novel_internal_peer"
+    ],
+    "level": "possible",
+    "label": "possible exfiltration",
+    "score": 3,
+    "patterns": [
+     "possible exfiltration"
+    ],
+    "execution_class": "consistent_with_interactive",
+    "execution_label": "Consistent with interactive activity",
+    "execution_reasons": [
+     "Irregular timing: 2 connections with a timing CV of 0.5 or more over 5 or more intervals.",
+     "No machine-speed fan-out, systematic scanning or fixed-interval connections.",
+     "Low certainty from firewall logs alone: tools can emulate these patterns."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "1654 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [
+     "T1048 Exfiltration Over Alternative Protocol / T1041 Exfiltration Over C2 Channel (possible)"
+    ],
+    "signal_texts": [
+     "large_upload: Lopsided outbound transfer: 2GB to 45.153.160.2",
+     "rare_external_peer: External peers no host in the baseline has used: 45.153.160.2",
+     "novel_internal_peer: Novel internal peers: 1 (10.0.2.40)"
+    ],
+    "summary": "Network activity from 10.20.4.202 consistent with interactive use (low certainty), targeting 24 IPs and 9 services. Attack assessment: possible exfiltration. Evidence: Lopsided outbound transfer: 2GB to 45.153.160.2. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   }
+  ],
+  "capped_120s": {
+   "definition": "live sessions with start in [2026-11-07T00:00:00Z, 2026-11-07T00:02:00Z)",
+   "sessions": 395,
+   "by_host_kind": {
+    "server_10.30": 375,
+    "other": 20
+   },
+   "with_prev_day_grid_session": 382,
+   "planted_sessions": 0,
+   "flagged": 2,
+   "flag_rate_pct": 0.506,
+   "flagged_by_kind": {
+    "OUTLIER": 2
+   },
+   "flagged_benign": 2,
+   "nn_dist": {
+    "n": 395,
+    "p01": 0.875,
+    "p05": 0.9202,
+    "p10": 0.9393,
+    "p50": 0.9874
+   },
+   "thresholds_applied": {
+    "0.8565": 395
+   },
+   "flagged_nn_range": [
+    0.8439,
+    0.8471
+   ],
+   "flagged_start_range": [
+    "2026-11-07T00:00:05.339Z",
+    "2026-11-07T00:00:26.293Z"
+   ],
+   "flagged_by_host_kind": {
+    "server_10.30": 2
+   },
+   "flagged_signal_kinds": {
+    "novel_service": 1,
+    "novel_internal_peer": 1
+   },
+   "flagged_no_signal": 1,
+   "flagged_levels": {
+    "no_indication": 1,
+    "possible": 1
+   },
+   "acceptance_le_1pct": true
+  },
+  "not_capped_120s": {
+   "sessions": 3375,
+   "flagged": 17,
+   "flag_rate_pct": 0.504,
+   "benign_sessions": 3363,
+   "flagged_benign": 10,
+   "flagged_by_host_kind": {
+    "workstation_10.20": 10
+   },
+   "flag_rate_benign_pct": 0.297,
+   "nn_dist": {
+    "n": 3375,
+    "p01": 0.9495,
+    "p05": 0.9709,
+    "p10": 0.9804,
+    "p50": 0.9961
+   }
+  },
+  "cap_boundary": {
+   "definition": "live sessions the run marks cap_boundary (start - floor(start/session_cap)*session_cap < idle_gap; 24 h cap, idle_gap 1800 s)",
+   "sessions": 407,
+   "by_host_kind": {
+    "server_10.30": 375,
+    "other": 32
+   },
+   "with_prev_day_grid_session": 386,
+   "planted_sessions": 0,
+   "flagged": 2,
+   "flag_rate_pct": 0.491,
+   "flagged_by_kind": {
+    "OUTLIER": 2
+   },
+   "flagged_benign": 2,
+   "nn_dist": {
+    "n": 407,
+    "p01": 0.8758,
+    "p05": 0.9243,
+    "p10": 0.94,
+    "p50": 0.9881
+   },
+   "thresholds_applied": {
+    "0.8565": 407
+   },
+   "flagged_nn_range": [
+    0.8439,
+    0.8471
+   ],
+   "flagged_start_range": [
+    "2026-11-07T00:00:05.339Z",
+    "2026-11-07T00:00:26.293Z"
+   ],
+   "flagged_by_host_kind": {
+    "server_10.30": 2
+   },
+   "flagged_signal_kinds": {
+    "novel_service": 1,
+    "novel_internal_peer": 1
+   },
+   "flagged_no_signal": 1,
+   "flagged_levels": {
+    "no_indication": 1,
+    "possible": 1
+   },
+   "acceptance_le_1pct": true
+  },
+  "not_cap_boundary": {
+   "sessions": 3363,
+   "flagged": 17,
+   "flag_rate_pct": 0.506,
+   "benign_sessions": 3351,
+   "flagged_benign": 10,
+   "flagged_by_host_kind": {
+    "workstation_10.20": 10
+   },
+   "flag_rate_benign_pct": 0.298,
+   "nn_dist": {
+    "n": 3363,
+    "p01": 0.9495,
+    "p05": 0.9709,
+    "p10": 0.9802,
+    "p50": 0.9961
+   }
+  },
+  "flagged_cap_boundary": [
+   {
+    "entity": "10.30.0.232",
+    "attack": null,
+    "session_id": "10.30.0.232@20261107T000005Z",
+    "start": "2026-11-07T00:00:05.339Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.8565,
+    "nn_score": 0.8471,
+    "nn_session": "10.30.0.223@20261105T000003Z",
+    "own_history_score": 0.841,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [],
+    "level": "no_indication",
+    "label": "no indication of attack-type activity",
+    "score": 0,
+    "patterns": [],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 83 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [],
+    "summary": "Network activity from 10.30.0.232 of undetermined execution type, targeting 3 IPs and 3 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 20,
+    "edges": 3,
+    "truncated": 83,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.0.223@20261105T000003Z",
+      "entity": "10.30.0.223",
+      "start": "2026-11-05T00:00:03.519Z",
+      "score": 0.8471,
+      "at_grid_120s": true,
+      "flows": 30,
+      "signals": []
+     },
+     {
+      "session_id": "10.30.0.104@20261103T000015Z",
+      "entity": "10.30.0.104",
+      "start": "2026-11-03T00:00:15.338Z",
+      "score": 0.8428,
+      "at_grid_120s": true,
+      "flows": 25,
+      "signals": [
+       "new_host"
+      ]
+     },
+     {
+      "session_id": "10.30.1.24@20261106T000027Z",
+      "entity": "10.30.1.24",
+      "start": "2026-11-06T00:00:27.328Z",
+      "score": 0.8417,
+      "at_grid_120s": true,
+      "flows": 18,
+      "signals": []
+     }
+    ]
+   },
+   {
+    "entity": "10.30.0.73",
+    "attack": null,
+    "session_id": "10.30.0.73@20261107T000026Z",
+    "start": "2026-11-07T00:00:26.293Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.8565,
+    "nn_score": 0.8439,
+    "nn_session": "10.30.0.232@20261105T000026Z",
+    "own_history_score": 0.7552,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "novel_service",
+     "novel_internal_peer"
+    ],
+    "level": "possible",
+    "label": "possible new management-service access",
+    "score": 3,
+    "patterns": [
+     "possible new management-service access"
+    ],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 73 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 1433/tcp",
+     "novel_internal_peer: Novel internal peers: 1 (10.0.2.32)"
+    ],
+    "summary": "Network activity from 10.30.0.73 of undetermined execution type, targeting 2 IPs and 2 services. Attack assessment: possible new management-service access. Evidence: New admin service permitted for this source IP: 1433/tcp (MSSQL port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 18,
+    "edges": 2,
+    "truncated": 73,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.0.232@20261105T000026Z",
+      "entity": "10.30.0.232",
+      "start": "2026-11-05T00:00:26.958Z",
+      "score": 0.8439,
+      "at_grid_120s": true,
+      "flows": 17,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ]
+     },
+     {
+      "session_id": "10.20.6.139@20261103T162945Z",
+      "entity": "10.20.6.139",
+      "start": "2026-11-03T16:29:45.427Z",
+      "score": 0.8393,
+      "at_grid_120s": false,
+      "flows": 5,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ]
+     },
+     {
+      "session_id": "10.20.1.86@20261104T092843Z",
+      "entity": "10.20.1.86",
+      "start": "2026-11-04T09:28:43.773Z",
+      "score": 0.8241,
+      "at_grid_120s": false,
+      "flows": 8,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "triage_default": {
+  "inputs": {
+   "baseline": "<shm>/m1/aggs_baseline5.json",
+   "live": "<shm>/m1/aggs_live.json",
+   "truth": "splunk_app/stress/results/truth_2026-11-07.json",
+   "tune": false,
+   "day": "2026-11-07",
+   "capped_window_s": 120
+  },
+  "baseline": {
+   "sessions": 18856,
+   "grid_start_120s_sessions": 1948
+  },
+  "live": {
+   "sessions": 3770,
+   "hosts": 2194
+  },
+  "tune": null,
+  "thresholds": {
+   "outlier": 0.9,
+   "cluster": 0.97,
+   "cap_outlier": null
+  },
+  "cfg": {
+   "outlier_threshold": 0.9,
+   "cap_outlier_threshold": null,
+   "cluster_threshold": 0.97,
+   "cluster_max_nn": 0.98,
+   "session_cap": 86400,
+   "idle_gap": 1800,
+   "window": 900
+  },
+  "run_session_params": {
+   "idle_gap": 1800,
+   "window": 900,
+   "min_flows": 5,
+   "session_cap": 86400,
+   "sources": "internal",
+   "internal_nets": [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "100.64.0.0/10",
+    "fc00::/7"
+   ]
+  },
+  "levels": {
+   "all": {
+    "likely": 1,
+    "suspected": 5,
+    "possible": 7,
+    "no_indication": 12
+   },
+   "planted": {
+    "likely": 1,
+    "suspected": 5,
+    "possible": 1
+   },
+   "benign": {
+    "possible": 6,
+    "no_indication": 12
+   },
+   "benign_level_x_exec": {
+    "possible / mixed_unknown": 3,
+    "possible / likely_scripted": 3,
+    "no_indication / mixed_unknown": 9,
+    "no_indication / likely_scripted": 3
+   },
+   "all_exec": {
+    "likely_scripted": 11,
+    "consistent_with_interactive": 2,
+    "mixed_unknown": 12
+   },
+   "all_quality": {
+    "good": 5,
+    "limited": 20
+   },
+   "all_score": {
+    "0": 12,
+    "3": 7,
+    "6": 5,
+    "10": 1
+   },
+   "benign_labels": {
+    "possible new management-service access": 6,
+    "no indication of attack-type activity": 12
+   }
+  },
+  "benign_signal_kinds": {
+   "novel_service": 9,
+   "novel_internal_subnet": 1,
+   "novel_internal_peer": 8
+  },
+  "no_signal_benign": 7,
+  "summary": {
+   "anomalies": 25,
+   "outliers": 19,
+   "clusters": 3,
+   "hosts": 25,
+   "levels": {
+    "likely": 1,
+    "suspected": 5,
+    "possible": 7,
+    "unknown": 0,
+    "no_indication": 12
+   }
+  },
+  "flags": {
+   "planted": {
+    "sessions": 7,
+    "by_kind": {
+     "OUTLIER": 3,
+     "OUTLIER+CLUSTER": 4
+    }
+   },
+   "benign": {
+    "sessions": 18,
+    "by_kind": {
+     "OUTLIER": 12,
+     "CLUSTER": 6
+    },
+    "by_host_kind": {
+     "server_10.30": 10,
+     "workstation_10.20": 8
+    },
+    "outlier_only": 12,
+    "cluster_any": 6,
+    "list": [
+     {
+      "entity": "10.30.0.39",
+      "start": "2026-11-07T00:00:03.617Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8998,
+      "own": 0.75,
+      "cluster": null,
+      "signals": [
+       "novel_service",
+       "novel_internal_subnet",
+       "novel_internal_peer"
+      ],
+      "level": "possible",
+      "label": "possible new management-service access",
+      "score": 3,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.30.0.34",
+      "start": "2026-11-07T00:00:06.047Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.875,
+      "own": 0.6984,
+      "cluster": null,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ],
+      "level": "possible",
+      "label": "possible new management-service access",
+      "score": 3,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.30.0.73",
+      "start": "2026-11-07T00:00:26.293Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8439,
+      "own": 0.7552,
+      "cluster": null,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ],
+      "level": "possible",
+      "label": "possible new management-service access",
+      "score": 3,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.20.6.250",
+      "start": "2026-11-07T12:33:46.434Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9593,
+      "own": 0.6651,
+      "cluster": "C3",
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ],
+      "level": "possible",
+      "label": "possible new management-service access",
+      "score": 3,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.20.1.48",
+      "start": "2026-11-07T13:10:20.219Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9725,
+      "own": 0.78,
+      "cluster": "C3",
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ],
+      "level": "possible",
+      "label": "possible new management-service access",
+      "score": 3,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.20.3.205",
+      "start": "2026-11-07T13:25:36.573Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9772,
+      "own": 0.7817,
+      "cluster": "C3",
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ],
+      "level": "possible",
+      "label": "possible new management-service access",
+      "score": 3,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.30.0.193",
+      "start": "2026-11-07T00:00:04.427Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8963,
+      "own": 0.8955,
+      "cluster": null,
+      "signals": [],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.30.0.232",
+      "start": "2026-11-07T00:00:05.339Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8471,
+      "own": 0.841,
+      "cluster": null,
+      "signals": [],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.30.0.125",
+      "start": "2026-11-07T00:00:10.349Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8758,
+      "own": 0.8237,
+      "cluster": null,
+      "signals": [],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.30.0.224",
+      "start": "2026-11-07T00:00:11.120Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8965,
+      "own": 0.781,
+      "cluster": null,
+      "signals": [],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.30.1.24",
+      "start": "2026-11-07T00:00:12.394Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8939,
+      "own": 0.7439,
+      "cluster": null,
+      "signals": [],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.30.1.14",
+      "start": "2026-11-07T00:00:25.159Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8617,
+      "own": 0.7847,
+      "cluster": null,
+      "signals": [
+       "novel_internal_peer"
+      ],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.30.0.4",
+      "start": "2026-11-07T00:00:26.881Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8959,
+      "own": 0.751,
+      "cluster": null,
+      "signals": [],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": true,
+      "cap_boundary": true,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.20.0.166",
+      "start": "2026-11-07T07:11:50.370Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.969,
+      "own": 0.8289,
+      "cluster": "C2",
+      "signals": [
+       "novel_service"
+      ],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.20.0.180",
+      "start": "2026-11-07T08:24:25.482Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.969,
+      "own": 0.8742,
+      "cluster": "C2",
+      "signals": [
+       "novel_service"
+      ],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.20.6.232",
+      "start": "2026-11-07T09:08:16.499Z",
+      "types": [
+       "CLUSTER"
+      ],
+      "nn": 0.9684,
+      "own": 0.8328,
+      "cluster": "C2",
+      "signals": [
+       "novel_service"
+      ],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "likely_scripted",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.20.3.22",
+      "start": "2026-11-07T16:10:38.728Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8871,
+      "own": 0.7825,
+      "cluster": null,
+      "signals": [],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9
+     },
+     {
+      "entity": "10.20.0.214",
+      "start": "2026-11-07T17:11:49.664Z",
+      "types": [
+       "OUTLIER"
+      ],
+      "nn": 0.8872,
+      "own": 0.6439,
+      "cluster": null,
+      "signals": [
+       "novel_internal_peer"
+      ],
+      "level": "no_indication",
+      "label": "no indication of attack-type activity",
+      "score": 0,
+      "exec": "mixed_unknown",
+      "capped_120s": false,
+      "cap_boundary": false,
+      "outlier_threshold_applied": 0.9
+     }
+    ]
+   },
+   "planted_hosts_found": 7,
+   "planted_hosts_total": 7
+  },
+  "planted_triage": [
+   {
+    "entity": "10.20.0.19",
+    "attack": "lateral",
+    "session_id": "10.20.0.19@20261107T024124Z",
+    "start": "2026-11-07T02:41:24.566Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.6054,
+    "nn_session": "10.20.5.209@20261106T124057Z",
+    "own_history_score": 0.407,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "novel_service",
+     "periodic_beacon",
+     "horizontal_sweep",
+     "lateral_admin_fanout",
+     "large_upload",
+     "novel_internal_peer",
+     "novel_internal_subnet",
+     "rare_external_peer"
+    ],
+    "level": "likely",
+    "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+    "score": 10,
+    "patterns": [
+     "suspected horizontal scanning",
+     "possible lateral movement",
+     "possible exfiltration",
+     "possible command-and-control",
+     "possible new management-service access"
+    ],
+    "execution_class": "likely_scripted",
+    "execution_label": "Likely scripted automation",
+    "execution_reasons": [
+     "Systematic scanning: 81 hosts on 445/tcp",
+     "Regular timing: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)",
+     "Does not identify who created or controlled the tool."
+    ],
+    "adaptive_note": "Adaptive behaviour candidate: 2 new services were first contacted after the first fully blocked connection (at +14.1s), the first of them 57.3s later. Observed changes in targeting after unsuccessful connections are consistent with adaptive behaviour. Firewall telemetry cannot distinguish human adjustment, conventional automation and AI-assisted control. A blocked attempt may be invisible to the initiating tool except as a timeout, and a later change in traffic does not demonstrate that the operator observed the firewall's logged decision: correlation is not proof of response-driven adaptation.",
+    "evidence_quality": "good",
+    "evidence_quality_reasons": [
+     "Enough history and flows, and no warnings for this run."
+    ],
+    "attack_techniques": [
+     "T1021 Remote Services (possible)",
+     "T1046 Network Service Discovery (possible)",
+     "T1048 Exfiltration Over Alternative Protocol / T1041 Exfiltration Over C2 Channel (possible)",
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 3389/tcp, 5985/tcp",
+     "periodic_beacon: Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)",
+     "horizontal_sweep: Horizontal sweep: 81 hosts on 445/tcp",
+     "lateral_admin_fanout: Permitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts",
+     "large_upload: Lopsided outbound transfer: 143MB to 91.243.44.130",
+     "novel_internal_peer: Novel internal peers: 68 (10.0.2.13, 10.0.2.18, 10.0.2.24, 10.0.2.28 (+64 more))",
+     "novel_internal_subnet: First contact with internal subnets: 10.20.0.0/24, 10.20.1.0/24, 10.20.2.0/24, 10.20.3.0/24 (+4 more)",
+     "rare_external_peer: External peers no host in the baseline has used: 91.243.44.130"
+    ],
+    "summary": "Likely automated network activity from 10.20.0.19 targeting 109 IPs and 7 services. Attack assessment: likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns. Evidence: Horizontal sweep: 81 hosts on 445/tcp; Permitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts; Lopsided outbound transfer: 143MB to 91.243.44.130; Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals); External peers no host in the baseline has used: 91.243.44.130; New admin services permitted for this source IP: 3389/tcp (RDP port), 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.1.85",
+    "attack": "cluster",
+    "session_id": "10.20.1.85@20261107T030013Z",
+    "start": "2026-11-07T03:00:13.207Z",
+    "types": [
+     "OUTLIER",
+     "CLUSTER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.7563,
+    "nn_session": "10.20.6.5@20261105T130611Z",
+    "own_history_score": 0.5236,
+    "cluster": "C1",
+    "cluster_hosts": [
+     "10.20.1.85",
+     "10.20.1.86",
+     "10.20.1.87",
+     "10.20.1.88"
+    ],
+    "cluster_similarity": [
+     0.9852,
+     0.9956
+    ],
+    "signals": [
+     "novel_service",
+     "periodic_beacon",
+     "rare_external_peer",
+     "novel_internal_peer"
+    ],
+    "level": "suspected",
+    "label": "suspected: possible command-and-control and possible new management-service access",
+    "score": 6,
+    "patterns": [
+     "possible command-and-control",
+     "possible new management-service access"
+    ],
+    "execution_class": "likely_scripted",
+    "execution_label": "Likely scripted automation",
+    "execution_reasons": [
+     "Regular timing: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "Near-identical sessions from 4 source IPs (similarity 0.985\u20130.996): consistent with one tool, script or schedule, sanctioned or not.",
+     "Does not identify who created or controlled the tool."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "good",
+    "evidence_quality_reasons": [
+     "Enough history and flows, and no warnings for this run."
+    ],
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 5985/tcp, 8443/tcp",
+     "periodic_beacon: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "rare_external_peer: External peers no host in the baseline has used: 185.220.101.47",
+     "novel_internal_peer: Novel internal peers: 2 (10.0.2.11, 10.0.2.12)"
+    ],
+    "summary": "Likely automated network activity from 10.20.1.85 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.1.86",
+    "attack": "cluster",
+    "session_id": "10.20.1.86@20261107T030003Z",
+    "start": "2026-11-07T03:00:03.502Z",
+    "types": [
+     "OUTLIER",
+     "CLUSTER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.7695,
+    "nn_session": "10.20.6.5@20261105T130611Z",
+    "own_history_score": 0.6181,
+    "cluster": "C1",
+    "cluster_hosts": [
+     "10.20.1.85",
+     "10.20.1.86",
+     "10.20.1.87",
+     "10.20.1.88"
+    ],
+    "cluster_similarity": [
+     0.9852,
+     0.9956
+    ],
+    "signals": [
+     "novel_service",
+     "periodic_beacon",
+     "novel_internal_peer",
+     "rare_external_peer"
+    ],
+    "level": "suspected",
+    "label": "suspected: possible command-and-control and possible new management-service access",
+    "score": 6,
+    "patterns": [
+     "possible command-and-control",
+     "possible new management-service access"
+    ],
+    "execution_class": "likely_scripted",
+    "execution_label": "Likely scripted automation",
+    "execution_reasons": [
+     "Regular timing: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "Near-identical sessions from 4 source IPs (similarity 0.985\u20130.996): consistent with one tool, script or schedule, sanctioned or not.",
+     "Does not identify who created or controlled the tool."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "good",
+    "evidence_quality_reasons": [
+     "Enough history and flows, and no warnings for this run."
+    ],
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 5985/tcp, 8443/tcp",
+     "periodic_beacon: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "novel_internal_peer: Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13)",
+     "rare_external_peer: External peers no host in the baseline has used: 185.220.101.47"
+    ],
+    "summary": "Likely automated network activity from 10.20.1.86 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.1.87",
+    "attack": "cluster",
+    "session_id": "10.20.1.87@20261107T030003Z",
+    "start": "2026-11-07T03:00:03.551Z",
+    "types": [
+     "OUTLIER",
+     "CLUSTER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.7765,
+    "nn_session": "10.20.6.5@20261105T130611Z",
+    "own_history_score": 0.5558,
+    "cluster": "C1",
+    "cluster_hosts": [
+     "10.20.1.85",
+     "10.20.1.86",
+     "10.20.1.87",
+     "10.20.1.88"
+    ],
+    "cluster_similarity": [
+     0.9852,
+     0.9956
+    ],
+    "signals": [
+     "novel_service",
+     "periodic_beacon",
+     "novel_internal_peer",
+     "rare_external_peer"
+    ],
+    "level": "suspected",
+    "label": "suspected: possible command-and-control and possible new management-service access",
+    "score": 6,
+    "patterns": [
+     "possible command-and-control",
+     "possible new management-service access"
+    ],
+    "execution_class": "likely_scripted",
+    "execution_label": "Likely scripted automation",
+    "execution_reasons": [
+     "Regular timing: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "Near-identical sessions from 4 source IPs (similarity 0.985\u20130.996): consistent with one tool, script or schedule, sanctioned or not.",
+     "Does not identify who created or controlled the tool."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "good",
+    "evidence_quality_reasons": [
+     "Enough history and flows, and no warnings for this run."
+    ],
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 5985/tcp, 8443/tcp",
+     "periodic_beacon: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "novel_internal_peer: Novel internal peers: 3 (10.0.1.10, 10.0.2.11, 10.0.2.13)",
+     "rare_external_peer: External peers no host in the baseline has used: 185.220.101.47"
+    ],
+    "summary": "Likely automated network activity from 10.20.1.87 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.1.88",
+    "attack": "cluster",
+    "session_id": "10.20.1.88@20261107T030016Z",
+    "start": "2026-11-07T03:00:16.432Z",
+    "types": [
+     "OUTLIER",
+     "CLUSTER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.749,
+    "nn_session": "10.20.6.5@20261105T130611Z",
+    "own_history_score": 0.5777,
+    "cluster": "C1",
+    "cluster_hosts": [
+     "10.20.1.85",
+     "10.20.1.86",
+     "10.20.1.87",
+     "10.20.1.88"
+    ],
+    "cluster_similarity": [
+     0.9852,
+     0.9956
+    ],
+    "signals": [
+     "novel_service",
+     "periodic_beacon",
+     "rare_external_peer",
+     "novel_internal_peer"
+    ],
+    "level": "suspected",
+    "label": "suspected: possible command-and-control and possible new management-service access",
+    "score": 6,
+    "patterns": [
+     "possible command-and-control",
+     "possible new management-service access"
+    ],
+    "execution_class": "likely_scripted",
+    "execution_label": "Likely scripted automation",
+    "execution_reasons": [
+     "Regular timing: 185.220.101.47 443/tcp every 61s (cv 0.01 over 13 intervals)",
+     "Near-identical sessions from 4 source IPs (similarity 0.985\u20130.996): consistent with one tool, script or schedule, sanctioned or not.",
+     "Does not identify who created or controlled the tool."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "good",
+    "evidence_quality_reasons": [
+     "Enough history and flows, and no warnings for this run."
+    ],
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 5985/tcp, 8443/tcp",
+     "periodic_beacon: Metronomic periodic connections: 185.220.101.47 443/tcp every 61s (cv 0.01 over 13 intervals)",
+     "rare_external_peer: External peers no host in the baseline has used: 185.220.101.47",
+     "novel_internal_peer: Novel internal peers: 2 (10.0.1.10, 10.0.2.12)"
+    ],
+    "summary": "Likely automated network activity from 10.20.1.88 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 61s (cv 0.01 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.3.163",
+    "attack": "admin",
+    "session_id": "10.20.3.163@20261107T140056Z",
+    "start": "2026-11-07T14:00:56.559Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.7406,
+    "nn_session": "10.20.1.207@20261105T075023Z",
+    "own_history_score": 0.4849,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "novel_service",
+     "lateral_admin_fanout",
+     "novel_internal_peer"
+    ],
+    "level": "suspected",
+    "label": "suspected: possible lateral movement and possible new management-service access",
+    "score": 6,
+    "patterns": [
+     "possible lateral movement",
+     "possible new management-service access"
+    ],
+    "execution_class": "consistent_with_interactive",
+    "execution_label": "Consistent with interactive activity",
+    "execution_reasons": [
+     "Irregular timing: 2 connections with a timing CV of 0.5 or more over 5 or more intervals.",
+     "No machine-speed fan-out, systematic scanning or fixed-interval connections.",
+     "Low certainty from firewall logs alone: tools can emulate these patterns."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "711 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [
+     "T1021 Remote Services (possible)"
+    ],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 1433/tcp, 22/tcp, 3389/tcp",
+     "lateral_admin_fanout: Permitted admin-port fan-out (MSSQL/RDP/SSH ports) to 16 internal hosts",
+     "novel_internal_peer: Novel internal peers: 14 (10.0.2.11, 10.0.2.18, 10.0.2.24, 10.0.2.25 (+10 more))"
+    ],
+    "summary": "Network activity from 10.20.3.163 consistent with interactive use (low certainty), targeting 32 IPs and 12 services. Attack assessment: suspected: possible lateral movement and possible new management-service access. Evidence: Permitted admin-port fan-out (MSSQL/RDP/SSH ports) to 16 internal hosts; New admin services permitted for this source IP: 1433/tcp (MSSQL port), 22/tcp (SSH port), 3389/tcp (RDP port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   {
+    "entity": "10.20.4.202",
+    "attack": "exfil",
+    "session_id": "10.20.4.202@20261107T090321Z",
+    "start": "2026-11-07T09:03:21.309Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": false,
+    "capped_120s": false,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.8376,
+    "nn_session": "10.20.3.151@20261103T072849Z",
+    "own_history_score": 0.7153,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "large_upload",
+     "rare_external_peer",
+     "novel_internal_peer"
+    ],
+    "level": "possible",
+    "label": "possible exfiltration",
+    "score": 3,
+    "patterns": [
+     "possible exfiltration"
+    ],
+    "execution_class": "consistent_with_interactive",
+    "execution_label": "Consistent with interactive activity",
+    "execution_reasons": [
+     "Irregular timing: 2 connections with a timing CV of 0.5 or more over 5 or more intervals.",
+     "No machine-speed fan-out, systematic scanning or fixed-interval connections.",
+     "Low certainty from firewall logs alone: tools can emulate these patterns."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "1654 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [
+     "T1048 Exfiltration Over Alternative Protocol / T1041 Exfiltration Over C2 Channel (possible)"
+    ],
+    "signal_texts": [
+     "large_upload: Lopsided outbound transfer: 2GB to 45.153.160.2",
+     "rare_external_peer: External peers no host in the baseline has used: 45.153.160.2",
+     "novel_internal_peer: Novel internal peers: 1 (10.0.2.40)"
+    ],
+    "summary": "Network activity from 10.20.4.202 consistent with interactive use (low certainty), targeting 24 IPs and 9 services. Attack assessment: possible exfiltration. Evidence: Lopsided outbound transfer: 2GB to 45.153.160.2. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   }
+  ],
+  "capped_120s": {
+   "definition": "live sessions with start in [2026-11-07T00:00:00Z, 2026-11-07T00:02:00Z)",
+   "sessions": 395,
+   "by_host_kind": {
+    "server_10.30": 375,
+    "other": 20
+   },
+   "with_prev_day_grid_session": 382,
+   "planted_sessions": 0,
+   "flagged": 10,
+   "flag_rate_pct": 2.532,
+   "flagged_by_kind": {
+    "OUTLIER": 10
+   },
+   "flagged_benign": 10,
+   "nn_dist": {
+    "n": 395,
+    "p01": 0.875,
+    "p05": 0.9202,
+    "p10": 0.9393,
+    "p50": 0.9874
+   },
+   "thresholds_applied": {
+    "0.9": 395
+   },
+   "flagged_nn_range": [
+    0.8439,
+    0.8998
+   ],
+   "flagged_start_range": [
+    "2026-11-07T00:00:03.617Z",
+    "2026-11-07T00:00:26.881Z"
+   ],
+   "flagged_by_host_kind": {
+    "server_10.30": 10
+   },
+   "flagged_signal_kinds": {
+    "novel_service": 3,
+    "novel_internal_subnet": 1,
+    "novel_internal_peer": 4
+   },
+   "flagged_no_signal": 6,
+   "flagged_levels": {
+    "possible": 3,
+    "no_indication": 7
+   },
+   "acceptance_le_1pct": false
+  },
+  "not_capped_120s": {
+   "sessions": 3375,
+   "flagged": 15,
+   "flag_rate_pct": 0.444,
+   "benign_sessions": 3363,
+   "flagged_benign": 8,
+   "flagged_by_host_kind": {
+    "workstation_10.20": 8
+   },
+   "flag_rate_benign_pct": 0.238,
+   "nn_dist": {
+    "n": 3375,
+    "p01": 0.9495,
+    "p05": 0.9709,
+    "p10": 0.9804,
+    "p50": 0.9961
+   }
+  },
+  "cap_boundary": {
+   "definition": "live sessions the run marks cap_boundary (start - floor(start/session_cap)*session_cap < idle_gap; 24 h cap, idle_gap 1800 s)",
+   "sessions": 407,
+   "by_host_kind": {
+    "server_10.30": 375,
+    "other": 32
+   },
+   "with_prev_day_grid_session": 386,
+   "planted_sessions": 0,
+   "flagged": 10,
+   "flag_rate_pct": 2.457,
+   "flagged_by_kind": {
+    "OUTLIER": 10
+   },
+   "flagged_benign": 10,
+   "nn_dist": {
+    "n": 407,
+    "p01": 0.8758,
+    "p05": 0.9243,
+    "p10": 0.94,
+    "p50": 0.9881
+   },
+   "thresholds_applied": {
+    "0.9": 407
+   },
+   "flagged_nn_range": [
+    0.8439,
+    0.8998
+   ],
+   "flagged_start_range": [
+    "2026-11-07T00:00:03.617Z",
+    "2026-11-07T00:00:26.881Z"
+   ],
+   "flagged_by_host_kind": {
+    "server_10.30": 10
+   },
+   "flagged_signal_kinds": {
+    "novel_service": 3,
+    "novel_internal_subnet": 1,
+    "novel_internal_peer": 4
+   },
+   "flagged_no_signal": 6,
+   "flagged_levels": {
+    "possible": 3,
+    "no_indication": 7
+   },
+   "acceptance_le_1pct": false
+  },
+  "not_cap_boundary": {
+   "sessions": 3363,
+   "flagged": 15,
+   "flag_rate_pct": 0.446,
+   "benign_sessions": 3351,
+   "flagged_benign": 8,
+   "flagged_by_host_kind": {
+    "workstation_10.20": 8
+   },
+   "flag_rate_benign_pct": 0.239,
+   "nn_dist": {
+    "n": 3363,
+    "p01": 0.9495,
+    "p05": 0.9709,
+    "p10": 0.9802,
+    "p50": 0.9961
+   }
+  },
+  "flagged_cap_boundary": [
+   {
+    "entity": "10.30.0.39",
+    "attack": null,
+    "session_id": "10.30.0.39@20261107T000003Z",
+    "start": "2026-11-07T00:00:03.617Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.8998,
+    "nn_session": "10.30.0.134@20261105T000019Z",
+    "own_history_score": 0.75,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "novel_service",
+     "novel_internal_subnet",
+     "novel_internal_peer"
+    ],
+    "level": "possible",
+    "label": "possible new management-service access",
+    "score": 3,
+    "patterns": [
+     "possible new management-service access"
+    ],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 95 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 445/tcp",
+     "novel_internal_subnet: First contact with internal subnets: 10.0.1.0/24",
+     "novel_internal_peer: Novel internal peers: 2 (10.0.1.16, 10.0.2.56)"
+    ],
+    "summary": "Network activity from 10.30.0.39 of undetermined execution type, targeting 8 IPs and 6 services. Attack assessment: possible new management-service access. Evidence: New admin service permitted for this source IP: 445/tcp (SMB port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 30,
+    "edges": 8,
+    "truncated": 95,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.0.134@20261105T000019Z",
+      "entity": "10.30.0.134",
+      "start": "2026-11-05T00:00:19.999Z",
+      "score": 0.8998,
+      "at_grid_120s": true,
+      "flows": 18,
+      "signals": [
+       "novel_service",
+       "novel_internal_subnet",
+       "novel_internal_peer"
+      ]
+     },
+     {
+      "session_id": "10.30.1.86@20261106T000006Z",
+      "entity": "10.30.1.86",
+      "start": "2026-11-06T00:00:06.618Z",
+      "score": 0.89,
+      "at_grid_120s": true,
+      "flows": 24,
+      "signals": [
+       "novel_service",
+       "novel_internal_subnet",
+       "novel_internal_peer"
+      ]
+     },
+     {
+      "session_id": "10.30.0.73@20261105T000006Z",
+      "entity": "10.30.0.73",
+      "start": "2026-11-05T00:00:06.485Z",
+      "score": 0.8547,
+      "at_grid_120s": true,
+      "flows": 20,
+      "signals": [
+       "novel_service",
+       "novel_internal_subnet",
+       "novel_internal_peer"
+      ]
+     }
+    ]
+   },
+   {
+    "entity": "10.30.0.193",
+    "attack": null,
+    "session_id": "10.30.0.193@20261107T000004Z",
+    "start": "2026-11-07T00:00:04.427Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.8963,
+    "nn_session": "10.30.1.22@20261106T000009Z",
+    "own_history_score": 0.8955,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [],
+    "level": "no_indication",
+    "label": "no indication of attack-type activity",
+    "score": 0,
+    "patterns": [],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 250 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [],
+    "summary": "Network activity from 10.30.0.193 of undetermined execution type, targeting 6 IPs and 4 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 63,
+    "edges": 6,
+    "truncated": 250,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.1.22@20261106T000009Z",
+      "entity": "10.30.1.22",
+      "start": "2026-11-06T00:00:09.605Z",
+      "score": 0.8963,
+      "at_grid_120s": true,
+      "flows": 25,
+      "signals": []
+     },
+     {
+      "session_id": "10.30.0.193@20261106T000019Z",
+      "entity": "10.30.0.193",
+      "start": "2026-11-06T00:00:19.339Z",
+      "score": 0.8955,
+      "at_grid_120s": true,
+      "flows": 72,
+      "signals": []
+     },
+     {
+      "session_id": "10.30.1.98@20261106T000007Z",
+      "entity": "10.30.1.98",
+      "start": "2026-11-06T00:00:07.867Z",
+      "score": 0.8951,
+      "at_grid_120s": true,
+      "flows": 28,
+      "signals": []
+     }
+    ]
+   },
+   {
+    "entity": "10.30.0.232",
+    "attack": null,
+    "session_id": "10.30.0.232@20261107T000005Z",
+    "start": "2026-11-07T00:00:05.339Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.8471,
+    "nn_session": "10.30.0.223@20261105T000003Z",
+    "own_history_score": 0.841,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [],
+    "level": "no_indication",
+    "label": "no indication of attack-type activity",
+    "score": 0,
+    "patterns": [],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 83 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [],
+    "summary": "Network activity from 10.30.0.232 of undetermined execution type, targeting 3 IPs and 3 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 20,
+    "edges": 3,
+    "truncated": 83,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.0.223@20261105T000003Z",
+      "entity": "10.30.0.223",
+      "start": "2026-11-05T00:00:03.519Z",
+      "score": 0.8471,
+      "at_grid_120s": true,
+      "flows": 30,
+      "signals": []
+     },
+     {
+      "session_id": "10.30.0.104@20261103T000015Z",
+      "entity": "10.30.0.104",
+      "start": "2026-11-03T00:00:15.338Z",
+      "score": 0.8428,
+      "at_grid_120s": true,
+      "flows": 25,
+      "signals": [
+       "new_host"
+      ]
+     },
+     {
+      "session_id": "10.30.1.24@20261106T000027Z",
+      "entity": "10.30.1.24",
+      "start": "2026-11-06T00:00:27.328Z",
+      "score": 0.8417,
+      "at_grid_120s": true,
+      "flows": 18,
+      "signals": []
+     }
+    ]
+   },
+   {
+    "entity": "10.30.0.34",
+    "attack": null,
+    "session_id": "10.30.0.34@20261107T000006Z",
+    "start": "2026-11-07T00:00:06.047Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.875,
+    "nn_session": "10.30.1.98@20261105T000007Z",
+    "own_history_score": 0.6984,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "novel_service",
+     "novel_internal_peer"
+    ],
+    "level": "possible",
+    "label": "possible new management-service access",
+    "score": 3,
+    "patterns": [
+     "possible new management-service access"
+    ],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 237 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 1433/tcp",
+     "novel_internal_peer: Novel internal peers: 1 (10.0.2.24)"
+    ],
+    "summary": "Network activity from 10.30.0.34 of undetermined execution type, targeting 9 IPs and 7 services. Attack assessment: possible new management-service access. Evidence: New admin service permitted for this source IP: 1433/tcp (MSSQL port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 52,
+    "edges": 9,
+    "truncated": 237,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.1.98@20261105T000007Z",
+      "entity": "10.30.1.98",
+      "start": "2026-11-05T00:00:07.633Z",
+      "score": 0.875,
+      "at_grid_120s": true,
+      "flows": 35,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ]
+     },
+     {
+      "session_id": "10.20.4.182@20261105T075620Z",
+      "entity": "10.20.4.182",
+      "start": "2026-11-05T07:56:20.225Z",
+      "score": 0.8641,
+      "at_grid_120s": false,
+      "flows": 39,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ]
+     },
+     {
+      "session_id": "10.20.7.86@20261105T085428Z",
+      "entity": "10.20.7.86",
+      "start": "2026-11-05T08:54:28.844Z",
+      "score": 0.8552,
+      "at_grid_120s": false,
+      "flows": 42,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ]
+     }
+    ]
+   },
+   {
+    "entity": "10.30.0.125",
+    "attack": null,
+    "session_id": "10.30.0.125@20261107T000010Z",
+    "start": "2026-11-07T00:00:10.349Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.8758,
+    "nn_session": "10.30.0.102@20261103T000018Z",
+    "own_history_score": 0.8237,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [],
+    "level": "no_indication",
+    "label": "no indication of attack-type activity",
+    "score": 0,
+    "patterns": [],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 157 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [],
+    "summary": "Network activity from 10.30.0.125 of undetermined execution type, targeting 6 IPs and 5 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 26,
+    "edges": 6,
+    "truncated": 157,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.0.102@20261103T000018Z",
+      "entity": "10.30.0.102",
+      "start": "2026-11-03T00:00:18.342Z",
+      "score": 0.8758,
+      "at_grid_120s": true,
+      "flows": 27,
+      "signals": [
+       "new_host"
+      ]
+     },
+     {
+      "session_id": "10.30.0.3@20261106T000000Z",
+      "entity": "10.30.0.3",
+      "start": "2026-11-06T00:00:00.265Z",
+      "score": 0.8558,
+      "at_grid_120s": true,
+      "flows": 56,
+      "signals": []
+     },
+     {
+      "session_id": "10.30.0.57@20261104T000016Z",
+      "entity": "10.30.0.57",
+      "start": "2026-11-04T00:00:16.807Z",
+      "score": 0.848,
+      "at_grid_120s": true,
+      "flows": 31,
+      "signals": [
+       "new_host"
+      ]
+     }
+    ]
+   },
+   {
+    "entity": "10.30.0.224",
+    "attack": null,
+    "session_id": "10.30.0.224@20261107T000011Z",
+    "start": "2026-11-07T00:00:11.120Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.8965,
+    "nn_session": "10.30.1.113@20261105T000023Z",
+    "own_history_score": 0.781,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [],
+    "level": "no_indication",
+    "label": "no indication of attack-type activity",
+    "score": 0,
+    "patterns": [],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 203 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [],
+    "summary": "Network activity from 10.30.0.224 of undetermined execution type, targeting 6 IPs and 5 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 42,
+    "edges": 6,
+    "truncated": 203,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.1.113@20261105T000023Z",
+      "entity": "10.30.1.113",
+      "start": "2026-11-05T00:00:23.735Z",
+      "score": 0.8965,
+      "at_grid_120s": true,
+      "flows": 42,
+      "signals": []
+     },
+     {
+      "session_id": "10.30.1.74@20261104T000024Z",
+      "entity": "10.30.1.74",
+      "start": "2026-11-04T00:00:24.058Z",
+      "score": 0.8721,
+      "at_grid_120s": true,
+      "flows": 24,
+      "signals": [
+       "new_host"
+      ]
+     },
+     {
+      "session_id": "10.30.0.105@20261104T000009Z",
+      "entity": "10.30.0.105",
+      "start": "2026-11-04T00:00:09.301Z",
+      "score": 0.8721,
+      "at_grid_120s": true,
+      "flows": 38,
+      "signals": [
+       "new_host"
+      ]
+     }
+    ]
+   },
+   {
+    "entity": "10.30.1.24",
+    "attack": null,
+    "session_id": "10.30.1.24@20261107T000012Z",
+    "start": "2026-11-07T00:00:12.394Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.8939,
+    "nn_session": "10.30.1.27@20261103T000021Z",
+    "own_history_score": 0.7439,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [],
+    "level": "no_indication",
+    "label": "no indication of attack-type activity",
+    "score": 0,
+    "patterns": [],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 103 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [],
+    "summary": "Network activity from 10.30.1.24 of undetermined execution type, targeting 5 IPs and 5 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 32,
+    "edges": 5,
+    "truncated": 103,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.1.27@20261103T000021Z",
+      "entity": "10.30.1.27",
+      "start": "2026-11-03T00:00:21.768Z",
+      "score": 0.8939,
+      "at_grid_120s": true,
+      "flows": 32,
+      "signals": [
+       "new_host"
+      ]
+     },
+     {
+      "session_id": "10.30.1.27@20261104T000022Z",
+      "entity": "10.30.1.27",
+      "start": "2026-11-04T00:00:22.625Z",
+      "score": 0.8934,
+      "at_grid_120s": true,
+      "flows": 38,
+      "signals": [
+       "new_host"
+      ]
+     },
+     {
+      "session_id": "10.30.0.243@20261106T000029Z",
+      "entity": "10.30.0.243",
+      "start": "2026-11-06T00:00:29.168Z",
+      "score": 0.8883,
+      "at_grid_120s": true,
+      "flows": 36,
+      "signals": []
+     }
+    ]
+   },
+   {
+    "entity": "10.30.1.14",
+    "attack": null,
+    "session_id": "10.30.1.14@20261107T000025Z",
+    "start": "2026-11-07T00:00:25.159Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.8617,
+    "nn_session": "10.30.1.63@20261106T000011Z",
+    "own_history_score": 0.7847,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "novel_internal_peer"
+    ],
+    "level": "no_indication",
+    "label": "no indication of attack-type activity",
+    "score": 0,
+    "patterns": [],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 79 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [
+     "novel_internal_peer: Novel internal peers: 1 (10.0.2.22)"
+    ],
+    "summary": "Network activity from 10.30.1.14 of undetermined execution type, targeting 3 IPs and 3 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Notable: Novel internal peers: 1 (10.0.2.22). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 20,
+    "edges": 3,
+    "truncated": 79,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.1.63@20261106T000011Z",
+      "entity": "10.30.1.63",
+      "start": "2026-11-06T00:00:11.884Z",
+      "score": 0.8617,
+      "at_grid_120s": true,
+      "flows": 28,
+      "signals": []
+     },
+     {
+      "session_id": "10.30.0.26@20261104T000025Z",
+      "entity": "10.30.0.26",
+      "start": "2026-11-04T00:00:25.454Z",
+      "score": 0.853,
+      "at_grid_120s": true,
+      "flows": 38,
+      "signals": [
+       "new_host"
+      ]
+     },
+     {
+      "session_id": "10.30.1.9@20261104T000021Z",
+      "entity": "10.30.1.9",
+      "start": "2026-11-04T00:00:21.748Z",
+      "score": 0.8524,
+      "at_grid_120s": true,
+      "flows": 30,
+      "signals": [
+       "new_host"
+      ]
+     }
+    ]
+   },
+   {
+    "entity": "10.30.0.73",
+    "attack": null,
+    "session_id": "10.30.0.73@20261107T000026Z",
+    "start": "2026-11-07T00:00:26.293Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.8439,
+    "nn_session": "10.30.0.232@20261105T000026Z",
+    "own_history_score": 0.7552,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [
+     "novel_service",
+     "novel_internal_peer"
+    ],
+    "level": "possible",
+    "label": "possible new management-service access",
+    "score": 3,
+    "patterns": [
+     "possible new management-service access"
+    ],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 73 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [
+     "novel_service: Novel services for this host: 1433/tcp",
+     "novel_internal_peer: Novel internal peers: 1 (10.0.2.32)"
+    ],
+    "summary": "Network activity from 10.30.0.73 of undetermined execution type, targeting 2 IPs and 2 services. Attack assessment: possible new management-service access. Evidence: New admin service permitted for this source IP: 1433/tcp (MSSQL port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 18,
+    "edges": 2,
+    "truncated": 73,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.0.232@20261105T000026Z",
+      "entity": "10.30.0.232",
+      "start": "2026-11-05T00:00:26.958Z",
+      "score": 0.8439,
+      "at_grid_120s": true,
+      "flows": 17,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ]
+     },
+     {
+      "session_id": "10.20.6.139@20261103T162945Z",
+      "entity": "10.20.6.139",
+      "start": "2026-11-03T16:29:45.427Z",
+      "score": 0.8393,
+      "at_grid_120s": false,
+      "flows": 5,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ]
+     },
+     {
+      "session_id": "10.20.1.86@20261104T092843Z",
+      "entity": "10.20.1.86",
+      "start": "2026-11-04T09:28:43.773Z",
+      "score": 0.8241,
+      "at_grid_120s": false,
+      "flows": 8,
+      "signals": [
+       "novel_service",
+       "novel_internal_peer"
+      ]
+     }
+    ]
+   },
+   {
+    "entity": "10.30.0.4",
+    "attack": null,
+    "session_id": "10.30.0.4@20261107T000026Z",
+    "start": "2026-11-07T00:00:26.881Z",
+    "types": [
+     "OUTLIER"
+    ],
+    "cap_boundary": true,
+    "capped_120s": true,
+    "outlier_threshold_applied": 0.9,
+    "nn_score": 0.8959,
+    "nn_session": "10.30.1.17@20261105T000027Z",
+    "own_history_score": 0.751,
+    "cluster": null,
+    "cluster_hosts": null,
+    "cluster_similarity": null,
+    "signals": [],
+    "level": "no_indication",
+    "label": "no indication of attack-type activity",
+    "score": 0,
+    "patterns": [],
+    "execution_class": "mixed_unknown",
+    "execution_label": "Mixed / unknown",
+    "execution_reasons": [
+     "No timing, fan-out or scanning indicator either way."
+    ],
+    "adaptive_note": "",
+    "evidence_quality": "limited",
+    "evidence_quality_reasons": [
+     "At least 122 flows after the analysed window were not scored (at least as many as inside it)."
+    ],
+    "attack_techniques": [],
+    "signal_texts": [],
+    "summary": "Network activity from 10.30.0.4 of undetermined execution type, targeting 4 IPs and 4 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed.",
+    "flows": 27,
+    "edges": 4,
+    "truncated": 122,
+    "prev_day_grid_session": true,
+    "host_history_sessions": 5,
+    "top3": [
+     {
+      "session_id": "10.30.1.17@20261105T000027Z",
+      "entity": "10.30.1.17",
+      "start": "2026-11-05T00:00:27.096Z",
+      "score": 0.8959,
+      "at_grid_120s": true,
+      "flows": 27,
+      "signals": []
+     },
+     {
+      "session_id": "10.30.1.17@20261103T000023Z",
+      "entity": "10.30.1.17",
+      "start": "2026-11-03T00:00:23.746Z",
+      "score": 0.8695,
+      "at_grid_120s": true,
+      "flows": 23,
+      "signals": [
+       "new_host"
+      ]
+     },
+     {
+      "session_id": "10.30.0.236@20261106T000010Z",
+      "entity": "10.30.0.236",
+      "start": "2026-11-06T00:00:10.657Z",
+      "score": 0.8522,
+      "at_grid_120s": true,
+      "flows": 21,
+      "signals": []
+     }
+    ]
+   }
+  ]
+ },
+ "anomalies_with_triage_tuned": [
+  {
+   "entity": "10.20.0.19",
+   "start": 1794019284.56629,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.6054,
+   "own": 0.407,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 3389/tcp, 5985/tcp",
+     "details": [
+      "3389/tcp",
+      "5985/tcp"
+     ]
+    },
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)",
+     "details": [
+      "91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "horizontal_sweep",
+     "severity": 3,
+     "text": "Horizontal sweep: 81 hosts on 445/tcp",
+     "details": [
+      "445/tcp"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "lateral_admin_fanout",
+     "severity": 3,
+     "text": "Permitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts",
+     "details": [
+      "RDP",
+      "WinRM"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "large_upload",
+     "severity": 3,
+     "text": "Lopsided outbound transfer: 143MB to 91.243.44.130",
+     "details": [
+      "143MB to 91.243.44.130"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 2,
+     "text": "Novel internal peers: 68 (10.0.2.13, 10.0.2.18, 10.0.2.24, 10.0.2.28 (+64 more))",
+     "details": [
+      "10.0.2.13",
+      "10.0.2.18",
+      "10.0.2.24",
+      "10.0.2.28",
+      "10.0.2.30",
+      "10.0.2.33",
+      "10.0.2.36",
+      "10.0.2.38",
+      "10.0.2.41",
+      "10.0.2.42",
+      "10.0.2.45",
+      "10.0.2.48",
+      "10.0.2.49",
+      "10.0.2.52",
+      "10.0.2.54",
+      "10.20.0.176",
+      "10.20.0.206",
+      "10.20.0.3",
+      "10.20.0.41",
+      "10.20.0.6",
+      "10.20.0.87",
+      "10.20.1.2",
+      "10.20.1.203",
+      "10.20.1.224",
+      "10.20.1.227",
+      "10.20.1.238",
+      "10.20.1.41",
+      "10.20.1.59",
+      "10.20.1.78",
+      "10.20.2.135",
+      "10.20.2.145",
+      "10.20.2.179",
+      "10.20.2.40",
+      "10.20.2.43",
+      "10.20.2.45",
+      "10.20.2.59",
+      "10.20.2.64",
+      "10.20.2.79",
+      "10.20.2.98",
+      "10.20.3.106",
+      "10.20.3.18",
+      "10.20.3.5",
+      "10.20.3.93",
+      "10.20.4.103",
+      "10.20.4.183",
+      "10.20.4.193",
+      "10.20.4.201",
+      "10.20.4.222",
+      "10.20.4.233",
+      "10.20.4.249",
+      "10.20.4.49",
+      "10.20.5.182",
+      "10.20.5.59",
+      "10.20.5.96",
+      "10.20.6.115",
+      "10.20.6.138",
+      "10.20.6.156",
+      "10.20.6.189",
+      "10.20.6.192",
+      "10.20.6.200",
+      "10.20.6.6",
+      "10.20.6.69",
+      "10.20.7.10",
+      "10.20.7.17",
+      "10.20.7.36",
+      "10.20.7.49",
+      "10.20.7.55",
+      "10.20.7.90"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_subnet",
+     "severity": 2,
+     "text": "First contact with internal subnets: 10.20.0.0/24, 10.20.1.0/24, 10.20.2.0/24, 10.20.3.0/24 (+4 more)",
+     "details": [
+      "10.20.0.0/24",
+      "10.20.1.0/24",
+      "10.20.2.0/24",
+      "10.20.3.0/24",
+      "10.20.4.0/24",
+      "10.20.5.0/24",
+      "10.20.6.0/24",
+      "10.20.7.0/24"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 91.243.44.130",
+     "details": [
+      "91.243.44.130"
+     ]
+    }
+   ],
+   "level": "likely",
+   "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+   "score": 10,
+   "exec_class": "likely_scripted",
+   "quality": "good",
+   "quality_reasons": [
+    "Enough history and flows, and no warnings for this run."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.1.86",
+   "start": 1794020403.502991,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.7695,
+   "own": 0.6181,
+   "cluster": "C1",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp",
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ]
+    },
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "details": [
+      "185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 2,
+     "text": "Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13)",
+     "details": [
+      "10.0.1.10",
+      "10.0.2.11",
+      "10.0.2.12",
+      "10.0.2.13"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47",
+     "details": [
+      "185.220.101.47"
+     ]
+    }
+   ],
+   "level": "suspected",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "score": 6,
+   "exec_class": "likely_scripted",
+   "quality": "good",
+   "quality_reasons": [
+    "Enough history and flows, and no warnings for this run."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.1.87",
+   "start": 1794020403.551047,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.7765,
+   "own": 0.5558,
+   "cluster": "C1",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp",
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ]
+    },
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "details": [
+      "185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 2,
+     "text": "Novel internal peers: 3 (10.0.1.10, 10.0.2.11, 10.0.2.13)",
+     "details": [
+      "10.0.1.10",
+      "10.0.2.11",
+      "10.0.2.13"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47",
+     "details": [
+      "185.220.101.47"
+     ]
+    }
+   ],
+   "level": "suspected",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "score": 6,
+   "exec_class": "likely_scripted",
+   "quality": "good",
+   "quality_reasons": [
+    "Enough history and flows, and no warnings for this run."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.1.85",
+   "start": 1794020413.207454,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.7563,
+   "own": 0.5236,
+   "cluster": "C1",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp",
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ]
+    },
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "details": [
+      "185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47",
+     "details": [
+      "185.220.101.47"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 2 (10.0.2.11, 10.0.2.12)",
+     "details": [
+      "10.0.2.11",
+      "10.0.2.12"
+     ]
+    }
+   ],
+   "level": "suspected",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "score": 6,
+   "exec_class": "likely_scripted",
+   "quality": "good",
+   "quality_reasons": [
+    "Enough history and flows, and no warnings for this run."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.1.88",
+   "start": 1794020416.432638,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.749,
+   "own": 0.5777,
+   "cluster": "C1",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp",
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ]
+    },
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 61s (cv 0.01 over 13 intervals)",
+     "details": [
+      "185.220.101.47 443/tcp every 61s (cv 0.01 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47",
+     "details": [
+      "185.220.101.47"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 2 (10.0.1.10, 10.0.2.12)",
+     "details": [
+      "10.0.1.10",
+      "10.0.2.12"
+     ]
+    }
+   ],
+   "level": "suspected",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "score": 6,
+   "exec_class": "likely_scripted",
+   "quality": "good",
+   "quality_reasons": [
+    "Enough history and flows, and no warnings for this run."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.3.163",
+   "start": 1794060056.559201,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.7406,
+   "own": 0.4849,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 1433/tcp, 22/tcp, 3389/tcp",
+     "details": [
+      "1433/tcp",
+      "22/tcp",
+      "3389/tcp"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "lateral_admin_fanout",
+     "severity": 3,
+     "text": "Permitted admin-port fan-out (MSSQL/RDP/SSH ports) to 16 internal hosts",
+     "details": [
+      "MSSQL",
+      "RDP",
+      "SSH"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 2,
+     "text": "Novel internal peers: 14 (10.0.2.11, 10.0.2.18, 10.0.2.24, 10.0.2.25 (+10 more))",
+     "details": [
+      "10.0.2.11",
+      "10.0.2.18",
+      "10.0.2.24",
+      "10.0.2.25",
+      "10.0.2.31",
+      "10.0.2.37",
+      "10.0.2.39",
+      "10.0.2.41",
+      "10.0.2.44",
+      "10.0.2.46",
+      "10.0.2.52",
+      "10.0.2.54",
+      "10.0.2.55",
+      "10.0.2.56"
+     ]
+    }
+   ],
+   "level": "suspected",
+   "label": "suspected: possible lateral movement and possible new management-service access",
+   "score": 6,
+   "exec_class": "consistent_with_interactive",
+   "quality": "limited",
+   "quality_reasons": [
+    "711 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.0.73",
+   "start": 1794009626.293719,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8439,
+   "own": 0.7552,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 1433/tcp",
+     "details": [
+      "1433/tcp"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.32)",
+     "details": [
+      "10.0.2.32"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible new management-service access",
+   "score": 3,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 73 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.8565,
+   "threshold_kind": "cap_outlier"
+  },
+  {
+   "entity": "10.20.4.202",
+   "start": 1794042201.309444,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8376,
+   "own": 0.7153,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "structure",
+     "kind": "large_upload",
+     "severity": 3,
+     "text": "Lopsided outbound transfer: 2GB to 45.153.160.2",
+     "details": [
+      "2GB to 45.153.160.2"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 45.153.160.2",
+     "details": [
+      "45.153.160.2"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.40)",
+     "details": [
+      "10.0.2.40"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible exfiltration",
+   "score": 3,
+   "exec_class": "consistent_with_interactive",
+   "quality": "limited",
+   "quality_reasons": [
+    "1654 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.6.250",
+   "start": 1794054826.434587,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9593,
+   "own": 0.6651,
+   "cluster": "C3",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5432/tcp",
+     "details": [
+      "5432/tcp"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.28)",
+     "details": [
+      "10.0.2.28"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible new management-service access",
+   "score": 3,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "199 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.1.48",
+   "start": 1794057020.219371,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9725,
+   "own": 0.78,
+   "cluster": "C3",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5432/tcp",
+     "details": [
+      "5432/tcp"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.37)",
+     "details": [
+      "10.0.2.37"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible new management-service access",
+   "score": 3,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "348 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.3.205",
+   "start": 1794057936.573925,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9772,
+   "own": 0.7817,
+   "cluster": "C3",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5432/tcp",
+     "details": [
+      "5432/tcp"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.51)",
+     "details": [
+      "10.0.2.51"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible new management-service access",
+   "score": 3,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "165 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.0.232",
+   "start": 1794009605.339656,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8471,
+   "own": 0.841,
+   "cluster": null,
+   "signals": [],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 83 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.8565,
+   "threshold_kind": "cap_outlier"
+  },
+  {
+   "entity": "10.20.0.166",
+   "start": 1794035510.370953,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.969,
+   "own": 0.8289,
+   "cluster": "C2",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 2,
+     "text": "Novel services for this host: 80/tcp",
+     "details": [
+      "80/tcp"
+     ]
+    }
+   ],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "1294 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.0.180",
+   "start": 1794039865.482252,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.969,
+   "own": 0.8742,
+   "cluster": "C2",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 2,
+     "text": "Novel services for this host: 80/tcp",
+     "details": [
+      "80/tcp"
+     ]
+    }
+   ],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "2033 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.6.232",
+   "start": 1794042496.499389,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9684,
+   "own": 0.8328,
+   "cluster": "C2",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 2,
+     "text": "Novel services for this host: 80/tcp",
+     "details": [
+      "80/tcp"
+     ]
+    }
+   ],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "2221 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.0.216",
+   "start": 1794045160.842133,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.9016,
+   "own": 0.6496,
+   "cluster": null,
+   "signals": [],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "Only 9 flows in the analysed window: timing and ratio measures are weak.",
+    "237 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.4.46",
+   "start": 1794045182.253377,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.9014,
+   "own": 0.6558,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.45)",
+     "details": [
+      "10.0.2.45"
+     ]
+    }
+   ],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "Only 8 flows in the analysed window: timing and ratio measures are weak.",
+    "24 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.3.22",
+   "start": 1794067838.728575,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8871,
+   "own": 0.7825,
+   "cluster": null,
+   "signals": [],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "Only 5 flows in the analysed window: timing and ratio measures are weak.",
+    "15 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.0.214",
+   "start": 1794071509.664433,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8872,
+   "own": 0.6439,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.13)",
+     "details": [
+      "10.0.2.13"
+     ]
+    }
+   ],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "Only 8 flows in the analysed window: timing and ratio measures are weak.",
+    "At least 10 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9062,
+   "threshold_kind": "outlier"
+  }
+ ],
+ "anomalies_with_triage_default": [
+  {
+   "entity": "10.20.0.19",
+   "start": 1794019284.56629,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.6054,
+   "own": 0.407,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 3389/tcp, 5985/tcp",
+     "details": [
+      "3389/tcp",
+      "5985/tcp"
+     ]
+    },
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)",
+     "details": [
+      "91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "horizontal_sweep",
+     "severity": 3,
+     "text": "Horizontal sweep: 81 hosts on 445/tcp",
+     "details": [
+      "445/tcp"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "lateral_admin_fanout",
+     "severity": 3,
+     "text": "Permitted admin-port fan-out (RDP/WinRM ports) to 15 internal hosts",
+     "details": [
+      "RDP",
+      "WinRM"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "large_upload",
+     "severity": 3,
+     "text": "Lopsided outbound transfer: 143MB to 91.243.44.130",
+     "details": [
+      "143MB to 91.243.44.130"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 2,
+     "text": "Novel internal peers: 68 (10.0.2.13, 10.0.2.18, 10.0.2.24, 10.0.2.28 (+64 more))",
+     "details": [
+      "10.0.2.13",
+      "10.0.2.18",
+      "10.0.2.24",
+      "10.0.2.28",
+      "10.0.2.30",
+      "10.0.2.33",
+      "10.0.2.36",
+      "10.0.2.38",
+      "10.0.2.41",
+      "10.0.2.42",
+      "10.0.2.45",
+      "10.0.2.48",
+      "10.0.2.49",
+      "10.0.2.52",
+      "10.0.2.54",
+      "10.20.0.176",
+      "10.20.0.206",
+      "10.20.0.3",
+      "10.20.0.41",
+      "10.20.0.6",
+      "10.20.0.87",
+      "10.20.1.2",
+      "10.20.1.203",
+      "10.20.1.224",
+      "10.20.1.227",
+      "10.20.1.238",
+      "10.20.1.41",
+      "10.20.1.59",
+      "10.20.1.78",
+      "10.20.2.135",
+      "10.20.2.145",
+      "10.20.2.179",
+      "10.20.2.40",
+      "10.20.2.43",
+      "10.20.2.45",
+      "10.20.2.59",
+      "10.20.2.64",
+      "10.20.2.79",
+      "10.20.2.98",
+      "10.20.3.106",
+      "10.20.3.18",
+      "10.20.3.5",
+      "10.20.3.93",
+      "10.20.4.103",
+      "10.20.4.183",
+      "10.20.4.193",
+      "10.20.4.201",
+      "10.20.4.222",
+      "10.20.4.233",
+      "10.20.4.249",
+      "10.20.4.49",
+      "10.20.5.182",
+      "10.20.5.59",
+      "10.20.5.96",
+      "10.20.6.115",
+      "10.20.6.138",
+      "10.20.6.156",
+      "10.20.6.189",
+      "10.20.6.192",
+      "10.20.6.200",
+      "10.20.6.6",
+      "10.20.6.69",
+      "10.20.7.10",
+      "10.20.7.17",
+      "10.20.7.36",
+      "10.20.7.49",
+      "10.20.7.55",
+      "10.20.7.90"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_subnet",
+     "severity": 2,
+     "text": "First contact with internal subnets: 10.20.0.0/24, 10.20.1.0/24, 10.20.2.0/24, 10.20.3.0/24 (+4 more)",
+     "details": [
+      "10.20.0.0/24",
+      "10.20.1.0/24",
+      "10.20.2.0/24",
+      "10.20.3.0/24",
+      "10.20.4.0/24",
+      "10.20.5.0/24",
+      "10.20.6.0/24",
+      "10.20.7.0/24"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 91.243.44.130",
+     "details": [
+      "91.243.44.130"
+     ]
+    }
+   ],
+   "level": "likely",
+   "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+   "score": 10,
+   "exec_class": "likely_scripted",
+   "quality": "good",
+   "quality_reasons": [
+    "Enough history and flows, and no warnings for this run."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.1.86",
+   "start": 1794020403.502991,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.7695,
+   "own": 0.6181,
+   "cluster": "C1",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp",
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ]
+    },
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "details": [
+      "185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 2,
+     "text": "Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13)",
+     "details": [
+      "10.0.1.10",
+      "10.0.2.11",
+      "10.0.2.12",
+      "10.0.2.13"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47",
+     "details": [
+      "185.220.101.47"
+     ]
+    }
+   ],
+   "level": "suspected",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "score": 6,
+   "exec_class": "likely_scripted",
+   "quality": "good",
+   "quality_reasons": [
+    "Enough history and flows, and no warnings for this run."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.1.87",
+   "start": 1794020403.551047,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.7765,
+   "own": 0.5558,
+   "cluster": "C1",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp",
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ]
+    },
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "details": [
+      "185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 2,
+     "text": "Novel internal peers: 3 (10.0.1.10, 10.0.2.11, 10.0.2.13)",
+     "details": [
+      "10.0.1.10",
+      "10.0.2.11",
+      "10.0.2.13"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47",
+     "details": [
+      "185.220.101.47"
+     ]
+    }
+   ],
+   "level": "suspected",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "score": 6,
+   "exec_class": "likely_scripted",
+   "quality": "good",
+   "quality_reasons": [
+    "Enough history and flows, and no warnings for this run."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.1.85",
+   "start": 1794020413.207454,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.7563,
+   "own": 0.5236,
+   "cluster": "C1",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp",
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ]
+    },
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+     "details": [
+      "185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47",
+     "details": [
+      "185.220.101.47"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 2 (10.0.2.11, 10.0.2.12)",
+     "details": [
+      "10.0.2.11",
+      "10.0.2.12"
+     ]
+    }
+   ],
+   "level": "suspected",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "score": 6,
+   "exec_class": "likely_scripted",
+   "quality": "good",
+   "quality_reasons": [
+    "Enough history and flows, and no warnings for this run."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.1.88",
+   "start": 1794020416.432638,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ],
+   "nn": 0.749,
+   "own": 0.5777,
+   "cluster": "C1",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp",
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ]
+    },
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 61s (cv 0.01 over 13 intervals)",
+     "details": [
+      "185.220.101.47 443/tcp every 61s (cv 0.01 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47",
+     "details": [
+      "185.220.101.47"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 2 (10.0.1.10, 10.0.2.12)",
+     "details": [
+      "10.0.1.10",
+      "10.0.2.12"
+     ]
+    }
+   ],
+   "level": "suspected",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "score": 6,
+   "exec_class": "likely_scripted",
+   "quality": "good",
+   "quality_reasons": [
+    "Enough history and flows, and no warnings for this run."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.3.163",
+   "start": 1794060056.559201,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.7406,
+   "own": 0.4849,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 1433/tcp, 22/tcp, 3389/tcp",
+     "details": [
+      "1433/tcp",
+      "22/tcp",
+      "3389/tcp"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "lateral_admin_fanout",
+     "severity": 3,
+     "text": "Permitted admin-port fan-out (MSSQL/RDP/SSH ports) to 16 internal hosts",
+     "details": [
+      "MSSQL",
+      "RDP",
+      "SSH"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 2,
+     "text": "Novel internal peers: 14 (10.0.2.11, 10.0.2.18, 10.0.2.24, 10.0.2.25 (+10 more))",
+     "details": [
+      "10.0.2.11",
+      "10.0.2.18",
+      "10.0.2.24",
+      "10.0.2.25",
+      "10.0.2.31",
+      "10.0.2.37",
+      "10.0.2.39",
+      "10.0.2.41",
+      "10.0.2.44",
+      "10.0.2.46",
+      "10.0.2.52",
+      "10.0.2.54",
+      "10.0.2.55",
+      "10.0.2.56"
+     ]
+    }
+   ],
+   "level": "suspected",
+   "label": "suspected: possible lateral movement and possible new management-service access",
+   "score": 6,
+   "exec_class": "consistent_with_interactive",
+   "quality": "limited",
+   "quality_reasons": [
+    "711 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.0.39",
+   "start": 1794009603.617469,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8998,
+   "own": 0.75,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 445/tcp",
+     "details": [
+      "445/tcp"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_subnet",
+     "severity": 2,
+     "text": "First contact with internal subnets: 10.0.1.0/24",
+     "details": [
+      "10.0.1.0/24"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 2 (10.0.1.16, 10.0.2.56)",
+     "details": [
+      "10.0.1.16",
+      "10.0.2.56"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible new management-service access",
+   "score": 3,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 95 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.0.34",
+   "start": 1794009606.047798,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.875,
+   "own": 0.6984,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 1433/tcp",
+     "details": [
+      "1433/tcp"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.24)",
+     "details": [
+      "10.0.2.24"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible new management-service access",
+   "score": 3,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 237 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.0.73",
+   "start": 1794009626.293719,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8439,
+   "own": 0.7552,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 1433/tcp",
+     "details": [
+      "1433/tcp"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.32)",
+     "details": [
+      "10.0.2.32"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible new management-service access",
+   "score": 3,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 73 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.4.202",
+   "start": 1794042201.309444,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8376,
+   "own": 0.7153,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "structure",
+     "kind": "large_upload",
+     "severity": 3,
+     "text": "Lopsided outbound transfer: 2GB to 45.153.160.2",
+     "details": [
+      "2GB to 45.153.160.2"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 45.153.160.2",
+     "details": [
+      "45.153.160.2"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.40)",
+     "details": [
+      "10.0.2.40"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible exfiltration",
+   "score": 3,
+   "exec_class": "consistent_with_interactive",
+   "quality": "limited",
+   "quality_reasons": [
+    "1654 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.6.250",
+   "start": 1794054826.434587,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9593,
+   "own": 0.6651,
+   "cluster": "C3",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5432/tcp",
+     "details": [
+      "5432/tcp"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.28)",
+     "details": [
+      "10.0.2.28"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible new management-service access",
+   "score": 3,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "199 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.1.48",
+   "start": 1794057020.219371,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9725,
+   "own": 0.78,
+   "cluster": "C3",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5432/tcp",
+     "details": [
+      "5432/tcp"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.37)",
+     "details": [
+      "10.0.2.37"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible new management-service access",
+   "score": 3,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "348 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.3.205",
+   "start": 1794057936.573925,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9772,
+   "own": 0.7817,
+   "cluster": "C3",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 5432/tcp",
+     "details": [
+      "5432/tcp"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.51)",
+     "details": [
+      "10.0.2.51"
+     ]
+    }
+   ],
+   "level": "possible",
+   "label": "possible new management-service access",
+   "score": 3,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "165 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.0.193",
+   "start": 1794009604.427214,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8963,
+   "own": 0.8955,
+   "cluster": null,
+   "signals": [],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 250 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.0.232",
+   "start": 1794009605.339656,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8471,
+   "own": 0.841,
+   "cluster": null,
+   "signals": [],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 83 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.0.125",
+   "start": 1794009610.349361,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8758,
+   "own": 0.8237,
+   "cluster": null,
+   "signals": [],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 157 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.0.224",
+   "start": 1794009611.120925,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8965,
+   "own": 0.781,
+   "cluster": null,
+   "signals": [],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 203 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.1.24",
+   "start": 1794009612.394425,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8939,
+   "own": 0.7439,
+   "cluster": null,
+   "signals": [],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 103 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.1.14",
+   "start": 1794009625.159636,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8617,
+   "own": 0.7847,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.22)",
+     "details": [
+      "10.0.2.22"
+     ]
+    }
+   ],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 79 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.30.0.4",
+   "start": 1794009626.881962,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8959,
+   "own": 0.751,
+   "cluster": null,
+   "signals": [],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "At least 122 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": true,
+   "cap_boundary": true,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.0.166",
+   "start": 1794035510.370953,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.969,
+   "own": 0.8289,
+   "cluster": "C2",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 2,
+     "text": "Novel services for this host: 80/tcp",
+     "details": [
+      "80/tcp"
+     ]
+    }
+   ],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "1294 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.0.180",
+   "start": 1794039865.482252,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.969,
+   "own": 0.8742,
+   "cluster": "C2",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 2,
+     "text": "Novel services for this host: 80/tcp",
+     "details": [
+      "80/tcp"
+     ]
+    }
+   ],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "2033 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.6.232",
+   "start": 1794042496.499389,
+   "types": [
+    "CLUSTER"
+   ],
+   "nn": 0.9684,
+   "own": 0.8328,
+   "cluster": "C2",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 2,
+     "text": "Novel services for this host: 80/tcp",
+     "details": [
+      "80/tcp"
+     ]
+    }
+   ],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "likely_scripted",
+   "quality": "limited",
+   "quality_reasons": [
+    "2221 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.3.22",
+   "start": 1794067838.728575,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8871,
+   "own": 0.7825,
+   "cluster": null,
+   "signals": [],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "Only 5 flows in the analysed window: timing and ratio measures are weak.",
+    "15 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  },
+  {
+   "entity": "10.20.0.214",
+   "start": 1794071509.664433,
+   "types": [
+    "OUTLIER"
+   ],
+   "nn": 0.8872,
+   "own": 0.6439,
+   "cluster": null,
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_internal_peer",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.2.13)",
+     "details": [
+      "10.0.2.13"
+     ]
+    }
+   ],
+   "level": "no_indication",
+   "label": "no indication of attack-type activity",
+   "score": 0,
+   "exec_class": "mixed_unknown",
+   "quality": "limited",
+   "quality_reasons": [
+    "Only 8 flows in the analysed window: timing and ratio measures are weak.",
+    "At least 10 flows after the analysed window were not scored (at least as many as inside it)."
+   ],
+   "capped": false,
+   "cap_boundary": false,
+   "threshold": 0.9,
+   "threshold_kind": "outlier"
+  }
+ ]
+}
