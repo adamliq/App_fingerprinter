@@ -5,7 +5,7 @@
 // hand to an LLM. Strings, ordering and rounding must equal Python's (tests/test_js_parity.py).
 import { ADMIN_PORTS, AUTH_SERVICES, DEFAULT_CONFIG } from "./config.js";
 import { cidrEntry } from "./net.js";
-import { pyFixed } from "./pyfmt.js";
+import { pyFixed, pyRound } from "./pyfmt.js";
 import { FORMAT_VERSION } from "./version.js";
 
 export const SYSTEM_PROMPT =
@@ -169,20 +169,37 @@ const utcDay = (t) => (typeof t === "number" && t >= 0 && t < 253402300800
   ? new Date(t * 1000).toISOString().slice(0, 10) : null);
 
 /**
+ * The approved-source annotation of a session of `entity` that starts at `start`: the most specific entry covering the
+ * address, and whether it had expired on the session's UTC day; null when no entry covers it. The rule of
+ * annotateAnomaly and approvedOnDay (_approved_entry in analyst.py).
+ */
+function approvedEntry(cfg, entity, start) {
+  const e = bestEntry(cfg.approved_sources, entity);
+  if (!e) return null;
+  const expires = text(e.expires), day = utcDay(start);
+  // expired: the session started on a later UTC day than the entry's expiry (YYYY-MM-DD)
+  return { cidr: e.cidr.trim(), purpose: text(e.purpose), owner: text(e.owner), expires,
+           expired: Boolean(expires) && day !== null && day > expires };
+}
+
+/**
+ * Whether a session of `entity` starting at `start` is from an approved source: a non-expired approved-source entry
+ * covers the address on the session's UTC day (the rule of annotateAnomaly; approved_on_day in analyst.py).
+ */
+export function approvedOnDay(cfg, entity, start) {
+  if (!Array.isArray(cfg.approved_sources) || !cfg.approved_sources.length) return false;
+  const e = approvedEntry(cfg, entity, start);
+  return e !== null && !e.expired;
+}
+
+/**
  * Set a.annotations: the approved-source entry and asset role that match the source IP, whether an
  * approved list is in use, and the run's data warnings. Annotations never change signals, the score or the level.
  */
 export function annotateAnomaly(a, cfg = DEFAULT_CONFIG, runWarnings = []) {
-  let approved = null;
-  let e = bestEntry(cfg.approved_sources, a.entity);
-  if (e) {
-    const expires = text(e.expires), day = utcDay(a.start);
-    // expired: the session started on a later UTC day than the entry's expiry (YYYY-MM-DD)
-    approved = { cidr: e.cidr.trim(), purpose: text(e.purpose), owner: text(e.owner), expires,
-                 expired: Boolean(expires) && day !== null && day > expires };
-  }
+  const approved = approvedEntry(cfg, a.entity, a.start);
   let role = null;
-  e = bestEntry(cfg.asset_roles, a.entity);
+  const e = bestEntry(cfg.asset_roles, a.entity);
   if (e) role = { cidr: e.cidr.trim(), role: text(e.role) };
   a.annotations = {
     approved_source: approved,
@@ -222,6 +239,105 @@ function patternsOf(signals, f) {
     }
   }
   return pts;
+}
+
+// The signal kinds that can give a pattern (patternsOf): the attack-type signals and novel_service.
+export const PATTERN_SIGNAL_KINDS = new Set([...Object.keys(SIGNAL_PATTERN), "novel_service"]);
+
+/**
+ * The attack-type patterns a session's signals and features give, as triage finds them (patternsOf), in PATTERNS order:
+ * [{key, name (the plain pattern name), qualifier (the table's ceiling), evidence}]. For every session, flagged or not:
+ * in an unflagged session a match is listed, never flagged and never assessed. pattern_matches in analyst.py.
+ */
+export function patternMatches(signals, f) {
+  const pts = patternsOf(signals, f || {});
+  return Object.keys(PATTERNS).filter((k) => pts.has(k))
+    .map((k) => ({ key: k, name: PATTERNS[k][0], qualifier: PATTERNS[k][2], evidence: pts.get(k)[1] }));
+}
+
+/** The keys of patternMatches, or null when there is none (detect stores them only then). */
+export function patternKeys(signals, f) {
+  if (!signals.some((s) => PATTERN_SIGNAL_KINDS.has(s.kind))) return null;
+  const keys = patternMatches(signals, f).map((m) => m.key);
+  return keys.length ? keys : null;
+}
+
+/**
+ * The unflagged sessions of detect() results that carry a pattern, in the Python report's pattern_matches shape:
+ * [{session_id, entity, start, end, nn_score (rounded to 4 decimals as Python's round), patterns: [keys], approved}].
+ * approved: approvedOnDay with cfg; with `recorded`, the approval the result carries (`approved: true`, which the
+ * worker keeps on a run's result when detect found the session from an approved source), so an approved-source list
+ * edited after the run does not change it, as in the CLI report, where it is fixed at detection.
+ */
+export function notFlaggedMatches(results, cfg = DEFAULT_CONFIG, { recorded = false } = {}) {
+  return (results || []).filter((r) => !r.types?.length && r.patterns?.length).map((r) => listedMatch(r, cfg, recorded));
+}
+
+/**
+ * One entry of notFlaggedMatches, from a result with its pattern keys (detect builds its list with it). recorded: take
+ * approved from the result (`approved: true`) instead of approvedOnDay with cfg.
+ */
+export function listedMatch(r, cfg = DEFAULT_CONFIG, recorded = false) {
+  return { session_id: r.session_id, entity: r.entity, start: r.start, end: r.end,
+           nn_score: typeof r.nn_score === "number" ? pyRound(r.nn_score, 4) : null, patterns: r.patterns,
+           approved: recorded ? r.approved === true : approvedOnDay(cfg, r.entity, r.start) };
+}
+
+// The levels of patternSummary's flagged_by_level, in its order.
+const SUMMARY_LEVELS = ["likely", "suspected", "possible", "unknown", "no_indication"];
+
+/**
+ * Per pattern (PATTERNS order): anomalies with it (flagged, by their level), unflagged sessions with it (not_flagged, and
+ * of them from an approved source on their day), its source IPs (and of them with an anomaly with it) and at most 3 top
+ * source IPs (flagged first, then by sessions with it, then the address). Flagged counts come from patternMatches over
+ * each anomaly's own signals (basis "signals"); not-flagged ones from report.pattern_matches (detect's list) when given,
+ * else from the results' patterns. Identical JSON to pattern_summary in analyst.py.
+ */
+export function patternSummary(report, cfg = DEFAULT_CONFIG) {
+  const rows = new Map(Object.keys(PATTERNS).map((k) => [k, {
+    key: k, flagged: 0, flagged_by_level: Object.fromEntries(SUMMARY_LEVELS.map((lv) => [lv, 0])), not_flagged: 0,
+    not_flagged_approved: 0 }]));
+  const srcs = new Map(Object.keys(PATTERNS).map((k) => [k, new Map()])); // key -> entity -> [flagged, sessions]
+  let withPattern = 0, without = 0, notFlagged = 0;
+  for (const a of report.anomalies || []) {
+    const keys = patternMatches(a.signals || [], a.features || {}).map((m) => m.key);
+    if (!keys.length) { without++; continue; }
+    withPattern++;
+    const level = a.analysis?.attack_assessment?.level;
+    for (const k of keys) {
+      const row = rows.get(k);
+      row.flagged++;
+      if (Object.hasOwn(row.flagged_by_level, level)) row.flagged_by_level[level]++;
+      const n = srcs.get(k).get(a.entity) || [0, 0];
+      n[0]++; n[1]++;
+      srcs.get(k).set(a.entity, n);
+    }
+  }
+  // detect's list; for a report without one, the results' own entries (as notFlaggedMatches selects them)
+  const listed = report.pattern_matches || (report.results || []).filter((r) => !r.types?.length && r.patterns?.length);
+  for (const m of listed) {
+    const keys = (m.patterns || []).filter((k) => rows.has(k));
+    if (!keys.length) continue;
+    notFlagged++; withPattern++;
+    const approved = typeof m.approved === "boolean" ? m.approved : approvedOnDay(cfg, m.entity, m.start);
+    for (const k of keys) {
+      const row = rows.get(k);
+      row.not_flagged++;
+      if (approved) row.not_flagged_approved++;
+      const n = srcs.get(k).get(m.entity) || [0, 0];
+      n[1]++;
+      srcs.get(k).set(m.entity, n);
+    }
+  }
+  for (const [k, row] of rows) {
+    const by = [...srcs.get(k)];
+    row.sources = by.length;
+    row.flagged_sources = by.filter(([, n]) => n[0]).length;
+    row.top_sources = by.sort(([ea, a], [eb, b]) => (a[0] === 0) - (b[0] === 0) || b[1] - a[1] || (ea < eb ? -1 : ea > eb ? 1 : 0))
+      .slice(0, 3).map(([e]) => e);
+  }
+  return { v: 1, basis: "signals", rows: [...rows.values()], with_pattern: withPattern, not_flagged_sessions: notFlagged,
+           anomalies_without_pattern: without };
 }
 
 function quality(signals, f, ann) {
@@ -501,5 +617,6 @@ export function analyseAll(report, { cfg = DEFAULT_CONFIG, runWarnings = [] } = 
   // stable: equal level and score keep detection order
   report.anomalies.sort((x, y) => LEVEL_RANK[y.analysis.attack_assessment.level] - LEVEL_RANK[x.analysis.attack_assessment.level]
     || y.analysis.attack_assessment.score - x.analysis.attack_assessment.score);
+  report.patterns = patternSummary(report, cfg);
   return report;
 }

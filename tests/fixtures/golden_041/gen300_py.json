@@ -1,0 +1,3548 @@
+{
+ "anomalies": [
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns",
+     "level": "likely",
+     "patterns": [
+      {
+       "evidence": [
+        "Horizontal sweep: 81 hosts on 445/tcp"
+       ],
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "validate": "Validate ownership, authorisation and asset context; compare with monitoring, discovery and management tools."
+      },
+      {
+       "evidence": [
+        "Permitted admin-port fan-out (RDP/WinRM ports) to 16 internal hosts"
+       ],
+       "key": "lateral_movement",
+       "name": "possible lateral movement",
+       "qualifier": "possible",
+       "validate": "Correlate endpoint identity, processes and authentication events on the destinations."
+      },
+      {
+       "evidence": [
+        "Lopsided outbound transfer: 143MB to 91.243.44.130"
+       ],
+       "key": "exfiltration",
+       "name": "possible exfiltration",
+       "qualifier": "possible",
+       "validate": "Compare with backups and business transfers; firewall logs do not establish data contents."
+      },
+      {
+       "evidence": [
+        "Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)",
+        "External peers no host in the baseline has used: 91.243.44.130"
+       ],
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "validate": "Validate against DNS, endpoint, proxy or threat-intelligence data."
+      },
+      {
+       "evidence": [
+        "New admin services permitted for this source IP: 3389/tcp (RDP port), 5985/tcp (WinRM port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 10
+    },
+    "attack_techniques": [
+     "T1021 Remote Services (possible)",
+     "T1046 Network Service Discovery (possible)",
+     "T1048 Exfiltration Over Alternative Protocol / T1041 Exfiltration Over C2 Channel (possible)",
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.592; unusual is not the same as malicious.",
+     "Blocked share: 28 of 129 flows (22%)."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "Adaptive behaviour candidate: 2 new services were first contacted after the first fully blocked connection (at +16.1s), the first of them 53.9s later. Observed changes in targeting after unsuccessful connections are consistent with adaptive behaviour. Firewall telemetry cannot distinguish human adjustment, conventional automation and AI-assisted control. A blocked attempt may be invisible to the initiating tool except as a timeout, and a later change in traffic does not demonstrate that the operator observed the firewall's logged decision: correlation is not proof of response-driven adaptation.",
+     "class": "likely_scripted",
+     "label": "Likely scripted automation",
+     "reasons": [
+      "Systematic scanning: 81 hosts on 445/tcp",
+      "Regular timing: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)",
+      "Does not identify who created or controlled the tool."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.20.0.19 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Check whether 10.20.0.19 is an authorised scanner, monitoring or management tool; if not, look for scanning tools on it (EDR).",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 3389/tcp, 5985/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded.",
+     "Validate the periodic destinations against DNS, proxy, endpoint and threat-intelligence data before blocking them.",
+     "Compare the transfer with backups and approved business transfers; firewall logs do not show data contents."
+    ],
+    "summary": "Likely automated network activity from 10.20.0.19 targeting 107 IPs and 7 services. Attack assessment: likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 2 more patterns. Evidence: Horizontal sweep: 81 hosts on 445/tcp; Permitted admin-port fan-out (RDP/WinRM ports) to 16 internal hosts; Lopsided outbound transfer: 143MB to 91.243.44.130; Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals); External peers no host in the baseline has used: 91.243.44.130; New admin services permitted for this source IP: 3389/tcp (RDP port), 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": null,
+   "cluster_score": null,
+   "end": 1794020156.773133,
+   "entity": "10.20.0.19",
+   "features": {
+    "after_block": {
+     "first_block_s": 16.066,
+     "first_change_s": 53.935,
+     "new_services_after": 2
+    },
+    "blocked_flows": 28,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 28,
+      "flows": 108,
+      "peers": 100,
+      "rcvd": 2051172,
+      "sent": 156492,
+      "sent_rcvd_ratio": 0.076,
+      "zero_rcvd_edges": 59
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 21,
+      "peers": 7,
+      "rcvd": 253920,
+      "sent": 150034377,
+      "sent_rcvd_ratio": 590.873,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 28,
+      "flows": 121,
+      "peers": 106,
+      "rcvd": 2041980,
+      "sent": 150168289,
+      "sent_rcvd_ratio": 73.541,
+      "zero_rcvd_edges": 59
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 8,
+      "peers": 1,
+      "rcvd": 263112,
+      "sent": 22580,
+      "sent_rcvd_ratio": 0.086,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 2305092,
+    "bytes_sent": 150190869,
+    "deny_ratio": 0.217,
+    "distinct_pairs": 108,
+    "distinct_peers": 107,
+    "distinct_services": 7,
+    "duration_s": 886.7,
+    "edge_timing": [
+     {
+      "cv": 0.011,
+      "dst": "91.243.44.130",
+      "every_s": 60.046,
+      "n": 13,
+      "service": "443/tcp"
+     },
+     {
+      "cv": 0.347,
+      "dst": "10.0.0.11",
+      "every_s": 2.061,
+      "n": 7,
+      "service": "53/udp"
+     }
+    ],
+    "external_beacon_dsts": [
+     "91.243.44.130"
+    ],
+    "external_peers": 7,
+    "first_contact_ties": 0,
+    "flows": 129,
+    "flows_after_window": 2,
+    "fully_blocked_edges": 28,
+    "host_history_sessions": 8,
+    "internal_peers": 100,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 1,
+    "max_distinct_peers_per_burst": 17,
+    "max_dsts_per_service": 81,
+    "max_services_per_dst": 2,
+    "max_tcp_ports_per_dst": 2,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 6.927,
+    "novel_admin_services": [
+     "3389/tcp",
+     "5985/tcp"
+    ],
+    "record_rate_span_per_min": 8.729,
+    "record_rate_window_per_min": 8.6,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.028,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "53/udp",
+      0.0
+     ],
+     [
+      "88/tcp",
+      0.396
+     ],
+     [
+      "8080/tcp",
+      0.684
+     ],
+     [
+      "445/tcp",
+      0.75
+     ],
+     [
+      "443/tcp",
+      1.772
+     ],
+     [
+      "3389/tcp",
+      70.0
+     ],
+     [
+      "5985/tcp",
+      94.041
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 80,
+      "known": 0,
+      "known_targeted": 0,
+      "of_254": 0.315,
+      "of_known": null,
+      "subnet": "10.20.0.0/24",
+      "unknown_targeted": 80
+     },
+     {
+      "dsts": 16,
+      "known": 50,
+      "known_targeted": 16,
+      "of_254": 0.063,
+      "of_known": 0.32,
+      "subnet": "10.0.2.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 3,
+      "known": 8,
+      "known_targeted": 3,
+      "of_254": 0.012,
+      "of_known": 0.375,
+      "subnet": "10.0.0.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.984,
+    "top_dst_flow_share": 0.109,
+    "top_service_byte_share": 0.986,
+    "top_service_flow_share": 0.628,
+    "top_services": [
+     [
+      "445/tcp",
+      81
+     ],
+     [
+      "443/tcp",
+      21
+     ],
+     [
+      "3389/tcp",
+      12
+     ],
+     [
+      "53/udp",
+      8
+     ],
+     [
+      "5985/tcp",
+      5
+     ],
+     [
+      "8080/tcp",
+      1
+     ],
+     [
+      "88/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 3389/tcp, 5985/tcp | Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals) | Horizontal sweep: 81 hosts on 445/tcp | Permitted admin-port fan-out (RDP/WinRM ports) to 16 internal hosts | Lopsided outbound transfer: 143MB to 91.243.44.130 | Novel internal peers: 67 (10.0.2.10, 10.0.2.11, 10.0.2.13, 10.0.2.14 (+63 more)) | First contact with internal subnets: 10.20.0.0/24 | External peers no host in the baseline has used: 91.243.44.130. Session Summary: Host 10.20.0.19 active from 2026-11-07 02:41 UTC for 887s. 129 flows to 107 peers (100 internal, 7 external), 7 services: 445/tcp x81, 443/tcp x21, 3389/tcp x12, 53/udp x8, 5985/tcp x5, 8080/tcp x1, 88/tcp x1. Blocked 28. Mean gap 6.93s. Sent 143MB, received 2MB.",
+   "nn_score": 0.5918,
+   "nn_session": "10.20.0.112@20261103T163901Z",
+   "own_history_score": 0.4234,
+   "session_id": "10.20.0.19@20261107T024110Z",
+   "signals": [
+    {
+     "details": [
+      "3389/tcp",
+      "5985/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 3389/tcp, 5985/tcp"
+    },
+    {
+     "details": [
+      "91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)"
+     ],
+     "kind": "periodic_beacon",
+     "pillar": "pace",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 91.243.44.130 443/tcp every 60s (cv 0.01 over 13 intervals)"
+    },
+    {
+     "details": [
+      "445/tcp"
+     ],
+     "kind": "horizontal_sweep",
+     "pillar": "structure",
+     "severity": 3,
+     "text": "Horizontal sweep: 81 hosts on 445/tcp"
+    },
+    {
+     "details": [
+      "RDP",
+      "WinRM"
+     ],
+     "kind": "lateral_admin_fanout",
+     "pillar": "structure",
+     "severity": 3,
+     "text": "Permitted admin-port fan-out (RDP/WinRM ports) to 16 internal hosts"
+    },
+    {
+     "details": [
+      "143MB to 91.243.44.130"
+     ],
+     "kind": "large_upload",
+     "pillar": "structure",
+     "severity": 3,
+     "text": "Lopsided outbound transfer: 143MB to 91.243.44.130"
+    },
+    {
+     "details": [
+      "10.0.2.10",
+      "10.0.2.11",
+      "10.0.2.13",
+      "10.0.2.14",
+      "10.0.2.21",
+      "10.0.2.25",
+      "10.0.2.28",
+      "10.0.2.29",
+      "10.0.2.32",
+      "10.0.2.35",
+      "10.0.2.39",
+      "10.0.2.41",
+      "10.0.2.43",
+      "10.0.2.46",
+      "10.0.2.48",
+      "10.20.0.101",
+      "10.20.0.106",
+      "10.20.0.11",
+      "10.20.0.111",
+      "10.20.0.112",
+      "10.20.0.115",
+      "10.20.0.118",
+      "10.20.0.119",
+      "10.20.0.121",
+      "10.20.0.137",
+      "10.20.0.158",
+      "10.20.0.16",
+      "10.20.0.161",
+      "10.20.0.173",
+      "10.20.0.175",
+      "10.20.0.178",
+      "10.20.0.180",
+      "10.20.0.181",
+      "10.20.0.19",
+      "10.20.0.193",
+      "10.20.0.194",
+      "10.20.0.198",
+      "10.20.0.2",
+      "10.20.0.20",
+      "10.20.0.204",
+      "10.20.0.206",
+      "10.20.0.209",
+      "10.20.0.225",
+      "10.20.0.226",
+      "10.20.0.27",
+      "10.20.0.31",
+      "10.20.0.32",
+      "10.20.0.38",
+      "10.20.0.39",
+      "10.20.0.40",
+      "10.20.0.42",
+      "10.20.0.44",
+      "10.20.0.48",
+      "10.20.0.5",
+      "10.20.0.51",
+      "10.20.0.53",
+      "10.20.0.57",
+      "10.20.0.64",
+      "10.20.0.71",
+      "10.20.0.74",
+      "10.20.0.78",
+      "10.20.0.80",
+      "10.20.0.83",
+      "10.20.0.84",
+      "10.20.0.87",
+      "10.20.0.88",
+      "10.20.0.96"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "Novel internal peers: 67 (10.0.2.10, 10.0.2.11, 10.0.2.13, 10.0.2.14 (+63 more))"
+    },
+    {
+     "details": [
+      "10.20.0.0/24"
+     ],
+     "kind": "novel_internal_subnet",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "First contact with internal subnets: 10.20.0.0/24"
+    },
+    {
+     "details": [
+      "91.243.44.130"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 91.243.44.130"
+    }
+   ],
+   "start": 1794019270.0719948,
+   "types": [
+    "OUTLIER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "suspected: possible command-and-control and possible new management-service access",
+     "level": "suspected",
+     "patterns": [
+      {
+       "evidence": [
+        "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+        "External peers no host in the baseline has used: 185.220.101.47"
+       ],
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "validate": "Validate against DNS, endpoint, proxy or threat-intelligence data."
+      },
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 5985/tcp (WinRM port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 6
+    },
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "CLUSTER C1: near-identical to sessions from 3 source IPs in this run; consistent with automation, sanctioned or not; the operator cannot be determined from firewall logs.",
+     "OUTLIER: nearest baseline similarity 0.729; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "likely_scripted",
+     "label": "Likely scripted automation",
+     "reasons": [
+      "Regular timing: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+      "Near-identical sessions from 3 source IPs (similarity 0.980\u20131.000): consistent with one tool, script or schedule, sanctioned or not.",
+      "Does not identify who created or controlled the tool."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.20.0.112 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 5985/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded.",
+     "Validate the periodic destinations against DNS, proxy, endpoint and threat-intelligence data before blocking them.",
+     "Find the common scheduler, deployment or management mechanism across the clustered source IPs (GPO, scheduled task, RMM); the cluster does not show who controls it."
+    ],
+    "summary": "Likely automated network activity from 10.20.0.112 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": {
+    "hosts": [
+     "10.20.0.110",
+     "10.20.0.112",
+     "10.20.0.113"
+    ],
+    "id": "C1",
+    "max_similarity": 0.9999,
+    "min_similarity": 0.9798,
+    "size": 3
+   },
+   "cluster_score": 0.9999,
+   "end": 1794021243.9171698,
+   "entity": "10.20.0.112",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 5,
+      "peers": 5,
+      "rcvd": 81704,
+      "sent": 20908,
+      "sent_rcvd_ratio": 0.256,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 15,
+      "peers": 1,
+      "rcvd": 34200,
+      "sent": 11800,
+      "sent_rcvd_ratio": 0.345,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 19,
+      "peers": 5,
+      "rcvd": 112661,
+      "sent": 28425,
+      "sent_rcvd_ratio": 0.252,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 1,
+      "peers": 1,
+      "rcvd": 3243,
+      "sent": 4283,
+      "sent_rcvd_ratio": 1.321,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 115904,
+    "bytes_sent": 32708,
+    "deny_ratio": 0.0,
+    "distinct_pairs": 7,
+    "distinct_peers": 6,
+    "distinct_services": 5,
+    "duration_s": 840.1,
+    "edge_timing": [
+     {
+      "cv": 0.019,
+      "dst": "185.220.101.47",
+      "every_s": 59.554,
+      "n": 13,
+      "service": "443/tcp"
+     }
+    ],
+    "external_beacon_dsts": [
+     "185.220.101.47"
+    ],
+    "external_peers": 1,
+    "first_contact_ties": 0,
+    "flows": 20,
+    "flows_after_window": 0,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 10,
+    "internal_peers": 5,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 1,
+    "max_distinct_peers_per_burst": 5,
+    "max_dsts_per_service": 3,
+    "max_services_per_dst": 2,
+    "max_tcp_ports_per_dst": 2,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 44.215,
+    "novel_admin_services": [
+     "5985/tcp"
+    ],
+    "record_rate_span_per_min": 1.428,
+    "record_rate_window_per_min": 1.333,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.4,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "53/udp",
+      0.0
+     ],
+     [
+      "5985/tcp",
+      1.399
+     ],
+     [
+      "445/tcp",
+      3.647
+     ],
+     [
+      "8443/tcp",
+      4.647
+     ],
+     [
+      "443/tcp",
+      65.884
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 3,
+      "known": 50,
+      "known_targeted": 3,
+      "of_254": 0.012,
+      "of_known": 0.06,
+      "subnet": "10.0.2.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 8,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.125,
+      "subnet": "10.0.0.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 20,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.05,
+      "subnet": "10.0.1.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.31,
+    "top_dst_flow_share": 0.75,
+    "top_service_byte_share": 0.549,
+    "top_service_flow_share": 0.7,
+    "top_services": [
+     [
+      "443/tcp",
+      14
+     ],
+     [
+      "5985/tcp",
+      3
+     ],
+     [
+      "445/tcp",
+      1
+     ],
+     [
+      "53/udp",
+      1
+     ],
+     [
+      "8443/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 5985/tcp | Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals) | Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13) | External peers no host in the baseline has used: 185.220.101.47. Session Summary: Host 10.20.0.112 active from 2026-11-07 03:00 UTC for 840s. 20 flows to 6 peers (5 internal, 1 external), 5 services: 443/tcp x14, 5985/tcp x3, 445/tcp x1, 53/udp x1, 8443/tcp x1. Blocked 0. Mean gap 44.21s. Sent 32KB, received 113KB.",
+   "nn_score": 0.7289,
+   "nn_session": "10.20.0.99@20261102T165800Z",
+   "own_history_score": 0.7075,
+   "session_id": "10.20.0.112@20261107T030003Z",
+   "signals": [
+    {
+     "details": [
+      "5985/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp"
+    },
+    {
+     "details": [
+      "185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+     ],
+     "kind": "periodic_beacon",
+     "pillar": "pace",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+    },
+    {
+     "details": [
+      "10.0.1.10",
+      "10.0.2.11",
+      "10.0.2.12",
+      "10.0.2.13"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13)"
+    },
+    {
+     "details": [
+      "185.220.101.47"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47"
+    }
+   ],
+   "start": 1794020403.836606,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "suspected: possible command-and-control and possible new management-service access",
+     "level": "suspected",
+     "patterns": [
+      {
+       "evidence": [
+        "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+        "External peers no host in the baseline has used: 185.220.101.47"
+       ],
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "validate": "Validate against DNS, endpoint, proxy or threat-intelligence data."
+      },
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 5985/tcp (WinRM port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 6
+    },
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "CLUSTER C1: near-identical to sessions from 3 source IPs in this run; consistent with automation, sanctioned or not; the operator cannot be determined from firewall logs.",
+     "OUTLIER: nearest baseline similarity 0.729; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "likely_scripted",
+     "label": "Likely scripted automation",
+     "reasons": [
+      "Regular timing: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+      "Near-identical sessions from 3 source IPs (similarity 0.980\u20131.000): consistent with one tool, script or schedule, sanctioned or not.",
+      "Does not identify who created or controlled the tool."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.20.0.110 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 5985/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded.",
+     "Validate the periodic destinations against DNS, proxy, endpoint and threat-intelligence data before blocking them.",
+     "Find the common scheduler, deployment or management mechanism across the clustered source IPs (GPO, scheduled task, RMM); the cluster does not show who controls it."
+    ],
+    "summary": "Likely automated network activity from 10.20.0.110 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": {
+    "hosts": [
+     "10.20.0.110",
+     "10.20.0.112",
+     "10.20.0.113"
+    ],
+    "id": "C1",
+    "max_similarity": 0.9999,
+    "min_similarity": 0.9798,
+    "size": 3
+   },
+   "cluster_score": 0.9999,
+   "end": 1794021246.28087,
+   "entity": "10.20.0.110",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 5,
+      "peers": 5,
+      "rcvd": 167646,
+      "sent": 15386,
+      "sent_rcvd_ratio": 0.092,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 15,
+      "peers": 1,
+      "rcvd": 34200,
+      "sent": 11800,
+      "sent_rcvd_ratio": 0.345,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 19,
+      "peers": 5,
+      "rcvd": 176519,
+      "sent": 21837,
+      "sent_rcvd_ratio": 0.124,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 1,
+      "peers": 1,
+      "rcvd": 25327,
+      "sent": 5349,
+      "sent_rcvd_ratio": 0.211,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 201846,
+    "bytes_sent": 27186,
+    "deny_ratio": 0.0,
+    "distinct_pairs": 7,
+    "distinct_peers": 6,
+    "distinct_services": 5,
+    "duration_s": 841.0,
+    "edge_timing": [
+     {
+      "cv": 0.022,
+      "dst": "185.220.101.47",
+      "every_s": 59.719,
+      "n": 13,
+      "service": "443/tcp"
+     }
+    ],
+    "external_beacon_dsts": [
+     "185.220.101.47"
+    ],
+    "external_peers": 1,
+    "first_contact_ties": 0,
+    "flows": 20,
+    "flows_after_window": 0,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 6,
+    "internal_peers": 5,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 1,
+    "max_distinct_peers_per_burst": 5,
+    "max_dsts_per_service": 3,
+    "max_services_per_dst": 2,
+    "max_tcp_ports_per_dst": 2,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 44.265,
+    "novel_admin_services": [
+     "5985/tcp"
+    ],
+    "record_rate_span_per_min": 1.427,
+    "record_rate_window_per_min": 1.333,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.4,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "53/udp",
+      0.0
+     ],
+     [
+      "5985/tcp",
+      0.615
+     ],
+     [
+      "445/tcp",
+      3.397
+     ],
+     [
+      "8443/tcp",
+      4.397
+     ],
+     [
+      "443/tcp",
+      64.683
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 3,
+      "known": 50,
+      "known_targeted": 3,
+      "of_254": 0.012,
+      "of_known": 0.06,
+      "subnet": "10.0.2.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 8,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.125,
+      "subnet": "10.0.0.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 20,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.05,
+      "subnet": "10.0.1.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.263,
+    "top_dst_flow_share": 0.75,
+    "top_service_byte_share": 0.557,
+    "top_service_flow_share": 0.7,
+    "top_services": [
+     [
+      "443/tcp",
+      14
+     ],
+     [
+      "5985/tcp",
+      3
+     ],
+     [
+      "445/tcp",
+      1
+     ],
+     [
+      "53/udp",
+      1
+     ],
+     [
+      "8443/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 5985/tcp | Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals) | Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13) | External peers no host in the baseline has used: 185.220.101.47. Session Summary: Host 10.20.0.110 active from 2026-11-07 03:00 UTC for 841s. 20 flows to 6 peers (5 internal, 1 external), 5 services: 443/tcp x14, 5985/tcp x3, 445/tcp x1, 53/udp x1, 8443/tcp x1. Blocked 0. Mean gap 44.26s. Sent 27KB, received 197KB.",
+   "nn_score": 0.729,
+   "nn_session": "10.20.0.99@20261102T165800Z",
+   "own_history_score": 0.6814,
+   "session_id": "10.20.0.110@20261107T030005Z",
+   "signals": [
+    {
+     "details": [
+      "5985/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp"
+    },
+    {
+     "details": [
+      "185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+     ],
+     "kind": "periodic_beacon",
+     "pillar": "pace",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+    },
+    {
+     "details": [
+      "10.0.1.10",
+      "10.0.2.11",
+      "10.0.2.12",
+      "10.0.2.13"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13)"
+    },
+    {
+     "details": [
+      "185.220.101.47"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47"
+    }
+   ],
+   "start": 1794020405.246776,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "suspected: possible command-and-control and possible new management-service access",
+     "level": "suspected",
+     "patterns": [
+      {
+       "evidence": [
+        "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+        "External peers no host in the baseline has used: 185.220.101.47"
+       ],
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "validate": "Validate against DNS, endpoint, proxy or threat-intelligence data."
+      },
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 5985/tcp (WinRM port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 6
+    },
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "CLUSTER C1: near-identical to sessions from 3 source IPs in this run; consistent with automation, sanctioned or not; the operator cannot be determined from firewall logs.",
+     "OUTLIER: nearest baseline similarity 0.733; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "likely_scripted",
+     "label": "Likely scripted automation",
+     "reasons": [
+      "Regular timing: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+      "Near-identical sessions from 3 source IPs (similarity 0.980\u20131.000): consistent with one tool, script or schedule, sanctioned or not.",
+      "Does not identify who created or controlled the tool."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.20.0.113 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 5985/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded.",
+     "Validate the periodic destinations against DNS, proxy, endpoint and threat-intelligence data before blocking them.",
+     "Find the common scheduler, deployment or management mechanism across the clustered source IPs (GPO, scheduled task, RMM); the cluster does not show who controls it."
+    ],
+    "summary": "Likely automated network activity from 10.20.0.113 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": {
+    "hosts": [
+     "10.20.0.110",
+     "10.20.0.112",
+     "10.20.0.113"
+    ],
+    "id": "C1",
+    "max_similarity": 0.9999,
+    "min_similarity": 0.9798,
+    "size": 3
+   },
+   "cluster_score": 0.98,
+   "end": 1794021255.056003,
+   "entity": "10.20.0.113",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 5,
+      "peers": 5,
+      "rcvd": 220123,
+      "sent": 9881,
+      "sent_rcvd_ratio": 0.045,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 15,
+      "peers": 1,
+      "rcvd": 34200,
+      "sent": 11800,
+      "sent_rcvd_ratio": 0.345,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 19,
+      "peers": 5,
+      "rcvd": 198443,
+      "sent": 18283,
+      "sent_rcvd_ratio": 0.092,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 1,
+      "peers": 1,
+      "rcvd": 55880,
+      "sent": 3398,
+      "sent_rcvd_ratio": 0.061,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 254323,
+    "bytes_sent": 21681,
+    "deny_ratio": 0.0,
+    "distinct_pairs": 7,
+    "distinct_peers": 6,
+    "distinct_services": 5,
+    "duration_s": 838.6,
+    "edge_timing": [
+     {
+      "cv": 0.02,
+      "dst": "185.220.101.47",
+      "every_s": 59.639,
+      "n": 13,
+      "service": "443/tcp"
+     }
+    ],
+    "external_beacon_dsts": [
+     "185.220.101.47"
+    ],
+    "external_peers": 1,
+    "first_contact_ties": 0,
+    "flows": 20,
+    "flows_after_window": 0,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 5,
+    "internal_peers": 5,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 1,
+    "max_distinct_peers_per_burst": 5,
+    "max_dsts_per_service": 3,
+    "max_services_per_dst": 2,
+    "max_tcp_ports_per_dst": 2,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 44.139,
+    "novel_admin_services": [
+     "5985/tcp"
+    ],
+    "record_rate_span_per_min": 1.431,
+    "record_rate_window_per_min": 1.333,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.4,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "53/udp",
+      0.0
+     ],
+     [
+      "5985/tcp",
+      1.227
+     ],
+     [
+      "445/tcp",
+      3.946
+     ],
+     [
+      "8443/tcp",
+      4.946
+     ],
+     [
+      "443/tcp",
+      63.33
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 3,
+      "known": 50,
+      "known_targeted": 3,
+      "of_254": 0.012,
+      "of_known": 0.06,
+      "subnet": "10.0.2.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 8,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.125,
+      "subnet": "10.0.0.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 20,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.05,
+      "subnet": "10.0.1.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.217,
+    "top_dst_flow_share": 0.75,
+    "top_service_byte_share": 0.566,
+    "top_service_flow_share": 0.7,
+    "top_services": [
+     [
+      "443/tcp",
+      14
+     ],
+     [
+      "5985/tcp",
+      3
+     ],
+     [
+      "445/tcp",
+      1
+     ],
+     [
+      "53/udp",
+      1
+     ],
+     [
+      "8443/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 5985/tcp, 8443/tcp | Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals) | Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13) | External peers no host in the baseline has used: 185.220.101.47. Session Summary: Host 10.20.0.113 active from 2026-11-07 03:00 UTC for 839s. 20 flows to 6 peers (5 internal, 1 external), 5 services: 443/tcp x14, 5985/tcp x3, 445/tcp x1, 53/udp x1, 8443/tcp x1. Blocked 0. Mean gap 44.14s. Sent 21KB, received 248KB.",
+   "nn_score": 0.7329,
+   "nn_session": "10.20.0.98@20261103T130027Z",
+   "own_history_score": 0.3194,
+   "session_id": "10.20.0.113@20261107T030016Z",
+   "signals": [
+    {
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp"
+    },
+    {
+     "details": [
+      "185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+     ],
+     "kind": "periodic_beacon",
+     "pillar": "pace",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+    },
+    {
+     "details": [
+      "10.0.1.10",
+      "10.0.2.11",
+      "10.0.2.12",
+      "10.0.2.13"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13)"
+    },
+    {
+     "details": [
+      "185.220.101.47"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47"
+    }
+   ],
+   "start": 1794020416.419758,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "suspected: possible command-and-control and possible new management-service access",
+     "level": "suspected",
+     "patterns": [
+      {
+       "evidence": [
+        "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+        "External peers no host in the baseline has used: 185.220.101.47"
+       ],
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "validate": "Validate against DNS, endpoint, proxy or threat-intelligence data."
+      },
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 5985/tcp (WinRM port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 6
+    },
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.816; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "likely_scripted",
+     "label": "Likely scripted automation",
+     "reasons": [
+      "Regular timing: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)",
+      "Does not identify who created or controlled the tool."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.20.0.111 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 5985/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded.",
+     "Validate the periodic destinations against DNS, proxy, endpoint and threat-intelligence data before blocking them."
+    ],
+    "summary": "Likely automated network activity from 10.20.0.111 targeting 6 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals); External peers no host in the baseline has used: 185.220.101.47; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": null,
+   "cluster_score": null,
+   "end": 1794021260.040682,
+   "entity": "10.20.0.111",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 5,
+      "peers": 5,
+      "rcvd": 260980,
+      "sent": 14404,
+      "sent_rcvd_ratio": 0.055,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 15,
+      "peers": 1,
+      "rcvd": 34200,
+      "sent": 11800,
+      "sent_rcvd_ratio": 0.345,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 19,
+      "peers": 5,
+      "rcvd": 225445,
+      "sent": 25496,
+      "sent_rcvd_ratio": 0.113,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 1,
+      "peers": 1,
+      "rcvd": 69735,
+      "sent": 708,
+      "sent_rcvd_ratio": 0.01,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 295180,
+    "bytes_sent": 26204,
+    "deny_ratio": 0.0,
+    "distinct_pairs": 7,
+    "distinct_peers": 6,
+    "distinct_services": 5,
+    "duration_s": 843.5,
+    "edge_timing": [
+     {
+      "cv": 0.017,
+      "dst": "185.220.101.47",
+      "every_s": 60.112,
+      "n": 13,
+      "service": "443/tcp"
+     }
+    ],
+    "external_beacon_dsts": [
+     "185.220.101.47"
+    ],
+    "external_peers": 1,
+    "first_contact_ties": 0,
+    "flows": 20,
+    "flows_after_window": 0,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 7,
+    "internal_peers": 5,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 1,
+    "max_distinct_peers_per_burst": 5,
+    "max_dsts_per_service": 3,
+    "max_services_per_dst": 2,
+    "max_tcp_ports_per_dst": 2,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 44.394,
+    "novel_admin_services": [
+     "5985/tcp"
+    ],
+    "record_rate_span_per_min": 1.423,
+    "record_rate_window_per_min": 1.333,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.4,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "53/udp",
+      0.0
+     ],
+     [
+      "5985/tcp",
+      0.541
+     ],
+     [
+      "445/tcp",
+      2.835
+     ],
+     [
+      "8443/tcp",
+      3.835
+     ],
+     [
+      "443/tcp",
+      62.031
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 3,
+      "known": 50,
+      "known_targeted": 3,
+      "of_254": 0.012,
+      "of_known": 0.06,
+      "subnet": "10.0.2.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 8,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.125,
+      "subnet": "10.0.0.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 20,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.05,
+      "subnet": "10.0.1.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.261,
+    "top_dst_flow_share": 0.75,
+    "top_service_byte_share": 0.476,
+    "top_service_flow_share": 0.7,
+    "top_services": [
+     [
+      "443/tcp",
+      14
+     ],
+     [
+      "5985/tcp",
+      3
+     ],
+     [
+      "445/tcp",
+      1
+     ],
+     [
+      "53/udp",
+      1
+     ],
+     [
+      "8443/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 5985/tcp, 8443/tcp | Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals) | Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13) | First contact with internal subnets: 10.0.2.0/24 | External peers no host in the baseline has used: 185.220.101.47. Session Summary: Host 10.20.0.111 active from 2026-11-07 03:00 UTC for 843s. 20 flows to 6 peers (5 internal, 1 external), 5 services: 443/tcp x14, 5985/tcp x3, 445/tcp x1, 53/udp x1, 8443/tcp x1. Blocked 0. Mean gap 44.39s. Sent 26KB, received 288KB.",
+   "nn_score": 0.8159,
+   "nn_session": "10.20.0.112@20261103T163901Z",
+   "own_history_score": 0.3246,
+   "session_id": "10.20.0.111@20261107T030016Z",
+   "signals": [
+    {
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp"
+    },
+    {
+     "details": [
+      "185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+     ],
+     "kind": "periodic_beacon",
+     "pillar": "pace",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 185.220.101.47 443/tcp every 60s (cv 0.02 over 13 intervals)"
+    },
+    {
+     "details": [
+      "10.0.1.10",
+      "10.0.2.11",
+      "10.0.2.12",
+      "10.0.2.13"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "Novel internal peers: 4 (10.0.1.10, 10.0.2.11, 10.0.2.12, 10.0.2.13)"
+    },
+    {
+     "details": [
+      "10.0.2.0/24"
+     ],
+     "kind": "novel_internal_subnet",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "First contact with internal subnets: 10.0.2.0/24"
+    },
+    {
+     "details": [
+      "185.220.101.47"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47"
+    }
+   ],
+   "start": 1794020416.5534232,
+   "types": [
+    "OUTLIER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "suspected: possible lateral movement and possible new management-service access",
+     "level": "suspected",
+     "patterns": [
+      {
+       "evidence": [
+        "Permitted admin-port fan-out (MSSQL/RDP/SSH ports) to 18 internal hosts"
+       ],
+       "key": "lateral_movement",
+       "name": "possible lateral movement",
+       "qualifier": "possible",
+       "validate": "Correlate endpoint identity, processes and authentication events on the destinations."
+      },
+      {
+       "evidence": [
+        "New admin services permitted for this source IP: 1433/tcp (MSSQL port), 22/tcp (SSH port), 3389/tcp (RDP port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 6
+    },
+    "attack_techniques": [
+     "T1021 Remote Services (possible)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.732; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "limited",
+     "reasons": [
+      "661 flows after the analysed window were not scored (at least as many as inside it)."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "consistent_with_interactive",
+     "label": "Consistent with interactive activity",
+     "reasons": [
+      "Irregular timing: 2 connections with a timing CV of 0.5 or more over 5 or more intervals.",
+      "No machine-speed fan-out, systematic scanning or fixed-interval connections.",
+      "Low certainty from firewall logs alone: tools can emulate these patterns."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.20.0.13 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 22/tcp, 3389/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded."
+    ],
+    "summary": "Network activity from 10.20.0.13 consistent with interactive use (low certainty), targeting 39 IPs and 13 services. Attack assessment: suspected: possible lateral movement and possible new management-service access. Evidence: Permitted admin-port fan-out (MSSQL/RDP/SSH ports) to 18 internal hosts; New admin services permitted for this source IP: 1433/tcp (MSSQL port), 22/tcp (SSH port), 3389/tcp (RDP port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": null,
+   "cluster_score": null,
+   "end": 1794060821.893919,
+   "entity": "10.20.0.13",
+   "features": {
+    "after_block": {
+     "first_block_s": 536.594,
+     "first_change_s": null,
+     "new_services_after": 0
+    },
+    "blocked_flows": 1,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 60,
+      "peers": 26,
+      "rcvd": 2559264,
+      "sent": 5097300,
+      "sent_rcvd_ratio": 1.992,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 1,
+      "flows": 37,
+      "peers": 13,
+      "rcvd": 1625051,
+      "sent": 114464,
+      "sent_rcvd_ratio": 0.07,
+      "zero_rcvd_edges": 1
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 1,
+      "flows": 75,
+      "peers": 38,
+      "rcvd": 3050535,
+      "sent": 5140873,
+      "sent_rcvd_ratio": 1.685,
+      "zero_rcvd_edges": 1
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 22,
+      "peers": 1,
+      "rcvd": 1133780,
+      "sent": 70891,
+      "sent_rcvd_ratio": 0.063,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 4184315,
+    "bytes_sent": 5211764,
+    "deny_ratio": 0.01,
+    "distinct_pairs": 44,
+    "distinct_peers": 39,
+    "distinct_services": 13,
+    "duration_s": 815.3,
+    "edge_timing": [
+     {
+      "cv": 1.699,
+      "dst": "10.0.0.11",
+      "every_s": 38.75,
+      "n": 21,
+      "service": "53/udp"
+     },
+     {
+      "cv": 2.224,
+      "dst": "44.22.197.213",
+      "every_s": 134.881,
+      "n": 6,
+      "service": "443/tcp"
+     }
+    ],
+    "external_beacon_dsts": [],
+    "external_peers": 13,
+    "first_contact_ties": 0,
+    "flows": 97,
+    "flows_after_window": 661,
+    "fully_blocked_edges": 1,
+    "host_history_sessions": 10,
+    "internal_peers": 26,
+    "irregular_edges": 2,
+    "max_auth_allowed_flows": 2,
+    "max_distinct_peers_per_burst": 6,
+    "max_dsts_per_service": 10,
+    "max_services_per_dst": 4,
+    "max_tcp_ports_per_dst": 4,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 8.493,
+    "novel_admin_services": [
+     "1433/tcp",
+     "22/tcp",
+     "3389/tcp"
+    ],
+    "record_rate_span_per_min": 7.138,
+    "record_rate_window_per_min": 6.467,
+    "regular_edges": 0,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.0,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "53/udp",
+      0.0
+     ],
+     [
+      "88/tcp",
+      0.249
+     ],
+     [
+      "389/tcp",
+      0.856
+     ],
+     [
+      "445/tcp",
+      1.271
+     ],
+     [
+      "135/tcp",
+      2.844
+     ],
+     [
+      "8530/tcp",
+      3.312
+     ],
+     [
+      "8080/tcp",
+      4.101
+     ],
+     [
+      "443/tcp",
+      6.043
+     ],
+     [
+      "22/tcp",
+      30.487
+     ],
+     [
+      "3389/tcp",
+      124.227
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 19,
+      "known": 50,
+      "known_targeted": 19,
+      "of_254": 0.075,
+      "of_known": 0.38,
+      "subnet": "10.0.2.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 4,
+      "known": 8,
+      "known_targeted": 4,
+      "of_254": 0.016,
+      "of_known": 0.5,
+      "subnet": "10.0.0.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 2,
+      "known": 20,
+      "known_targeted": 2,
+      "of_254": 0.008,
+      "of_known": 0.1,
+      "subnet": "10.0.1.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.181,
+    "top_dst_flow_share": 0.227,
+    "top_service_byte_share": 0.337,
+    "top_service_flow_share": 0.381,
+    "top_services": [
+     [
+      "443/tcp",
+      37
+     ],
+     [
+      "53/udp",
+      22
+     ],
+     [
+      "22/tcp",
+      10
+     ],
+     [
+      "3389/tcp",
+      6
+     ],
+     [
+      "445/tcp",
+      5
+     ],
+     [
+      "1433/tcp",
+      4
+     ],
+     [
+      "5432/tcp",
+      3
+     ],
+     [
+      "8080/tcp",
+      3
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 1433/tcp, 22/tcp, 3389/tcp | Permitted admin-port fan-out (MSSQL/RDP/SSH ports) to 18 internal hosts | Novel internal peers: 18 (10.0.2.11, 10.0.2.12, 10.0.2.13, 10.0.2.16 (+14 more)). Session Summary: Host 10.20.0.13 active from 2026-11-07 14:00 UTC for 815s. 97 flows to 39 peers (26 internal, 13 external), 13 services: 443/tcp x37, 53/udp x22, 22/tcp x10, 3389/tcp x6, 445/tcp x5, 1433/tcp x4, 5432/tcp x3, 8080/tcp x3. Blocked 1. Mean gap 8.49s. Sent 5MB, received 4MB.",
+   "nn_score": 0.7321,
+   "nn_session": "10.20.0.135@20261104T102458Z",
+   "own_history_score": 0.5112,
+   "session_id": "10.20.0.13@20261107T140006Z",
+   "signals": [
+    {
+     "details": [
+      "1433/tcp",
+      "22/tcp",
+      "3389/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 1433/tcp, 22/tcp, 3389/tcp"
+    },
+    {
+     "details": [
+      "MSSQL",
+      "RDP",
+      "SSH"
+     ],
+     "kind": "lateral_admin_fanout",
+     "pillar": "structure",
+     "severity": 3,
+     "text": "Permitted admin-port fan-out (MSSQL/RDP/SSH ports) to 18 internal hosts"
+    },
+    {
+     "details": [
+      "10.0.2.11",
+      "10.0.2.12",
+      "10.0.2.13",
+      "10.0.2.16",
+      "10.0.2.21",
+      "10.0.2.25",
+      "10.0.2.28",
+      "10.0.2.32",
+      "10.0.2.34",
+      "10.0.2.37",
+      "10.0.2.38",
+      "10.0.2.43",
+      "10.0.2.44",
+      "10.0.2.49",
+      "10.0.2.50",
+      "10.0.2.51",
+      "10.0.2.52",
+      "10.0.2.55"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "Novel internal peers: 18 (10.0.2.11, 10.0.2.12, 10.0.2.13, 10.0.2.16 (+14 more))"
+    }
+   ],
+   "start": 1794060006.564257,
+   "types": [
+    "OUTLIER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "possible new management-service access",
+     "level": "possible",
+     "patterns": [
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 389/tcp (LDAP port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 3
+    },
+    "attack_techniques": [],
+    "backend": "heuristic",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.709; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "limited",
+     "reasons": [
+      "1913 flows after the analysed window were not scored (at least as many as inside it)."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "mixed_unknown",
+     "label": "Mixed / unknown",
+     "reasons": [
+      "No timing, fan-out or scanning indicator either way."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.30.0.37 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 389/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded."
+    ],
+    "summary": "Network activity from 10.30.0.37 of undetermined execution type, targeting 3 IPs and 3 services. Attack assessment: possible new management-service access. Evidence: New admin service permitted for this source IP: 389/tcp (LDAP port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": true,
+   "cluster": null,
+   "cluster_score": null,
+   "end": 1794010460.592674,
+   "entity": "10.30.0.37",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 17,
+      "peers": 3,
+      "rcvd": 17969,
+      "sent": 35225,
+      "sent_rcvd_ratio": 1.96,
+      "zero_rcvd_edges": 1
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 1,
+      "peers": 1,
+      "rcvd": 9179,
+      "sent": 4362,
+      "sent_rcvd_ratio": 0.475,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 16,
+      "peers": 2,
+      "rcvd": 8790,
+      "sent": 30863,
+      "sent_rcvd_ratio": 3.511,
+      "zero_rcvd_edges": 1
+     }
+    },
+    "bytes_rcvd": 17969,
+    "bytes_sent": 35225,
+    "deny_ratio": 0.0,
+    "distinct_pairs": 3,
+    "distinct_peers": 3,
+    "distinct_services": 3,
+    "duration_s": 840.4,
+    "edge_timing": [
+     {
+      "cv": 0.004,
+      "dst": "10.0.5.11",
+      "every_s": 60.029,
+      "n": 14,
+      "service": "514/udp"
+     }
+    ],
+    "external_beacon_dsts": [],
+    "external_peers": 0,
+    "first_contact_ties": 0,
+    "flows": 17,
+    "flows_after_window": 1913,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 3,
+    "internal_peers": 3,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 1,
+    "max_distinct_peers_per_burst": 3,
+    "max_dsts_per_service": 1,
+    "max_services_per_dst": 1,
+    "max_tcp_ports_per_dst": 1,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 52.525,
+    "novel_admin_services": [
+     "389/tcp"
+    ],
+    "record_rate_span_per_min": 1.214,
+    "record_rate_window_per_min": 1.133,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.0,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "514/udp",
+      0.0
+     ],
+     [
+      "53/udp",
+      234.017
+     ],
+     [
+      "389/tcp",
+      234.117
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 2,
+      "known": 8,
+      "known_targeted": 2,
+      "of_254": 0.008,
+      "of_known": 0.25,
+      "subnet": "10.0.0.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 1,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 1.0,
+      "subnet": "10.0.5.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.501,
+    "top_dst_flow_share": 0.882,
+    "top_service_byte_share": 0.501,
+    "top_service_flow_share": 0.882,
+    "top_services": [
+     [
+      "514/udp",
+      15
+     ],
+     [
+      "389/tcp",
+      1
+     ],
+     [
+      "53/udp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 389/tcp, 53/udp | Novel internal peers: 1 (10.0.0.23). Session Summary: Host 10.30.0.37 active from 2026-11-07 00:00 UTC for 840s. 17 flows to 3 peers (3 internal, 0 external), 3 services: 514/udp x15, 389/tcp x1, 53/udp x1. Blocked 0. Mean gap 52.53s. Sent 34KB, received 18KB.",
+   "nn_score": 0.7094,
+   "nn_session": "10.20.0.110@20261104T184016Z",
+   "own_history_score": 0.3836,
+   "session_id": "10.30.0.37@20261107T000020Z",
+   "signals": [
+    {
+     "details": [
+      "389/tcp",
+      "53/udp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 389/tcp, 53/udp"
+    },
+    {
+     "details": [
+      "10.0.0.23"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.0.0.23)"
+    }
+   ],
+   "start": 1794009620.189443,
+   "types": [
+    "OUTLIER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "possible exfiltration",
+     "level": "possible",
+     "patterns": [
+      {
+       "evidence": [
+        "Lopsided outbound transfer: 2GB to 45.153.160.2"
+       ],
+       "key": "exfiltration",
+       "name": "possible exfiltration",
+       "qualifier": "possible",
+       "validate": "Compare with backups and business transfers; firewall logs do not establish data contents."
+      }
+     ],
+     "score": 3
+    },
+    "attack_techniques": [
+     "T1048 Exfiltration Over Alternative Protocol / T1041 Exfiltration Over C2 Channel (possible)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.799; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "limited",
+     "reasons": [
+      "1744 flows after the analysed window were not scored (at least as many as inside it)."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "consistent_with_interactive",
+     "label": "Consistent with interactive activity",
+     "reasons": [
+      "Irregular timing: 2 connections with a timing CV of 0.5 or more over 5 or more intervals.",
+      "No machine-speed fan-out, systematic scanning or fixed-interval connections.",
+      "Low certainty from firewall logs alone: tools can emulate these patterns."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.20.0.77 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Compare the transfer with backups and approved business transfers; firewall logs do not show data contents."
+    ],
+    "summary": "Network activity from 10.20.0.77 consistent with interactive use (low certainty), targeting 24 IPs and 9 services. Attack assessment: possible exfiltration. Evidence: Lopsided outbound transfer: 2GB to 45.153.160.2. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": null,
+   "cluster_score": null,
+   "end": 1794043164.057129,
+   "entity": "10.20.0.77",
+   "features": {
+    "after_block": {
+     "first_block_s": 9.347,
+     "first_change_s": 624.346,
+     "new_services_after": 1
+    },
+    "blocked_flows": 2,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 1,
+      "flows": 43,
+      "peers": 8,
+      "rcvd": 1678848,
+      "sent": 135587,
+      "sent_rcvd_ratio": 0.081,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 1,
+      "flows": 47,
+      "peers": 16,
+      "rcvd": 1542074,
+      "sent": 2066901860,
+      "sent_rcvd_ratio": 1340.339,
+      "zero_rcvd_edges": 1
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 1,
+      "flows": 70,
+      "peers": 23,
+      "rcvd": 2307048,
+      "sent": 2066970996,
+      "sent_rcvd_ratio": 895.938,
+      "zero_rcvd_edges": 1
+     },
+     "udp": {
+      "blocked": 1,
+      "flows": 20,
+      "peers": 1,
+      "rcvd": 913874,
+      "sent": 66451,
+      "sent_rcvd_ratio": 0.073,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 3220922,
+    "bytes_sent": 2067037447,
+    "deny_ratio": 0.022,
+    "distinct_pairs": 27,
+    "distinct_peers": 24,
+    "distinct_services": 9,
+    "duration_s": 823.2,
+    "edge_timing": [
+     {
+      "cv": 1.534,
+      "dst": "10.0.0.11",
+      "every_s": 40.002,
+      "n": 19,
+      "service": "53/udp"
+     },
+     {
+      "cv": 0.337,
+      "dst": "45.153.160.2",
+      "every_s": 25.804,
+      "n": 7,
+      "service": "443/tcp"
+     },
+     {
+      "cv": 1.447,
+      "dst": "10.0.2.22",
+      "every_s": 36.844,
+      "n": 6,
+      "service": "443/tcp"
+     }
+    ],
+    "external_beacon_dsts": [],
+    "external_peers": 16,
+    "first_contact_ties": 0,
+    "flows": 90,
+    "flows_after_window": 1744,
+    "fully_blocked_edges": 1,
+    "host_history_sessions": 3,
+    "internal_peers": 8,
+    "irregular_edges": 2,
+    "max_auth_allowed_flows": 4,
+    "max_distinct_peers_per_burst": 6,
+    "max_dsts_per_service": 3,
+    "max_services_per_dst": 4,
+    "max_tcp_ports_per_dst": 4,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 9.25,
+    "novel_admin_services": [],
+    "record_rate_span_per_min": 6.56,
+    "record_rate_window_per_min": 6.0,
+    "regular_edges": 0,
+    "regular_retry_edges": 0,
+    "retry_flows": 19,
+    "seq_dst_share": 0.0,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "53/udp",
+      0.0
+     ],
+     [
+      "88/tcp",
+      0.058
+     ],
+     [
+      "389/tcp",
+      0.669
+     ],
+     [
+      "445/tcp",
+      0.805
+     ],
+     [
+      "135/tcp",
+      2.744
+     ],
+     [
+      "8530/tcp",
+      3.168
+     ],
+     [
+      "8080/tcp",
+      3.659
+     ],
+     [
+      "443/tcp",
+      4.869
+     ],
+     [
+      "1433/tcp",
+      633.692
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 4,
+      "known": 8,
+      "known_targeted": 4,
+      "of_254": 0.016,
+      "of_known": 0.5,
+      "subnet": "10.0.0.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 2,
+      "known": 20,
+      "known_targeted": 2,
+      "of_254": 0.008,
+      "of_known": 0.1,
+      "subnet": "10.0.1.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 2,
+      "known": 50,
+      "known_targeted": 2,
+      "of_254": 0.008,
+      "of_known": 0.04,
+      "subnet": "10.0.2.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.998,
+    "top_dst_flow_share": 0.222,
+    "top_service_byte_share": 0.999,
+    "top_service_flow_share": 0.6,
+    "top_services": [
+     [
+      "443/tcp",
+      54
+     ],
+     [
+      "53/udp",
+      20
+     ],
+     [
+      "445/tcp",
+      7
+     ],
+     [
+      "8080/tcp",
+      3
+     ],
+     [
+      "88/tcp",
+      2
+     ],
+     [
+      "135/tcp",
+      1
+     ],
+     [
+      "1433/tcp",
+      1
+     ],
+     [
+      "389/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Lopsided outbound transfer: 2GB to 45.153.160.2 | External peers no host in the baseline has used: 45.153.160.2. Session Summary: Host 10.20.0.77 active from 2026-11-07 09:05 UTC for 823s. 90 flows to 24 peers (8 internal, 16 external), 9 services: 443/tcp x54, 53/udp x20, 445/tcp x7, 8080/tcp x3, 88/tcp x2, 135/tcp x1, 1433/tcp x1, 389/tcp x1. Blocked 2. Mean gap 9.25s. Sent 2GB, received 3MB.",
+   "nn_score": 0.7994,
+   "nn_session": "10.20.0.177@20261102T075238Z",
+   "own_history_score": 0.732,
+   "session_id": "10.20.0.77@20261107T090540Z",
+   "signals": [
+    {
+     "details": [
+      "2GB to 45.153.160.2"
+     ],
+     "kind": "large_upload",
+     "pillar": "structure",
+     "severity": 3,
+     "text": "Lopsided outbound transfer: 2GB to 45.153.160.2"
+    },
+    {
+     "details": [
+      "45.153.160.2"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 45.153.160.2"
+    }
+   ],
+   "start": 1794042340.8505979,
+   "types": [
+    "OUTLIER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "no indication of attack-type activity",
+     "level": "no_indication",
+     "patterns": [],
+     "score": 0
+    },
+    "attack_techniques": [],
+    "backend": "heuristic",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.771; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "limited",
+     "reasons": [
+      "3331 flows after the analysed window were not scored (at least as many as inside it)."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "mixed_unknown",
+     "label": "Mixed / unknown",
+     "reasons": [
+      "No timing, fan-out or scanning indicator either way."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.30.0.12 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device."
+    ],
+    "summary": "Network activity from 10.30.0.12 of undetermined execution type, targeting 7 IPs and 4 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Notable: Novel services for this host: 123/udp. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": true,
+   "cluster": null,
+   "cluster_score": null,
+   "end": 1794010501.442913,
+   "entity": "10.30.0.12",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 27,
+      "peers": 5,
+      "rcvd": 441430,
+      "sent": 62925,
+      "sent_rcvd_ratio": 0.143,
+      "zero_rcvd_edges": 1
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 3,
+      "peers": 2,
+      "rcvd": 160528,
+      "sent": 8166,
+      "sent_rcvd_ratio": 0.051,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 11,
+      "peers": 5,
+      "rcvd": 476195,
+      "sent": 32986,
+      "sent_rcvd_ratio": 0.069,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 19,
+      "peers": 2,
+      "rcvd": 125763,
+      "sent": 38105,
+      "sent_rcvd_ratio": 0.303,
+      "zero_rcvd_edges": 1
+     }
+    },
+    "bytes_rcvd": 601958,
+    "bytes_sent": 71091,
+    "deny_ratio": 0.0,
+    "distinct_pairs": 7,
+    "distinct_peers": 7,
+    "distinct_services": 4,
+    "duration_s": 899.8,
+    "edge_timing": [
+     {
+      "cv": 0.005,
+      "dst": "10.0.5.11",
+      "every_s": 59.987,
+      "n": 15,
+      "service": "514/udp"
+     }
+    ],
+    "external_beacon_dsts": [],
+    "external_peers": 2,
+    "first_contact_ties": 0,
+    "flows": 30,
+    "flows_after_window": 3331,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 3,
+    "internal_peers": 5,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 4,
+    "max_distinct_peers_per_burst": 2,
+    "max_dsts_per_service": 2,
+    "max_services_per_dst": 1,
+    "max_tcp_ports_per_dst": 1,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 31.028,
+    "novel_admin_services": [],
+    "record_rate_span_per_min": 2.0,
+    "record_rate_window_per_min": 2.0,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.0,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "514/udp",
+      0.0
+     ],
+     [
+      "445/tcp",
+      105.659
+     ],
+     [
+      "443/tcp",
+      558.65
+     ],
+     [
+      "123/udp",
+      558.95
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 2,
+      "known": 20,
+      "known_targeted": 2,
+      "of_254": 0.008,
+      "of_known": 0.1,
+      "subnet": "10.0.1.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 8,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.125,
+      "subnet": "10.0.0.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 50,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.02,
+      "subnet": "10.0.2.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.264,
+    "top_dst_flow_share": 0.533,
+    "top_service_byte_share": 0.397,
+    "top_service_flow_share": 0.533,
+    "top_services": [
+     [
+      "514/udp",
+      16
+     ],
+     [
+      "445/tcp",
+      6
+     ],
+     [
+      "443/tcp",
+      5
+     ],
+     [
+      "123/udp",
+      3
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 123/udp. Session Summary: Host 10.30.0.12 active from 2026-11-07 00:00 UTC for 900s. 30 flows to 7 peers (5 internal, 2 external), 4 services: 514/udp x16, 445/tcp x6, 443/tcp x5, 123/udp x3. Blocked 0. Mean gap 31.03s. Sent 69KB, received 588KB.",
+   "nn_score": 0.7715,
+   "nn_session": "10.30.0.37@20261104T000007Z",
+   "own_history_score": 0.6047,
+   "session_id": "10.30.0.12@20261107T000001Z",
+   "signals": [
+    {
+     "details": [
+      "123/udp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "Novel services for this host: 123/udp"
+    }
+   ],
+   "start": 1794009601.634084,
+   "types": [
+    "OUTLIER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "no indication of attack-type activity",
+     "level": "no_indication",
+     "patterns": [],
+     "score": 0
+    },
+    "attack_techniques": [],
+    "backend": "heuristic",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.776; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "limited",
+     "reasons": [
+      "1782 flows after the analysed window were not scored (at least as many as inside it)."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "mixed_unknown",
+     "label": "Mixed / unknown",
+     "reasons": [
+      "No timing, fan-out or scanning indicator either way."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.30.0.45 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device."
+    ],
+    "summary": "Network activity from 10.30.0.45 of undetermined execution type, targeting 4 IPs and 3 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": true,
+   "cluster": null,
+   "cluster_score": null,
+   "end": 1794010508.093002,
+   "entity": "10.30.0.45",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 22,
+      "peers": 4,
+      "rcvd": 203283,
+      "sent": 42389,
+      "sent_rcvd_ratio": 0.209,
+      "zero_rcvd_edges": 1
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 6,
+      "peers": 3,
+      "rcvd": 203283,
+      "sent": 19821,
+      "sent_rcvd_ratio": 0.098,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 16,
+      "peers": 1,
+      "rcvd": 0,
+      "sent": 22568,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 1
+     }
+    },
+    "bytes_rcvd": 203283,
+    "bytes_sent": 42389,
+    "deny_ratio": 0.0,
+    "distinct_pairs": 4,
+    "distinct_peers": 4,
+    "distinct_services": 3,
+    "duration_s": 898.8,
+    "edge_timing": [
+     {
+      "cv": 0.005,
+      "dst": "10.0.5.11",
+      "every_s": 59.917,
+      "n": 15,
+      "service": "514/udp"
+     }
+    ],
+    "external_beacon_dsts": [],
+    "external_peers": 0,
+    "first_contact_ties": 0,
+    "flows": 22,
+    "flows_after_window": 1782,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 3,
+    "internal_peers": 4,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 0,
+    "max_distinct_peers_per_burst": 2,
+    "max_dsts_per_service": 2,
+    "max_services_per_dst": 1,
+    "max_tcp_ports_per_dst": 1,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 42.798,
+    "novel_admin_services": [],
+    "record_rate_span_per_min": 1.469,
+    "record_rate_window_per_min": 1.467,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.0,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "514/udp",
+      0.0
+     ],
+     [
+      "3306/tcp",
+      362.169
+     ],
+     [
+      "8443/tcp",
+      785.174
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 3,
+      "known": 50,
+      "known_targeted": 3,
+      "of_254": 0.012,
+      "of_known": 0.06,
+      "subnet": "10.0.2.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 1,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 1.0,
+      "subnet": "10.0.5.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.402,
+    "top_dst_flow_share": 0.727,
+    "top_service_byte_share": 0.526,
+    "top_service_flow_share": 0.727,
+    "top_services": [
+     [
+      "514/udp",
+      16
+     ],
+     [
+      "3306/tcp",
+      4
+     ],
+     [
+      "8443/tcp",
+      2
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: None. Session Summary: Host 10.30.0.45 active from 2026-11-07 00:00 UTC for 899s. 22 flows to 4 peers (4 internal, 0 external), 3 services: 514/udp x16, 3306/tcp x4, 8443/tcp x2. Blocked 0. Mean gap 42.80s. Sent 41KB, received 199KB.",
+   "nn_score": 0.7762,
+   "nn_session": "10.30.0.14@20261103T000012Z",
+   "own_history_score": 0.7367,
+   "session_id": "10.30.0.45@20261107T000009Z",
+   "signals": [],
+   "start": 1794009609.341944,
+   "types": [
+    "OUTLIER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "no indication of attack-type activity",
+     "level": "no_indication",
+     "patterns": [],
+     "score": 0
+    },
+    "attack_techniques": [],
+    "backend": "heuristic",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.779; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "limited",
+     "reasons": [
+      "1713 flows after the analysed window were not scored (at least as many as inside it)."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "mixed_unknown",
+     "label": "Mixed / unknown",
+     "reasons": [
+      "No timing, fan-out or scanning indicator either way."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.30.0.32 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device."
+    ],
+    "summary": "Network activity from 10.30.0.32 of undetermined execution type, targeting 5 IPs and 5 services. Attack assessment: no indication of attack-type activity; flagged as OUTLIER because it is unlike the baseline. Notable: Novel services for this host: 123/udp, 443/tcp; First contact with internal subnets: 10.0.0.0/24; Novel internal peers: 2 (10.0.0.10, 10.0.1.24). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": true,
+   "cluster": null,
+   "cluster_score": null,
+   "end": 1794010509.9996219,
+   "entity": "10.30.0.32",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 21,
+      "peers": 4,
+      "rcvd": 257257,
+      "sent": 48413,
+      "sent_rcvd_ratio": 0.188,
+      "zero_rcvd_edges": 1
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 1,
+      "peers": 1,
+      "rcvd": 49349,
+      "sent": 5495,
+      "sent_rcvd_ratio": 0.111,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 5,
+      "peers": 3,
+      "rcvd": 274680,
+      "sent": 25895,
+      "sent_rcvd_ratio": 0.094,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 17,
+      "peers": 2,
+      "rcvd": 31926,
+      "sent": 28013,
+      "sent_rcvd_ratio": 0.877,
+      "zero_rcvd_edges": 1
+     }
+    },
+    "bytes_rcvd": 306606,
+    "bytes_sent": 53908,
+    "deny_ratio": 0.0,
+    "distinct_pairs": 5,
+    "distinct_peers": 5,
+    "distinct_services": 5,
+    "duration_s": 899.4,
+    "edge_timing": [
+     {
+      "cv": 0.005,
+      "dst": "10.0.5.11",
+      "every_s": 59.957,
+      "n": 15,
+      "service": "514/udp"
+     }
+    ],
+    "external_beacon_dsts": [],
+    "external_peers": 1,
+    "first_contact_ties": 0,
+    "flows": 22,
+    "flows_after_window": 1713,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 3,
+    "internal_peers": 4,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 2,
+    "max_distinct_peers_per_burst": 2,
+    "max_dsts_per_service": 1,
+    "max_services_per_dst": 1,
+    "max_tcp_ports_per_dst": 1,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 42.826,
+    "novel_admin_services": [],
+    "record_rate_span_per_min": 1.468,
+    "record_rate_window_per_min": 1.467,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.0,
+    "seq_port_share": 0.0,
+    "service_order": [
+     [
+      "514/udp",
+      0.0
+     ],
+     [
+      "445/tcp",
+      72.368
+     ],
+     [
+      "8443/tcp",
+      400.745
+     ],
+     [
+      "443/tcp",
+      721.612
+     ],
+     [
+      "123/udp",
+      721.912
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 1,
+      "known": 8,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.125,
+      "subnet": "10.0.0.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 20,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.05,
+      "subnet": "10.0.1.0/24",
+      "unknown_targeted": 0
+     },
+     {
+      "dsts": 1,
+      "known": 50,
+      "known_targeted": 1,
+      "of_254": 0.004,
+      "of_known": 0.02,
+      "subnet": "10.0.2.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.356,
+    "top_dst_flow_share": 0.727,
+    "top_service_byte_share": 0.356,
+    "top_service_flow_share": 0.727,
+    "top_services": [
+     [
+      "514/udp",
+      16
+     ],
+     [
+      "445/tcp",
+      2
+     ],
+     [
+      "8443/tcp",
+      2
+     ],
+     [
+      "123/udp",
+      1
+     ],
+     [
+      "443/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 123/udp, 443/tcp | First contact with internal subnets: 10.0.0.0/24 | Novel internal peers: 2 (10.0.0.10, 10.0.1.24). Session Summary: Host 10.30.0.32 active from 2026-11-07 00:00 UTC for 899s. 22 flows to 5 peers (4 internal, 1 external), 5 services: 514/udp x16, 445/tcp x2, 8443/tcp x2, 123/udp x1, 443/tcp x1. Blocked 0. Mean gap 42.83s. Sent 53KB, received 299KB.",
+   "nn_score": 0.7788,
+   "nn_session": "10.20.0.123@20261103T102901Z",
+   "own_history_score": 0.5012,
+   "session_id": "10.30.0.32@20261107T000010Z",
+   "signals": [
+    {
+     "details": [
+      "123/udp",
+      "443/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "Novel services for this host: 123/udp, 443/tcp"
+    },
+    {
+     "details": [
+      "10.0.0.0/24"
+     ],
+     "kind": "novel_internal_subnet",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "First contact with internal subnets: 10.0.0.0/24"
+    },
+    {
+     "details": [
+      "10.0.0.10",
+      "10.0.1.24"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 1,
+     "text": "Novel internal peers: 2 (10.0.0.10, 10.0.1.24)"
+    }
+   ],
+   "start": 1794009610.6486452,
+   "types": [
+    "OUTLIER"
+   ]
+  }
+ ],
+ "exit_status": 2,
+ "score_distribution": {
+  "p1": 0.7751,
+  "p50": 0.9968
+ },
+ "sessions": 678,
+ "thresholds": {
+  "cap_outlier": 0.7922,
+  "cluster": 0.97,
+  "outlier": 0.821
+ }
+}

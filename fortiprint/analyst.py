@@ -249,22 +249,42 @@ def _utc_day(t) -> str | None:
     return datetime.fromtimestamp(t, tz=timezone.utc).date().isoformat() if ok else None
 
 
+def _ip(entity):
+    try:
+        return ipaddress.ip_address(entity)
+    except (ValueError, TypeError):
+        return None
+
+
+def _approved_entry(cfg: Config, ip, start) -> dict | None:
+    """The approved-source annotation of a session of `ip` (an ip_address or None) that starts at `start`: the most
+    specific entry covering the address, and whether it had expired on the session's UTC day; None when no entry covers
+    it. The rule of annotate_anomaly and approved_on_day."""
+    e = _best_entry(cfg.approved_sources, ip)
+    if not e:
+        return None
+    expires = _text(e.get("expires"))
+    day = _utc_day(start)
+    # expired: the session started on a later UTC day than the entry's expiry (YYYY-MM-DD)
+    return {"cidr": e["cidr"].strip(), "purpose": _text(e.get("purpose")), "owner": _text(e.get("owner")),
+            "expires": expires, "expired": bool(expires) and day is not None and day > expires}
+
+
+def approved_on_day(cfg: Config, entity, start) -> bool:
+    """Whether a session of `entity` starting at `start` is from an approved source: a non-expired approved-source entry
+    covers the address on the session's UTC day (the rule of annotate_anomaly; approvedOnDay in analyst.js)."""
+    if not (isinstance(cfg.approved_sources, list) and cfg.approved_sources):
+        return False
+    e = _approved_entry(cfg, _ip(entity), start)
+    return e is not None and not e["expired"]
+
+
 def annotate_anomaly(anomaly: dict, cfg: Config, run_warnings: list[dict] | None = None) -> dict:
     """Set anomaly["annotations"]: the approved-source entry and asset role that match the source IP,
     whether an approved list is in use, and the run's data warnings. Annotations never change
     signals, the score or the level."""
-    try:
-        ip = ipaddress.ip_address(anomaly["entity"])
-    except (ValueError, TypeError):
-        ip = None
-    approved = None
-    e = _best_entry(cfg.approved_sources, ip)
-    if e:
-        expires = _text(e.get("expires"))
-        day = _utc_day(anomaly.get("start"))
-        # expired: the session started on a later UTC day than the entry's expiry (YYYY-MM-DD)
-        approved = {"cidr": e["cidr"].strip(), "purpose": _text(e.get("purpose")), "owner": _text(e.get("owner")),
-                    "expires": expires, "expired": bool(expires) and day is not None and day > expires}
+    ip = _ip(anomaly["entity"])
+    approved = _approved_entry(cfg, ip, anomaly.get("start"))
     role = None
     e = _best_entry(cfg.asset_roles, ip)
     if e:
@@ -303,6 +323,70 @@ def _patterns(signals: list[dict], f: dict) -> dict:
                 f"New admin {'service' if len(nas) == 1 else 'services'} permitted for this source IP: "
                 + ", ".join(f"{x} ({ADMIN_PORTS[x]} port)" for x in nas)]]
     return pts
+
+
+# The signal kinds that can give a pattern (_patterns): the attack-type signals and novel_service.
+PATTERN_SIGNAL_KINDS = frozenset(_SIGNAL_PATTERN) | {"novel_service"}
+
+
+def pattern_matches(signals: list[dict], f: dict) -> list[dict]:
+    """The attack-type patterns a session's signals and features give, as triage finds them (_patterns), in PATTERNS
+    order: [{key, name (the plain pattern name), qualifier (the table's ceiling), evidence}]. For every session, flagged
+    or not: in an unflagged session a match is listed, never flagged and never assessed. patternMatches in analyst.js."""
+    pts = _patterns(signals, f)
+    return [{"key": k, "name": PATTERNS[k][0], "qualifier": PATTERNS[k][2], "evidence": pts[k][1]}
+            for k in PATTERNS if k in pts]
+
+
+# The levels of pattern_summary's flagged_by_level, in its order.
+_SUMMARY_LEVELS = ("likely", "suspected", "possible", "unknown", "no_indication")
+
+
+def pattern_summary(report: dict, cfg: Config | None = None) -> dict:
+    """Per pattern (PATTERNS order): anomalies with it (flagged, by their level), unflagged sessions with it (not_flagged,
+    and of them from an approved source on their day), its source IPs (and of them with an anomaly with it) and at most 3
+    top source IPs (flagged first, then by sessions with it, then the address). Flagged counts come from pattern_matches
+    over each anomaly's own signals (basis "signals"), so they do not depend on the triage backend; not-flagged ones from
+    report["pattern_matches"]. Identical JSON to patternSummary in analyst.js."""
+    cfg = cfg or Config()
+    rows = {k: {"key": k, "flagged": 0, "flagged_by_level": {lv: 0 for lv in _SUMMARY_LEVELS}, "not_flagged": 0,
+                "not_flagged_approved": 0} for k in PATTERNS}
+    srcs: dict[str, dict[str, list[int]]] = {k: {} for k in PATTERNS}  # key -> entity -> [flagged, sessions]
+    with_pattern = without = 0
+    for a in report.get("anomalies") or []:
+        keys = [m["key"] for m in pattern_matches(a.get("signals") or [], a.get("features") or {})]
+        if not keys:
+            without += 1
+            continue
+        with_pattern += 1
+        level = ((a.get("analysis") or {}).get("attack_assessment") or {}).get("level")
+        for k in keys:
+            row = rows[k]
+            row["flagged"] += 1
+            if level in row["flagged_by_level"]:
+                row["flagged_by_level"][level] += 1
+            n = srcs[k].setdefault(a["entity"], [0, 0])
+            n[0] += 1
+            n[1] += 1
+    not_flagged = 0
+    for m in report.get("pattern_matches") or []:
+        keys = [k for k in m.get("patterns") or [] if k in rows]
+        if not keys:
+            continue
+        not_flagged += 1
+        with_pattern += 1
+        approved = m["approved"] if isinstance(m.get("approved"), bool) else approved_on_day(cfg, m["entity"], m["start"])
+        for k in keys:
+            rows[k]["not_flagged"] += 1
+            rows[k]["not_flagged_approved"] += 1 if approved else 0
+            srcs[k].setdefault(m["entity"], [0, 0])[1] += 1
+    for k, row in rows.items():
+        by = srcs[k]
+        row["sources"] = len(by)
+        row["flagged_sources"] = sum(1 for n in by.values() if n[0])
+        row["top_sources"] = [e for e, _ in sorted(by.items(), key=lambda kv: (kv[1][0] == 0, -kv[1][1], kv[0]))[:3]]
+    return {"v": 1, "basis": "signals", "rows": list(rows.values()), "with_pattern": with_pattern,
+            "not_flagged_sessions": not_flagged, "anomalies_without_pattern": without}
 
 
 def _quality(signals: list[dict], f: dict, ann: dict) -> tuple[str, list[str]]:
@@ -643,4 +727,5 @@ def analyse_all(report: dict, backend: str = "heuristic", model: str | None = No
         a["analysis"] = heuristic_analysis(a, cfg)
     report["anomalies"].sort(key=lambda a: (-LEVEL_RANK.get(a["analysis"]["attack_assessment"]["level"], 0),
                                             -a["analysis"]["attack_assessment"]["score"]))
+    report["patterns"] = pattern_summary(report, cfg)
     return report

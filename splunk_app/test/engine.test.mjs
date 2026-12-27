@@ -8,10 +8,11 @@ import { subnetOf, NetClassifier, parseLine, pyFixed, pyRound, tokenHash, makeCo
          ProfileStore, ipv4Int, edgeTable, edgeSequence, fingerprintAgg, AUTH_SERVICES, DEFAULT_CONFIG,
          annotateAnomaly, heuristicAnalysis, buildPrompt, cidrEntry, internalNet, parseIP, SYSTEM_PROMPT, CONTEXT, LEVEL_RANK,
          parseApprovedSources, parseAssetRoles, formatApprovedSources, formatAssetRoles, LIST_LIMITS,
-         capBoundary, capTuneNote, appliedThresholds } from "../src/engine/index.js";
+         capBoundary, capTuneNote, appliedThresholds, patternMatches, patternSummary, approvedOnDay, notFlaggedMatches, PATTERNS,
+         CATALOGUE } from "../src/engine/index.js";
 import { SparseVectorStore } from "../src/vdb/sparse.js";
 import { rowsToAggs, EdgeRowAssembler } from "../src/splunk/rows.js";
-import { demoDir, capAggs } from "./_demo.mjs";
+import { demoDir, capAggs, aggAt } from "./_demo.mjs";
 
 test("subnetOf matches Python ipaddress formatting", () => {
   // with spaces around it an address is none (Python's ip_address refuses it): not internal, its own neighbourhood
@@ -976,4 +977,170 @@ test("tune: too few cap-boundary sessions give no cap-boundary suggestion, with 
   const o = tune(only, { cut: makeConfig() });
   assert.equal(o.groups.other.sessions, 3);
   assert.equal(o.suggested_outlier_threshold, suggestOf([...only.rows()].map((r) => only.looStats(r).best)));
+});
+
+// ------------------------------------------------------------------ pattern matches for every session (0.5.0 WP1)
+// The vectors of tests/fixtures/intel (hand-written expected outputs, also checked by tests/test_patterns.py).
+const VECTORS = new URL("../../tests/fixtures/intel/", import.meta.url);
+const vectors = (name) => JSON.parse(readFileSync(new URL(name, VECTORS), "utf8"));
+
+test("P8: upload_dsts, the large_upload rule's external destinations sorted as text, absent when there are none", () => {
+  for (const c of vectors("p8_upload_dsts.json").cases) {
+    const fp = fingerprintAgg(c.agg, new ProfileStore(), makeConfig(c.config));
+    if (c.expected === null) assert.ok(!Object.hasOwn(fp.features, "upload_dsts"), `${c.name}: ${c.why}`);
+    else {
+      assert.deepEqual(fp.features.upload_dsts, c.expected, `${c.name}: ${c.why}`);
+      assert.equal(Object.keys(fp.features).at(-1), "upload_dsts");
+    }
+  }
+});
+
+test("P11: patternMatches gives triage's patterns in table order, with plain names and the table's ceilings", () => {
+  for (const c of vectors("p11_patterns.json").matches) assert.deepEqual(patternMatches(c.signals, c.features), c.expected, `${c.name}: ${c.why}`);
+  assert.ok(!Object.hasOwn(PATTERNS, "listed_contact"), "listed_contact is added with the intel work, never as a per-session match");
+});
+
+test("P11: approvedOnDay before, on and after the expiry day, as the annotation's rule", () => {
+  for (const c of vectors("p11_patterns.json").approved) {
+    const cfg = makeConfig({ approved_sources: c.approved_sources });
+    assert.equal(approvedOnDay(cfg, c.entity, c.start), c.expected, `${c.name}: ${c.why}`);
+    const ap = annotateAnomaly({ entity: c.entity, start: c.start }, cfg).approved_source;
+    assert.equal(Boolean(ap && !ap.expired), c.expected, c.name);
+  }
+});
+
+test("P11: patternSummary from pattern_matches, from detect results, and with approved flags recorded", () => {
+  const { summary: s } = vectors("p11_patterns.json");
+  const cfg = makeConfig(s.config);
+  assert.deepEqual(patternSummary(structuredClone(s.report), cfg), s.expected, s.why);
+  // as analyseAll sees a run: the unflagged sessions' keys on detect results
+  const results = s.report.pattern_matches.map((m) => ({ ...m, types: [] }));
+  const fromResults = { anomalies: structuredClone(s.report.anomalies), results: [...results, { session_id: "x", entity: "10.0.0.99", start: 1, types: [] }] };
+  assert.deepEqual(patternSummary(fromResults, cfg), s.expected);
+  assert.deepEqual(notFlaggedMatches(fromResults.results, cfg).map((m) => [m.session_id, m.approved]),
+    s.report.pattern_matches.map((m) => [m.session_id, m.entity === "10.0.0.9"]));
+  // recorded: the approval each result carries (the worker keeps approved: true on a run's result), whatever cfg says
+  const kept = fromResults.results.map((r) => (r.entity === "10.0.0.12" ? { ...r, approved: true } : r));
+  assert.deepEqual(notFlaggedMatches(kept, cfg, { recorded: true }).map((m) => [m.session_id, m.approved]),
+    s.report.pattern_matches.map((m) => [m.session_id, m.entity === "10.0.0.12"]));
+  const recorded = structuredClone(s.report);
+  for (const m of recorded.pattern_matches) m.approved = approvedOnDay(cfg, m.entity, m.start);
+  assert.deepEqual(patternSummary(recorded, makeConfig()), s.expected);
+});
+
+test("catalogue: the app's copy is byte-identical to fortiprint/catalogue.json; the export is that file", () => {
+  const app = readFileSync(new URL("../src/engine/generated/catalogue.json", import.meta.url));
+  const pkg = readFileSync(new URL("../../fortiprint/catalogue.json", import.meta.url));
+  assert.ok(app.equals(pkg), "the two catalogue files differ: copy fortiprint/catalogue.json over the app's");
+  assert.deepEqual(CATALOGUE, JSON.parse(pkg.toString("utf8")));
+  assert.deepEqual(CATALOGUE.routine_patterns, ["management_service_access"]);
+});
+
+test("detect: results carry their pattern keys only when they have one; on the demo the flagged ones equal triage's", async () => {
+  const DEMO = demoDir();
+  const cfg = makeConfig();
+  const nets = new NetClassifier(cfg.internal_nets);
+  const toAggs = (p) => sessionize(parseText(readFileSync(p, "utf8")), cfg).map((s) => aggregate(s, cfg, nets));
+  const emb = new HashingEmbedder();
+  const store = new SparseVectorStore({ dim: emb.dim });
+  const profiles = await buildBaseline(toAggs(`${DEMO}/baseline.log`), cfg, emb, store);
+  const report = analyseAll(await detect(toAggs(`${DEMO}/live.log`), { cfg, profiles, embedder: emb, store }));
+  const byId = new Map(report.results.map((r) => [r.session_id, r]));
+  for (const r of report.results) assert.ok(!Object.hasOwn(r, "patterns") || r.patterns.length > 0);
+  for (const a of report.anomalies) {
+    assert.deepEqual(new Set(byId.get(a.session_id).patterns), new Set(a.analysis.attack_assessment.patterns.map((p) => p.key)), a.entity);
+  }
+  assert.deepEqual(report.results.filter((r) => r.patterns).length, 6, "the demo's six anomalies; no unflagged session has a pattern");
+  assert.deepEqual(report.patterns, patternSummary(report, cfg));
+  assert.deepEqual(report.patterns.rows.filter((r) => r.flagged).map((r) => [r.key, r.flagged, r.sources]), [
+    ["horizontal_scanning", 1, 1], ["lateral_movement", 1, 1], ["management_service_access", 6, 6], ["command_and_control", 4, 4],
+    ["exfiltration", 1, 1]]);
+  assert.deepEqual(report.pattern_matches, []);
+  // an unflagged session with a pattern: detect lists it (the Python report's shape), the summary counts it
+  const D0 = Date.UTC(2026, 11, 1) / 1000;
+  const cfg2 = makeConfig({ outlier_threshold: -1 });
+  const store2 = new SparseVectorStore({ dim: emb.dim });
+  const base = [0, 1, 2, 3].map((d) => aggAt("10.30.0.1", D0 + d * 86400 + 9 * 3600, [["10.40.0.1", "443/tcp"], ["10.40.0.2", "80/tcp"]]));
+  const prof2 = await buildBaseline(base, cfg2, emb, store2);
+  const live = aggAt("10.30.0.1", D0 + 5 * 86400 + 9 * 3600, [["10.40.0.1", "443/tcp"], ["10.40.0.9", "1433/tcp"]]);
+  const rep2 = analyseAll(await detect([live], { cfg: cfg2, profiles: prof2, embedder: emb, store: store2 }), { cfg: cfg2 });
+  assert.deepEqual(rep2.pattern_matches, notFlaggedMatches(rep2.results, cfg2));
+  assert.deepEqual(rep2.pattern_matches.map((m) => [m.session_id, m.patterns, m.approved]), [[live.session_id, ["management_service_access"], false]]);
+  assert.deepEqual([rep2.anomalies.length, rep2.patterns.not_flagged_sessions], [0, 1]);
+});
+
+test("the worker run keeps results[].patterns, run.patterns and run.app_version; the exports list unflagged matches", async () => {
+  const { EngineHost, RUN_CSV_COLUMNS, parseCsvRows } = await import("../src/worker/host.js");
+  const { APP_VERSION } = await import("../src/engine/version.js");
+  const D0 = Date.UTC(2026, 11, 1) / 1000;
+  const params = { idle_gap: 1800, window: 900, min_flows: 5, session_cap: 86400, sources: "internal", internal_nets: makeConfig().internal_nets };
+  const file = (name, aggs) => { const b = Buffer.from(JSON.stringify({ format_version: 2, session_params: params, sessions: aggs }));
+    return { name, data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
+  const base = [0, 1, 2, 3].map((d) => aggAt("10.30.0.1", D0 + d * 86400 + 9 * 3600, [["10.40.0.1", "443/tcp"], ["10.40.0.2", "80/tcp"]]));
+  // the same host's first permitted MSSQL connection: new management-service access, not flagged (threshold -1)
+  const live = aggAt("10.30.0.1", D0 + 5 * 86400 + 9 * 3600, [["10.40.0.1", "443/tcp"], ["10.40.0.9", "1433/tcp"]]);
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "wp1-patterns" });
+  await host.call("setConfig", { cfg: { outlier_threshold: -1, approved_sources: [{ cidr: "10.30.0.1/32", purpose: "test", owner: "IT", expires: "" }] } });
+  await host.call("loadFiles", { purpose: "baseline", files: [file("b.json", base)] });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("loadFiles", { purpose: "live", files: [file("l.json", [live])] });
+  const { run } = await host.call("detect", { learn: true });
+  assert.equal(run.app_version, APP_VERSION);
+  assert.deepEqual([run.anomalies.length, run.results[0].patterns, run.learned], [0, ["management_service_access"], 1],
+    "listed, not flagged, and learned as clean as before");
+  const row = run.patterns.rows.find((r) => r.key === "management_service_access");
+  assert.deepEqual([row.flagged, row.not_flagged, row.not_flagged_approved, run.patterns.not_flagged_sessions], [0, 1, 1, 1]);
+  const csv = parseCsvRows((await host.call("exportRun", { format: "csv" })).text);
+  assert.equal(RUN_CSV_COLUMNS.at(-1), "patterns_not_flagged");
+  assert.deepEqual([csv[0].patterns, csv[0].patterns_not_flagged], ["", "new management-service access"]);
+  const json = JSON.parse((await host.call("exportRun", { format: "json" })).text);
+  assert.deepEqual(json.pattern_matches, [{ session_id: live.session_id, entity: "10.30.0.1", start: live.start, end: live.end,
+    nn_score: pyRound(run.results[0].nn_score, 4), patterns: ["management_service_access"], approved: true }]);
+  assert.deepEqual(json.patterns, run.patterns);
+  assert.equal(run.results[0].approved, true, "the approval found at detection is kept on the run's result");
+  // a run without pattern data (made before 0.5.0) exports none rather than an empty list, and its CSV has no
+  // patterns_not_flagged column: an empty cell there would read as "no pattern", not "not computed"
+  host.run = { ...host.run, patterns: undefined, results: host.run.results.map(({ patterns, approved, ...r }) => r) };
+  assert.ok(!("pattern_matches" in JSON.parse((await host.call("exportRun", { format: "json" })).text)));
+  const oldCsv = (await host.call("exportRun", { format: "csv" })).text;
+  assert.equal(oldCsv.split("\n")[0], RUN_CSV_COLUMNS.filter((c) => c !== "patterns_not_flagged").join(","));
+  assert.ok(!Object.hasOwn(parseCsvRows(oldCsv)[0], "patterns_not_flagged"));
+  assert.equal(parseCsvRows(oldCsv)[0].entity, "10.30.0.1");
+});
+
+test("the JSON export's pattern_matches keep the approval recorded at detection: an approved list edited later changes neither them nor run.patterns", async () => {
+  const { EngineHost } = await import("../src/worker/host.js");
+  const D0 = Date.UTC(2026, 11, 1) / 1000;
+  const params = { idle_gap: 1800, window: 900, min_flows: 5, session_cap: 86400, sources: "internal", internal_nets: makeConfig().internal_nets };
+  const file = (name, aggs) => { const b = Buffer.from(JSON.stringify({ format_version: 2, session_params: params, sessions: aggs }));
+    return { name, data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
+  const base = [0, 1, 2, 3].map((d) => aggAt("10.30.0.1", D0 + d * 86400 + 9 * 3600, [["10.40.0.1", "443/tcp"], ["10.40.0.2", "80/tcp"]]));
+  const live = aggAt("10.30.0.1", D0 + 5 * 86400 + 9 * 3600, [["10.40.0.1", "443/tcp"], ["10.40.0.9", "1433/tcp"]]);
+  const APPROVED = [{ cidr: "10.30.0.1/32", purpose: "test", owner: "IT", expires: "" }];
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "wp1-patterns-approved" });
+  await host.call("setConfig", { cfg: { outlier_threshold: -1 } });
+  await host.call("loadFiles", { purpose: "baseline", files: [file("b.json", base)] });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("loadFiles", { purpose: "live", files: [file("l.json", [live])] });
+  // [approved pattern_matches, the summary's not_flagged_approved] of the JSON export
+  const exported = async () => {
+    const j = JSON.parse((await host.call("exportRun", { format: "json" })).text);
+    assert.deepEqual(j.patterns, host.run.patterns);
+    return [j.pattern_matches.filter((m) => m.approved).length, j.patterns.rows.find((r) => r.key === "management_service_access").not_flagged_approved];
+  };
+  // no approved list at detection; the source is approved afterwards (no re-score): the run still counts it not approved
+  const { run } = await host.call("detect", { learn: false });
+  assert.deepEqual([run.patterns.not_flagged_sessions, Object.hasOwn(run.results[0], "approved")], [1, false]);
+  assert.deepEqual(await exported(), [0, 0]);
+  await host.call("setConfig", { cfg: { approved_sources: APPROVED } });
+  assert.deepEqual(await exported(), [0, 0], "approving the source later changes neither");
+  // a re-score records the approval with the list as it is now
+  const { run: re } = await host.call("detect", { rescore: true });
+  assert.equal(re.results[0].approved, true);
+  assert.deepEqual(await exported(), [1, 1]);
+  // and removing the entry afterwards changes neither again
+  await host.call("setConfig", { cfg: { approved_sources: [] } });
+  assert.deepEqual(await exported(), [1, 1], "removing the entry later changes neither");
 });

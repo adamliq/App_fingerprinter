@@ -10,7 +10,7 @@
 import {
   makeConfig, sanitizeConfigWithNotes, validateConfig, appliedThresholds, ProfileStore, fingerprintInOrder, fingerprintAgg, HashingEmbedder, detect, tune, analyseAll,
   parseText, sessionize, aggregate, NetClassifier, edgeTable, edgeSequence, buildPrompt, annotateAnomaly, FORMAT_VERSION, formatOf, pyRound, parseIP,
-  cidrEntry,
+  cidrEntry, APP_VERSION, PATTERNS, notFlaggedMatches,
 } from "../engine/index.js";
 import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
@@ -429,10 +429,20 @@ export function featurePercentiles(docs) {
 const PERCENTILES_MAX_DOCS = 20000;
 const PYTHON_PERCENTILES_NOTE = "Not available for imported Python baselines: their documents hold no measures. Build the baseline here to see them.";
 
-// The run export's CSV columns (one row per analysed session; the triage columns only for anomalies).
+// The run export's CSV columns (one row per analysed session; the triage columns only for anomalies). patterns: the triage
+// pattern names of an anomaly; patterns_not_flagged: the pattern names of an unflagged session (listed, not assessed).
 export const RUN_CSV_COLUMNS = ["session_id", "entity", "start", "end", "types", "nn_score", "own_history_score", "cluster", "level", "score",
   "attack_label", "patterns", "execution", "execution_reasons", "evidence_quality", "impact", "ai_involvement", "disposition",
-  "disposition_note", "signals"];
+  "disposition_note", "signals", "patterns_not_flagged"];
+
+/**
+ * The CSV columns of `run`'s export: RUN_CSV_COLUMNS, without patterns_not_flagged for a run that has no pattern data
+ * (made before 0.5.0, no run.patterns), as the JSON export leaves its pattern_matches out: an empty cell in that column
+ * always means "no pattern", never "not computed" (re-score the run to compute them).
+ */
+export function runCsvColumns(run) {
+  return run?.patterns ? RUN_CSV_COLUMNS : RUN_CSV_COLUMNS.filter((c) => c !== "patterns_not_flagged");
+}
 
 /**
  * One CSV row of the run export: the result `r`, the triage `a` of its anomaly (null for normal sessions) and its
@@ -449,6 +459,7 @@ function runCsvRow(r, a, d) {
     execution: ex?.label, execution_reasons: ex ? (ex.reasons || []).join(" | ") : null,
     evidence_quality: five?.evidence_quality?.rating, impact: five?.impact, ai_involvement: five?.ai_involvement,
     disposition: d?.label, disposition_note: d?.note, signals: r.signals,
+    patterns_not_flagged: !r.types?.length && r.patterns?.length ? r.patterns.map((k) => PATTERNS[k]?.[0] ?? k) : null,
   };
 }
 
@@ -1466,8 +1477,12 @@ export class EngineHost {
     }
 
     const scores = report.results.map((r) => r.nn_score);
+    // the unflagged sessions with a pattern that detect found from an approved source on their day: kept on their results
+    // (approved: true), so the JSON export's pattern_matches say what run.patterns counted, whatever the approved list
+    // says later (a re-score records them again)
+    const approvedIds = new Set((report.pattern_matches || []).filter((m) => m.approved).map((m) => m.session_id));
     const run = {
-      at: Date.now(), format_version: FORMAT_VERSION, session_params: sessionParams(params),
+      at: Date.now(), format_version: FORMAT_VERSION, app_version: APP_VERSION, session_params: sessionParams(params),
       ...(cuts.length > 1 ? { session_cuts: cuts.map(sessionParams) } : {}),
       source, sessions: report.sessions, thresholds: report.thresholds, learned, warnings, run_warnings: runWarnings,
       anomalies: report.anomalies.map(({ edges, edges_in_time_order, ...a }) => a), // edges live in the docs; the time-ordered ones come from run_aggs when needed
@@ -1475,12 +1490,15 @@ export class EngineHost {
         const a = anomalyById.get(r.session_id)?.analysis;
         // with session_cuts: the session's way in them, so a re-score judges it by its own cut again
         const way = cutIndex?.[vectorIndex];
-        return { ...r, ...(Number.isInteger(way) ? { session_cut: way } : {}), flows: aggById.get(r.session_id).flows,
+        return { ...r, ...(Number.isInteger(way) ? { session_cut: way } : {}), ...(approvedIds.has(r.session_id) ? { approved: true } : {}),
+                 flows: aggById.get(r.session_id).flows,
                  level: a?.attack_assessment.level ?? null, score: a?.attack_assessment.score ?? null, label: a?.attack_assessment.label ?? null,
                  exec_class: a?.execution.class ?? null, quality: a?.evidence_quality.rating ?? null };
       }),
       cluster_evidence: clusterEvidence(report.anomalies, aggById),
       score_hist: histogram(scores, { bins: 50, lo: Math.min(0, minOf(scores)), hi: 1 }),
+      // per pattern: anomalies and unflagged sessions with it (results[].patterns holds each session's keys)
+      patterns: report.patterns,
     };
     // live collection: every analysed session, for neighbour search and the
     // embedding map; saved together with the run (the last run wins across tabs)
@@ -1906,15 +1924,20 @@ export class EngineHost {
         return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
       };
       const analysisOf = new Map(this.run.anomalies.map((a) => [a.session_id, a.analysis]));
-      const lines = [RUN_CSV_COLUMNS.join(",")];
+      const columns = runCsvColumns(this.run);
+      const lines = [columns.join(",")];
       for (const r of this.run.results) {
         const row = runCsvRow(r, analysisOf.get(r.session_id) || null, dispositionOf(r.session_id));
-        lines.push(RUN_CSV_COLUMNS.map((c) => esc(row[c])).join(","));
+        lines.push(columns.map((c) => esc(row[c])).join(","));
       }
       return { text: lines.join("\n"), mime: "text/csv" };
     }
     const dispositions = Object.fromEntries(this.run.results.map((r) => [r.session_id, dispositionOf(r.session_id)]).filter(([, d]) => d));
-    return { text: JSON.stringify({ ...this.run, results: undefined, format_version: formatOf(this.run), dispositions }, null, 1), mime: "application/json" };
+    // the unflagged sessions with a pattern, in the CLI report's shape, with the approval recorded at detection (as
+    // run.patterns counted it); a run made before 0.5.0 has none recorded, so none are written (not an empty list)
+    const listed = this.run.patterns ? { pattern_matches: notFlaggedMatches(this.run.results, null, { recorded: true }) } : {};
+    return { text: JSON.stringify({ ...this.run, results: undefined, format_version: formatOf(this.run), ...listed, dispositions }, null, 1),
+             mime: "application/json" };
   }
 
   async rpc_clear({ what = "all" }) {

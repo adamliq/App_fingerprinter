@@ -1,0 +1,857 @@
+{
+ "about": "P11: pattern_matches / patternMatches (signals, features), approved_on_day / approvedOnDay and pattern_summary / patternSummary. Expected outputs are written by hand.",
+ "matches": [
+  {
+   "name": "none",
+   "why": "no signal",
+   "signals": [],
+   "features": {},
+   "expected": []
+  },
+  {
+   "name": "no_pattern_signals",
+   "why": "high blocked share, machine-speed fan-out and a new host feed no pattern",
+   "signals": [
+    {
+     "pillar": "pace",
+     "kind": "machine_speed_fanout",
+     "severity": 3,
+     "text": "Machine-speed internal fan-out: 25 distinct internal peers within 10s",
+     "details": []
+    },
+    {
+     "pillar": "structure",
+     "kind": "high_deny_ratio",
+     "severity": 2,
+     "text": "High blocked-connection ratio: 40/50 (80%)",
+     "details": []
+    },
+    {
+     "pillar": "novelty",
+     "kind": "new_host",
+     "severity": 1,
+     "text": "Host has little or no history (0 prior sessions)",
+     "details": []
+    }
+   ],
+   "features": {},
+   "expected": []
+  },
+  {
+   "name": "internal_beacon_only",
+   "why": "a beacon with no external destination is execution evidence only; the sweep stays",
+   "signals": [
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 10.0.0.40 8080/tcp every 30s (cv 0.02 over 20 intervals)",
+     "details": [
+      "10.0.0.40 8080/tcp every 30s (cv 0.02 over 20 intervals)"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "horizontal_sweep",
+     "severity": 3,
+     "text": "Horizontal sweep: 20 hosts on 445/tcp",
+     "details": [
+      "445/tcp"
+     ]
+    }
+   ],
+   "features": {
+    "external_beacon_dsts": []
+   },
+   "expected": [
+    {
+     "key": "horizontal_scanning",
+     "name": "horizontal scanning",
+     "qualifier": "suspected",
+     "evidence": [
+      "Horizontal sweep: 20 hosts on 445/tcp"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "external_beacon_rare",
+   "why": "an external beacon to a rare peer: command-and-control with both texts as evidence (the rare peer's after the beacon's)",
+   "signals": [
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 45.77.12.9 443/tcp every 60s (cv 0.01 over 13 intervals)",
+     "details": [
+      "45.77.12.9 443/tcp every 60s (cv 0.01 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 45.77.12.9",
+     "details": [
+      "45.77.12.9"
+     ]
+    }
+   ],
+   "features": {
+    "external_beacon_dsts": [
+     "45.77.12.9"
+    ]
+   },
+   "expected": [
+    {
+     "key": "command_and_control",
+     "name": "command-and-control",
+     "qualifier": "possible",
+     "evidence": [
+      "Metronomic periodic connections: 45.77.12.9 443/tcp every 60s (cv 0.01 over 13 intervals)",
+      "External peers no host in the baseline has used: 45.77.12.9"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "external_beacon_not_rare",
+   "why": "the rare peer is another address: the beacon's text alone",
+   "signals": [
+    {
+     "pillar": "pace",
+     "kind": "periodic_beacon",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 45.77.12.9 443/tcp every 60s (cv 0.01 over 13 intervals)",
+     "details": [
+      "45.77.12.9 443/tcp every 60s (cv 0.01 over 13 intervals)"
+     ]
+    },
+    {
+     "pillar": "novelty",
+     "kind": "rare_external_peer",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 198.51.100.4",
+     "details": [
+      "198.51.100.4"
+     ]
+    }
+   ],
+   "features": {
+    "external_beacon_dsts": [
+     "45.77.12.9"
+    ]
+   },
+   "expected": [
+    {
+     "key": "command_and_control",
+     "name": "command-and-control",
+     "qualifier": "possible",
+     "evidence": [
+      "Metronomic periodic connections: 45.77.12.9 443/tcp every 60s (cv 0.01 over 13 intervals)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "new_admin_services",
+   "why": "new permitted admin ports, in the features' order, with their names",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 3,
+     "text": "Novel services for this host: 1433/tcp, 3389/tcp",
+     "details": [
+      "1433/tcp",
+      "3389/tcp"
+     ]
+    }
+   ],
+   "features": {
+    "novel_admin_services": [
+     "1433/tcp",
+     "3389/tcp"
+    ]
+   },
+   "expected": [
+    {
+     "key": "management_service_access",
+     "name": "new management-service access",
+     "qualifier": "possible",
+     "evidence": [
+      "New admin services permitted for this source IP: 1433/tcp (MSSQL port), 3389/tcp (RDP port)"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "new_service_not_admin",
+   "why": "a new non-admin service is novelty, not management-service access",
+   "signals": [
+    {
+     "pillar": "novelty",
+     "kind": "novel_service",
+     "severity": 1,
+     "text": "Novel services for this host: 8443/tcp",
+     "details": [
+      "8443/tcp"
+     ]
+    }
+   ],
+   "features": {
+    "novel_admin_services": []
+   },
+   "expected": []
+  },
+  {
+   "name": "table_order",
+   "why": "seven signals in a scrambled order give seven patterns in PATTERNS order, each with the table's ceiling and plain name",
+   "signals": [
+    {
+     "pillar": "structure",
+     "kind": "large_upload",
+     "severity": 3,
+     "text": "Lopsided outbound transfer: 760MB to 185.220.101.47",
+     "details": [
+      "760MB to 185.220.101.47"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "auth_service_repeat",
+     "severity": 2,
+     "text": "Repeated permitted connections to authentication ports: 10.0.0.20 88/tcp x40",
+     "details": [
+      "10.0.0.20 88/tcp x40"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "blocked_admin_fanout",
+     "severity": 1,
+     "text": "Blocked admin-port attempts (RDP ports) to 5 internal hosts",
+     "details": [
+      "RDP"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "lateral_admin_fanout",
+     "severity": 3,
+     "text": "Admin-port fan-out (SMB ports) to 6 internal hosts",
+     "details": [
+      "SMB"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "broad_discovery",
+     "severity": 3,
+     "text": "Broad discovery: 12 internal hosts on 5 or more services each",
+     "details": [
+      "10.0.0.20"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "vertical_scan",
+     "severity": 3,
+     "text": "Vertical scan: 30 ports on 10.0.0.20",
+     "details": [
+      "10.0.0.20"
+     ]
+    },
+    {
+     "pillar": "structure",
+     "kind": "horizontal_sweep",
+     "severity": 3,
+     "text": "Horizontal sweep: 20 hosts on 445/tcp",
+     "details": [
+      "445/tcp"
+     ]
+    }
+   ],
+   "features": {},
+   "expected": [
+    {
+     "key": "horizontal_scanning",
+     "name": "horizontal scanning",
+     "qualifier": "suspected",
+     "evidence": [
+      "Horizontal sweep: 20 hosts on 445/tcp"
+     ]
+    },
+    {
+     "key": "vertical_scanning",
+     "name": "vertical scanning",
+     "qualifier": "suspected",
+     "evidence": [
+      "Vertical scan: 30 ports on 10.0.0.20"
+     ]
+    },
+    {
+     "key": "broad_discovery",
+     "name": "broad network discovery",
+     "qualifier": "suspected",
+     "evidence": [
+      "Broad discovery: 12 internal hosts on 5 or more services each"
+     ]
+    },
+    {
+     "key": "lateral_movement",
+     "name": "lateral movement",
+     "qualifier": "possible",
+     "evidence": [
+      "Admin-port fan-out (SMB ports) to 6 internal hosts"
+     ]
+    },
+    {
+     "key": "restricted_service_targeting",
+     "name": "restricted-service targeting",
+     "qualifier": "possible",
+     "evidence": [
+      "Blocked admin-port attempts (RDP ports) to 5 internal hosts"
+     ]
+    },
+    {
+     "key": "authentication_abuse",
+     "name": "authentication abuse",
+     "qualifier": "possible",
+     "evidence": [
+      "Repeated permitted connections to authentication ports: 10.0.0.20 88/tcp x40"
+     ]
+    },
+    {
+     "key": "exfiltration",
+     "name": "exfiltration",
+     "qualifier": "possible",
+     "evidence": [
+      "Lopsided outbound transfer: 760MB to 185.220.101.47"
+     ]
+    }
+   ]
+  }
+ ],
+ "approved": [
+  {
+   "name": "day_before_expiry",
+   "why": "2026-12-09 23:59:59 UTC is before the expiry day",
+   "approved_sources": [
+    {
+     "cidr": "10.10.1.0/24",
+     "purpose": "vulnerability scanner",
+     "owner": "SecOps",
+     "expires": "2026-12-10"
+    }
+   ],
+   "entity": "10.10.1.30",
+   "start": 1796860799.0,
+   "expected": true
+  },
+  {
+   "name": "on_expiry_day_start",
+   "why": "a session on the expiry day itself is still approved",
+   "approved_sources": [
+    {
+     "cidr": "10.10.1.0/24",
+     "purpose": "vulnerability scanner",
+     "owner": "SecOps",
+     "expires": "2026-12-10"
+    }
+   ],
+   "entity": "10.10.1.30",
+   "start": 1796860800.0,
+   "expected": true
+  },
+  {
+   "name": "on_expiry_day_end",
+   "why": "2026-12-10 23:59:59 UTC is still the expiry day",
+   "approved_sources": [
+    {
+     "cidr": "10.10.1.0/24",
+     "purpose": "vulnerability scanner",
+     "owner": "SecOps",
+     "expires": "2026-12-10"
+    }
+   ],
+   "entity": "10.10.1.30",
+   "start": 1796947199.0,
+   "expected": true
+  },
+  {
+   "name": "day_after_expiry",
+   "why": "2026-12-11 00:00:00 UTC is after the expiry day",
+   "approved_sources": [
+    {
+     "cidr": "10.10.1.0/24",
+     "purpose": "vulnerability scanner",
+     "owner": "SecOps",
+     "expires": "2026-12-10"
+    }
+   ],
+   "entity": "10.10.1.30",
+   "start": 1796947200.0,
+   "expected": false
+  },
+  {
+   "name": "outside",
+   "why": "the address is outside the entry",
+   "approved_sources": [
+    {
+     "cidr": "10.10.1.0/24",
+     "purpose": "vulnerability scanner",
+     "owner": "SecOps",
+     "expires": "2026-12-10"
+    }
+   ],
+   "entity": "10.10.2.30",
+   "start": 1796904000.0,
+   "expected": false
+  },
+  {
+   "name": "no_expiry",
+   "why": "an entry without an expiry never expires",
+   "approved_sources": [
+    {
+     "cidr": "10.10.1.30/32",
+     "purpose": "backup",
+     "owner": "IT",
+     "expires": ""
+    }
+   ],
+   "entity": "10.10.1.30",
+   "start": 1796947200.0,
+   "expected": true
+  },
+  {
+   "name": "most_specific_decides",
+   "why": "the /32 entry expired on 2026-11-30 decides over the broader live /16 entry, as the annotation does",
+   "approved_sources": [
+    {
+     "cidr": "10.10.0.0/16",
+     "purpose": "monitoring",
+     "owner": "NOC",
+     "expires": ""
+    },
+    {
+     "cidr": "10.10.1.30/32",
+     "purpose": "scanner",
+     "owner": "SecOps",
+     "expires": "2026-11-30"
+    }
+   ],
+   "entity": "10.10.1.30",
+   "start": 1796904000.0,
+   "expected": false
+  },
+  {
+   "name": "ipv6",
+   "why": "an IPv6 entry covers an IPv6 source",
+   "approved_sources": [
+    {
+     "cidr": "2001:db8::/32",
+     "purpose": "lab",
+     "owner": "IT",
+     "expires": ""
+    }
+   ],
+   "entity": "2001:db8::5",
+   "start": 1796904000.0,
+   "expected": true
+  },
+  {
+   "name": "not_an_address",
+   "why": "an entity that is not an address is never approved",
+   "approved_sources": [
+    {
+     "cidr": "10.10.1.0/24",
+     "purpose": "vulnerability scanner",
+     "owner": "SecOps",
+     "expires": "2026-12-10"
+    }
+   ],
+   "entity": "host-a",
+   "start": 1796904000.0,
+   "expected": false
+  },
+  {
+   "name": "empty_list",
+   "why": "no approved list",
+   "approved_sources": [],
+   "entity": "10.10.1.30",
+   "start": 1796904000.0,
+   "expected": false
+  }
+ ],
+ "summary": {
+  "why": "hand count: 3 of 4 anomalies carry a pattern (10.0.0.7's high blocked share gives none); 6 unflagged sessions; 10.0.0.9 is approved (2 sessions), 10.0.0.12's entry expired on 2026-11-01; top source IPs: flagged first, then by sessions with the pattern, then the address as text",
+  "config": {
+   "approved_sources": [
+    {
+     "cidr": "10.0.0.9/32",
+     "purpose": "inventory scanner",
+     "owner": "IT",
+     "expires": ""
+    },
+    {
+     "cidr": "10.0.0.12/32",
+     "purpose": "pilot",
+     "owner": "IT",
+     "expires": "2026-11-01"
+    }
+   ]
+  },
+  "report": {
+   "anomalies": [
+    {
+     "session_id": "10.0.0.5@a1",
+     "entity": "10.0.0.5",
+     "start": 1796889601.0,
+     "types": [
+      "OUTLIER"
+     ],
+     "signals": [
+      {
+       "pillar": "structure",
+       "kind": "horizontal_sweep",
+       "severity": 3,
+       "text": "Horizontal sweep: 20 hosts on 445/tcp",
+       "details": [
+        "445/tcp"
+       ]
+      },
+      {
+       "pillar": "structure",
+       "kind": "large_upload",
+       "severity": 3,
+       "text": "Lopsided outbound transfer: 760MB to 185.220.101.47",
+       "details": [
+        "760MB to 185.220.101.47"
+       ]
+      }
+     ],
+     "features": {},
+     "analysis": {
+      "attack_assessment": {
+       "level": "likely"
+      }
+     }
+    },
+    {
+     "session_id": "10.0.0.6@a2",
+     "entity": "10.0.0.6",
+     "start": 1796889602.0,
+     "types": [
+      "OUTLIER"
+     ],
+     "signals": [
+      {
+       "pillar": "structure",
+       "kind": "horizontal_sweep",
+       "severity": 3,
+       "text": "Horizontal sweep: 20 hosts on 445/tcp",
+       "details": [
+        "445/tcp"
+       ]
+      }
+     ],
+     "features": {},
+     "analysis": {
+      "attack_assessment": {
+       "level": "suspected"
+      }
+     }
+    },
+    {
+     "session_id": "10.0.0.7@a3",
+     "entity": "10.0.0.7",
+     "start": 1796889603.0,
+     "types": [
+      "OUTLIER"
+     ],
+     "signals": [
+      {
+       "pillar": "structure",
+       "kind": "high_deny_ratio",
+       "severity": 2,
+       "text": "High blocked-connection ratio: 40/50 (80%)",
+       "details": []
+      }
+     ],
+     "features": {},
+     "analysis": {
+      "attack_assessment": {
+       "level": "no_indication"
+      }
+     }
+    },
+    {
+     "session_id": "10.0.0.5@a4",
+     "entity": "10.0.0.5",
+     "start": 1796889604.0,
+     "types": [
+      "OUTLIER"
+     ],
+     "signals": [
+      {
+       "pillar": "novelty",
+       "kind": "novel_service",
+       "severity": 3,
+       "text": "Novel services for this host: 1433/tcp, 3389/tcp",
+       "details": [
+        "1433/tcp",
+        "3389/tcp"
+       ]
+      }
+     ],
+     "features": {
+      "novel_admin_services": [
+       "3389/tcp"
+      ]
+     },
+     "analysis": {
+      "attack_assessment": {
+       "level": "possible"
+      }
+     }
+    }
+   ],
+   "pattern_matches": [
+    {
+     "session_id": "10.0.0.9@n1",
+     "entity": "10.0.0.9",
+     "start": 1796889701.0,
+     "end": 1796890001.0,
+     "nn_score": 0.95,
+     "patterns": [
+      "management_service_access"
+     ]
+    },
+    {
+     "session_id": "10.0.0.9@n2",
+     "entity": "10.0.0.9",
+     "start": 1796889702.0,
+     "end": 1796890002.0,
+     "nn_score": 0.95,
+     "patterns": [
+      "management_service_access"
+     ]
+    },
+    {
+     "session_id": "10.0.0.8@n3",
+     "entity": "10.0.0.8",
+     "start": 1796889703.0,
+     "end": 1796890003.0,
+     "nn_score": 0.95,
+     "patterns": [
+      "management_service_access"
+     ]
+    },
+    {
+     "session_id": "10.0.0.6@n4",
+     "entity": "10.0.0.6",
+     "start": 1796889704.0,
+     "end": 1796890004.0,
+     "nn_score": 0.95,
+     "patterns": [
+      "management_service_access",
+      "command_and_control"
+     ]
+    },
+    {
+     "session_id": "10.0.0.12@n5",
+     "entity": "10.0.0.12",
+     "start": 1796889705.0,
+     "end": 1796890005.0,
+     "nn_score": 0.95,
+     "patterns": [
+      "horizontal_scanning"
+     ]
+    },
+    {
+     "session_id": "10.0.0.12@n6",
+     "entity": "10.0.0.12",
+     "start": 1796889706.0,
+     "end": 1796890006.0,
+     "nn_score": 0.95,
+     "patterns": [
+      "horizontal_scanning"
+     ]
+    }
+   ]
+  },
+  "expected": {
+   "v": 1,
+   "basis": "signals",
+   "rows": [
+    {
+     "key": "horizontal_scanning",
+     "flagged": 2,
+     "flagged_by_level": {
+      "likely": 1,
+      "suspected": 1,
+      "possible": 0,
+      "unknown": 0,
+      "no_indication": 0
+     },
+     "not_flagged": 2,
+     "not_flagged_approved": 0,
+     "sources": 3,
+     "flagged_sources": 2,
+     "top_sources": [
+      "10.0.0.5",
+      "10.0.0.6",
+      "10.0.0.12"
+     ]
+    },
+    {
+     "key": "vertical_scanning",
+     "flagged": 0,
+     "flagged_by_level": {
+      "likely": 0,
+      "suspected": 0,
+      "possible": 0,
+      "unknown": 0,
+      "no_indication": 0
+     },
+     "not_flagged": 0,
+     "not_flagged_approved": 0,
+     "sources": 0,
+     "flagged_sources": 0,
+     "top_sources": []
+    },
+    {
+     "key": "broad_discovery",
+     "flagged": 0,
+     "flagged_by_level": {
+      "likely": 0,
+      "suspected": 0,
+      "possible": 0,
+      "unknown": 0,
+      "no_indication": 0
+     },
+     "not_flagged": 0,
+     "not_flagged_approved": 0,
+     "sources": 0,
+     "flagged_sources": 0,
+     "top_sources": []
+    },
+    {
+     "key": "lateral_movement",
+     "flagged": 0,
+     "flagged_by_level": {
+      "likely": 0,
+      "suspected": 0,
+      "possible": 0,
+      "unknown": 0,
+      "no_indication": 0
+     },
+     "not_flagged": 0,
+     "not_flagged_approved": 0,
+     "sources": 0,
+     "flagged_sources": 0,
+     "top_sources": []
+    },
+    {
+     "key": "restricted_service_targeting",
+     "flagged": 0,
+     "flagged_by_level": {
+      "likely": 0,
+      "suspected": 0,
+      "possible": 0,
+      "unknown": 0,
+      "no_indication": 0
+     },
+     "not_flagged": 0,
+     "not_flagged_approved": 0,
+     "sources": 0,
+     "flagged_sources": 0,
+     "top_sources": []
+    },
+    {
+     "key": "management_service_access",
+     "flagged": 1,
+     "flagged_by_level": {
+      "likely": 0,
+      "suspected": 0,
+      "possible": 1,
+      "unknown": 0,
+      "no_indication": 0
+     },
+     "not_flagged": 4,
+     "not_flagged_approved": 2,
+     "sources": 4,
+     "flagged_sources": 1,
+     "top_sources": [
+      "10.0.0.5",
+      "10.0.0.9",
+      "10.0.0.6"
+     ]
+    },
+    {
+     "key": "authentication_abuse",
+     "flagged": 0,
+     "flagged_by_level": {
+      "likely": 0,
+      "suspected": 0,
+      "possible": 0,
+      "unknown": 0,
+      "no_indication": 0
+     },
+     "not_flagged": 0,
+     "not_flagged_approved": 0,
+     "sources": 0,
+     "flagged_sources": 0,
+     "top_sources": []
+    },
+    {
+     "key": "command_and_control",
+     "flagged": 0,
+     "flagged_by_level": {
+      "likely": 0,
+      "suspected": 0,
+      "possible": 0,
+      "unknown": 0,
+      "no_indication": 0
+     },
+     "not_flagged": 1,
+     "not_flagged_approved": 0,
+     "sources": 1,
+     "flagged_sources": 0,
+     "top_sources": [
+      "10.0.0.6"
+     ]
+    },
+    {
+     "key": "exfiltration",
+     "flagged": 1,
+     "flagged_by_level": {
+      "likely": 1,
+      "suspected": 0,
+      "possible": 0,
+      "unknown": 0,
+      "no_indication": 0
+     },
+     "not_flagged": 0,
+     "not_flagged_approved": 0,
+     "sources": 1,
+     "flagged_sources": 1,
+     "top_sources": [
+      "10.0.0.5"
+     ]
+    }
+   ],
+   "with_pattern": 9,
+   "not_flagged_sessions": 6,
+   "anomalies_without_pattern": 1
+  },
+  "routine_only_sources": {
+   "why": "never flagged, and every pattern of theirs is routine (management-service access)",
+   "expected": [
+    "10.0.0.8",
+    "10.0.0.9"
+   ]
+  }
+ }
+}

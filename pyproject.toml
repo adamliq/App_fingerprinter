@@ -22,3 +22,6 @@ fortiprint = "fortiprint.cli:main"
 
 [tool.setuptools]
 packages = ["fortiprint"]
+
+[tool.setuptools.package-data]
+fortiprint = ["catalogue.json"]

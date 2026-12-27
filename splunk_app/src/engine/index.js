@@ -10,3 +10,5 @@ export * from "./embed.js";
 export * from "./flatindex.js";
 export * from "./detect.js";
 export * from "./analyst.js";
+// the detection catalogue (display data): a byte copy of fortiprint/catalogue.json
+export { default as CATALOGUE } from "./generated/catalogue.json" with { type: "json" };

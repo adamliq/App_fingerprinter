@@ -578,3 +578,56 @@ def test_sessions_files_are_refused_and_read_alike(parity, tmp_path, capsys):
         assert all(isinstance(x, int) for x in (b.flows, b.truncated, b.burst, *(getattr(e, k) for e in b.edges for k in ("flows", "blocked", "sent", "rcvd"))))
         assert fingerprint_agg(b, profiles, cfg).text == fingerprint_agg(a, profiles, cfg).text
         assert json.dumps(edge_table(b, 40, 5)) == json.dumps(edge_table(a, 40, 5))
+
+
+# ------------------------------------------------------------------ pattern matches for every session (0.5.0 WP1)
+@pytest.mark.parametrize("name", ["demo", "gen300"])
+def test_pattern_matches_and_summary_identical(name):
+    """On the demo and the gen300 day (tests/test_projection.py), the worker run and the CLI report agree on the
+    unflagged sessions with a pattern, on the pattern summary, on app_version, and on every flagged session the
+    result's pattern keys are triage's pattern set in both engines."""
+    from test_projection import case_run
+    r = case_run(name)
+    report, run = r["report"], r["js"]["run"]
+    assert r["js"]["pattern_matches"] == report["pattern_matches"]
+    assert json.dumps(run["patterns"], sort_keys=True) == json.dumps(report["patterns"], sort_keys=True)
+    assert json.dumps(run["patterns"]) == json.dumps(report["patterns"])  # key order too
+    assert run["app_version"] == report["app_version"]
+    by_id = {x["session_id"]: x for x in run["results"]}
+    assert all(x.get("patterns") is None or x["patterns"] for x in run["results"])
+    for a in report["anomalies"]:
+        keys = [m["key"] for m in analyst.pattern_matches(a["signals"], a["features"])]
+        assert by_id[a["session_id"]].get("patterns", []) == keys, a["session_id"]
+        assert set(keys) == {p["key"] for p in a["analysis"]["attack_assessment"]["patterns"]}
+    listed = {m["session_id"]: m["patterns"] for m in report["pattern_matches"]}
+    assert {sid: x["patterns"] for sid, x in by_id.items() if x.get("patterns") and not x["types"]} == listed
+    if name == "gen300":
+        assert listed, "the gen300 day has unflagged sessions with a pattern"
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_pattern_matches_approved_identical(tmp_path):
+    """With an approved-source list (tests/test_patterns.py approved_case: approved, expired the day before, expiring
+    that day, not listed), the worker and the CLI record the same approval for each unflagged session with a pattern:
+    the worker's JSON run export (pattern_matches) equals the Python report's, and run.patterns its summary."""
+    from test_patterns import approved_case
+    raw, base, live, want = approved_case()
+    cfg = Config(**raw)
+    report = analyst.analyse_all(detect(live, build_baseline(base, cfg)), cfg=cfg)
+    paths = {}
+    for name, aggs in (("baseline", base), ("live", live)):
+        paths[name] = tmp_path / f"{name}.json"
+        paths[name].write_text(json.dumps({"format_version": 2, "session_params": cli.session_params(cfg),
+                                           "sessions": [a.to_dict() for a in aggs]}))
+    out = tmp_path / "js.json"
+    subprocess.run([NODE, str(ROOT / "splunk_app/tools/parity_dump.mjs"), "--patterns", str(out), "--cfg", json.dumps(raw),
+                    "--baseline", str(paths["baseline"]), "--live", str(paths["live"])], check=True, cwd=ROOT / "splunk_app")
+    js = json.loads(out.read_text())
+    assert {m["entity"]: m["approved"] for m in report["pattern_matches"]} == want
+    assert js["pattern_matches"] == report["pattern_matches"]
+    assert json.dumps(js["run"]["patterns"]) == json.dumps(report["patterns"])
+    row = next(r for r in js["run"]["patterns"]["rows"] if r["key"] == "management_service_access")
+    assert (row["not_flagged"], row["not_flagged_approved"]) == (4, 2)
+    # the worker keeps the approval on the run's results, only where it holds
+    assert sorted(r["entity"] for r in js["run"]["results"] if "approved" in r) == ["10.30.0.1", "10.30.0.3"]
+    assert all(r["approved"] is True for r in js["run"]["results"] if "approved" in r)

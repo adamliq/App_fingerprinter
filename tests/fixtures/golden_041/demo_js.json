@@ -1,0 +1,2978 @@
+{
+ "anomalies": [
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 1 more pattern",
+     "level": "likely",
+     "patterns": [
+      {
+       "evidence": [
+        "Horizontal sweep: 88 hosts on 445/tcp, 88 hosts on 3389/tcp"
+       ],
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "validate": "Validate ownership, authorisation and asset context; compare with monitoring, discovery and management tools."
+      },
+      {
+       "evidence": [
+        "Permitted admin-port fan-out (RDP ports) to 6 internal hosts"
+       ],
+       "key": "lateral_movement",
+       "name": "possible lateral movement",
+       "qualifier": "possible",
+       "validate": "Correlate endpoint identity, processes and authentication events on the destinations."
+      },
+      {
+       "evidence": [
+        "Lopsided outbound transfer: 760MB to 185.220.101.47"
+       ],
+       "key": "exfiltration",
+       "name": "possible exfiltration",
+       "qualifier": "possible",
+       "validate": "Compare with backups and business transfers; firewall logs do not establish data contents."
+      },
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 3389/tcp (RDP port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 10
+    },
+    "attack_techniques": [
+     "T1021 Remote Services (possible)",
+     "T1046 Network Service Discovery (possible)",
+     "T1048 Exfiltration Over Alternative Protocol / T1041 Exfiltration Over C2 Channel (possible)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.547; unusual is not the same as malicious.",
+     "Blocked share: 74 of 234 flows (32%)."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "likely_scripted",
+     "label": "Likely scripted automation",
+     "reasons": [
+      "Machine-speed fan-out: 88 distinct internal peers within 10s",
+      "Systematic scanning: 88 hosts on 445/tcp, 88 hosts on 3389/tcp",
+      "Does not identify who created or controlled the tool."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.10.1.23 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Check whether 10.10.1.23 is an authorised scanner, monitoring or management tool; if not, look for scanning tools on it (EDR).",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 3389/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded.",
+     "Compare the transfer with backups and approved business transfers; firewall logs do not show data contents."
+    ],
+    "summary": "Likely automated network activity from 10.10.1.23 targeting 104 IPs and 6 services. Attack assessment: likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 1 more pattern. Evidence: Horizontal sweep: 88 hosts on 445/tcp, 88 hosts on 3389/tcp; Permitted admin-port fan-out (RDP ports) to 6 internal hosts; Lopsided outbound transfer: 760MB to 185.220.101.47; New admin service permitted for this source IP: 3389/tcp (RDP port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": null,
+   "cluster_score": null,
+   "end": 1796892651.7924309,
+   "entity": "10.10.1.23",
+   "features": {
+    "after_block": {
+     "first_block_s": 200,
+     "first_change_s": 0.031,
+     "new_services_after": 1
+    },
+    "blocked_flows": 74,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 74,
+      "flows": 201,
+      "peers": 88,
+      "rcvd": 1408056,
+      "sent": 102212,
+      "sent_rcvd_ratio": 0.073,
+      "zero_rcvd_edges": 150
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 33,
+      "peers": 16,
+      "rcvd": 940849,
+      "sent": 796892330,
+      "sent_rcvd_ratio": 846.993,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 74,
+      "flows": 224,
+      "peers": 104,
+      "rcvd": 2269288,
+      "sent": 796986303,
+      "sent_rcvd_ratio": 351.205,
+      "zero_rcvd_edges": 150
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 10,
+      "peers": 1,
+      "rcvd": 79617,
+      "sent": 8239,
+      "sent_rcvd_ratio": 0.103,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 2348905,
+    "bytes_sent": 796994542,
+    "deny_ratio": 0.316,
+    "distinct_pairs": 196,
+    "distinct_peers": 104,
+    "distinct_services": 6,
+    "duration_s": 591.8,
+    "edge_timing": [
+     {
+      "cv": 0.713,
+      "dst": "10.10.0.11",
+      "every_s": 20.614,
+      "n": 9,
+      "service": "53/udp"
+     }
+    ],
+    "external_beacon_dsts": [],
+    "external_peers": 16,
+    "first_contact_ties": 0,
+    "flows": 234,
+    "flows_after_window": 0,
+    "fully_blocked_edges": 74,
+    "host_history_sessions": 15,
+    "internal_peers": 88,
+    "irregular_edges": 1,
+    "max_auth_allowed_flows": 3,
+    "max_distinct_peers_per_burst": 88,
+    "max_dsts_per_service": 88,
+    "max_services_per_dst": 5,
+    "max_tcp_ports_per_dst": 4,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 2.54,
+    "novel_admin_services": [
+     "3389/tcp"
+    ],
+    "record_rate_span_per_min": 23.725,
+    "record_rate_window_per_min": 15.6,
+    "regular_edges": 0,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0.777,
+    "seq_port_share": 0,
+    "service_order": [
+     [
+      "53/udp",
+      0
+     ],
+     [
+      "88/tcp",
+      0.113
+     ],
+     [
+      "389/tcp",
+      0.446
+     ],
+     [
+      "445/tcp",
+      0.943
+     ],
+     [
+      "443/tcp",
+      34.933
+     ],
+     [
+      "3389/tcp",
+      200.031
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 59,
+      "known": 13,
+      "known_targeted": 13,
+      "of_254": 0.232,
+      "of_known": 1,
+      "subnet": "10.10.0.0/24",
+      "unknown_targeted": 46
+     },
+     {
+      "dsts": 29,
+      "known": 0,
+      "known_targeted": 0,
+      "of_254": 0.114,
+      "of_known": null,
+      "subnet": "10.10.2.0/24",
+      "unknown_targeted": 29
+     }
+    ],
+    "top_dst_byte_share": 0.997,
+    "top_dst_flow_share": 0.073,
+    "top_service_byte_share": 0.998,
+    "top_service_flow_share": 0.402,
+    "top_services": [
+     [
+      "3389/tcp",
+      94
+     ],
+     [
+      "445/tcp",
+      91
+     ],
+     [
+      "443/tcp",
+      35
+     ],
+     [
+      "53/udp",
+      10
+     ],
+     [
+      "88/tcp",
+      3
+     ],
+     [
+      "389/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 3389/tcp | Machine-speed internal fan-out: 88 distinct internal peers within 10s | Horizontal sweep: 88 hosts on 445/tcp, 88 hosts on 3389/tcp | Permitted admin-port fan-out (RDP ports) to 6 internal hosts | Lopsided outbound transfer: 760MB to 185.220.101.47 | Novel internal peers: 67 (10.10.0.1, 10.10.0.10, 10.10.0.12, 10.10.0.13 (+63 more)) | First contact with internal subnets: 10.10.2.0/24 | External peers no host in the baseline has used: 185.220.101.47. Session Summary: Host 10.10.1.23 active from 2026-12-10 08:41 UTC for 592s. 234 flows to 104 peers (88 internal, 16 external), 6 services: 3389/tcp x94, 445/tcp x91, 443/tcp x35, 53/udp x10, 88/tcp x3, 389/tcp x1. Blocked 74. Mean gap 2.54s. Sent 760MB, received 2MB.",
+   "nn_score": 0.5468,
+   "nn_session": "10.10.2.5@20261130T085228Z",
+   "own_history_score": 0.3813,
+   "session_id": "10.10.1.23@20261210T084100Z",
+   "signals": [
+    {
+     "details": [
+      "3389/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 3389/tcp"
+    },
+    {
+     "details": [],
+     "kind": "machine_speed_fanout",
+     "pillar": "pace",
+     "severity": 3,
+     "text": "Machine-speed internal fan-out: 88 distinct internal peers within 10s"
+    },
+    {
+     "details": [
+      "445/tcp",
+      "3389/tcp"
+     ],
+     "kind": "horizontal_sweep",
+     "pillar": "structure",
+     "severity": 3,
+     "text": "Horizontal sweep: 88 hosts on 445/tcp, 88 hosts on 3389/tcp"
+    },
+    {
+     "details": [
+      "RDP"
+     ],
+     "kind": "lateral_admin_fanout",
+     "pillar": "structure",
+     "severity": 3,
+     "text": "Permitted admin-port fan-out (RDP ports) to 6 internal hosts"
+    },
+    {
+     "details": [
+      "760MB to 185.220.101.47"
+     ],
+     "kind": "large_upload",
+     "pillar": "structure",
+     "severity": 3,
+     "text": "Lopsided outbound transfer: 760MB to 185.220.101.47"
+    },
+    {
+     "details": [
+      "10.10.0.1",
+      "10.10.0.10",
+      "10.10.0.12",
+      "10.10.0.13",
+      "10.10.0.14",
+      "10.10.0.15",
+      "10.10.0.16",
+      "10.10.0.17",
+      "10.10.0.18",
+      "10.10.0.19",
+      "10.10.0.2",
+      "10.10.0.21",
+      "10.10.0.22",
+      "10.10.0.23",
+      "10.10.0.24",
+      "10.10.0.25",
+      "10.10.0.27",
+      "10.10.0.28",
+      "10.10.0.31",
+      "10.10.0.32",
+      "10.10.0.33",
+      "10.10.0.34",
+      "10.10.0.35",
+      "10.10.0.36",
+      "10.10.0.37",
+      "10.10.0.38",
+      "10.10.0.39",
+      "10.10.0.4",
+      "10.10.0.40",
+      "10.10.0.41",
+      "10.10.0.42",
+      "10.10.0.43",
+      "10.10.0.44",
+      "10.10.0.46",
+      "10.10.0.48",
+      "10.10.0.49",
+      "10.10.0.5",
+      "10.10.0.50",
+      "10.10.0.53",
+      "10.10.0.54",
+      "10.10.0.56",
+      "10.10.0.57",
+      "10.10.0.58",
+      "10.10.0.59",
+      "10.10.0.6",
+      "10.10.0.8",
+      "10.10.0.9",
+      "10.10.2.10",
+      "10.10.2.11",
+      "10.10.2.12",
+      "10.10.2.13",
+      "10.10.2.14",
+      "10.10.2.16",
+      "10.10.2.17",
+      "10.10.2.18",
+      "10.10.2.19",
+      "10.10.2.2",
+      "10.10.2.20",
+      "10.10.2.21",
+      "10.10.2.26",
+      "10.10.2.28",
+      "10.10.2.4",
+      "10.10.2.5",
+      "10.10.2.6",
+      "10.10.2.7",
+      "10.10.2.8",
+      "10.10.2.9"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "Novel internal peers: 67 (10.10.0.1, 10.10.0.10, 10.10.0.12, 10.10.0.13 (+63 more))"
+    },
+    {
+     "details": [
+      "10.10.2.0/24"
+     ],
+     "kind": "novel_internal_subnet",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "First contact with internal subnets: 10.10.2.0/24"
+    },
+    {
+     "details": [
+      "185.220.101.47"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 185.220.101.47"
+    }
+   ],
+   "start": 1796892060,
+   "types": [
+    "OUTLIER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "suspected: possible command-and-control and possible new management-service access",
+     "level": "suspected",
+     "patterns": [
+      {
+       "evidence": [
+        "Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)",
+        "External peers no host in the baseline has used: 45.77.12.9"
+       ],
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "validate": "Validate against DNS, endpoint, proxy or threat-intelligence data."
+      },
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 5985/tcp (WinRM port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 6
+    },
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "CLUSTER C1: near-identical to sessions from 4 source IPs in this run; consistent with automation, sanctioned or not; the operator cannot be determined from firewall logs.",
+     "OUTLIER: nearest baseline similarity 0.536; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "likely_scripted",
+     "label": "Likely scripted automation",
+     "reasons": [
+      "Regular timing: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)",
+      "Near-identical sessions from 4 source IPs (similarity 0.988\u20131.000): consistent with one tool, script or schedule, sanctioned or not.",
+      "Does not identify who created or controlled the tool."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.10.1.40 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 5985/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded.",
+     "Validate the periodic destinations against DNS, proxy, endpoint and threat-intelligence data before blocking them.",
+     "Find the common scheduler, deployment or management mechanism across the clustered source IPs (GPO, scheduled task, RMM); the cluster does not show who controls it."
+    ],
+    "summary": "Likely automated network activity from 10.10.1.40 targeting 4 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals); External peers no host in the baseline has used: 45.77.12.9; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": {
+    "hosts": [
+     "10.10.1.40",
+     "10.10.1.41",
+     "10.10.1.42",
+     "10.10.1.43"
+    ],
+    "id": "C1",
+    "max_similarity": 1,
+    "min_similarity": 0.9876,
+    "size": 4
+   },
+   "cluster_score": 1,
+   "end": 1796872321.0146859,
+   "entity": "10.10.1.40",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 4,
+      "peers": 3,
+      "rcvd": 61034,
+      "sent": 46486,
+      "sent_rcvd_ratio": 0.762,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 13,
+      "peers": 1,
+      "rcvd": 1202903,
+      "sent": 11159,
+      "sent_rcvd_ratio": 0.009,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 16,
+      "peers": 4,
+      "rcvd": 1263737,
+      "sent": 57565,
+      "sent_rcvd_ratio": 0.046,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 1,
+      "peers": 1,
+      "rcvd": 200,
+      "sent": 80,
+      "sent_rcvd_ratio": 0.4,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 1263937,
+    "bytes_sent": 57645,
+    "deny_ratio": 0,
+    "distinct_pairs": 5,
+    "distinct_peers": 4,
+    "distinct_services": 5,
+    "duration_s": 721,
+    "edge_timing": [
+     {
+      "cv": 0.015,
+      "dst": "45.77.12.9",
+      "every_s": 59.751,
+      "n": 12,
+      "service": "8443/tcp"
+     }
+    ],
+    "external_beacon_dsts": [
+     "45.77.12.9"
+    ],
+    "external_peers": 1,
+    "first_contact_ties": 0,
+    "flows": 17,
+    "flows_after_window": 0,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 17,
+    "internal_peers": 3,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 1,
+    "max_distinct_peers_per_burst": 3,
+    "max_dsts_per_service": 1,
+    "max_services_per_dst": 2,
+    "max_tcp_ports_per_dst": 1,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 45.063,
+    "novel_admin_services": [
+     "5985/tcp"
+    ],
+    "record_rate_span_per_min": 1.415,
+    "record_rate_window_per_min": 1.133,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0,
+    "seq_port_share": 0,
+    "service_order": [
+     [
+      "53/udp",
+      0
+     ],
+     [
+      "88/tcp",
+      0.2
+     ],
+     [
+      "5985/tcp",
+      1
+     ],
+     [
+      "445/tcp",
+      3.1
+     ],
+     [
+      "8443/tcp",
+      4
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 3,
+      "known": 13,
+      "known_targeted": 3,
+      "of_254": 0.012,
+      "of_known": 0.231,
+      "subnet": "10.10.0.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.919,
+    "top_dst_flow_share": 0.765,
+    "top_service_byte_share": 0.919,
+    "top_service_flow_share": 0.765,
+    "top_services": [
+     [
+      "8443/tcp",
+      13
+     ],
+     [
+      "445/tcp",
+      1
+     ],
+     [
+      "53/udp",
+      1
+     ],
+     [
+      "5985/tcp",
+      1
+     ],
+     [
+      "88/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 5985/tcp, 8443/tcp | Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals) | External peers no host in the baseline has used: 45.77.12.9. Session Summary: Host 10.10.1.40 active from 2026-12-10 03:00 UTC for 721s. 17 flows to 4 peers (3 internal, 1 external), 5 services: 8443/tcp x13, 445/tcp x1, 53/udp x1, 5985/tcp x1, 88/tcp x1. Blocked 0. Mean gap 45.06s. Sent 56KB, received 1MB.",
+   "nn_score": 0.5363,
+   "nn_session": "10.10.2.5@20261202T085809Z",
+   "own_history_score": 0.3597,
+   "session_id": "10.10.1.40@20261210T030000Z",
+   "signals": [
+    {
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp"
+    },
+    {
+     "details": [
+      "45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)"
+     ],
+     "kind": "periodic_beacon",
+     "pillar": "pace",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)"
+    },
+    {
+     "details": [
+      "45.77.12.9"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 45.77.12.9"
+    }
+   ],
+   "start": 1796871600,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "suspected: possible command-and-control and possible new management-service access",
+     "level": "suspected",
+     "patterns": [
+      {
+       "evidence": [
+        "Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)",
+        "External peers no host in the baseline has used: 45.77.12.9"
+       ],
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "validate": "Validate against DNS, endpoint, proxy or threat-intelligence data."
+      },
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 5985/tcp (WinRM port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 6
+    },
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "CLUSTER C1: near-identical to sessions from 4 source IPs in this run; consistent with automation, sanctioned or not; the operator cannot be determined from firewall logs.",
+     "OUTLIER: nearest baseline similarity 0.534; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "likely_scripted",
+     "label": "Likely scripted automation",
+     "reasons": [
+      "Regular timing: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)",
+      "Near-identical sessions from 4 source IPs (similarity 0.988\u20131.000): consistent with one tool, script or schedule, sanctioned or not.",
+      "Does not identify who created or controlled the tool."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.10.1.41 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 5985/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded.",
+     "Validate the periodic destinations against DNS, proxy, endpoint and threat-intelligence data before blocking them.",
+     "Find the common scheduler, deployment or management mechanism across the clustered source IPs (GPO, scheduled task, RMM); the cluster does not show who controls it."
+    ],
+    "summary": "Likely automated network activity from 10.10.1.41 targeting 4 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals); External peers no host in the baseline has used: 45.77.12.9; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": {
+    "hosts": [
+     "10.10.1.40",
+     "10.10.1.41",
+     "10.10.1.42",
+     "10.10.1.43"
+    ],
+    "id": "C1",
+    "max_similarity": 1,
+    "min_similarity": 0.9876,
+    "size": 4
+   },
+   "cluster_score": 1,
+   "end": 1796872327.6071937,
+   "entity": "10.10.1.41",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 4,
+      "peers": 3,
+      "rcvd": 100223,
+      "sent": 44024,
+      "sent_rcvd_ratio": 0.439,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 13,
+      "peers": 1,
+      "rcvd": 1203018,
+      "sent": 10898,
+      "sent_rcvd_ratio": 0.009,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 16,
+      "peers": 4,
+      "rcvd": 1303041,
+      "sent": 54842,
+      "sent_rcvd_ratio": 0.042,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 1,
+      "peers": 1,
+      "rcvd": 200,
+      "sent": 80,
+      "sent_rcvd_ratio": 0.4,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 1303241,
+    "bytes_sent": 54922,
+    "deny_ratio": 0,
+    "distinct_pairs": 5,
+    "distinct_peers": 4,
+    "distinct_services": 5,
+    "duration_s": 720.6,
+    "edge_timing": [
+     {
+      "cv": 0.015,
+      "dst": "45.77.12.9",
+      "every_s": 59.717,
+      "n": 12,
+      "service": "8443/tcp"
+     }
+    ],
+    "external_beacon_dsts": [
+     "45.77.12.9"
+    ],
+    "external_peers": 1,
+    "first_contact_ties": 0,
+    "flows": 17,
+    "flows_after_window": 0,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 16,
+    "internal_peers": 3,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 1,
+    "max_distinct_peers_per_burst": 3,
+    "max_dsts_per_service": 1,
+    "max_services_per_dst": 2,
+    "max_tcp_ports_per_dst": 1,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 45.038,
+    "novel_admin_services": [
+     "5985/tcp"
+    ],
+    "record_rate_span_per_min": 1.415,
+    "record_rate_window_per_min": 1.133,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0,
+    "seq_port_share": 0,
+    "service_order": [
+     [
+      "53/udp",
+      0
+     ],
+     [
+      "88/tcp",
+      0.2
+     ],
+     [
+      "5985/tcp",
+      1
+     ],
+     [
+      "445/tcp",
+      3.1
+     ],
+     [
+      "8443/tcp",
+      4
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 3,
+      "known": 13,
+      "known_targeted": 3,
+      "of_254": 0.012,
+      "of_known": 0.231,
+      "subnet": "10.10.0.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.894,
+    "top_dst_flow_share": 0.765,
+    "top_service_byte_share": 0.894,
+    "top_service_flow_share": 0.765,
+    "top_services": [
+     [
+      "8443/tcp",
+      13
+     ],
+     [
+      "445/tcp",
+      1
+     ],
+     [
+      "53/udp",
+      1
+     ],
+     [
+      "5985/tcp",
+      1
+     ],
+     [
+      "88/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 5985/tcp, 8443/tcp | Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals) | External peers no host in the baseline has used: 45.77.12.9 | Novel internal peers: 1 (10.10.0.10). Session Summary: Host 10.10.1.41 active from 2026-12-10 03:00 UTC for 721s. 17 flows to 4 peers (3 internal, 1 external), 5 services: 8443/tcp x13, 445/tcp x1, 53/udp x1, 5985/tcp x1, 88/tcp x1. Blocked 0. Mean gap 45.04s. Sent 54KB, received 1MB.",
+   "nn_score": 0.5342,
+   "nn_session": "10.10.2.5@20261202T085809Z",
+   "own_history_score": 0.3722,
+   "session_id": "10.10.1.41@20261210T030007Z",
+   "signals": [
+    {
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp"
+    },
+    {
+     "details": [
+      "45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)"
+     ],
+     "kind": "periodic_beacon",
+     "pillar": "pace",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)"
+    },
+    {
+     "details": [
+      "45.77.12.9"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 45.77.12.9"
+    },
+    {
+     "details": [
+      "10.10.0.10"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.10.0.10)"
+    }
+   ],
+   "start": 1796871607,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "suspected: possible command-and-control and possible new management-service access",
+     "level": "suspected",
+     "patterns": [
+      {
+       "evidence": [
+        "Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)",
+        "External peers no host in the baseline has used: 45.77.12.9"
+       ],
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "validate": "Validate against DNS, endpoint, proxy or threat-intelligence data."
+      },
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 5985/tcp (WinRM port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 6
+    },
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "CLUSTER C1: near-identical to sessions from 4 source IPs in this run; consistent with automation, sanctioned or not; the operator cannot be determined from firewall logs.",
+     "OUTLIER: nearest baseline similarity 0.536; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "likely_scripted",
+     "label": "Likely scripted automation",
+     "reasons": [
+      "Regular timing: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)",
+      "Near-identical sessions from 4 source IPs (similarity 0.988\u20131.000): consistent with one tool, script or schedule, sanctioned or not.",
+      "Does not identify who created or controlled the tool."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.10.1.42 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 5985/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded.",
+     "Validate the periodic destinations against DNS, proxy, endpoint and threat-intelligence data before blocking them.",
+     "Find the common scheduler, deployment or management mechanism across the clustered source IPs (GPO, scheduled task, RMM); the cluster does not show who controls it."
+    ],
+    "summary": "Likely automated network activity from 10.10.1.42 targeting 4 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals); External peers no host in the baseline has used: 45.77.12.9; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": {
+    "hosts": [
+     "10.10.1.40",
+     "10.10.1.41",
+     "10.10.1.42",
+     "10.10.1.43"
+    ],
+    "id": "C1",
+    "max_similarity": 1,
+    "min_similarity": 0.9876,
+    "size": 4
+   },
+   "cluster_score": 1,
+   "end": 1796872336.080351,
+   "entity": "10.10.1.42",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 4,
+      "peers": 3,
+      "rcvd": 98497,
+      "sent": 45286,
+      "sent_rcvd_ratio": 0.46,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 13,
+      "peers": 1,
+      "rcvd": 1203098,
+      "sent": 11139,
+      "sent_rcvd_ratio": 0.009,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 16,
+      "peers": 4,
+      "rcvd": 1301395,
+      "sent": 56345,
+      "sent_rcvd_ratio": 0.043,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 1,
+      "peers": 1,
+      "rcvd": 200,
+      "sent": 80,
+      "sent_rcvd_ratio": 0.4,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 1301595,
+    "bytes_sent": 56425,
+    "deny_ratio": 0,
+    "distinct_pairs": 5,
+    "distinct_peers": 4,
+    "distinct_services": 5,
+    "duration_s": 722.1,
+    "edge_timing": [
+     {
+      "cv": 0.015,
+      "dst": "45.77.12.9",
+      "every_s": 59.84,
+      "n": 12,
+      "service": "8443/tcp"
+     }
+    ],
+    "external_beacon_dsts": [
+     "45.77.12.9"
+    ],
+    "external_peers": 1,
+    "first_contact_ties": 0,
+    "flows": 17,
+    "flows_after_window": 0,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 16,
+    "internal_peers": 3,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 1,
+    "max_distinct_peers_per_burst": 3,
+    "max_dsts_per_service": 1,
+    "max_services_per_dst": 2,
+    "max_tcp_ports_per_dst": 1,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 45.13,
+    "novel_admin_services": [
+     "5985/tcp"
+    ],
+    "record_rate_span_per_min": 1.413,
+    "record_rate_window_per_min": 1.133,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0,
+    "seq_port_share": 0,
+    "service_order": [
+     [
+      "53/udp",
+      0
+     ],
+     [
+      "88/tcp",
+      0.2
+     ],
+     [
+      "5985/tcp",
+      1
+     ],
+     [
+      "445/tcp",
+      3.1
+     ],
+     [
+      "8443/tcp",
+      4
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 3,
+      "known": 13,
+      "known_targeted": 3,
+      "of_254": 0.012,
+      "of_known": 0.231,
+      "subnet": "10.10.0.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.894,
+    "top_dst_flow_share": 0.765,
+    "top_service_byte_share": 0.894,
+    "top_service_flow_share": 0.765,
+    "top_services": [
+     [
+      "8443/tcp",
+      13
+     ],
+     [
+      "445/tcp",
+      1
+     ],
+     [
+      "53/udp",
+      1
+     ],
+     [
+      "5985/tcp",
+      1
+     ],
+     [
+      "88/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 5985/tcp, 8443/tcp | Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals) | External peers no host in the baseline has used: 45.77.12.9. Session Summary: Host 10.10.1.42 active from 2026-12-10 03:00 UTC for 722s. 17 flows to 4 peers (3 internal, 1 external), 5 services: 8443/tcp x13, 445/tcp x1, 53/udp x1, 5985/tcp x1, 88/tcp x1. Blocked 0. Mean gap 45.13s. Sent 55KB, received 1MB.",
+   "nn_score": 0.5363,
+   "nn_session": "10.10.2.5@20261202T085809Z",
+   "own_history_score": 0.212,
+   "session_id": "10.10.1.42@20261210T030014Z",
+   "signals": [
+    {
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp"
+    },
+    {
+     "details": [
+      "45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)"
+     ],
+     "kind": "periodic_beacon",
+     "pillar": "pace",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)"
+    },
+    {
+     "details": [
+      "45.77.12.9"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 45.77.12.9"
+    }
+   ],
+   "start": 1796871614,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "suspected: possible command-and-control and possible new management-service access",
+     "level": "suspected",
+     "patterns": [
+      {
+       "evidence": [
+        "Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)",
+        "External peers no host in the baseline has used: 45.77.12.9"
+       ],
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "validate": "Validate against DNS, endpoint, proxy or threat-intelligence data."
+      },
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 5985/tcp (WinRM port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 6
+    },
+    "attack_techniques": [
+     "T1071 Application Layer Protocol (possible command-and-control)"
+    ],
+    "backend": "heuristic",
+    "context": [
+     "CLUSTER C1: near-identical to sessions from 4 source IPs in this run; consistent with automation, sanctioned or not; the operator cannot be determined from firewall logs.",
+     "OUTLIER: nearest baseline similarity 0.534; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "likely_scripted",
+     "label": "Likely scripted automation",
+     "reasons": [
+      "Regular timing: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)",
+      "Near-identical sessions from 4 source IPs (similarity 0.988\u20131.000): consistent with one tool, script or schedule, sanctioned or not.",
+      "Does not identify who created or controlled the tool."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.10.1.43 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 5985/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded.",
+     "Validate the periodic destinations against DNS, proxy, endpoint and threat-intelligence data before blocking them.",
+     "Find the common scheduler, deployment or management mechanism across the clustered source IPs (GPO, scheduled task, RMM); the cluster does not show who controls it."
+    ],
+    "summary": "Likely automated network activity from 10.10.1.43 targeting 4 IPs and 5 services. Attack assessment: suspected: possible command-and-control and possible new management-service access. Evidence: Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals); External peers no host in the baseline has used: 45.77.12.9; New admin service permitted for this source IP: 5985/tcp (WinRM port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": {
+    "hosts": [
+     "10.10.1.40",
+     "10.10.1.41",
+     "10.10.1.42",
+     "10.10.1.43"
+    ],
+    "id": "C1",
+    "max_similarity": 1,
+    "min_similarity": 0.9876,
+    "size": 4
+   },
+   "cluster_score": 1,
+   "end": 1796872339.9559357,
+   "entity": "10.10.1.43",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 4,
+      "peers": 3,
+      "rcvd": 149448,
+      "sent": 43746,
+      "sent_rcvd_ratio": 0.293,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 13,
+      "peers": 1,
+      "rcvd": 1203080,
+      "sent": 11171,
+      "sent_rcvd_ratio": 0.009,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 16,
+      "peers": 4,
+      "rcvd": 1352328,
+      "sent": 54837,
+      "sent_rcvd_ratio": 0.041,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 1,
+      "peers": 1,
+      "rcvd": 200,
+      "sent": 80,
+      "sent_rcvd_ratio": 0.4,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 1352528,
+    "bytes_sent": 54917,
+    "deny_ratio": 0,
+    "distinct_pairs": 5,
+    "distinct_peers": 4,
+    "distinct_services": 5,
+    "duration_s": 719,
+    "edge_timing": [
+     {
+      "cv": 0.014,
+      "dst": "45.77.12.9",
+      "every_s": 59.58,
+      "n": 12,
+      "service": "8443/tcp"
+     }
+    ],
+    "external_beacon_dsts": [
+     "45.77.12.9"
+    ],
+    "external_peers": 1,
+    "first_contact_ties": 0,
+    "flows": 17,
+    "flows_after_window": 0,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 14,
+    "internal_peers": 3,
+    "irregular_edges": 0,
+    "max_auth_allowed_flows": 1,
+    "max_distinct_peers_per_burst": 3,
+    "max_dsts_per_service": 1,
+    "max_services_per_dst": 2,
+    "max_tcp_ports_per_dst": 1,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 44.935,
+    "novel_admin_services": [
+     "5985/tcp"
+    ],
+    "record_rate_span_per_min": 1.419,
+    "record_rate_window_per_min": 1.133,
+    "regular_edges": 1,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0,
+    "seq_port_share": 0,
+    "service_order": [
+     [
+      "53/udp",
+      0
+     ],
+     [
+      "88/tcp",
+      0.2
+     ],
+     [
+      "5985/tcp",
+      1
+     ],
+     [
+      "445/tcp",
+      3.1
+     ],
+     [
+      "8443/tcp",
+      4
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 3,
+      "known": 13,
+      "known_targeted": 3,
+      "of_254": 0.012,
+      "of_known": 0.231,
+      "subnet": "10.10.0.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.863,
+    "top_dst_flow_share": 0.765,
+    "top_service_byte_share": 0.863,
+    "top_service_flow_share": 0.765,
+    "top_services": [
+     [
+      "8443/tcp",
+      13
+     ],
+     [
+      "445/tcp",
+      1
+     ],
+     [
+      "53/udp",
+      1
+     ],
+     [
+      "5985/tcp",
+      1
+     ],
+     [
+      "88/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 5985/tcp, 8443/tcp | Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals) | External peers no host in the baseline has used: 45.77.12.9 | Novel internal peers: 1 (10.10.0.10). Session Summary: Host 10.10.1.43 active from 2026-12-10 03:00 UTC for 719s. 17 flows to 4 peers (3 internal, 1 external), 5 services: 8443/tcp x13, 445/tcp x1, 53/udp x1, 5985/tcp x1, 88/tcp x1. Blocked 0. Mean gap 44.93s. Sent 54KB, received 1MB.",
+   "nn_score": 0.5342,
+   "nn_session": "10.10.2.5@20261202T085809Z",
+   "own_history_score": 0.2091,
+   "session_id": "10.10.1.43@20261210T030021Z",
+   "signals": [
+    {
+     "details": [
+      "5985/tcp",
+      "8443/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 5985/tcp, 8443/tcp"
+    },
+    {
+     "details": [
+      "45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)"
+     ],
+     "kind": "periodic_beacon",
+     "pillar": "pace",
+     "severity": 3,
+     "text": "Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)"
+    },
+    {
+     "details": [
+      "45.77.12.9"
+     ],
+     "kind": "rare_external_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "External peers no host in the baseline has used: 45.77.12.9"
+    },
+    {
+     "details": [
+      "10.10.0.10"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 1,
+     "text": "Novel internal peers: 1 (10.10.0.10)"
+    }
+   ],
+   "start": 1796871621,
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "analysis": {
+    "ai_involvement": "Unknown; no corroborating evidence.",
+    "attack_assessment": {
+     "label": "possible new management-service access",
+     "level": "possible",
+     "patterns": [
+      {
+       "evidence": [
+        "New admin service permitted for this source IP: 3389/tcp (RDP port)"
+       ],
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "validate": "Ports suggest services: confirm with application identification and host logs."
+      }
+     ],
+     "score": 3
+    },
+    "attack_techniques": [],
+    "backend": "heuristic",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.814; unusual is not the same as malicious."
+    ],
+    "evidence_quality": {
+     "not_checked": "Not checked by this version: unrecognised firewall actions, duplicate records, whether denied traffic is logged, connection outcome and device/VDOM scope.",
+     "rating": "good",
+     "reasons": [
+      "Enough history and flows, and no warnings for this run."
+     ]
+    },
+    "execution": {
+     "adaptive_note": "",
+     "class": "consistent_with_interactive",
+     "label": "Consistent with interactive activity",
+     "reasons": [
+      "Irregular timing: 1 connection with a timing CV of 0.5 or more over 5 or more intervals.",
+      "No machine-speed fan-out, systematic scanning or fixed-interval connections.",
+      "Low certainty from firewall logs alone: tools can emulate these patterns."
+     ]
+    },
+    "format": 2,
+    "impact": "Not established by firewall logs.",
+    "recommended_actions": [
+     "Identify the device and user behind 10.10.1.15 at the session start (DHCP, VPN, NAC, AD or FSSO logs): an IP address is not a person or device.",
+     "Review authentication and remote-access logs on the contacted servers: the firewall shows permitted or blocked connections, not logons.",
+     "Review authentication logs for 3389/tcp on the destinations: the firewall permitted the connections but does not show whether a logon succeeded."
+    ],
+    "summary": "Network activity from 10.10.1.15 consistent with interactive use (low certainty), targeting 17 IPs and 6 services. Attack assessment: possible new management-service access. Evidence: New admin service permitted for this source IP: 3389/tcp (RDP port). Impact is unconfirmed: not established by firewall logs. AI involvement is unconfirmed."
+   },
+   "cap_boundary": false,
+   "cluster": null,
+   "cluster_score": null,
+   "end": 1796918952.6901128,
+   "entity": "10.10.1.15",
+   "features": {
+    "after_block": null,
+    "blocked_flows": 0,
+    "broad_hosts_count": 0,
+    "by_direction": {
+     "east_west": {
+      "blocked": 0,
+      "flows": 24,
+      "peers": 6,
+      "rcvd": 552224,
+      "sent": 708467,
+      "sent_rcvd_ratio": 1.283,
+      "zero_rcvd_edges": 0
+     },
+     "inbound": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "outbound": {
+      "blocked": 0,
+      "flows": 27,
+      "peers": 11,
+      "rcvd": 768686,
+      "sent": 66798,
+      "sent_rcvd_ratio": 0.087,
+      "zero_rcvd_edges": 0
+     },
+     "transit": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "by_protocol": {
+     "icmp": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "other": {
+      "blocked": 0,
+      "flows": 0,
+      "peers": 0,
+      "rcvd": 0,
+      "sent": 0,
+      "sent_rcvd_ratio": null,
+      "zero_rcvd_edges": 0
+     },
+     "tcp": {
+      "blocked": 0,
+      "flows": 41,
+      "peers": 17,
+      "rcvd": 1246252,
+      "sent": 772373,
+      "sent_rcvd_ratio": 0.62,
+      "zero_rcvd_edges": 0
+     },
+     "udp": {
+      "blocked": 0,
+      "flows": 10,
+      "peers": 1,
+      "rcvd": 74658,
+      "sent": 2892,
+      "sent_rcvd_ratio": 0.039,
+      "zero_rcvd_edges": 0
+     }
+    },
+    "bytes_rcvd": 1320910,
+    "bytes_sent": 775265,
+    "deny_ratio": 0,
+    "distinct_pairs": 23,
+    "distinct_peers": 17,
+    "distinct_services": 6,
+    "duration_s": 252.7,
+    "edge_timing": [
+     {
+      "cv": 1.602,
+      "dst": "10.10.0.11",
+      "every_s": 27.978,
+      "n": 9,
+      "service": "53/udp"
+     }
+    ],
+    "external_beacon_dsts": [],
+    "external_peers": 11,
+    "first_contact_ties": 0,
+    "flows": 51,
+    "flows_after_window": 0,
+    "fully_blocked_edges": 0,
+    "host_history_sessions": 18,
+    "internal_peers": 6,
+    "irregular_edges": 1,
+    "max_auth_allowed_flows": 3,
+    "max_distinct_peers_per_burst": 2,
+    "max_dsts_per_service": 5,
+    "max_services_per_dst": 4,
+    "max_tcp_ports_per_dst": 3,
+    "max_udp_ports_per_dst": 1,
+    "mean_delta_s": 5.054,
+    "novel_admin_services": [
+     "3389/tcp"
+    ],
+    "record_rate_span_per_min": 12.11,
+    "record_rate_window_per_min": 3.4,
+    "regular_edges": 0,
+    "regular_retry_edges": 0,
+    "retry_flows": 0,
+    "seq_dst_share": 0,
+    "seq_port_share": 0,
+    "service_order": [
+     [
+      "53/udp",
+      0
+     ],
+     [
+      "88/tcp",
+      0.192
+     ],
+     [
+      "389/tcp",
+      0.515
+     ],
+     [
+      "445/tcp",
+      0.822
+     ],
+     [
+      "443/tcp",
+      16.001
+     ],
+     [
+      "3389/tcp",
+      120
+     ]
+    ],
+    "subnet_coverage": [
+     {
+      "dsts": 6,
+      "known": 13,
+      "known_targeted": 6,
+      "of_254": 0.024,
+      "of_known": 0.462,
+      "subnet": "10.10.0.0/24",
+      "unknown_targeted": 0
+     }
+    ],
+    "top_dst_byte_share": 0.263,
+    "top_dst_flow_share": 0.294,
+    "top_service_byte_share": 0.434,
+    "top_service_flow_share": 0.569,
+    "top_services": [
+     [
+      "443/tcp",
+      29
+     ],
+     [
+      "53/udp",
+      10
+     ],
+     [
+      "445/tcp",
+      5
+     ],
+     [
+      "3389/tcp",
+      3
+     ],
+     [
+      "88/tcp",
+      3
+     ],
+     [
+      "389/tcp",
+      1
+     ]
+    ]
+   },
+   "fingerprint": "Key Signals: Novel services for this host: 3389/tcp | Novel internal peers: 3 (10.10.0.32, 10.10.0.35, 10.10.0.37). Session Summary: Host 10.10.1.15 active from 2026-12-10 16:05 UTC for 253s. 51 flows to 17 peers (6 internal, 11 external), 6 services: 443/tcp x29, 53/udp x10, 445/tcp x5, 3389/tcp x3, 88/tcp x3, 389/tcp x1. Blocked 0. Mean gap 5.05s. Sent 757KB, received 1MB.",
+   "nn_score": 0.8136,
+   "nn_session": "10.10.2.5@20261202T085809Z",
+   "own_history_score": 0.6349,
+   "session_id": "10.10.1.15@20261210T160500Z",
+   "signals": [
+    {
+     "details": [
+      "3389/tcp"
+     ],
+     "kind": "novel_service",
+     "pillar": "novelty",
+     "severity": 3,
+     "text": "Novel services for this host: 3389/tcp"
+    },
+    {
+     "details": [
+      "10.10.0.32",
+      "10.10.0.35",
+      "10.10.0.37"
+     ],
+     "kind": "novel_internal_peer",
+     "pillar": "novelty",
+     "severity": 2,
+     "text": "Novel internal peers: 3 (10.10.0.32, 10.10.0.35, 10.10.0.37)"
+    }
+   ],
+   "start": 1796918700,
+   "types": [
+    "OUTLIER"
+   ]
+  }
+ ],
+ "results": [
+  {
+   "cluster": "C1",
+   "exec_class": "likely_scripted",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "level": "suspected",
+   "nn_score": 0.5362892717801866,
+   "quality": "good",
+   "score": 6,
+   "session_id": "10.10.1.40@20261210T030000Z",
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "cluster": "C1",
+   "exec_class": "likely_scripted",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "level": "suspected",
+   "nn_score": 0.5341697171603748,
+   "quality": "good",
+   "score": 6,
+   "session_id": "10.10.1.41@20261210T030007Z",
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "cluster": "C1",
+   "exec_class": "likely_scripted",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "level": "suspected",
+   "nn_score": 0.5362892717801866,
+   "quality": "good",
+   "score": 6,
+   "session_id": "10.10.1.42@20261210T030014Z",
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "cluster": "C1",
+   "exec_class": "likely_scripted",
+   "label": "suspected: possible command-and-control and possible new management-service access",
+   "level": "suspected",
+   "nn_score": 0.5341697171603748,
+   "quality": "good",
+   "score": 6,
+   "session_id": "10.10.1.43@20261210T030021Z",
+   "types": [
+    "OUTLIER",
+    "CLUSTER"
+   ]
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9974321341037722,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.22@20261210T080010Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9968955170320648,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.34@20261210T080111Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9967334696936546,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.42@20261210T080435Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9966613980365095,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.51@20261210T080548Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.996081224919802,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.52@20261210T080555Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9974540108892531,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.54@20261210T080737Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9972319305211128,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.32@20261210T080750Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9965411427773652,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.28@20261210T080802Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9937911323666233,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.56@20261210T080845Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9977446096881226,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.33@20261210T081006Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9971322929462895,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.17@20261210T081511Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9969011121813673,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.14@20261210T081928Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.996929542136276,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.30@20261210T082005Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9968913333513416,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.41@20261210T082058Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9946243263135021,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.59@20261210T082103Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9966715774920956,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.50@20261210T082217Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9972024388461697,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.27@20261210T082323Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9968466654619449,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.21@20261210T082400Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9811855155421538,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.57@20261210T082450Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.996902271875614,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.46@20261210T082556Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9974890103404329,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.55@20261210T082618Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9957164875121036,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.37@20261210T082729Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9719945720147846,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.2.6@20261210T082755Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9962263991868326,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.40@20261210T082930Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9964679305570459,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.53@20261210T083412Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9969919524759419,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.20@20261210T083804Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9967446786993123,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.11@20261210T083808Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9973648444856311,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.19@20261210T083941Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9969924636846219,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.31@20261210T084043Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": "likely_scripted",
+   "label": "likely (firewall-only): suspected horizontal scanning, possible lateral movement, possible exfiltration and 1 more pattern",
+   "level": "likely",
+   "nn_score": 0.5467747383228081,
+   "quality": "good",
+   "score": 10,
+   "session_id": "10.10.1.23@20261210T084100Z",
+   "types": [
+    "OUTLIER"
+   ]
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9957762667840279,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.35@20261210T084106Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9965556781980244,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.25@20261210T084220Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9962916233870047,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.29@20261210T084259Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9974319561509799,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.45@20261210T084701Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9962353020748023,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.36@20261210T084831Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9972260693618895,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.38@20261210T085100Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.997223954774654,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.24@20261210T085102Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.996955942798496,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.18@20261210T085424Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9975250549372451,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.48@20261210T085522Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9765967747697001,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.2.5@20261210T085537Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9970707380323804,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.49@20261210T085718Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9973201604867337,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.26@20261210T085848Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9961557870057736,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.12@20261210T090631Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9971548920334159,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.13@20261210T090830Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9967358528317604,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.47@20261210T091221Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9962424421152349,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.58@20261210T091323Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9970506258809058,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.39@20261210T091330Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9966285174909804,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.15@20261210T091342Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9957008652583298,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.44@20261210T091409Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9971029229246884,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.30@20261210T131551Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.996395877726525,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.59@20261210T131600Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9970064357955242,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.22@20261210T131643Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9969677305194583,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.56@20261210T131708Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9965903731299324,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.39@20261210T131758Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9971799704008628,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.21@20261210T131819Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9955990462126162,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.26@20261210T131956Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9968887935161435,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.45@20261210T132514Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9968548794120667,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.42@20261210T132621Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9961411257893316,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.29@20261210T132724Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9953376732044031,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.46@20261210T132819Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9969111714908534,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.17@20261210T132827Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9976018225617349,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.48@20261210T133043Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9964516891829442,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.52@20261210T133044Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9967861399119677,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.18@20261210T133152Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.996631150056947,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.37@20261210T133226Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.995521426024751,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.2.6@20261210T133502Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9948139846282228,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.31@20261210T133538Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9931911808595293,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.2.5@20261210T133545Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9968856580513451,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.58@20261210T134138Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.996805210364891,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.54@20261210T134248Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9960689622625691,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.40@20261210T134323Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9962093850810032,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.36@20261210T134352Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9971760573630982,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.49@20261210T134359Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9971296777485128,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.38@20261210T134534Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9936460440905969,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.20@20261210T134635Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.995939736325362,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.33@20261210T134735Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.997426871646834,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.13@20261210T134915Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9970638205080131,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.27@20261210T134947Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9965305007852628,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.25@20261210T135039Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9954949630498218,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.15@20261210T135212Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.996463144634558,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.41@20261210T135440Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9962366518442101,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.51@20261210T135545Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9976606905516613,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.11@20261210T135552Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9970071129152583,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.34@20261210T135636Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": null,
+   "label": null,
+   "level": null,
+   "nn_score": 0.9967847778961642,
+   "quality": null,
+   "score": null,
+   "session_id": "10.10.1.57@20261210T135820Z",
+   "types": []
+  },
+  {
+   "cluster": null,
+   "exec_class": "consistent_with_interactive",
+   "label": "possible new management-service access",
+   "level": "possible",
+   "nn_score": 0.8135813031831559,
+   "quality": "good",
+   "score": 3,
+   "session_id": "10.10.1.15@20261210T160500Z",
+   "types": [
+    "OUTLIER"
+   ]
+  }
+ ],
+ "sessions": 90,
+ "thresholds": {
+  "cap_outlier": null,
+  "cluster": 0.97,
+  "outlier": 0.9
+ }
+}

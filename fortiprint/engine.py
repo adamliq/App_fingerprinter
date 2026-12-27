@@ -15,7 +15,8 @@ from .embed import Embedder, get_embedder
 from .fingerprint import Fingerprint, fingerprint_agg
 from .graph import edge_sequence, edge_table
 from .sessionize import Session
-from .version import FORMAT_VERSION, StateFormatError, format_number
+from .analyst import PATTERN_SIGNAL_KINDS, approved_on_day, pattern_matches
+from .version import FORMAT_VERSION, StateFormatError, __version__, format_number
 
 
 def to_aggs(sessions: list[Session], cfg: Config) -> list[SessionAgg]:
@@ -127,6 +128,26 @@ def _cluster_signals(fp: Fingerprint) -> bool:
     return any(s.severity >= 2 and s.kind != "new_host" for s in fp.signals)
 
 
+def unflagged_pattern_matches(results: list[dict], cfg: Config) -> list[dict]:
+    """The report's pattern_matches: the unflagged sessions with a pattern, listed, never flagged and never assessed
+    (only OUTLIER and CLUSTER flag a session): [{session_id, entity, start, end, nn_score, patterns (keys, PATTERNS
+    order), approved (approved_on_day)}]. `results` are detect's ({types, fp, nn_score}). Only fingerprints with a
+    signal that can give a pattern are looked at, through their Signal objects: signal dicts for every session would
+    cost far more than the matching (0.8 s at 42,549 sessions)."""
+    listed = []
+    for r in results:
+        fp = r["fp"]
+        if r["types"] or not any(s.kind in PATTERN_SIGNAL_KINDS for s in fp.signals):
+            continue
+        keys = [m["key"] for m in pattern_matches(
+            [{"kind": s.kind, "text": s.text, "details": s.details} for s in fp.signals], fp.features)]
+        if keys:
+            listed.append({"session_id": fp.session_id, "entity": fp.entity, "start": fp.start, "end": fp.end,
+                           "nn_score": round(r["nn_score"], 4), "patterns": keys,
+                           "approved": approved_on_day(cfg, fp.entity, fp.start)})
+    return listed
+
+
 def detect(aggs: list[SessionAgg], state: State, learn: bool = False, cut: dict | list[dict] | None = None) -> dict:
     """OUTLIER and CLUSTER hunt. `cut`: the session settings the sessions were cut with (session_cap and idle_gap;
     default the state's), or a list with each session's own in the order of aggs (inputs cut in different ways),
@@ -139,7 +160,8 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False, cut: dict 
     cuts = cut if isinstance(cut, list) else [cut] * len(aggs)
     fps = [fingerprint_agg(a, state.profiles, cfg) for a in aggs]
     if not fps:
-        return {"format_version": FORMAT_VERSION, "sessions": 0, "anomalies": []}
+        return {"format_version": FORMAT_VERSION, "app_version": __version__, "sessions": 0, "anomalies": [],
+                "pattern_matches": []}
     V = state.embedder.embed(fps)
 
     nn_any = state.store.search(V, k=3)
@@ -229,6 +251,8 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False, cut: dict 
             "edges_in_time_order": edge_sequence(r["session"], 40, cfg.min_timing_intervals),
         })
 
+    listed = unflagged_pattern_matches(results, cfg)
+
     if learn:
         # sessions already in the baseline (overlapping inputs) are not added again, as in the browser (host.js rpc_detect)
         have = {m["session_id"] for m in state.store.meta}
@@ -246,6 +270,8 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False, cut: dict 
             "p50": round(float(np.median([r["nn_score"] for r in results])), 4),
         },
         "anomalies": anomalies,
+        "app_version": __version__,
+        "pattern_matches": listed,
     }
 
 

@@ -1,0 +1,491 @@
+{
+ "v": 1,
+ "rows": [
+  {
+   "id": "DET-001",
+   "title": "Session unlike the baseline (OUTLIER)",
+   "kind": "detection",
+   "coverage": "covered",
+   "signal": null,
+   "rule": "nearest baseline similarity below the outlier threshold (the cap-boundary threshold for cap-boundary sessions)",
+   "patterns": [],
+   "config": [
+    "outlier_threshold",
+    "cap_outlier_threshold"
+   ],
+   "note": "Unusual is not malicious."
+  },
+  {
+   "id": "DET-002",
+   "title": "Near-identical sessions from several source IPs (CLUSTER)",
+   "kind": "detection",
+   "coverage": "covered",
+   "signal": null,
+   "rule": "cross-host similarity above the cluster threshold, from enough source IPs, with key signals and no near-exact baseline match",
+   "patterns": [],
+   "config": [
+    "cluster_threshold",
+    "cluster_min_hosts",
+    "cluster_max_nn"
+   ],
+   "note": "Consistent with automation, sanctioned or not."
+  },
+  {
+   "id": "NOV-001",
+   "title": "Source IP with too little history",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "new_host",
+   "rule": null,
+   "patterns": [],
+   "config": [
+    "min_history"
+   ],
+   "note": "Novelty is not judged below min_history earlier sessions."
+  },
+  {
+   "id": "NOV-002",
+   "title": "Service never permitted for this source IP",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "novel_service",
+   "rule": null,
+   "patterns": [
+    "management_service_access"
+   ],
+   "config": [],
+   "note": "New admin ports feed new management-service access; database ports count as admin ports; routine for new applications."
+  },
+  {
+   "id": "NOV-003",
+   "title": "Internal peer never used by this source IP",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "novel_internal_peer",
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": ""
+  },
+  {
+   "id": "NOV-004",
+   "title": "First contact with an internal subnet",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "novel_internal_subnet",
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": ""
+  },
+  {
+   "id": "NOV-005",
+   "title": "External peer no baseline source used",
+   "kind": "signal",
+   "coverage": "partly",
+   "signal": "rare_external_peer",
+   "rule": null,
+   "patterns": [
+    "command_and_control"
+   ],
+   "config": [
+    "rare_peer_max_sources"
+   ],
+   "note": "Adds a point to command-and-control when the beacon destination is one. CDNs rotate addresses; needs at least 3 flows or more than 1 MB."
+  },
+  {
+   "id": "NOV-090",
+   "title": "Activity at an unusual hour",
+   "kind": "signal",
+   "coverage": "not covered",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "No time-of-day token in the fingerprint."
+  },
+  {
+   "id": "PACE-001",
+   "title": "Machine-speed internal fan-out",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "machine_speed_fanout",
+   "rule": null,
+   "patterns": [],
+   "config": [
+    "burst_window",
+    "burst_distinct"
+   ],
+   "note": "Execution evidence (likely scripted), not an attack-type pattern."
+  },
+  {
+   "id": "PACE-002",
+   "title": "Metronomic periodic connections",
+   "kind": "signal",
+   "coverage": "partly",
+   "signal": "periodic_beacon",
+   "rule": null,
+   "patterns": [
+    "command_and_control"
+   ],
+   "config": [
+    "beacon_min_flows",
+    "beacon_max_cv"
+   ],
+   "note": "Permitted, at least 6 flows at least 5 s apart with a timing CV of at most 0.10, inside the analysed window, to an external destination; jittered or slow beacons are missed. An internal beacon is execution evidence only."
+  },
+  {
+   "id": "PACE-003",
+   "title": "Repeated blocked attempts",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "persistent_retry",
+   "rule": null,
+   "patterns": [],
+   "config": [
+    "retry_min_flows"
+   ],
+   "note": ""
+  },
+  {
+   "id": "STR-001",
+   "title": "Horizontal sweep",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "horizontal_sweep",
+   "rule": null,
+   "patterns": [
+    "horizontal_scanning"
+   ],
+   "config": [
+    "sweep_hosts"
+   ],
+   "note": "Web, DNS and NTP are exempt."
+  },
+  {
+   "id": "STR-002",
+   "title": "Vertical scan",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "vertical_scan",
+   "rule": null,
+   "patterns": [
+    "vertical_scanning"
+   ],
+   "config": [
+    "vscan_ports"
+   ],
+   "note": ""
+  },
+  {
+   "id": "STR-003",
+   "title": "Broad discovery",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "broad_discovery",
+   "rule": null,
+   "patterns": [
+    "broad_discovery"
+   ],
+   "config": [
+    "broad_hosts",
+    "broad_services"
+   ],
+   "note": ""
+  },
+  {
+   "id": "STR-004",
+   "title": "Permitted admin-port fan-out",
+   "kind": "signal",
+   "coverage": "partly",
+   "signal": "lateral_admin_fanout",
+   "rule": null,
+   "patterns": [
+    "lateral_movement"
+   ],
+   "config": [
+    "lateral_hosts"
+   ],
+   "note": "A permitted flow is not a logon."
+  },
+  {
+   "id": "STR-005",
+   "title": "Blocked admin-port attempts",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "blocked_admin_fanout",
+   "rule": null,
+   "patterns": [
+    "restricted_service_targeting"
+   ],
+   "config": [
+    "lateral_hosts"
+   ],
+   "note": "\"Blocked\" depends on the data source (policy denies, ip-conn, UTM blocks)."
+  },
+  {
+   "id": "STR-006",
+   "title": "Repeated permitted connections to authentication ports",
+   "kind": "signal",
+   "coverage": "partly",
+   "signal": "auth_service_repeat",
+   "rule": null,
+   "patterns": [
+    "authentication_abuse"
+   ],
+   "config": [
+    "auth_repeat_flows"
+   ],
+   "note": "The logon outcome is not visible."
+  },
+  {
+   "id": "STR-007",
+   "title": "High blocked share",
+   "kind": "signal",
+   "coverage": "covered",
+   "signal": "high_deny_ratio",
+   "rule": null,
+   "patterns": [],
+   "config": [
+    "deny_ratio"
+   ],
+   "note": ""
+  },
+  {
+   "id": "STR-008",
+   "title": "Lopsided outbound transfer",
+   "kind": "signal",
+   "coverage": "partly",
+   "signal": "large_upload",
+   "rule": null,
+   "patterns": [
+    "exfiltration"
+   ],
+   "config": [
+    "upload_bytes",
+    "upload_ratio"
+   ],
+   "note": "Bytes only, inside the analysed window."
+  },
+  {
+   "id": "INT-001",
+   "title": "Contact with an address on the built-in list",
+   "kind": "intel",
+   "coverage": "partly",
+   "signal": null,
+   "rule": "threat-intel match",
+   "patterns": [
+    "listed_contact"
+   ],
+   "config": [],
+   "note": "209 low-confidence addresses; never flags; at most suspected."
+  },
+  {
+   "id": "INT-002",
+   "title": "Contact with an address on your list",
+   "kind": "intel",
+   "coverage": "covered",
+   "signal": null,
+   "rule": "threat-intel match",
+   "patterns": [
+    "listed_contact"
+   ],
+   "config": [],
+   "note": "Never flags."
+  },
+  {
+   "id": "INT-003",
+   "title": "Contact with an address in a Splunk lookup",
+   "kind": "intel",
+   "coverage": "partly",
+   "signal": null,
+   "rule": "threat-intel match",
+   "patterns": [
+    "listed_contact"
+   ],
+   "config": [],
+   "note": "Analysed sessions only; never flags."
+  },
+  {
+   "id": "GAP-001",
+   "title": "Logon success or failure",
+   "kind": "gap",
+   "coverage": "not covered",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "Traffic logs show permitted or blocked connections, not logons."
+  },
+  {
+   "id": "GAP-002",
+   "title": "Payloads, exploits, URLs, HTTP status",
+   "kind": "gap",
+   "coverage": "not covered",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "Needs IPS, web filter or application logs."
+  },
+  {
+   "id": "GAP-003",
+   "title": "DNS names, tunnelling, generated domains",
+   "kind": "gap",
+   "coverage": "not covered",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "Traffic logs carry no query names."
+  },
+  {
+   "id": "GAP-004",
+   "title": "User, device and process behind an address",
+   "kind": "gap",
+   "coverage": "not covered",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "An address is not a person or device; the user field is parsed but not used."
+  },
+  {
+   "id": "GAP-005",
+   "title": "Host-level stages (privilege change, persistence, kill chain)",
+   "kind": "gap",
+   "coverage": "not covered",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "Not in traffic logs."
+  },
+  {
+   "id": "GAP-006",
+   "title": "Contents of a transfer",
+   "kind": "gap",
+   "coverage": "not covered",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "Traffic logs carry byte counts only."
+  },
+  {
+   "id": "GAP-007",
+   "title": "Traffic that does not cross the firewall",
+   "kind": "gap",
+   "coverage": "not covered",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "Same-segment traffic is never logged."
+  },
+  {
+   "id": "GAP-008",
+   "title": "Application identity beyond the port",
+   "kind": "gap",
+   "coverage": "not covered",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "FortiGate application fields are not read."
+  },
+  {
+   "id": "GAP-009",
+   "title": "Activity after the analysed window",
+   "kind": "gap",
+   "coverage": "partly",
+   "signal": null,
+   "rule": "flows after the analysed window (a feature)",
+   "patterns": [],
+   "config": [
+    "window"
+   ],
+   "note": "Counted, not scored."
+  },
+  {
+   "id": "GAP-010",
+   "title": "Unrecognised actions, duplicate records, whether denies are logged, connection outcome, device/VDOM scope",
+   "kind": "gap",
+   "coverage": "not checked",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "FortiPrint could see these but does not check them; every assessment says so."
+  },
+  {
+   "id": "GAP-011",
+   "title": "TLS fingerprints (JA3/JA4)",
+   "kind": "gap",
+   "coverage": "not covered",
+   "signal": null,
+   "rule": null,
+   "patterns": [],
+   "config": [],
+   "note": "Not in traffic logs."
+  }
+ ],
+ "signal_ids": {
+  "new_host": "NOV-001",
+  "novel_service": "NOV-002",
+  "novel_internal_peer": "NOV-003",
+  "novel_internal_subnet": "NOV-004",
+  "rare_external_peer": "NOV-005",
+  "machine_speed_fanout": "PACE-001",
+  "periodic_beacon": "PACE-002",
+  "persistent_retry": "PACE-003",
+  "horizontal_sweep": "STR-001",
+  "vertical_scan": "STR-002",
+  "broad_discovery": "STR-003",
+  "lateral_admin_fanout": "STR-004",
+  "blocked_admin_fanout": "STR-005",
+  "auth_service_repeat": "STR-006",
+  "high_deny_ratio": "STR-007",
+  "large_upload": "STR-008"
+ },
+ "pattern_gaps": {
+  "horizontal_scanning": [
+   "GAP-007"
+  ],
+  "vertical_scanning": [
+   "GAP-007"
+  ],
+  "broad_discovery": [
+   "GAP-007"
+  ],
+  "lateral_movement": [
+   "GAP-001",
+   "GAP-004"
+  ],
+  "restricted_service_targeting": [
+   "GAP-010"
+  ],
+  "management_service_access": [
+   "GAP-001",
+   "GAP-008"
+  ],
+  "authentication_abuse": [
+   "GAP-001"
+  ],
+  "command_and_control": [
+   "GAP-002",
+   "GAP-003",
+   "GAP-011"
+  ],
+  "exfiltration": [
+   "GAP-006"
+  ],
+  "listed_contact": [
+   "GAP-003",
+   "GAP-004"
+  ]
+ },
+ "routine_patterns": [
+  "management_service_access"
+ ]
+}

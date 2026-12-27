@@ -360,11 +360,12 @@ export function fingerprintAgg(agg, profiles, cfg) {
     const lead = explained.size ? "High blocked-connection ratio on edges not explained by other signals" : "High blocked-connection ratio";
     signals.push(sig("structure", "high_deny_ratio", 2, `${lead}: ${rb}/${rn} (${pyFixed((100 * rb) / rn, 0)}%)`));
   }
-  const uploads = [];
+  const uploads = [], uploadDsts = [];
   for (const d of sortedStr(dsts)) {
     const [snt, rcv] = bytesPerDst.get(d);
     if (!internalOf.get(d) && snt >= cfg.upload_bytes && snt >= cfg.upload_ratio * Math.max(rcv, 1)) {
       uploads.push(`${fmtBytes(snt)} to ${d}` + (rcv === 0 ? " (nothing received)" : ""));
+      uploadDsts.push(d);
     }
   }
   if (uploads.length) {
@@ -377,6 +378,9 @@ export function fingerprintAgg(agg, profiles, cfg) {
       && (!scanEdge(e) || e.flows - e.blocked >= 2)).map((e) => e.service)))
     : [];
   features.external_beacon_dsts = sortedStr(new Set(beaconEdges.filter((e) => !e.internal).map((e) => e.dst)));
+  // the large_upload rule's external destinations (sorted): set only when there are any, so every other session's
+  // features stay as they were. A features key, not a token: vectors do not change.
+  if (uploadDsts.length) features.upload_dsts = uploadDsts;
 
   // Python list.sort is stable; so is Array.prototype.sort.
   signals.sort((a, b) => b.severity - a.severity);

@@ -1,0 +1,239 @@
+{
+ "about": "P8: features.upload_dsts, the external destinations that meet the large_upload rule (sent >= upload_bytes and sent >= upload_ratio x max(received, 1), summed per destination), sorted as text like the signal's details; absent (not empty) when there are none. Fingerprinted with an empty profile store. Expected outputs are written by hand.",
+ "cases": [
+  {
+   "name": "no_upload",
+   "why": "an ordinary web session: the key is absent, so other sessions' features do not change",
+   "config": {},
+   "agg": {
+    "v": 2,
+    "session_id": "10.10.1.23@20261210T080000Z",
+    "entity": "10.10.1.23",
+    "start": 1796889600.0,
+    "end": 1796889900.0,
+    "flows": 6,
+    "truncated": 0,
+    "burst": 1,
+    "edges": [
+     {
+      "dst": "93.184.216.34",
+      "service": "443/tcp",
+      "internal": false,
+      "flows": 6,
+      "blocked": 0,
+      "sent": 2000,
+      "rcvd": 90000,
+      "first": 1796889600.0,
+      "last": 1796889850.0,
+      "iv_mean": 50.0,
+      "iv_cv": 0.3
+     }
+    ]
+   },
+   "expected": null
+  },
+  {
+   "name": "two_destinations_text_order",
+   "why": "203.0.113.10 and 203.0.113.9 meet both rules; 198.51.100.7 sends 120 MB but receives 20 MB (ratio 6 < 10); text order puts .10 before .9",
+   "config": {},
+   "agg": {
+    "v": 2,
+    "session_id": "10.10.1.23@20261210T080000Z",
+    "entity": "10.10.1.23",
+    "start": 1796889600.0,
+    "end": 1796889900.0,
+    "flows": 18,
+    "truncated": 0,
+    "burst": 1,
+    "edges": [
+     {
+      "dst": "203.0.113.9",
+      "service": "443/tcp",
+      "internal": false,
+      "flows": 6,
+      "blocked": 0,
+      "sent": 200000000,
+      "rcvd": 1000000,
+      "first": 1796889600.0,
+      "last": 1796889850.0,
+      "iv_mean": 50.0,
+      "iv_cv": 0.3
+     },
+     {
+      "dst": "198.51.100.7",
+      "service": "443/tcp",
+      "internal": false,
+      "flows": 6,
+      "blocked": 0,
+      "sent": 120000000,
+      "rcvd": 20000000,
+      "first": 1796889600.0,
+      "last": 1796889850.0,
+      "iv_mean": 50.0,
+      "iv_cv": 0.3
+     },
+     {
+      "dst": "203.0.113.10",
+      "service": "22/tcp",
+      "internal": false,
+      "flows": 6,
+      "blocked": 0,
+      "sent": 150000000,
+      "rcvd": 0,
+      "first": 1796889600.0,
+      "last": 1796889850.0,
+      "iv_mean": 50.0,
+      "iv_cv": 0.3
+     }
+    ]
+   },
+   "expected": [
+    "203.0.113.10",
+    "203.0.113.9"
+   ]
+  },
+  {
+   "name": "internal_never",
+   "why": "a 500 MB backup to an internal server is not an upload destination",
+   "config": {},
+   "agg": {
+    "v": 2,
+    "session_id": "10.10.1.23@20261210T080000Z",
+    "entity": "10.10.1.23",
+    "start": 1796889600.0,
+    "end": 1796889900.0,
+    "flows": 6,
+    "truncated": 0,
+    "burst": 1,
+    "edges": [
+     {
+      "dst": "10.0.5.20",
+      "service": "445/tcp",
+      "internal": true,
+      "flows": 6,
+      "blocked": 0,
+      "sent": 500000000,
+      "rcvd": 0,
+      "first": 1796889600.0,
+      "last": 1796889850.0,
+      "iv_mean": 50.0,
+      "iv_cv": 0.3
+     }
+    ]
+   },
+   "expected": null
+  },
+  {
+   "name": "below_upload_bytes",
+   "why": "99,999,999 bytes is one byte under the default 100,000,000",
+   "config": {},
+   "agg": {
+    "v": 2,
+    "session_id": "10.10.1.23@20261210T080000Z",
+    "entity": "10.10.1.23",
+    "start": 1796889600.0,
+    "end": 1796889900.0,
+    "flows": 6,
+    "truncated": 0,
+    "burst": 1,
+    "edges": [
+     {
+      "dst": "203.0.113.9",
+      "service": "443/tcp",
+      "internal": false,
+      "flows": 6,
+      "blocked": 0,
+      "sent": 99999999,
+      "rcvd": 0,
+      "first": 1796889600.0,
+      "last": 1796889850.0,
+      "iv_mean": 50.0,
+      "iv_cv": 0.3
+     }
+    ]
+   },
+   "expected": null
+  },
+  {
+   "name": "lower_upload_bytes",
+   "why": "the same session with upload_bytes 50,000,000 meets the rule",
+   "config": {
+    "upload_bytes": 50000000
+   },
+   "agg": {
+    "v": 2,
+    "session_id": "10.10.1.23@20261210T080000Z",
+    "entity": "10.10.1.23",
+    "start": 1796889600.0,
+    "end": 1796889900.0,
+    "flows": 6,
+    "truncated": 0,
+    "burst": 1,
+    "edges": [
+     {
+      "dst": "203.0.113.9",
+      "service": "443/tcp",
+      "internal": false,
+      "flows": 6,
+      "blocked": 0,
+      "sent": 99999999,
+      "rcvd": 0,
+      "first": 1796889600.0,
+      "last": 1796889850.0,
+      "iv_mean": 50.0,
+      "iv_cv": 0.3
+     }
+    ]
+   },
+   "expected": [
+    "203.0.113.9"
+   ]
+  },
+  {
+   "name": "summed_per_destination",
+   "why": "60 MB on 443/tcp and 50 MB on 8443/tcp to one address: 110 MB to it, received 1 MB",
+   "config": {},
+   "agg": {
+    "v": 2,
+    "session_id": "10.10.1.23@20261210T080000Z",
+    "entity": "10.10.1.23",
+    "start": 1796889600.0,
+    "end": 1796889900.0,
+    "flows": 12,
+    "truncated": 0,
+    "burst": 1,
+    "edges": [
+     {
+      "dst": "203.0.113.9",
+      "service": "443/tcp",
+      "internal": false,
+      "flows": 6,
+      "blocked": 0,
+      "sent": 60000000,
+      "rcvd": 500000,
+      "first": 1796889600.0,
+      "last": 1796889850.0,
+      "iv_mean": 50.0,
+      "iv_cv": 0.3
+     },
+     {
+      "dst": "203.0.113.9",
+      "service": "8443/tcp",
+      "internal": false,
+      "flows": 6,
+      "blocked": 0,
+      "sent": 50000000,
+      "rcvd": 500000,
+      "first": 1796889600.0,
+      "last": 1796889850.0,
+      "iv_mean": 50.0,
+      "iv_cv": 0.3
+     }
+    ]
+   },
+   "expected": [
+    "203.0.113.9"
+   ]
+  }
+ ]
+}

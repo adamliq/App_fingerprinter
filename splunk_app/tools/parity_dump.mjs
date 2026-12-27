@@ -17,6 +17,11 @@
 //        node tools/parity_dump.mjs --load <out.json> <file>...
 // With --load, loads each file alone as the page does (EngineHost loadFiles) and writes, per file, {error} or
 // {aggs, legacy, notes}: the loaded aggregates, whether they are from an older version, and the load's notes.
+//        node tools/parity_dump.mjs --patterns <out.json> [--tune] [--cfg <json>] --baseline <file>... --live <file>...
+// With --patterns, runs the worker as the page does (EngineHost: setConfig with the --cfg object when given, loadFiles,
+// buildBaseline, tune with apply when asked, loadFiles, detect without learning) and writes {run, pattern_matches}: the
+// run (anomalies, results with their pattern keys, run.patterns) and the JSON run export's pattern_matches (its unflagged
+// sessions with a pattern in the Python report's shape, with the approval recorded at detection).
 import { readFileSync, writeFileSync } from "node:fs";
 import { ProfileStore, fingerprintAgg, HashingEmbedder, makeConfig, sessionize, aggregate, parseText, NetClassifier,
          edgeTable, edgeSequence, annotateAnomaly, heuristicAnalysis, SYSTEM_PROMPT, CONTEXT, IMPACT_SENTENCE,
@@ -53,6 +58,33 @@ if (process.argv[2] === "--load") {
     }
   }
   writeFileSync(outPath, JSON.stringify(results));
+  process.exit(0);
+}
+
+if (process.argv[2] === "--patterns") {
+  const [outPath, ...rest] = process.argv.slice(3);
+  const opt = { baseline: [], live: [], tune: false, cfg: null };
+  let cur = null;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === "--tune") opt.tune = true;
+    else if (a === "--cfg") opt.cfg = JSON.parse(rest[++i]);
+    else if (a === "--baseline" || a === "--live") cur = a.slice(2);
+    else if (cur) opt[cur].push(a);
+    else throw new Error(`--patterns: ${a} is neither --baseline nor --live`);
+  }
+  const { EngineHost } = await import("../src/worker/host.js");
+  const file = (p) => { const b = readFileSync(p); return { name: p.split("/").pop(), data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "parity-patterns" });
+  if (opt.cfg) await host.call("setConfig", { cfg: opt.cfg });
+  await host.call("loadFiles", { purpose: "baseline", files: opt.baseline.map(file) });
+  await host.call("buildBaseline", { mode: "replace" });
+  if (opt.tune) await host.call("tune", { apply: true });
+  await host.call("loadFiles", { purpose: "live", files: opt.live.map(file) });
+  const { run } = await host.call("detect", { learn: false });
+  const exported = JSON.parse((await host.call("exportRun", { format: "json" })).text);
+  writeFileSync(outPath, JSON.stringify({ run, pattern_matches: exported.pattern_matches }));
   process.exit(0);
 }
 

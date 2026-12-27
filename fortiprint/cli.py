@@ -7,6 +7,8 @@
   fortiprint show      LOG... --state DIR [--src IP]  print fingerprints (debugging)
   fortiprint graph     LOG... --out FILE.cypher       export sessions as Neo4j Cypher
   fortiprint export    LOG... --out FILE.json         export session edge-aggregates (Splunk app format)
+  fortiprint patterns  REPORT [--pattern KEY]         the attack-type patterns of a detect --report
+  fortiprint catalogue [--markdown]                   what FortiPrint looks for, and what traffic logs cannot show
 """
 from __future__ import annotations
 
@@ -20,7 +22,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NoReturn
 
-from .analyst import AI_SENTENCE, IMPACT_SENTENCE, analyse_all
+from .analyst import AI_SENTENCE, IMPACT_SENTENCE, PATTERNS, analyse_all, pattern_matches, plural
+from .catalogue import catalogue, markdown as catalogue_markdown, routine_patterns
 from .config import Config, js_text
 from .aggregate import SessionAgg
 from .engine import State, build_baseline, detect, to_aggs, tune
@@ -388,6 +391,9 @@ def cmd_detect(a):
     print(f"Found {len(clus)} potential Cluster anomalies (cross-host score > {cfg.cluster_threshold}).\n")
     for x in report["anomalies"]:
         print("\n".join(_anomaly_lines(x)))
+    patterns = _patterns_lines(report.get("patterns") or {})
+    if patterns:
+        print("\n" + "\n".join(patterns))
     if a.report:
         Path(a.report).write_text(json.dumps(report, indent=2, default=str))
         print(f"\nFull report: {a.report}")
@@ -419,6 +425,100 @@ def _anomaly_lines(x: dict) -> list[str]:
             f"    impact: {an['impact']} | AI involvement: {an['ai_involvement']}",
             *(f"    - [{s['pillar']}] {s['text']}" for s in x["signals"][:4]),
             f"    > {body}"]
+
+
+# ------------------------------------------------------------------ patterns
+_TECHNIQUE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
+
+
+def _pattern_head(key: str) -> str:
+    """'horizontal scanning (T1046, at most suspected)'; a routine pattern says so."""
+    name, _, qualifier, _, attack = PATTERNS[key]
+    ids = "/".join(dict.fromkeys(_TECHNIQUE.findall(attack or "")))
+    routine = "routine; " if key in routine_patterns() else ""
+    return f"{name} ({routine}{ids or 'no ATT&CK technique'}, at most {qualifier})"
+
+
+def _patterns_lines(summary: dict) -> list[str]:
+    """The Patterns section of the detect output: each pattern found (flagged and not flagged; a session counts under
+    each of its patterns) and how many sessions match one without being flagged. Empty when no session has a pattern."""
+    rows = [r for r in summary.get("rows") or [] if r.get("key") in PATTERNS and (r["flagged"] or r["not_flagged"])]
+    if not rows:
+        return []
+    out = ["--- Patterns (a session counts under each of its patterns) ---"]
+    for r in rows:
+        counts = f"{r['flagged']} flagged"
+        if r["not_flagged"]:
+            counts += f", {r['not_flagged']} not flagged"
+            if r["not_flagged_approved"]:
+                counts += f" ({r['not_flagged_approved']} approved)"
+        out.append(f"  {_pattern_head(r['key'])}: {counts}; {plural(r['sources'], 'source IP')}")
+    n = summary.get("not_flagged_sessions", 0)
+    if n:
+        out.append(f"{plural(n, 'session')} {'matches' if n == 1 else 'match'} a pattern but {'was' if n == 1 else 'were'} "
+                   "not flagged (only OUTLIER and CLUSTER flag a session).")
+    return out
+
+
+def _read_report(path: str) -> dict:
+    try:
+        report = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as e:
+        _fail(f"{path}: not a readable detect report ({e})")
+    if not isinstance(report, dict) or not isinstance(report.get("anomalies"), list):
+        _fail(f"{path}: not a detect report (written by fortiprint detect --report)")
+    return report
+
+
+def cmd_patterns(a):
+    report = _read_report(a.report)
+    if "pattern_matches" not in report:
+        _fail(f"{a.report} was written before 0.5.0: it holds no pattern matches of unflagged sessions. Run detect again.")
+    if a.pattern is None:
+        summary = report.get("patterns") or {}
+        if a.json:
+            print(json.dumps(summary, indent=2))
+        else:
+            print("\n".join(_patterns_lines(summary) or ["No session matches a pattern."]))
+        return 0
+    if a.pattern not in PATTERNS:
+        _fail(f"unknown pattern {a.pattern!r}; one of: {', '.join(PATTERNS)}")
+    flagged = []
+    for x in report["anomalies"]:
+        m = next((m for m in pattern_matches(x.get("signals") or [], x.get("features") or {}) if m["key"] == a.pattern), None)
+        if m:
+            aa = (x.get("analysis") or {}).get("attack_assessment") or {}
+            flagged.append({"session_id": x["session_id"], "entity": x["entity"], "start": x["start"],
+                            "types": x["types"], "level": aa.get("level"), "score": aa.get("score"),
+                            "evidence": m["evidence"]})
+    listed = [m for m in report["pattern_matches"] if a.pattern in (m.get("patterns") or [])]
+    if a.json:
+        print(json.dumps({"key": a.pattern, "flagged": flagged, "not_flagged": listed}, indent=2))
+        return 0
+    print(f"--- {_pattern_head(a.pattern)} ---")
+    print(f"Validate: {PATTERNS[a.pattern][3]}")
+    for f in flagged:
+        print(f"  [{'+'.join(f['types'])}] {f['session_id']}  {f['level']} {f['score']}/10: {f['evidence'][0]}")
+    for m in listed:
+        print(f"  [not flagged] {m['session_id']}{'  (approved source)' if m.get('approved') else ''}")
+    if listed:
+        print(f"{plural(len(listed), 'session')} not flagged: listed, not assessed (only OUTLIER and CLUSTER flag a session).")
+    if not flagged and not listed:
+        print("No session in this report matches it.")
+    return 0
+
+
+def cmd_catalogue(a):
+    if a.markdown:
+        print(catalogue_markdown(), end="")
+        return 0
+    for r in catalogue()["rows"]:
+        what = r["signal"] or r["rule"] or "-"
+        feeds = f" -> {', '.join(r['patterns'])}" if r["patterns"] else ""
+        print(f"{r['id']:<9} {r['coverage']:<12} {r['title']} [{what}]{feeds}")
+        if r["note"]:
+            print(f"{'':<23}{r['note']}")
+    return 0
 
 
 def cmd_show(a):
@@ -518,6 +618,16 @@ def main(argv=None) -> int:
     s.add_argument("--src")
     _cfg_args(s)
     s.set_defaults(func=cmd_graph)
+
+    s = sub.add_parser("patterns", help="the attack-type patterns of a detect --report (flagged and not flagged)")
+    s.add_argument("report")
+    s.add_argument("--pattern", help="list the sessions with this pattern key")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_patterns)
+
+    s = sub.add_parser("catalogue", help="what FortiPrint looks for, and what traffic logs cannot show")
+    s.add_argument("--markdown", action="store_true")
+    s.set_defaults(func=cmd_catalogue)
 
     a = p.parse_args(argv)
     return a.func(a) or 0

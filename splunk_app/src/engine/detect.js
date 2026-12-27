@@ -4,6 +4,7 @@ import { fingerprintAgg } from "./fingerprint.js";
 import { cosine } from "./embed.js";
 import { SparseVectorStore, toSparse, sparseDot } from "../vdb/sparse.js";
 import { pyRound } from "./pyfmt.js";
+import { patternKeys, listedMatch } from "./analyst.js";
 
 export function metaOf(fp) {
   return { session_id: fp.session_id, entity: fp.entity, start: fp.start,
@@ -230,16 +231,26 @@ export async function detect(aggs, { cfg, profiles, embedder, store, learn = fal
 
   const scores = results.map((r) => r.nn_score);
   const sorted = [...scores].sort((a, b) => a - b);
+  // the unflagged sessions with a pattern: listed, never flagged and never assessed (only OUTLIER and CLUSTER flag a
+  // session), in the shape of the Python report's pattern_matches; analyseAll's pattern summary reads them
+  const listed = [];
   return {
     sessions: fps.length,
     thresholds,
     anomalies,
     // everything the UI needs for charts / graph / embedding map:
-    results: results.map((r, i) => ({
-      session_id: r.fp.session_id, entity: r.fp.entity, start: r.fp.start, end: r.fp.end,
-      nn_score: r.nn_score, own_history_score: r.own_history_score, types: r.types, ...(r.cap_boundary ? { cap_boundary: true } : {}),
-      cluster: r.cluster?.id || null, signals: r.fp.signals.map((s) => s.kind), vectorIndex: i,
-    })),
+    // patterns: the keys of the session's pattern matches, only when it has one (flagged or not)
+    results: results.map((r, i) => {
+      const patterns = patternKeys(r.fp.signals, r.fp.features);
+      const out = {
+        session_id: r.fp.session_id, entity: r.fp.entity, start: r.fp.start, end: r.fp.end,
+        nn_score: r.nn_score, own_history_score: r.own_history_score, types: r.types, ...(r.cap_boundary ? { cap_boundary: true } : {}),
+        cluster: r.cluster?.id || null, signals: r.fp.signals.map((s) => s.kind), ...(patterns ? { patterns } : {}), vectorIndex: i,
+      };
+      if (patterns && !r.types.length) listed.push(listedMatch(out, cfg));
+      return out;
+    }),
+    pattern_matches: listed,
     vectors: SV,
     fingerprints: fps,
     aggs,

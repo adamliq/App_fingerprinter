@@ -458,11 +458,12 @@ def fingerprint_agg(agg: SessionAgg, profiles: ProfileStore, cfg: Config) -> Fin
         lead = ("High blocked-connection ratio on edges not explained by other signals" if explained
                 else "High blocked-connection ratio")
         signals.append(Signal("structure", "high_deny_ratio", 2, f"{lead}: {rb}/{rn} ({100 * rb / rn:.0f}%)"))
-    uploads = []
+    uploads, upload_dsts = [], []
     for d in sorted(dsts):
         snt, rcv = bytes_per_dst[d]
         if not internal_of[d] and snt >= cfg.upload_bytes and snt >= cfg.upload_ratio * max(rcv, 1):
             uploads.append(f"{_fmt_bytes(snt)} to {d}" + (" (nothing received)" if rcv == 0 else ""))
+            upload_dsts.append(d)
     if uploads:
         signals.append(Signal("structure", "large_upload", 3,
                               f"Lopsided outbound transfer: {_short_list(uploads, 3)}", uploads))
@@ -473,6 +474,10 @@ def fingerprint_agg(agg: SessionAgg, profiles: ProfileStore, cfg: Config) -> Fin
          if e.ok and e.service in ADMIN_PORTS and e.service not in prof.services
          and (not scan_edge(e) or e.flows - e.blocked >= 2)}) if has_history else []
     features["external_beacon_dsts"] = sorted({e.dst for e in beacon_edges if not e.internal})
+    # the large_upload rule's external destinations (sorted): set only when there are any, so every other session's
+    # features stay as they were. A features key, not a token: vectors do not change.
+    if upload_dsts:
+        features["upload_dsts"] = upload_dsts
 
     signals.sort(key=lambda x: -x.severity)  # stable: ties keep pillar order
 
