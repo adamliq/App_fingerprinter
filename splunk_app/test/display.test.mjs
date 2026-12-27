@@ -17,7 +17,7 @@ before(async () => {
   newPage();
   // the theme's colours (charts.jsx's themeVars reads them from the page's computed style)
   globalThis.getComputedStyle = () => ({ getPropertyValue: (n) => VARS[n] ?? "#808080" });
-  ui = await loadUi({ "./charts.jsx": ["histogramOption", "timelineOption", "LOG_AXIS_MIN"], "./components.jsx": ["columnsOutOfView", "scrollHintText"] });
+  ui = await loadUi({ "./charts.jsx": ["histogramOption", "timelineOption", "LOG_AXIS_MIN", "threatActivityOption", "sourceActivityOption"], "./components.jsx": ["columnsOutOfView", "scrollHintText"] });
   patUi = await loadUi({ "./views/patterns.jsx": ["patternChartOption"] }, { views: ["patterns"] });
   // ECharts measures text with a canvas, which node has not: 7 px a character
   echarts.setPlatformAPI({ measureText: (text) => ({ width: String(text).length * 7 }) });
@@ -354,4 +354,122 @@ test("Source IPs per pattern: a segment at 0 is no data, so nothing is drawn for
   assert.equal(option.tooltip.valueFormatter(undefined), "0");
   assert.equal(option.tooltip.valueFormatter(55), "55");
   assert.equal(option.tooltip.valueFormatter(1234), "1,234");
+});
+
+// ---- Threat IPs (0.5.0): the activity charts ----
+
+const H = 3600, TD = Date.UTC(2026, 11, 1) / 1000;
+/** Laid out by ECharts (600 x 240 px): fn gets the chart and the texts drawn. */
+function drawn(option, fn) {
+  const c = echarts.init(null, null, { renderer: "svg", ssr: true, width: 600, height: 240 });
+  try {
+    c.setOption(option);
+    const list = c.getZr().storage.getDisplayList(true);
+    return fn({ c, texts: list.filter((el) => el.style?.text).map((el) => el.style.text) });
+  } finally { c.dispose(); }
+}
+
+test("Threat IPs Source IPs over time: active source IPs (bars) and likely or suspected source IPs (a line on its own right axis); the compared halves shaded and named, each over its whole UTC day", () => {
+  const buckets = Array.from({ length: 48 }, (_, i) => ({ t: TD + i * H, sources: 3 + (i % 5), likely_suspected: i % 7 === 0 ? 1 : 0, flows: 40 + i, blocked: i % 3 }));
+  const change = { shown: true, days: 2, a: [TD, TD + 86400], b: [TD + 86400, TD + 2 * 86400] };
+  const option = ui.threatActivityOption({ series: { unit: H, buckets }, change, kind: "sources" });
+  assert.deepEqual(option.series.map((x) => [x.name, x.type, x.yAxisIndex ?? 0]), [["Active source IPs", "bar", 0], ["Likely or suspected source IPs", "line", 1]]);
+  assert.equal(option.yAxis.length, 2);
+  assert.equal(option.yAxis[1].position, "right");
+  // a bar in the middle of its hour
+  assert.deepEqual(option.series[0].data[0], [(TD + H / 2) * 1000, 3]);
+  const area = option.series[0].markArea;
+  assert.deepEqual(area.data.map(([from, to]) => [from.name, from.xAxis, to.xAxis]),
+    [["first half", TD * 1000, (TD + 86400) * 1000], ["second half", (TD + 86400) * 1000, (TD + 2 * 86400) * 1000]]);
+  // the tooltip names the hour in UTC
+  const tip = option.tooltip.formatter([{ value: [(TD + 9 * H + H / 2) * 1000, 4], marker: "", seriesName: "Active source IPs" }]);
+  assert.ok(tip.startsWith("12-01 09:00 UTC"), tip);
+  drawn(option, ({ texts, c }) => {
+    for (const t of ["first half", "second half", "Active source IPs", "Likely or suspected source IPs", "source IPs", "likely or suspected"]) assert.ok(texts.includes(t), t);
+    // the shaded halves are drawn: the first from the axis's start to the middle of the time axis, the second after it
+    const x = c.getModel().getComponent("xAxis", 0).axis;
+    const [a0, a1, b1] = [TD, TD + 86400, TD + 2 * 86400].map((v) => x.dataToCoord(v * 1000));
+    assert.ok(a0 < a1 && a1 < b1 && b1 - a1 > 100, `halves at ${a0}, ${a1}, ${b1} px`);
+  });
+  // no change shown: nothing shaded, no half named
+  const none = ui.threatActivityOption({ series: { unit: H, buckets }, change: { shown: false, reason: "short", whole_days: 1, slack_s: 1800 }, kind: "sources" });
+  assert.equal(none.series[0].markArea, undefined);
+  drawn(none, ({ texts }) => assert.ok(!texts.includes("first half") && !texts.includes("second half")));
+});
+
+test("Threat IPs Flows over time: analysed and blocked flows (bars, one axis); per UTC day over more than two days", () => {
+  const D = 86400;
+  const buckets = Array.from({ length: 6 }, (_, i) => ({ t: TD + i * D, sources: 4, likely_suspected: 1, flows: 100 * (i + 1), blocked: 10 * i }));
+  const change = { shown: true, days: 6, a: [TD, TD + 3 * D], b: [TD + 3 * D, TD + 6 * D] };
+  const option = ui.threatActivityOption({ series: { unit: D, buckets }, change, kind: "flows" });
+  assert.deepEqual(option.series.map((x) => [x.name, x.type]), [["Analysed flows", "bar"], ["Blocked flows", "bar"]]);
+  assert.equal(option.yAxis.length, 1);
+  assert.deepEqual(option.series[1].data.map((d) => d[1]), [0, 10, 20, 30, 40, 50]);
+  assert.equal(option.xAxis.axisLabel.formatter(TD * 1000), "2026-12-01");
+  drawn(option, ({ texts }) => {
+    for (const t of ["Analysed flows", "Blocked flows", "first half", "second half", "flows"]) assert.ok(texts.includes(t), t);
+  });
+});
+
+test("Threat IPs panel activity: sessions started, flagged sessions active (bars) and flows (a line, right axis); \"first flagged\" solid and \"first listed contact\" dashed, unlabelled in the chart (the key under it names them)", () => {
+  const buckets = Array.from({ length: 12 }, (_, i) => ({ t: TD + i * 300, started: i % 3 === 0 ? 1 : 0, active: 1, flagged: i > 4 ? 1 : 0, flows: 10 + i, blocked: 0 }));
+  const option = ui.sourceActivityOption({ activity: { step: 300, buckets }, firstFlagged: TD + 1500, firstListed: TD + 2100 });
+  assert.deepEqual(option.series.map((x) => [x.name, x.type, x.yAxisIndex ?? 0]), [["Sessions started", "bar", 0], ["Flagged sessions active", "bar", 0], ["Flows", "line", 1]]);
+  const ml = option.series[0].markLine;
+  assert.equal(ml.label.show, false);
+  assert.deepEqual(ml.data.map((d) => [d.name, d.xAxis, d.lineStyle.type]), [["first flagged", (TD + 1500) * 1000, "solid"], ["first listed contact", (TD + 2100) * 1000, "dashed"]]);
+  assert.equal(ml.data[0].lineStyle.color, ml.data[1].lineStyle.color, "one neutral colour, told apart by the dash (as in the key)");
+  drawn(option, ({ texts }) => {
+    assert.deepEqual(texts.filter((t) => /first (flagged|listed)/.test(t)), [], "no marker text in the chart");
+    for (const t of ["Sessions started", "Flagged sessions active", "Flows", "sessions", "flows"]) assert.ok(texts.includes(t), t);
+  });
+  // without markers: no markLine
+  assert.equal(ui.sourceActivityOption({ activity: { step: 300, buckets } }).series[0].markLine, undefined);
+});
+
+/** Every text the option draws, laid out by ECharts at width x height: its text and its box in the chart (px). */
+function textBoxes(option, width, height) {
+  const c = echarts.init(null, null, { renderer: "svg", ssr: true, width, height });
+  try {
+    c.setOption(option);
+    const grid = c.getModel().getComponent("grid", 0).coordinateSystem.getRect();
+    const boxes = c.getZr().storage.getDisplayList(true).filter((el) => el.style?.text && !el.invisible && !el.ignore).map((el) => {
+      const b = el.getBoundingRect().clone();
+      const m = el.getComputedTransform();
+      if (m) b.applyTransform(m);
+      return { text: el.style.text, x: b.x, y: b.y, w: b.width, h: b.height };
+    });
+    return { boxes, grid };
+  } finally { c.dispose(); }
+}
+const boxesOverlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+test("Threat IPs activity charts: every text drawn lies inside the chart (an axis name was cut at the edge: \"likely or suspect\"), and the axis names, in their own line, overlap no legend entry; small and large counts, at the widths the tab gives them", () => {
+  const small = (i) => ({ sources: 3 + (i % 5), likely_suspected: i % 7 === 0 ? 1 : 0, flows: 40 + i, blocked: i % 3 });
+  const large = (i) => ({ sources: 3000 + i, likely_suspected: 500 + i, flows: 600000 + i, blocked: 20000 + i });
+  const cases = [];
+  for (const [size, f] of [["small", small], ["large", large]]) {
+    const buckets = Array.from({ length: 48 }, (_, i) => ({ t: TD + i * H, ...f(i) }));
+    const change = { shown: true, days: 2, a: [TD, TD + 86400], b: [TD + 86400, TD + 2 * 86400] };
+    for (const kind of ["sources", "flows"]) {
+      // the two charts side by side: about 600 px at 1280 px, 760 at 1600
+      for (const w of [600, 760]) cases.push([`${kind} ${size} ${w} px`, ui.threatActivityOption({ series: { unit: H, buckets }, change, kind }), w, 240,
+        kind === "sources" ? ["source IPs", "likely or suspected"] : ["flows"]]);
+    }
+    const act = Array.from({ length: 12 }, (_, i) => ({ t: TD + i * 300, started: size === "small" ? i % 3 === 0 ? 1 : 0 : 40 + i, active: 1, flagged: i > 4 ? 1 : 0,
+      flows: size === "small" ? 10 + i : 60000 + i, blocked: 0 }));
+    // the panel: 420 px at 1280 px, about 620 at 1600
+    for (const w of [420, 620]) cases.push([`panel ${size} ${w} px`, ui.sourceActivityOption({ activity: { step: 300, buckets: act }, firstFlagged: TD + 1500 }), w, 200, ["sessions", "flows"]]);
+  }
+  for (const [name, option, w, h, names] of cases) {
+    const { boxes, grid } = textBoxes(option, w, h);
+    for (const n of names) assert.ok(boxes.some((b) => b.text === n), `${name}: the axis name ${n} is drawn`);
+    const out = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > w + 0.5 || b.y + b.h > h + 0.5);
+    assert.deepEqual(out.map((b) => `${b.text} at ${Math.round(b.x)}..${Math.round(b.x + b.w)} px`), [], `${name}: text cut at the chart's edge`);
+    // above the plot: the legend's line, then the axis names' line; nothing there overlaps
+    const top = boxes.filter((b) => b.y + b.h <= grid.y + 0.5 && !/^\d/.test(b.text));
+    const pairs = top.flatMap((a, i) => top.slice(i + 1).filter((b) => boxesOverlap(a, b)).map((b) => `${a.text} / ${b.text}`));
+    assert.deepEqual(pairs, [], `${name}: texts over the plot overlap`);
+    assert.ok(names.every((n) => top.some((b) => b.text === n)), `${name}: the axis names are over the plot`);
+  }
 });

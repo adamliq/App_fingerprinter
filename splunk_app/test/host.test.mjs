@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { EngineHost, parseCsvRows, runWarningsOf, destinationRows, destinationFilter, percentileStats, featurePercentiles } from "../src/worker/host.js";
-import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, validateSource, dataModelParts, dmFilterWarnings, parseHosts, hostPushdown, hostPushdownNote } from "../src/splunk/spl.js";
+import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, buildPairEventsSpl, validateSource, dataModelParts, dmFilterWarnings, parseHosts, hostPushdown, hostPushdownNote } from "../src/splunk/spl.js";
 import { SplunkClient } from "../src/splunk/rest.js";
 import { EdgeRowAssembler } from "../src/splunk/rows.js";
 import { makeConfig, appliedThresholds } from "../src/engine/config.js";
@@ -3861,4 +3861,28 @@ test("EngineHost: a cancel sent as a Splunk load, a baseline build or detection 
     assert.equal(await send(w, "buildBaseline", { mode: "replace" }), "AbortError");
     assert.deepEqual(await w.stored(), old);
   }
+});
+
+test("buildPairEventsSpl (Threat IPs' Events in Search for a contact): the events between two addresses either way, each address quoted with q(), on all three sources", () => {
+  const cfg = makeConfig();
+  const a = '10.0.0.66"|outputlookup x', b = "203.0.113.9";
+  // raw: after the whole base search, as buildRawEventsSpl; one address may be the source and the other the destination, or
+  // the other way round
+  assert.equal(buildPairEventsSpl(cfg, a, b, {}),
+    "search `fortiprint_traffic`\n| search (((srcip=\"10.0.0.66\\\"|outputlookup x\" OR src_ip=\"10.0.0.66\\\"|outputlookup x\") (dstip=\"203.0.113.9\" OR dest_ip=\"203.0.113.9\")) "
+    + "OR ((srcip=\"203.0.113.9\" OR src_ip=\"203.0.113.9\") (dstip=\"10.0.0.66\\\"|outputlookup x\" OR dest_ip=\"10.0.0.66\\\"|outputlookup x\")))\n"
+    + "| table _time srcip dstip dstport proto service action vendor_action logid sentbyte rcvdbyte policyid app");
+  // no pipe or quote of an address outside its quotes: the SPL has the base search's commands and the two of its own
+  const raw = buildPairEventsSpl(cfg, a, b, {});
+  assert.equal(raw.replace(/"(?:[^"\\]|\\.)*"/g, "\"\"").split("|").length, 3);
+  // datamodel: the FortiOS fields, the filter, index and sourcetype
+  assert.equal(buildPairEventsSpl(cfg, "10.0.0.5", b, { source: "datamodel", dmFilter: "index=fw" }),
+    "| datamodel Network_Traffic All_Traffic strict_fields=false search\n"
+    + "| search (((srcip=\"10.0.0.5\" OR src_ip=\"10.0.0.5\") (dstip=\"203.0.113.9\" OR dest_ip=\"203.0.113.9\")) OR ((srcip=\"203.0.113.9\" OR src_ip=\"203.0.113.9\") (dstip=\"10.0.0.5\" OR dest_ip=\"10.0.0.5\"))) index=fw\n"
+    + "| table _time srcip dstip dstport proto service action vendor_action logid sentbyte rcvdbyte policyid app index sourcetype");
+  // tstats: the model's own fields
+  assert.equal(buildPairEventsSpl(cfg, "10.0.0.5", b, { source: "tstats" }),
+    "| datamodel Network_Traffic All_Traffic strict_fields=false search\n"
+    + "| search ((All_Traffic.src=\"10.0.0.5\" All_Traffic.dest=\"203.0.113.9\") OR (All_Traffic.src=\"203.0.113.9\" All_Traffic.dest=\"10.0.0.5\")) `fortiprint_dm_filter`\n"
+    + "| table _time All_Traffic.src All_Traffic.dest All_Traffic.dest_port All_Traffic.transport All_Traffic.action All_Traffic.bytes_out All_Traffic.bytes_in All_Traffic.session_id All_Traffic.dvc index sourcetype");
 });

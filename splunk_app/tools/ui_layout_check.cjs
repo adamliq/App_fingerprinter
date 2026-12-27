@@ -25,7 +25,12 @@
 //      source IPs" scope: each has a background (an edge under it does not run through its text), none hides a node under
 //      that background, no node is drawn over a label's text, none is cut at the graph's edge; in the first scope no two
 //      overlap (in the second, 56 labels on the demo's 50 source IPs, overlaps are counted, not judged: not every label has
-//      a free side); the nodes and edges a label lies on are counted, not judged.
+//      a free side); the nodes and edges a label lies on are counted, not judged;
+//   5. the Threat IPs tab (0.5.0): its nine tiles (no text cut, every tile inside the row of tiles, which wraps rather than
+//      scroll), the source table (Show All) with the first source IP's panel open beside it, the panel's sessions and its
+//      box (nothing in it wider than the panel), and Listed and rare addresses with the first address's hits open, each
+//      table by the rules of 2; its charts (Source IPs over time, Flows over time, the panel's activity): every text drawn
+//      inside the chart's box, and no two texts over the plot (the legend, the axis names) overlapping.
 // Exits 0 when every case passes, 1 when one fails, 2 when it cannot run.
 //
 // usage: node tools/ui_layout_check.cjs [pages folder] [--json result.json] [--shots folder] [--scale 2]
@@ -188,6 +193,68 @@ const tableAt = (page, selector, { panel = null } = {}) => page.evaluate(({ sele
     panel: side ? { width: Math.round(side.getBoundingClientRect().width), title: side.querySelector("h2")?.innerText.trim() || null } : null };
 }, { selector, panel });
 
+/**
+ * Threat IPs' tiles (0.5.0): each tile's box against the row of tiles, and each part (label, value, note) against its tile:
+ * cut (wider than its box, or out of the tile), the rows the tiles take.
+ */
+const threatTiles = (page) => page.evaluate(() => {
+  const box = document.querySelector(".fp-threat-tiles");
+  if (!box) return { present: false };
+  const bb = box.getBoundingClientRect();
+  const tiles = [...box.querySelectorAll(":scope > .fp-tile")].map((t) => {
+    const r = t.getBoundingClientRect();
+    const parts = [...t.querySelectorAll(":scope > .label, :scope > .value, :scope > .note")].map((p) => {
+      const pr = p.getBoundingClientRect();
+      return { part: p.className, text: p.innerText.trim(), cut: p.scrollWidth > p.clientWidth + 1 || pr.right > r.right + 0.5 || pr.left < r.left - 0.5 || pr.bottom > r.bottom + 0.5 };
+    });
+    return { label: t.querySelector(":scope > .label")?.innerText.trim() || null, top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height),
+      inside: r.left >= bb.left - 0.5 && r.right <= bb.right + 0.5, cut: parts.filter((x) => x.cut).map((x) => `${x.part}: ${x.text}`) };
+  });
+  const tops = [...new Set(tiles.map((t) => t.top))];
+  return { present: true, width: Math.round(bb.width), overflows: box.scrollWidth > box.clientWidth + 1, tiles: tiles.length, rows: tops.length,
+    per_row: tops.map((y) => tiles.filter((t) => t.top === y).length), detail: tiles };
+});
+/** A split layout's panel (0.5.0, Threat IPs): its width against what it holds (nothing in it is to be scrolled to sideways). */
+const panelBox = (page, selector) => page.evaluate((selector) => {
+  const p = document.querySelector(selector);
+  if (!p) return { present: false };
+  const wide = [...p.querySelectorAll("*")].filter((el) => el.offsetParent !== null && !el.closest(".fp-table-wrap") && el.getBoundingClientRect().right > p.getBoundingClientRect().right - parseFloat(getComputedStyle(p).paddingRight) + 1)
+    .map((el) => `${el.localName}.${el.className || ""}: ${(el.innerText || "").trim().slice(0, 40)}`);
+  return { present: true, width: Math.round(p.getBoundingClientRect().width), title: p.querySelector("h2")?.innerText.trim() || null,
+    overflows: p.scrollWidth > p.clientWidth + 1, wider_than_panel: wide.slice(0, 6) };
+}, selector);
+/**
+ * The Threat IPs tab's charts (0.5.0, WP3b fix round): every text each draws (legend, axis names and labels, the halves'
+ * names), its box in the chart against the chart's size, and the texts over the plot that overlap (an axis name was cut at
+ * the canvas edge, "likely or suspect", which no table or tile measure saw).
+ */
+const THREAT_CHARTS = /^(Source IPs over time|Flows over time|Activity of )/;
+const chartTexts = (page) => page.evaluate((src) => {
+  const re = new RegExp(src);
+  return (window.__fpCharts || []).filter((c) => !c.isDisposed() && c.getDom().isConnected && re.test(c.getDom().getAttribute("aria-label") || "")).map((c) => {
+    const w = c.getWidth(), h = c.getHeight();
+    const grid = c.getModel().getComponent("grid", 0)?.coordinateSystem?.getRect();
+    const boxes = c.getZr().storage.getDisplayList(true).filter((el) => el.style?.text && !el.invisible && !el.ignore).map((el) => {
+      const b = el.getBoundingRect().clone();
+      const m = el.getComputedTransform();
+      if (m) b.applyTransform(m);
+      return { text: String(el.style.text), x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, w: Math.round(b.width * 10) / 10, h: Math.round(b.height * 10) / 10 };
+    });
+    const out = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > w + 0.5 || b.y + b.h > h + 0.5);
+    const top = grid ? boxes.filter((b) => b.y + b.h <= grid.y + 0.5 && !/^\d/.test(b.text)) : [];
+    const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    const overlaps = top.flatMap((a, i) => top.slice(i + 1).filter((b) => hit(a, b)).map((b) => `${a.text} / ${b.text}`));
+    return { label: (c.getDom().getAttribute("aria-label") || "").split(":")[0], width: w, height: h, texts: boxes.length,
+             cut: out.map((b) => `${b.text} at ${b.x}..${Math.round((b.x + b.w) * 10) / 10} x ${b.y}..${Math.round((b.y + b.h) * 10) / 10} px`), overlaps,
+             top: top.map((b) => `${b.text} ${b.x},${b.y} ${b.w}x${b.h}`) };
+  });
+}, THREAT_CHARTS.source);
+/** The Threat IPs tab's tables (0.5.0): [name, key, selector, the panel beside it]. */
+const THREAT_TABLES = [["Threat IPs source table", "threats_sources", '.fp-table-wrap:has(> table[aria-label="Source IPs"])', "[data-split-panel]"],
+  ["Threat IPs panel sessions", "threats_sessions", '.fp-table-wrap:has(> table[aria-label^="Sessions of"])', null],
+  ["Listed and rare addresses", "threats_addresses", '.fp-table-wrap:has(> table[aria-label="Listed and rare addresses"])', null],
+  ["Listed and rare addresses hits", "threats_hits", '.fp-table-wrap:has(> table[aria-label^="Hits of"])', null]];
+
 /** The Anomalies table (tableAt) with its session panel. */
 const anomaliesTable = (page) => tableAt(page, ".fp-grid.split > .fp-card:first-child", { panel: ".fp-grid.split > .fp-card:nth-child(2)" });
 /** The Patterns tab's tables: the library, and the drill-down of one pattern (0.5.0). */
@@ -305,7 +372,7 @@ function judge(m) {
   }
   if (m.histograms_expected && (m.histograms || []).length < m.histograms_expected) f.push(`only ${(m.histograms || []).length} of ${m.histograms_expected} histograms shown`);
   // every table measured, by the same rules (the Anomalies table's as in 0.4.1, and it needs its session open)
-  const tables = [["Anomalies table", m.table, true], ...(m.tables || []).map((x) => [x.name, x.table, false])];
+  const tables = [["Anomalies table", m.table, true], ...(m.tables || []).map((x) => [x.name, x.table, !!x.panel])];
   for (const [name, t, panel] of tables) {
     if (!t) continue;
     if (!t.present) { f.push(`no ${name}`); continue; }
@@ -314,7 +381,30 @@ function judge(m) {
     if (t.heads.some((h) => h.cut)) f.push(`${name} at ${m.width} px: header(s) cut`);
     if (t.overflows && !t.hint?.shown) f.push(`${name} at ${m.width} px scrolls sideways (${t.scrollWidth} in ${t.clientWidth} px) and nothing says so`);
     if (!t.overflows && t.hint?.shown) f.push(`${name} at ${m.width} px fits, yet the scroll hint is shown`);
-    if (panel && !t.panel?.title) f.push(`Anomalies at ${m.width} px: no session open`);
+    if (panel && !t.panel?.title) f.push(name === "Anomalies table" ? `Anomalies at ${m.width} px: no session open` : `${name} at ${m.width} px: no panel open beside it`);
+  }
+  // Threat IPs (0.5.0): the nine tiles, and the source IP's panel
+  const tt = m.threat_tiles;
+  if (tt) {
+    if (!tt.present) f.push("no Threat IPs tiles");
+    else {
+      if (tt.tiles !== 9) f.push(`Threat IPs at ${m.width} px: ${tt.tiles} tiles, not 9`);
+      if (tt.overflows || tt.detail.some((t) => !t.inside)) f.push(`Threat IPs at ${m.width} px: tiles out of their row (${tt.detail.filter((t) => !t.inside).map((t) => t.label).join(", ") || "it scrolls"})`);
+      for (const t of tt.detail) if (t.cut.length) f.push(`Threat IPs at ${m.width} px: tile "${t.label}" cuts its text (${t.cut.join("; ")})`);
+    }
+  }
+  const tp = m.threat_panel;
+  if (tp) {
+    if (!tp.present) f.push(`Threat IPs at ${m.width} px: no source IP panel`);
+    else if (tp.overflows || tp.wider_than_panel.length) f.push(`Threat IPs at ${m.width} px: the panel of ${tp.title} holds something wider than it (${tp.wider_than_panel.slice(0, 3).join("; ") || "it scrolls sideways"})`);
+  }
+  // the Threat IPs charts: the two activity charts and the panel's (WP3b fix round)
+  if (m.threat_charts) {
+    if (m.threat_charts.length < 3) f.push(`Threat IPs at ${m.width} px: ${m.threat_charts.length} of 3 charts shown (${m.threat_charts.map((c) => c.label).join(", ")})`);
+    for (const c of m.threat_charts) {
+      if (c.cut.length) f.push(`Threat IPs at ${m.width} px: "${c.label}" (${c.width} px) cuts text at its edge: ${c.cut.slice(0, 3).join("; ")}`);
+      if (c.overlaps.length) f.push(`Threat IPs at ${m.width} px: "${c.label}" draws texts over each other: ${c.overlaps.slice(0, 3).join("; ")}`);
+    }
   }
   for (const s of m.settings || []) {
     if (s.placeholder_cut) f.push(`Settings at ${m.width} px (${s.source}): placeholder "${s.placeholder}" of "${s.label}" is cut (${s.placeholder_px} px of text in ${s.inner} px)`);
@@ -491,6 +581,36 @@ async function measureAll(page, width, { shots = null, tag = "" } = {}) {
     m.tables.push({ name: PATTERN_TABLES[1][0], key: PATTERN_TABLES[1][1], table: await tableAt(page, PATTERN_TABLES[1][2]) });
   }
   await shot("patterns", { fullPage: true });
+  // Threat IPs (0.5.0): Show All, the first source IP's panel, then the first listed or rare address's hits
+  await tab(page, "Threat IPs");
+  await page.waitForSelector(".fp-threat-tiles .fp-tile", { timeout: 60000 });
+  await page.selectOption('.fp-main select[aria-label="Show"]', "all");
+  await page.waitForFunction(() => document.querySelector('.fp-threat-tiles button.fp-tile[aria-pressed="true"] .label')?.textContent === "Source IPs"
+    && !!document.querySelector('table[aria-label="Source IPs"] tbody tr[data-row-key]'), null, { timeout: 60000 });
+  await settle(page);
+  const first = page.locator('table[aria-label="Source IPs"] tbody tr[data-row-key]').first();
+  const ip = await first.getAttribute("data-row-key");
+  m.threats_pick = ip;
+  await first.click();
+  await page.waitForFunction((ip) => document.querySelector("[data-split-panel] h2")?.textContent === ip && !!document.querySelector('table[aria-label^="Sessions of"]'), ip, { timeout: 60000 });
+  await settle(page);
+  m.threat_tiles = await threatTiles(page);
+  m.threat_panel = await panelBox(page, "[data-split-panel]");
+  // the panel's activity chart is below its sessions: scrolled into view, so the chart has drawn at its size
+  await page.evaluate(() => document.querySelector('[data-split-panel] [aria-label^="Activity of "]')?.scrollIntoView({ block: "center" }));
+  await settle(page);
+  m.threat_charts = await chartTexts(page);
+  const addr = page.locator('table[aria-label="Listed and rare addresses"] tbody tr[data-row-key]').first();
+  if (await addr.count()) {
+    await addr.click();
+    await page.waitForSelector('table[aria-label^="Hits of"]', { timeout: 60000 });
+    await settle(page);
+  }
+  for (const [name, key, selector, panel] of THREAT_TABLES) {
+    if (key === "threats_hits" && !(await page.locator(selector).count())) continue; // (no address in the run)
+    m.tables.push({ name, key, panel: !!panel, table: await tableAt(page, selector, { panel }) });
+  }
+  await shot("threats", { fullPage: true });
   await tab(page, "Settings");
   await settle(page, "#fp-set-source");
   const spin = await spinWidth(page);
@@ -581,16 +701,18 @@ async function main() {
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(out, null, 1));
   for (const c of out.cases) {
     const h = c.histograms.map((x) => `${x.min_nonempty_px ?? "-"} px`).join("/");
-    const more = (c.tables || []).map((x) => `${x.name} ${x.table?.scrollWidth}/${x.table?.clientWidth} px${x.table?.hint?.shown ? " (hint)" : ""}`).join(", ");
+    const more = [...(c.tables || []).map((x) => `${x.name} ${x.table?.scrollWidth}/${x.table?.clientWidth} px${x.table?.hint?.shown ? " (hint)" : ""}`),
+      ...(c.threat_tiles?.present ? [`Threat IPs tiles ${c.threat_tiles.per_row.join("+")} in ${c.threat_tiles.rows} row(s), panel ${c.threat_panel?.width ?? "-"} px`] : []),
+      ...(c.threat_charts ? [`Threat IPs charts ${c.threat_charts.map((x) => `${x.width} px ${x.cut.length} cut ${x.overlaps.length} overlapping`).join(" / ")}`] : [])].join(", ");
     console.log(`${c.pass ? "pass" : "FAIL"}  ${c.theme} ${c.width} px  shortest bars ${h}  table ${c.table?.scrollWidth}/${c.table?.clientWidth} px${c.table?.hint?.shown ? " (hint)" : ""}  ${more}  `
       + `fields cut ${c.settings.filter((s) => s.placeholder_cut || s.value_cut).length}/${c.settings.length}  graph label overlaps ${c.graph?.overlapping_pairs?.length ?? "-"} (all source IPs ${c.graph_all?.overlapping_pairs?.length ?? "-"}), text under nodes ${c.graph?.text_under_nodes?.length ?? "-"}/${c.graph_all?.text_under_nodes?.length ?? "-"}`);
     for (const f of c.failures) console.log(`      ${f}`);
   }
   if (out.error) console.log(`      could not check: ${out.error.split("\n")[0]}`);
   if (errors.length) console.log(`      page errors: ${errors.join("; ")}`);
-  console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies and Patterns tables, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases (fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
+  console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies, Patterns and Threat IPs tables, Threat IPs tiles, panel and chart texts, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases (fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
   process.exit(out.error ? 2 : out.pass ? 0 : 1);
 }
 
-module.exports = { patchBundle, stored, histograms, timeline, tableAt, anomaliesTable, PATTERN_TABLES, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions, HIST, MIN_BAR };
+module.exports = { patchBundle, stored, histograms, timeline, tableAt, anomaliesTable, PATTERN_TABLES, THREAT_TABLES, THREAT_CHARTS, threatTiles, panelBox, chartTexts, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions, HIST, MIN_BAR };
 if (require.main === module) main();

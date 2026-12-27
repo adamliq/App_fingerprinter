@@ -18,7 +18,10 @@ import { startWatchdog } from "./_watchdog.mjs";
 import { makeConfig, parseApprovedSources, parseAssetRoles } from "../src/engine/config.js";
 import { dataFields, DATA_SAME, draftOf, editDraft, followStored, savedElsewhere, sameNumber } from "../src/ui/drafts.js";
 import { settingsFields, SETTINGS_SAME, SAVED_ELSEWHERE_ID, savedElsewhereNote, UNSAVED_SETTINGS, FORM_LABEL } from "../src/ui/settingsform.js";
-import { tuneParams, DISPOSITION_SHORT, REASON, NOT_FLAGGED_TITLE, ROUTINE_HELP, NOT_FLAGGED_SESSION, patternMeta, CATALOGUE, EVIDENCE_REASON } from "../src/ui/triage.js";
+import { tuneParams, DISPOSITION_SHORT, REASON, NOT_FLAGGED_TITLE, ROUTINE_HELP, NOT_FLAGGED_SESSION, patternMeta, CATALOGUE, EVIDENCE_REASON,
+         threatsLimits, THREATS_EMPTY, SOURCES_INTERNAL_NOTE, ADDRESSES_SUB, contactOnlyText, BASELINE_INTERNAL_NOTE } from "../src/ui/triage.js";
+import { buildRawEventsSpl, buildPairEventsSpl } from "../src/splunk/spl.js";
+import { splunkEnv } from "../src/ui/env.js";
 import { PATTERNS } from "../src/engine/analyst.js";
 import { placeLabels, LABEL_SIDES } from "../src/ui/graphlabels.js";
 import { fmtTime } from "../src/ui/format.js";
@@ -45,7 +48,7 @@ const LIMIT = { timeout: 30_000 }, LIMIT_SLOW = { timeout: 60_000 };
 // next test or keeps the file running.
 startWatchdog({ file: "test/forms.test.mjs", stop: () => closePages({ now: true }), cleanup: () => closePages() });
 
-let ui, appUi, mapUi, pageUi, hookUi, overviewUi, graphUi, patternsUi;
+let ui, appUi, mapUi, pageUi, hookUi, overviewUi, graphUi, patternsUi, threatsUi;
 before(async () => {
   ui = await loadUi({ "./usedraft.js": ["useDraft"], "./views/settings.jsx": ["SettingsView"], "./components.jsx": ["Disposition", "analystActions"],
     "./views/vdb.jsx": ["TuneCard"] });
@@ -53,8 +56,8 @@ before(async () => {
   appUi = await loadUi({ "./app.jsx": ["App"] }, { app: true });
   mapUi = await loadUi({ "./views/map.jsx": ["MapView"] }, { charts: "stub" });
   // the page with the views that call the engine when opened as they are (Network graph, Embedding map, Vector DB,
-  // Destinations), with placeholder charts and no WebGL2
-  pageUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, charts: "stub", views: ["graph", "map", "vdb", "destinations"] });
+  // Destinations, Threat IPs), with placeholder charts and no WebGL2
+  pageUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, charts: "stub", views: ["graph", "map", "vdb", "destinations", "threats"] });
   hookUi = await loadUi({ "./components.jsx": ["useViewOp", "DataTable", "Tile", "SessionPanel", "isEditable"], "./busy.js": ["busyError"] });
   // the page with its Overview as it is (placeholder charts), and with its Network graph on a renderer that records what
   // the view gives it (the charts module as it is: the graph reads the theme's colours from it)
@@ -62,6 +65,8 @@ before(async () => {
   graphUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, views: ["graph"], sigma: "record" });
   // the page with its Patterns tab as it is (placeholder charts) and the Network graph's view (no WebGL2)
   patternsUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, charts: "stub", views: ["patterns", "graph"] });
+  // the page with its Threat IPs, Destinations, Overview and Patterns tabs as they are (placeholder charts)
+  threatsUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, charts: "stub", views: ["threats", "destinations", "overview", "patterns"] });
 }, { timeout: 120_000 });
 
 test("the test DOM's fields read keys and script writes as headless Chromium does", LIMIT, async () => {
@@ -461,9 +466,10 @@ const DISPOSITION_LABELS = ["True positive", "False positive", "Expected", "Unkn
  * The page (App) on engine `host`, as in a worker (arguments, results and events are copies), opened at #hash and inside
  * Splunk Web. page.holds: the methods whose replies wait for page.release() (the engine has done the call); page.fails: the
  * methods whose next call fails. page.open(label) clicks a tab of the page. The progress box's Cancel cancels the engine's
- * operation (host.cancel). ui: the bundled page (appUi: the chart views as placeholders; pageUi: some as they are).
+ * operation (host.cancel). ui: the bundled page (appUi: the chart views as placeholders; pageUi: some as they are); env: the
+ * page's Splunk Web environment (default: inside Splunk Web, every search link "#search").
  */
-async function appPage(host, hash, { ui: pageBundle = appUi } = {}) {
+async function appPage(host, hash, { ui: pageBundle = appUi, env: pageEnv = null } = {}) {
   const { h, render, App } = pageBundle;
   const { document, root } = newPage({ hash: `#${hash}` });
   globalThis.confirm = () => true;
@@ -481,7 +487,7 @@ async function appPage(host, hash, { ui: pageBundle = appUi } = {}) {
       return r;
     },
   };
-  const env = { inSplunk: true, root: "", locale: "en-US", app: "fortiprint", port: "8000", staticBase: "/static/", user: "tester",
+  const env = pageEnv || { inSplunk: true, root: "", locale: "en-US", app: "fortiprint", port: "8000", staticBase: "/static/", user: "tester",
     version: "Splunk 10", searchUrl: () => "#search" };
   render(h(App, { engine, env }), root);
   await settle(8);
@@ -525,7 +531,7 @@ test("page: an unsaved Settings edit is kept while another tab of the page is sh
   // named by their labels)
   assert.equal(accessibleName(page.tab("Settings")), "Settings (unsaved changes)");
   assert.deepEqual(findAll(page.root, (el) => el.getAttribute("role") === "tab").map(accessibleName),
-    ["Overview", "Anomalies", "Patterns", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings (unsaved changes)"]);
+    ["Overview", "Anomalies", "Patterns", "Threat IPs", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings (unsaved changes)"]);
   await page.open("Settings");
   assert.deepEqual([minFlows().value, cluster().value], ["7", "0.96"]);
   assert.ok(!marked(), "no mark on the tab shown");
@@ -653,9 +659,9 @@ test("page: Analyse goes to Overview only from Data & baseline, from every other
   // every tab of the page, as its tab bar lists them: one opened while detection runs is kept when it ends (its view shown,
   // not Overview's); from Data & baseline itself, Analyse goes on to Overview
   const labels = findAll(page.root, (el) => el.getAttribute("role") === "tab").map((el) => el.textContent.replace(/\d+$/, "").replace(" (unsaved changes)", ""));
-  assert.deepEqual(labels, ["Overview", "Anomalies", "Patterns", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings"]);
+  assert.deepEqual(labels, ["Overview", "Anomalies", "Patterns", "Threat IPs", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings"]);
   // what each tab shows (app.jsx; the chart views are placeholders here)
-  const VIEW = { Overview: "overview", Patterns: "patterns", Destinations: "destinations", "Network graph": "graph", "Embedding map": "map", "Vector DB": "vdb" };
+  const VIEW = { Overview: "overview", Patterns: "patterns", "Threat IPs": "threats", Destinations: "destinations", "Network graph": "graph", "Embedding map": "map", "Vector DB": "vdb" };
   const shows = (label) => (VIEW[label] ? !!find(page.root, (el) => el.getAttribute("data-view") === VIEW[label])
     : label === "Anomalies" ? !!find(page.root, (el) => el.localName === "h2" && el.textContent === "Anomalies (3)")
     : label === "Settings" ? !!page.field("fp-set-min_flows") : !!page.button("Analyse"));
@@ -1329,7 +1335,7 @@ const DETECTING = { title: "Detecting anomalies", cancel: true };
 const DETECTION_FINISHING = { title: "Detecting anomalies", cancel: false, finishing: true };
 const DETECTION_FINISHES = "Detection is still running: try again once it has finished.";
 
-test("page: while detection runs, its progress box and Cancel stay as Vector DB, Destinations, Embedding map and Network graph are opened; the map and the graph wait calmly and load once it has ended or is cancelled", LIMIT, async () => {
+test("page: while detection runs, its progress box and Cancel stay as Vector DB, Destinations, Threat IPs, Embedding map and Network graph are opened; the map and the graph wait calmly and load once it has ended or is cancelled", LIMIT, async () => {
   const { A } = await twoTabs();
   const page = await appPage(A, "data", { ui: pageUi });
   const hold = holdDetect(A);
@@ -1341,7 +1347,7 @@ test("page: while detection runs, its progress box and Cancel stay as Vector DB,
   await click(page.button("Analyse"));
   assert.deepEqual([hold.held, A.busy], [1, "detect"], "detection runs in the engine");
   assert.deepEqual(progressBox(page), DETECTING);
-  for (const label of ["Vector DB", "Destinations", "Embedding map", "Network graph"]) {
+  for (const label of ["Vector DB", "Destinations", "Threat IPs", "Embedding map", "Network graph"]) {
     await page.open(label);
     assert.equal(A.busy, "detect", `${label}: detection still runs`);
     assert.deepEqual(progressBox(page), DETECTING, `${label} opened: detection's progress and Cancel stay`);
@@ -1349,6 +1355,12 @@ test("page: while detection runs, its progress box and Cancel stay as Vector DB,
     // what each view shows meanwhile: the quick calls' answers, or that it waits
     if (label === "Vector DB") assert.ok(text().includes("Non-zeros / vector"), "Vector DB: its statistics (a quick call)");
     if (label === "Destinations") assert.ok(text().includes("Destinations (") && !text().includes("Loading…"), "Destinations: its table (a quick call)");
+    // Threat IPs: its tiles, the source table of the run shown (the three flagged source IPs) and the listed and rare
+    // addresses: quick calls, as Destinations' are
+    if (label === "Threat IPs") {
+      assert.ok(text().includes("Source IPs (3)") && text().includes("Listed and rare addresses (") && !text().includes("Loading…"), "Threat IPs: its tables (quick calls)");
+      assert.ok(find(page.root, (el) => hasClass(el, "fp-threat-tiles")), "Threat IPs: its tiles");
+    }
     if (label === "Embedding map" || label === "Network graph") assert.ok(text().includes(WAITING_FOR_DETECTION), `${label}: waits`);
   }
   // asked again while it waits (another layout, then Redraw): still one layout, the last one asked for, once detection ends
@@ -2712,7 +2724,8 @@ test("Patterns: every pattern is a row, also at 0; the routine tag; Hide approve
   assert.equal(nf().textContent, "55 (2 approved hidden)");
   assert.equal(nf().getAttribute("title"), NOT_FLAGGED_TITLE);
   assert.equal(m[5].textContent, "583 flagged");
-  assert.deepEqual(findAll(m[6], (el) => el.localName === "span" && hasClass(el, "fp-mono")).map((el) => el.textContent), ["10.30.0.1", "10.30.0.2", "10.30.0.3"]);
+  // with the Threat IPs tab (WP3b) each top source IP is a button that opens it there (followed in the Threat IPs tests)
+  assert.deepEqual(findAll(m[6], (el) => el.localName === "button" && hasClass(el, "fp-mono")).map((el) => el.textContent), ["10.30.0.1", "10.30.0.2", "10.30.0.3"]);
   assert.equal(m[7].textContent, "NOV-002");
   assert.equal(m[8].textContent, "–");
   const footer = () => page.card("Patterns").textContent;
@@ -2828,8 +2841,8 @@ test("Patterns drill-down buttons: Show in Anomalies (every session, a pattern c
   const page = await appPage(A, "patterns", { ui: patternsUi });
   await click(libRow(page, "management_service_access"));
   await settle(8);
-  // no Threat IPs tab yet (WP3b): no button for it
-  assert.ok(!byText(page.root, "button", "Show in Threat IPs"));
+  // the Threat IPs tab (WP3b): its button is there (followed in the Threat IPs tests)
+  assert.ok(byText(page.root, "button", "Show in Threat IPs"));
   await click(byText(page.root, "button", "Show in Anomalies"));
   await settle(8);
   assert.equal(page.selected().replace(/\d+$/, ""), "Anomalies");
@@ -2891,7 +2904,7 @@ test("Patterns on a run made before 0.5.0: not flagged is \"–\" with its reaso
   assert.equal(bodyRows(tableIn(card, "Sessions with")).length, 3);
   assert.ok(card.textContent.includes(`Sessions not flagged: – (${REASON.before_050}).`));
   // Top source IPs: the flagged ones it knows; for a pattern with no flagged session "–" with the reason, never "none"
-  assert.deepEqual(findAll(m[6], (el) => el.localName === "span" && hasClass(el, "fp-mono")).map((el) => el.textContent), ["10.30.0.1", "10.30.0.2", "10.30.0.3"]);
+  assert.deepEqual(findAll(m[6], (el) => el.localName === "button" && hasClass(el, "fp-mono")).map((el) => el.textContent), ["10.30.0.1", "10.30.0.2", "10.30.0.3"]);
   const vtop = cellsOf(libRow(page, "vertical_scanning"))[6];
   assert.equal(find(vtop, (el) => el.localName === "span" && el.textContent === "–")?.getAttribute("title"), REASON.before_050);
   assert.ok(!vtop.textContent.includes("none"));
@@ -3323,5 +3336,931 @@ test("Patterns drill-down Evidence: a \"–\" says why: no document read (listed
   assert.equal(evidence(card, "10.30.0.1").textContent, "New admin service permitted for this source IP: 22/tcp (SSH port)");
   // four different titles, none of them the old one-size "document was not found" for every case
   assert.equal(new Set(Object.values(EVIDENCE_REASON)).size, 4);
+  page.close();
+});
+
+// ---- 0.5.0 Threat IPs (spec 2.2, user answer 4; WP3b) ----
+
+// The Threat IPs tab's hand-built run (the worker's rollup, src/worker/threats.js, over it; no detection): two days from
+// 2026-12-01, Sources "all", a baseline built from internal source IPs only.
+//  10.0.0.1  suspected/5, OUTLIER + CLUSTER C1 (with 10.0.0.8): lateral movement and horizontal scanning; a fully blocked 445
+//            edge then a permitted new 3389 edge; a rare external peer 203.0.113.5 and an upload to QPEER (a destination
+//            holding a quote and a pipe); its second session is not flagged (the routine pattern); returning
+//  10.0.0.6  likely/9 (OUTLIER), campaign R1; returning
+//  10.0.0.8  possible/2 (CLUSTER C1), a beacon to 198.51.100.50 and an upload to 192.0.2.77; returning
+//  10.0.0.2  not flagged, vertical scanning, approved on its day; thin history
+//  10.0.0.3  not flagged, the routine pattern only, a rare external peer (not an anomaly); new in a known /24
+//  10.0.5.4  not flagged, broad discovery (tile 8's one source); new
+//  198.51.100.7  an external source, not flagged: outside the baseline's scope
+//  QSRC      a source holding a quote and a pipe (no address, so external), not flagged: outside the baseline's scope
+//  10.0.0.99 a contact-only row: its permitted contact with a listed address was found outside an analysed session
+const TD0 = Date.UTC(2026, 11, 1) / 1000, TDAY = 86400;
+const QSRC = '10.0.0.66"|outputlookup x', QPEER = '203.0.113.9" | delete';
+const tStamp = (t) => new Date(t * 1000).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+const tEdge = (dst, service, flows, blocked, first, more = {}) => ({ dst, service, internal: dst.startsWith("10."), flows, blocked, sent: 0, rcvd: 0,
+  first, last: first + 60, iv_mean: 0, iv_cv: null, ...more });
+const tAgg = (entity, start, end, edges, more = {}) => ({ v: 2, session_id: `${entity}@${tStamp(start)}`, entity, start, end,
+  flows: edges.reduce((n, e) => n + e.flows, 0), truncated: 0, burst: 1, edges, ...more });
+const tResult = (g, more = {}) => ({ session_id: g.session_id, entity: g.entity, start: g.start, end: g.end, nn_score: 0.9, own_history_score: null,
+  types: [], cluster: null, signals: [], flows: g.flows, ...more });
+const tAnomaly = (g, { types = ["OUTLIER"], level, score, patterns = [], exec = "likely_scripted", cluster = null, signals = [], features = {}, campaign } = {}) => ({
+  session_id: g.session_id, entity: g.entity, start: g.start, end: g.end, types, cluster, signals, features, nn_score: 0.5,
+  analysis: { attack_assessment: { level, score, patterns: patterns.map((key) => ({ key })) }, execution: { class: exec } }, ...(campaign ? { campaign } : {}) });
+
+/**
+ * The run (and its aggregates). extra: that many more unflagged internal source IPs (10.1.x.y, one session each);
+ * over: fields of the run replaced; days: the sessions spread over that many days (2: the change line's 2 whole UTC days;
+ * 1: only the sessions of the first day, one whole day); mix: six more source IPs, so that every figure of the tile notes
+ * differs from the others (a note that shows one figure in another's place fails; WP3b fix round, review R5):
+ *  10.0.0.12 suspected/4 (OUTLIER), on the second day; 10.0.0.13 and 10.0.0.14 possible (OUTLIER), on the first day;
+ *  10.0.0.15 not flagged, the routine pattern only and a rare external peer (not an anomaly), first day;
+ *  10.0.0.16 and 10.0.0.17 not flagged, a non-routine pattern each, approved on their day, second day; all six returning.
+ * Tile 2 then reads 1 likely, 2 suspected, 3 possible, 6 flagged; tile 8: 1 (10.0.5.4), routine 2, approved 3; tile 9: 1
+ * flagged, 2 unflagged.
+ */
+function threatRun({ extra = 0, over = {}, days = 2, mix = false } = {}) {
+  const S1 = tAgg("10.0.0.1", TD0 + 1000, TD0 + 1500, [
+    tEdge("10.0.0.9", "445/tcp", 6, 6, TD0 + 1000, { sent: 100 }),
+    tEdge("203.0.113.5", "443/tcp", 6, 0, TD0 + 1000, { sent: 5000, rcvd: 700 }),
+    tEdge("10.0.0.9", "3389/tcp", 8, 2, TD0 + 1200, { sent: 200, rcvd: 300 }),
+    tEdge(QPEER, "443/tcp", 4, 0, TD0 + 1300, { sent: 9000 }),
+  ], { truncated: 5, truncated_open: true, burst: 3 });
+  const S2 = tAgg("10.0.0.1", TD0 + TDAY + 100, TD0 + TDAY + 400, [tEdge("10.0.0.10", "445/tcp", 5, 0, TD0 + TDAY + 100), tEdge("10.0.0.11", "445/tcp", 5, 0, TD0 + TDAY + 110)]);
+  const SB = tAgg("10.0.0.2", TD0 + 3600, TD0 + 3700, [tEdge("10.0.0.20", "22/tcp", 12, 0, TD0 + 3600)]);
+  const SC = tAgg("10.0.0.3", TD0 + 7200, TD0 + 7300, [tEdge("198.51.100.99", "443/tcp", 9, 0, TD0 + 7200, { sent: 70 })]);
+  const SE = tAgg("10.0.5.4", TD0 + TDAY + 5000, TD0 + TDAY + 5100, [tEdge("10.0.0.21", "135/tcp", 7, 1, TD0 + TDAY + 5000)]);
+  const SF = tAgg("10.0.0.6", TD0 + TDAY + 7000, TD0 + TDAY + 9000, [tEdge("10.0.0.22", "445/tcp", 10, 4, TD0 + TDAY + 7000)], { burst: 2 });
+  const SG = tAgg("198.51.100.7", TD0 + 600, TD0 + 660, [tEdge("10.0.0.23", "443/tcp", 4, 3, TD0 + 600), tEdge("10.0.0.24", "22/tcp", 6, 0, TD0 + 640)]);
+  const SH = tAgg("10.0.0.8", TD0 + 1100, TD0 + 1400, [tEdge("198.51.100.50", "443/tcp", 3, 0, TD0 + 1100, { sent: 30 }), tEdge("192.0.2.77", "443/tcp", 5, 0, TD0 + 1150, { sent: 800 })]);
+  const SQ = tAgg(QSRC, TD0 + TDAY + 200, TD0 + TDAY + 300, [tEdge("10.0.0.25", "443/tcp", 6, 0, TD0 + TDAY + 200)]);
+  const spread = (i) => TD0 + ((i * 3607) % (days * TDAY - 4000));
+  const more = Array.from({ length: extra }, (_, i) => tAgg(`10.1.${Math.floor(i / 250)}.${(i % 250) + 1}`, spread(i), spread(i) + 120,
+    [tEdge(`10.2.0.${(i % 200) + 1}`, "443/tcp", 5 + (i % 7), 0, spread(i))]));
+  // the days after the second: one session of 10.0.0.2 a day, so the sessions cover them
+  const late = Array.from({ length: Math.max(0, days - 2) }, (_, d) => tAgg("10.0.0.2", TD0 + (d + 2) * TDAY + 600, TD0 + (d + 2) * TDAY + 700, [tEdge("10.0.0.20", "22/tcp", 6, 0, TD0 + (d + 2) * TDAY + 600)]));
+  const lastDay = tAgg("10.0.0.3", TD0 + days * TDAY - 900, TD0 + days * TDAY - 10, [tEdge("10.0.0.30", "443/tcp", 5, 0, TD0 + days * TDAY - 900)]);
+  const MS = tAgg("10.0.0.12", TD0 + TDAY + 20000, TD0 + TDAY + 20300, [tEdge("10.0.0.40", "22/tcp", 6, 0, TD0 + TDAY + 20000)]);
+  const MP1 = tAgg("10.0.0.13", TD0 + 20000, TD0 + 20300, [tEdge("10.0.0.41", "443/tcp", 5, 0, TD0 + 20000)]);
+  const MP2 = tAgg("10.0.0.14", TD0 + 21000, TD0 + 21300, [tEdge("10.0.0.42", "443/tcp", 5, 0, TD0 + 21000)]);
+  const MR = tAgg("10.0.0.15", TD0 + 22000, TD0 + 22100, [tEdge("198.51.100.98", "443/tcp", 7, 0, TD0 + 22000)]);
+  const MA1 = tAgg("10.0.0.16", TD0 + TDAY + 21000, TD0 + TDAY + 21100, [tEdge("10.0.0.43", "22/tcp", 5, 0, TD0 + TDAY + 21000)]);
+  const MA2 = tAgg("10.0.0.17", TD0 + TDAY + 22000, TD0 + TDAY + 22100, [tEdge("10.0.0.44", "135/tcp", 5, 0, TD0 + TDAY + 22000)]);
+  const mixed = mix ? [MS, MP1, MP2, MR, MA1, MA2] : [];
+  const all = [S1, S2, SB, SC, SE, SF, SG, SH, SQ, ...more, ...late, lastDay, ...mixed];
+  const aggs = days === 1 ? all.filter((g) => g.start < TD0 + TDAY) : all;
+  const kept = new Set(aggs.map((g) => g.session_id));
+  const c1 = { id: "C1", hosts: ["10.0.0.1", "10.0.0.8"] };
+  const anomalies = [
+    tAnomaly(S1, { types: ["OUTLIER", "CLUSTER"], level: "suspected", score: 5, patterns: ["lateral_movement", "horizontal_scanning"], cluster: c1,
+                   signals: [{ kind: "rare_external_peer", details: ["203.0.113.5"] }], features: { upload_dsts: [QPEER] } }),
+    tAnomaly(SF, { level: "likely", score: 9, patterns: ["restricted_service_targeting"], exec: "mixed_unknown", campaign: "R1" }),
+    tAnomaly(SH, { types: ["CLUSTER"], level: "possible", score: 2, cluster: c1, exec: "consistent_with_interactive",
+                   features: { external_beacon_dsts: ["198.51.100.50"], upload_dsts: ["192.0.2.77"] } }),
+    ...(mix ? [tAnomaly(MS, { level: "suspected", score: 4, patterns: ["vertical_scanning"] }), tAnomaly(MP1, { level: "possible", score: 2 }),
+               tAnomaly(MP2, { level: "possible", score: 1 })] : []),
+  ];
+  const results = [
+    tResult(S1, { types: ["OUTLIER", "CLUSTER"], cluster: "C1", signals: ["rare_external_peer", "horizontal_sweep"], patterns: ["horizontal_scanning", "lateral_movement"] }),
+    tResult(S2, { signals: ["novel_service"], patterns: ["management_service_access"] }),
+    tResult(SB, { signals: ["vertical_scan"], patterns: ["vertical_scanning"], approved: true }),
+    tResult(SC, { signals: ["novel_service", "rare_external_peer"], patterns: ["management_service_access"] }),
+    tResult(SE, { signals: ["broad_discovery"], patterns: ["broad_discovery"] }),
+    tResult(SF, { types: ["OUTLIER"], signals: ["blocked_admin_fanout"], patterns: ["restricted_service_targeting"] }),
+    tResult(SG), tResult(SH, { types: ["CLUSTER"], cluster: "C1", signals: ["periodic_beacon"] }), tResult(SQ),
+    ...more.map((g) => tResult(g)), ...late.map((g) => tResult(g)), tResult(lastDay),
+    ...(mix ? [tResult(MS, { types: ["OUTLIER"], signals: ["vertical_scan"], patterns: ["vertical_scanning"] }), tResult(MP1, { types: ["OUTLIER"] }),
+               tResult(MP2, { types: ["OUTLIER"] }), tResult(MR, { signals: ["novel_service", "rare_external_peer"], patterns: ["management_service_access"] }),
+               tResult(MA1, { signals: ["vertical_scan"], patterns: ["vertical_scanning"], approved: true }),
+               tResult(MA2, { signals: ["broad_discovery"], patterns: ["broad_discovery"], approved: true })] : []),
+  ].filter((r) => kept.has(r.session_id));
+  const run = {
+    at: Date.UTC(2026, 11, 3, 9), format_version: 2, app_version: "0.5.0", sessions: results.length,
+    session_params: { internal_nets: CFG.internal_nets, sources: "all", idle_gap: 1800, window: 900, min_flows: 5 },
+    source: { kind: "files" }, learned: 0, anomalies: anomalies.filter((a) => kept.has(a.session_id)), results, patterns: { v: 1 }, thresholds: { outlier: 0.8, cluster: 0.95 },
+    source_baseline: { "10.0.0.1": [5, 1, TD0 - 100], "10.0.0.2": [1, 1, TD0 - 200], "10.0.0.3": [0, 1, null], "10.0.5.4": [0, 0, null],
+                       "10.0.0.6": [4, 1, TD0 - 50], "198.51.100.7": [0, 0, null], "10.0.0.8": [3, 1, TD0 - 10], [QSRC]: [0, 0, null], "10.0.0.99": [2, 1, TD0 - 300],
+                       ...Object.fromEntries(more.map((g) => [g.entity, [4, 1, TD0 - 1000]])), ...Object.fromEntries(mixed.map((g) => [g.entity, [5, 1, TD0 - 400]])) },
+    source_baseline_params: { sources: "internal", min_history: 3 },
+    intel: { sources: [{ id: "builtin", status: "ok" }], contacts: { status: "ok" }, listed: { "203.0.113.200": [0] }, common: {},
+             hits: [{ addr: "203.0.113.200", peer: "10.0.0.99", dir: "out", usable: true, outcome: "permitted", flows: 3, blocked: 0, sent: 100, rcvd: 0,
+                      first: TD0 + 500, last: TD0 + 900, window: "range", service: "443/tcp" }] },
+    ...over,
+  };
+  return { run, aggs };
+}
+let threatDb = 0;
+/** An engine holding the hand-built run (threatRun's options), as if detection had made it. */
+async function threatHost(opts = {}) {
+  const A = new EngineHost(() => {});
+  await A.call("init", { dbName: `threats-ui-${threatDb++}` });
+  const { run, aggs } = threatRun(opts);
+  A.run = run;
+  A.runAggs = new Map(aggs.map((g) => [g.session_id, g]));
+  return A;
+}
+const srcTable = (page) => tableIn(page.root, "Source IPs");
+// typed text is sent after a 150 ms pause (Threat IPs' and Destinations' search fields)
+const pause = async () => { await new Promise((res) => setTimeout(res, 200)); await settle(8); };
+const searchFor = async (field, text) => { await type(field, text); await pause(); };
+const srcIps = (page) => bodyRows(srcTable(page)).filter((tr) => tr.hasAttribute("data-row-key")).map((tr) => tr.getAttribute("data-row-key"));
+const srcRow = (page, ip) => bodyRows(srcTable(page)).find((tr) => tr.getAttribute("data-row-key") === ip);
+const showSelect = (page) => find(page.root, (el) => el.localName === "select" && el.getAttribute("aria-label") === "Show");
+const tileOf = (page, label) => find(page.root, (el) => hasClass(el, "fp-tile") && find(el, (x) => hasClass(x, "label"))?.textContent === label);
+const tileParts = (page, label) => {
+  const t = tileOf(page, label);
+  const part = (c) => find(t, (x) => hasClass(x, c))?.textContent ?? null;
+  return { value: part("value"), note: part("note"), button: t.localName === "button", pressed: t.getAttribute("aria-pressed") };
+};
+const statusLine = (page, card) => find(card || page.root, (el) => el.getAttribute("role") === "status" && /^showing |^Loading/.test(el.textContent))?.textContent;
+const panelCard = (page) => find(page.root, (el) => el.localName === "section" && el.hasAttribute("data-split-panel"));
+const linkIn = (node, text) => find(node, (el) => el.localName === "a" && el.textContent === text);
+/** The environment inside Splunk Web as the page makes it (src/ui/env.js), for its search links. */
+function splunkWebEnv() {
+  const keep = { window: globalThis.window, location: globalThis.location };
+  globalThis.window = { $C: { LOCALE: "en-US", APP: "fortiprint", MRSPARKLE_ROOT_PATH: "", MRSPARKLE_PORT_NUMBER: "8000", USERNAME: "tester" } };
+  globalThis.location = { pathname: "/en-US/app/fortiprint/fortiprint", href: "http://127.0.0.1:8000/en-US/app/fortiprint/fortiprint", port: "8000", hash: "" };
+  try { return splunkEnv(); } finally { Object.assign(globalThis, keep); }
+}
+
+test("Threat IPs: the header and its notes, the nine tiles with their notes (tiles 8 and 9 included) and clicks, the Show options", LIMIT_SLOW, async () => {
+  const A = await threatHost();
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  const text = () => page.root.textContent;
+  assert.equal(page.selected(), "Threat IPs");
+  assert.ok(text().includes(threatsLimits(A.run, CFG)));
+  assert.ok(threatsLimits(A.run, CFG).includes("Only the first 15 minutes of each session is analysed") && threatsLimits(A.run, CFG).includes("Sessions under 5 flows"));
+  // Sources "all" with external source IPs: no "not loaded" note; the baseline built from internal ones says what that means
+  assert.ok(!text().includes(SOURCES_INTERNAL_NOTE));
+  assert.ok(text().includes(BASELINE_INTERNAL_NOTE));
+  // the change: the sessions cover 2 whole UTC days (2026-12-01 00:10 to 2026-12-02 23:59:50); both charts shade the halves
+  // and name them in UTC; tiles 1, 2 and 4 carry the change line
+  assert.equal(findAll(page.root, (el) => el.localName === "p" && el.textContent.endsWith("Shaded: the compared halves, first 2026-12-01 and second 2026-12-02 (UTC).")).length, 2);
+  // the tiles: the scope All (the run has external source IPs: 198.51.100.7 and QSRC)
+  assert.deepEqual(tileParts(page, "Source IPs"), { value: "8", note: "2 external · +1 with listed contacts only · +0 (+0%) second half vs first half", button: true, pressed: "false" });
+  assert.deepEqual(tileParts(page, "Likely or suspected"), { value: "2", note: "1 likely (firewall-only) · 1 suspected · 1 possible · 3 flagged · +0 (+0%) second half vs first half", button: true, pressed: "false" });
+  // 10.0.5.4 new, 10.0.0.3 new in a known /24; the two external sources are outside the baseline's scope, not new
+  assert.deepEqual(tileParts(page, "New vs baseline"), { value: "2", note: "returning 3 · thin history 2 · new in a known /24 1 · 2 outside the baseline's scope (not counted)", button: true, pressed: "false" });
+  // 101 analysed flows, at least (a session's window ended while its flows went on): 63 started on the first day, 38 on the second
+  assert.equal(tileParts(page, "Analysed flows").value, "at least 101");
+  assert.equal(tileParts(page, "Analysed flows").note, "+5 after the window (counted, not analysed) · -25 (-40%) second half vs first half");
+  assert.equal(tileParts(page, "Analysed flows").button, false);
+  assert.deepEqual(tileParts(page, "Blocked share"), { value: "15.8%", note: "16 blocked flows", button: false, pressed: null });
+  assert.equal(tileParts(page, "Likely or suspected with blocked flows").value, "2");
+  assert.equal(tileParts(page, "Likely or suspected with blocked flows").note, "1 then had a new permitted service in the same session · a deny is a standing rule, not a reaction");
+  assert.equal(tileParts(page, "Threat intel").value, "1");
+  // tile 8: never flagged with a non-routine pattern, approved sources left out (10.0.5.4); the routine-only 10.0.0.3 and
+  // the approved 10.0.0.2 in its note
+  assert.deepEqual(tileParts(page, "Patterns, not flagged"), { value: "1", note: "+1 first admin or database port access (routine) · 1 approved sources left out", button: true, pressed: "false" });
+  // tile 9: flagged sources with a rare external peer in a flagged session (10.0.0.1); 10.0.0.3 had one unflagged
+  assert.deepEqual(tileParts(page, "Rare external peers"), { value: "1", note: "1 unflagged source IPs also had one (not anomalies)", button: true, pressed: "false" });
+  // the default view: flagged or intel (the three flagged source IPs and the contact-only row)
+  assert.equal(showSelect(page).value, "flagged_or_intel");
+  assert.deepEqual(srcIps(page), ["10.0.0.6", "10.0.0.1", "10.0.0.8", "10.0.0.99"]);
+  assert.equal(statusLine(page), "showing 4 of 4");
+  // the Show options, External among them (the run has external source IPs); each a filter in the worker
+  assert.deepEqual(findAll(showSelect(page), (el) => el.localName === "option").map((o) => o.textContent),
+    ["Flagged or intel", "Likely or suspected", "Flagged", "Intel", "Listed, not usable", "Patterns, not flagged", "New", "All", "External"]);
+  const expect = { likely_suspected: ["10.0.0.6", "10.0.0.1"], flagged: ["10.0.0.6", "10.0.0.1", "10.0.0.8"], intel: ["10.0.0.99"], listed_not_usable: [],
+    patterns_not_flagged: ["10.0.5.4"], new: ["10.0.5.4", "10.0.0.3"], external: ["198.51.100.7", QSRC] };
+  for (const [v, ips] of Object.entries(expect)) {
+    await choose(showSelect(page), v);
+    await settle(6);
+    assert.deepEqual(srcIps(page), ips, v);
+    assert.equal(page.sent("threatSources").show, v);
+  }
+  // a tile's click is its Show option (pressed while it is on); again: back to the default
+  await click(tileOf(page, "Patterns, not flagged"));
+  await settle(6);
+  assert.equal(showSelect(page).value, "patterns_not_flagged");
+  assert.equal(tileParts(page, "Patterns, not flagged").pressed, "true");
+  await click(tileOf(page, "Source IPs"));
+  await settle(6);
+  assert.equal(showSelect(page).value, "all");
+  assert.equal(srcIps(page).length, 9, "8 analysed and 1 contact-only");
+  assert.equal(tileParts(page, "Source IPs").pressed, "true");
+  await click(tileOf(page, "Source IPs"));
+  await settle(6);
+  assert.equal(showSelect(page).value, "flagged_or_intel");
+  // tile 9 takes the focus to Listed and rare addresses
+  await click(tileOf(page, "Rare external peers"));
+  assert.ok(find(page.root, (el) => el === page.document.activeElement && el.textContent.startsWith("Listed and rare addresses")), "the focus is on Listed and rare addresses");
+  // the activity charts (placeholders here): both, with their Table views
+  const charts = (globalThis.fpCharts || []).filter((c) => /^(Source IPs|Flows) over time/.test(c.label));
+  assert.ok(charts.some((c) => c.option.kind === "sources") && charts.some((c) => c.option.kind === "flows"));
+  page.close();
+});
+
+test("Threat IPs tile notes: every figure in its own place (a run whose note figures all differ: tile 2 likely 1, suspected 2, possible 3, flagged 6; tile 8 routine 2, approved 3; tile 9 unflagged 2)", LIMIT_SLOW, async () => {
+  const A = await threatHost({ mix: true });
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  // tile 1: 14 analysed (8 and the six), 2 external, 1 contact-only; 8 source IPs on each day
+  assert.deepEqual(tileParts(page, "Source IPs"), { value: "14", note: "2 external · +1 with listed contacts only · +0 (+0%) second half vs first half", button: true, pressed: "false" });
+  // tile 2: likely 10.0.0.6; suspected 10.0.0.1 and 10.0.0.12; possible 10.0.0.8, 10.0.0.13 and 10.0.0.14; 6 flagged. The
+  // change: 10.0.0.1 on the first day, 10.0.0.6 and 10.0.0.12 on the second
+  assert.deepEqual(tileParts(page, "Likely or suspected"), { value: "3", note: "1 likely (firewall-only) · 2 suspected · 3 possible · 6 flagged · +1 (+100%) second half vs first half", button: true, pressed: "false" });
+  // tile 3: the six are returning (9 in all)
+  assert.deepEqual(tileParts(page, "New vs baseline"), { value: "2", note: "returning 9 · thin history 2 · new in a known /24 1 · 2 outside the baseline's scope (not counted)", button: true, pressed: "false" });
+  // tile 8: 10.0.5.4 only; routine only 10.0.0.3 and 10.0.0.15; approved 10.0.0.2, 10.0.0.16 and 10.0.0.17
+  assert.deepEqual(tileParts(page, "Patterns, not flagged"), { value: "1", note: "+2 first admin or database port access (routine) · 3 approved sources left out", button: true, pressed: "false" });
+  // tile 9: 10.0.0.1 (flagged, in a flagged session); unflagged with one: 10.0.0.3 and 10.0.0.15
+  assert.deepEqual(tileParts(page, "Rare external peers"), { value: "1", note: "2 unflagged source IPs also had one (not anomalies)", button: true, pressed: "false" });
+  // tile 6: 10.0.0.1 and 10.0.0.6 (10.0.0.12 had no blocked flow); 10.0.0.1 then had a new permitted service
+  assert.equal(tileParts(page, "Likely or suspected with blocked flows").value, "2");
+  assert.ok(tileParts(page, "Likely or suspected with blocked flows").note.startsWith("1 then had a new permitted service"));
+  // the Show options of tiles 2 and 8 list those source IPs
+  await click(tileOf(page, "Likely or suspected"));
+  await settle(6);
+  assert.deepEqual(srcIps(page), ["10.0.0.6", "10.0.0.1", "10.0.0.12"]);
+  await click(tileOf(page, "Patterns, not flagged"));
+  await settle(6);
+  assert.deepEqual(srcIps(page), ["10.0.5.4"]);
+  page.close();
+});
+
+test("Threat IPs: an empty default view says so and offers Show all {n}; with Sources internal the tab says external source IPs are not loaded and never counts them as 0; no run, no baseline", LIMIT_SLOW, async () => {
+  // the first day only (one whole UTC day), no flagged session, no intel, internal source IPs only
+  const A = await threatHost({ days: 1, over: { anomalies: [], intel: undefined, session_params: { internal_nets: CFG.internal_nets, sources: "internal", idle_gap: 1800, window: 900, min_flows: 5 } } });
+  A.run.results = A.run.results.filter((r) => r.entity !== "198.51.100.7").map((r) => ({ ...r, types: [], cluster: null }));
+  A.runAggs = new Map([...A.runAggs].filter(([, g]) => g.entity !== "198.51.100.7"));
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  const text = () => page.root.textContent;
+  assert.ok(text().includes(THREATS_EMPTY));
+  const showAll = byText(page.root, "button", "Show all 4");
+  assert.ok(showAll, "Show all 4");
+  // no change line: the rule, with the whole UTC days this run covers (the decision's wording)
+  assert.ok(text().includes("Change is shown when the sessions cover 2 or more whole UTC days (first session start to last session end, up to 30 minutes missing at each end); this run covers 1 whole day."));
+  assert.ok(!text().includes("second half vs first half"));
+  assert.ok(!srcTable(page), "no table in the empty default view");
+  // external source IPs not loaded: said, with how to include them, and never a 0 for them; no External option, no scope control
+  assert.ok(text().includes(SOURCES_INTERNAL_NOTE));
+  assert.ok(SOURCES_INTERNAL_NOTE.includes("set Sources: all, then build the baseline and load the live data again"));
+  assert.equal(tileParts(page, "Source IPs").note, "external not loaded");
+  assert.ok(!findAll(showSelect(page), (el) => el.localName === "option").some((o) => o.textContent === "External"));
+  assert.ok(!byText(page.root, "button", "External"), "no scope control");
+  // threat intel off: the tile says "off" and leads to Settings
+  assert.equal(tileParts(page, "Threat intel").value, "off");
+  assert.equal(tileParts(page, "Threat intel").button, false);
+  await click(showAll);
+  await settle(6);
+  assert.equal(showSelect(page).value, "all");
+  assert.deepEqual(srcIps(page), ["10.0.0.1", "10.0.0.3", "10.0.0.2", "10.0.0.8"]);
+  assert.equal(statusLine(page), "showing 4 of 4");
+  await click(byText(tileOf(page, "Threat intel"), "button", "Settings"));
+  assert.equal(page.selected(), "Settings");
+  page.close();
+  // no run: the words of the other tabs; no baseline either: build one first
+  const B = new EngineHost(() => {});
+  await B.call("init", { dbName: `threats-ui-${threatDb++}` });
+  const p2 = await appPage(B, "threats", { ui: threatsUi });
+  assert.ok(p2.root.textContent.includes("Build a baseline first."));
+  p2.close();
+  const { A: C } = await twoTabs({ analysed: false });
+  const p3 = await appPage(C, "threats", { ui: threatsUi });
+  assert.ok(p3.root.textContent.includes("No detection run yet: load data and Analyse on Data & baseline."));
+  p3.close();
+});
+
+test("Threat IPs on a run made before 0.5.0: New vs baseline, Patterns not flagged and the Baseline column are \"–\" with the reason, never 0; a flagged source IP's unflagged sessions are \"not flagged: –\" in its Patterns cell and panel, never \"none\"", LIMIT_SLOW, async () => {
+  const A = await threatHost({ over: { patterns: undefined, source_baseline: undefined, source_baseline_params: undefined, intel: undefined, app_version: "0.4.1" } });
+  A.run.results = A.run.results.map(({ patterns, approved, ...r }) => r);
+  // 10.0.0.8 (flagged, no triage pattern) also had an unflagged session, whose patterns a 0.4.x run did not record (review
+  // R4); 10.0.0.1 (flagged, with triage patterns) has one too (S2)
+  const g8 = tAgg("10.0.0.8", TD0 + TDAY + 3000, TD0 + TDAY + 3300, [tEdge("10.0.0.40", "3389/tcp", 9, 0, TD0 + TDAY + 3000)]);
+  A.runAggs.set(g8.session_id, g8);
+  A.run.results.push(tResult(g8, { signals: ["novel_service"] }));
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  for (const label of ["New vs baseline", "Patterns, not flagged"]) {
+    const t = tileParts(page, label);
+    assert.deepEqual(t, { value: "–", note: REASON.before_050, button: false, pressed: null }, label);
+  }
+  assert.equal(tileParts(page, "Threat intel").value, "–");
+  assert.equal(tileParts(page, "Threat intel").note, REASON.before_050);
+  assert.ok(page.root.textContent.includes(`New vs baseline and patterns not flagged: – (${REASON.before_050}).`));
+  await choose(showSelect(page), "all");
+  await settle(6);
+  const head = findAll(srcTable(page), (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼]/g, "").trim());
+  const at = (name) => head.indexOf(name);
+  for (const tr of bodyRows(srcTable(page)).filter((x) => x.hasAttribute("data-row-key"))) {
+    const cells = cellsOf(tr), ip = tr.getAttribute("data-row-key");
+    assert.equal(cells[at("Baseline")].textContent, "–", ip);
+    assert.equal(dashTitleIn(cells[at("Baseline")]), REASON.before_050, ip);
+    // an unflagged session's patterns were not recorded before 0.5.0: "–", not "none"
+    if (["10.0.0.2", "10.0.5.4"].includes(ip)) assert.equal(dashTitleIn(cells[at("Patterns")]), REASON.before_050, ip);
+    assert.ok(!/\bnone\b/.test(cells[at("Patterns")].textContent), `${ip}: ${cells[at("Patterns")].textContent}`);
+  }
+  // the flagged source IPs with an unflagged session: their flagged patterns (if any), then "not flagged: –" with the reason
+  const pcell = (ip) => cellsOf(srcRow(page, ip))[at("Patterns")];
+  assert.equal(pcell("10.0.0.8").textContent, "not flagged: –");
+  assert.equal(dashTitleIn(pcell("10.0.0.8")), REASON.before_050);
+  assert.ok(pcell("10.0.0.1").textContent.startsWith("horizontal scanning") && pcell("10.0.0.1").textContent.endsWith("not flagged: –"), pcell("10.0.0.1").textContent);
+  assert.equal(dashTitleIn(pcell("10.0.0.1")), REASON.before_050);
+  // 10.0.0.6: every session flagged, so its patterns are all known
+  assert.ok(!pcell("10.0.0.6").textContent.includes("not flagged"), pcell("10.0.0.6").textContent);
+  // the panels say the same
+  const patternsLine = async (ip) => {
+    await click(srcRow(page, ip));
+    await settle(8);
+    const dt = find(panelCard(page), (el) => el.localName === "dt" && el.textContent === "Patterns");
+    return dt.nextSibling.textContent;
+  };
+  assert.equal(await patternsLine("10.0.0.8"), `not flagged: – (${REASON.before_050})`);
+  const p1 = await patternsLine("10.0.0.1");
+  assert.ok(p1.startsWith("horizontal scanning") && p1.endsWith(`not flagged: – (${REASON.before_050})`), p1);
+  assert.equal(await patternsLine("10.0.5.4"), `not flagged: – (${REASON.before_050})`);
+  assert.ok(!(await patternsLine("10.0.0.6")).includes("not flagged"));
+  page.close();
+});
+
+test("Threat IPs source table: a header click sorts every row in the worker (ties keep the default order); the search text; chips removed with the keyboard (pattern from Patterns, contacted from the second table)", LIMIT_SLOW, async () => {
+  const A = await threatHost();
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  await choose(showSelect(page), "all");
+  await settle(6);
+  const header = (name) => findAll(srcTable(page), (el) => el.localName === "th").find((th) => th.textContent.replace(/[▲▼]/g, "").trim() === name);
+  // Flows: descending, then ascending; the worker sorts (its answer is shown as given)
+  await click(find(header("Flows"), (el) => el.localName === "button"));
+  await settle(6);
+  assert.deepEqual([page.sent("threatSources").sort, page.sent("threatSources").dir], ["flows", "desc"]);
+  assert.equal(header("Flows").getAttribute("aria-sort"), "descending");
+  assert.deepEqual(srcIps(page).slice(0, 2), ["10.0.0.1", "10.0.0.3"]);
+  assert.equal(srcIps(page).at(-1), "10.0.0.99", "the contact-only row (no analysed flows) last");
+  await press(find(header("Flows"), (el) => el.localName === "button"), "Enter");
+  await settle(6);
+  assert.deepEqual([page.sent("threatSources").sort, page.sent("threatSources").dir], ["flows", "asc"]);
+  assert.deepEqual(srcIps(page).slice(0, 3), [QSRC, "10.0.5.4", "10.0.0.8"]);
+  assert.equal(srcIps(page).at(-1), "10.0.0.99", "the contact-only row last both ways");
+  // Source IP: numeric order (IPv4 before text that is no address)
+  await click(find(header("Source IP"), (el) => el.localName === "button"));
+  await settle(6);
+  assert.equal(page.sent("threatSources").sort, "ip");
+  assert.deepEqual(srcIps(page), [QSRC, "198.51.100.7", "10.0.5.4", "10.0.0.99", "10.0.0.8", "10.0.0.6", "10.0.0.3", "10.0.0.2", "10.0.0.1"]);
+  // the search text: a CIDR, a pattern key, a cluster id, a campaign id
+  const search = find(page.root, (el) => el.getAttribute("aria-label") === "Search source IPs");
+  for (const [needle, ips] of [["10.0.5.0/24", ["10.0.5.4"]], ["broad_discovery", ["10.0.5.4"]], ["C1", ["10.0.0.8", "10.0.0.1"]], ["R1", ["10.0.0.6"]]]) {
+    await searchFor(search, needle);
+    assert.deepEqual(srcIps(page), ips, needle);
+    assert.equal(page.sent("threatSources").q, needle);
+  }
+  await searchFor(search, "");
+  page.close();
+  // Patterns' "Show in Threat IPs": the pattern chip, every source IP with the pattern, flagged or not (the routine one too)
+  const p2 = await appPage(A, "patterns", { ui: threatsUi });
+  await click(libRow(p2, "management_service_access"));
+  await settle(8);
+  await click(byText(p2.root, "button", "Show in Threat IPs"));
+  await settle(10);
+  assert.equal(p2.selected(), "Threat IPs");
+  const chip = () => find(p2.root, (el) => hasClass(el, "fp-chip"));
+  assert.equal(chip().firstChild.textContent, "pattern new management-service access");
+  assert.equal(showSelect(p2).value, "all");
+  assert.deepEqual(srcIps(p2), ["10.0.0.1", "10.0.0.3"]);
+  const remove = find(chip(), (el) => el.localName === "button");
+  assert.equal(accessibleName(remove), "Remove the filter pattern new management-service access");
+  assert.ok(tabOrder(p2.root).includes(remove));
+  await press(remove, "Enter");
+  await settle(6);
+  noNode(chip(), "the chip is gone");
+  assert.equal(srcIps(p2).length, 9);
+  // the library's Top source IPs: a button opens the source IP's panel in Threat IPs
+  await p2.open("Patterns");
+  await settle(6);
+  const top = find(cellsOf(libRow(p2, "management_service_access"))[6], (el) => el.localName === "button" && el.textContent === "10.0.0.3");
+  // (its sessions with the pattern: one; "1 sessions" is patterns.jsx's wording, WP3a's file)
+  assert.equal(top.getAttribute("title"), "10.0.0.3: 0 flagged of 1 sessions - open in Threat IPs");
+  await click(top);
+  await settle(10);
+  assert.equal(p2.selected(), "Threat IPs");
+  assert.equal(find(panelCard(p2), (el) => el.localName === "h2").textContent, "10.0.0.3");
+  // the second table: a row's strip, "Show its source IPs": the "contacted" chip
+  const addr = tableIn(p2.root, "Listed and rare addresses");
+  await click(bodyRows(addr).find((tr) => tr.getAttribute("data-row-key") === "203.0.113.5"));
+  await settle(8);
+  await click(byText(p2.root, "button", "Show its source IPs"));
+  await settle(8);
+  assert.equal(chip().firstChild.textContent, "contacted 203.0.113.5");
+  assert.deepEqual(srcIps(p2), ["10.0.0.1"]);
+  assert.deepEqual(p2.sent("threatSources").chips, [{ kind: "contacted", address: "203.0.113.5" }]);
+  await press(find(chip(), (el) => el.localName === "button"), " ");
+  await settle(6);
+  noNode(chip(), "the contacted chip is gone");
+  p2.close();
+});
+
+test("Threat IPs paging: rows come in pages of 500 (Show 500 more), \"showing 500 of N\"; Export CSV writes every row of the filter and order", LIMIT_SLOW, async () => {
+  const A = await threatHost({ extra: 1010 });
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  await choose(showSelect(page), "all");
+  await settle(8);
+  const n = 1019;
+  assert.equal(srcIps(page).length, 500);
+  assert.equal(statusLine(page), `showing 500 of ${fmtNumber(n)}`);
+  assert.deepEqual([page.sent("threatSources").offset, page.sent("threatSources").limit], [0, 500]);
+  const moreButton = () => findAll(page.root, (el) => el.localName === "button" && /^Show [\d,]+ more$/.test(el.textContent))[0];
+  assert.equal(moreButton()?.textContent, "Show 500 more");
+  await click(moreButton());
+  await settle(8);
+  assert.deepEqual([page.sent("threatSources").offset, page.sent("threatSources").limit], [500, 500]);
+  assert.equal(srcIps(page).length, 1000);
+  assert.equal(statusLine(page), `showing 1,000 of ${fmtNumber(n)}`);
+  assert.equal(moreButton()?.textContent, "Show 19 more");
+  await click(moreButton());
+  await settle(8);
+  assert.equal(srcIps(page).length, n);
+  assert.equal(new Set(srcIps(page)).size, n, "each row once");
+  noNode(moreButton(), "no more rows: no button");
+  // the order is the worker's default all through the pages: flagged first, the address last
+  assert.deepEqual(srcIps(page).slice(0, 3), ["10.0.0.6", "10.0.0.1", "10.0.0.8"]);
+  // a new filter starts again at the first page
+  await searchFor(find(page.root, (el) => el.getAttribute("aria-label") === "Search source IPs"), "10.1.");
+  assert.equal(srcIps(page).length, 500);
+  assert.equal(statusLine(page), "showing 500 of 1,010");
+  // Export CSV: every row of the filter, not only those shown
+  let saved = null;
+  const create = globalThis.URL.createObjectURL;
+  globalThis.URL.createObjectURL = (blob) => { saved = blob; return "blob:test"; };
+  try {
+    await click(byText(page.root, "button", "Export CSV"));
+    await settle(6);
+  } finally { globalThis.URL.createObjectURL = create; }
+  assert.deepEqual(page.sent("threatExport"), { what: "sources", show: "all", q: "10.1.", chips: [], sort: "default", dir: "desc", scope: null });
+  const lines = (await saved.text()).split("\n");
+  assert.equal(lines.length, 1 + 1010);
+  page.close();
+});
+const fmtNumber = (n) => n.toLocaleString();
+
+test("Threat IPs panel: a row (click or Enter) opens it with its buttons; a contact-only row has no graph or Destinations button; Escape gives the focus back to the row; its sessions open in Anomalies", LIMIT_SLOW, async () => {
+  const A = await threatHost();
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  const row = srcRow(page, "10.0.0.1");
+  await press(row, "Enter");
+  await settle(8);
+  sameNode(page.document.activeElement, row, "the row keeps the focus");
+  const card = panelCard(page);
+  const h2 = find(card, (el) => el.localName === "h2");
+  assert.equal(h2.textContent, "10.0.0.1");
+  assert.equal(h2.getAttribute("tabIndex") ?? h2.getAttribute("tabindex"), "-1");
+  for (const b of ["Show in network graph", "Its destinations"]) assert.ok(byText(card, "button", b), b);
+  for (const a of ["Events in Search", "Events in Search, last 7 days"]) assert.ok(linkIn(card, a), a);
+  const text = card.textContent;
+  for (const part of ["suspected", "score 5", "1 anomaly of 2 sessions", "C1: 10.0.0.1, 10.0.0.8", "returning; 5 sessions in the baseline",
+    "New permitted services after a block: 3389/tcp (6 flows, 1 session, each in the same session)", "Likely scripted 1",
+    "AI involvement: unknown; no corroborating evidence.", "not flagged: new management-service access"]) assert.ok(text.includes(part), part);
+  // its sessions, flagged and not; a row opens the session in Anomalies
+  const sessions = tableIn(card, "Sessions of 10.0.0.1");
+  assert.equal(bodyRows(sessions).length, 2);
+  // Escape in the panel: closed, the focus back on the row
+  await press(byText(card, "button", "Its destinations"), "Escape");
+  await settle(4);
+  noNode(panelCard(page), "the panel is closed");
+  sameNode(page.document.activeElement, srcRow(page, "10.0.0.1"), "the focus is back on the row");
+  // a click opens a row too; the contact-only row: no graph or Destinations button, its words
+  await click(srcRow(page, "10.0.0.99"));
+  await settle(8);
+  const c2 = panelCard(page);
+  assert.equal(find(c2, (el) => el.localName === "h2").textContent, "10.0.0.99");
+  for (const b of ["Show in network graph", "Its destinations"]) noNode(byText(c2, "button", b), `no ${b} for a contact-only row`);
+  // no search of the source's sessions (it has none): the only search link is its listed contact's (both addresses)
+  const head2 = find(c2, (el) => hasClass(el, "fp-card-head"));
+  noNode(linkIn(head2, "Events in Search"), "no raw-events search of sessions without an analysed session");
+  noNode(linkIn(c2, "Events in Search, last 7 days"), "no 7-day search without an analysed session");
+  const hitLinks = findAll(c2, (el) => el.localName === "a" && el.textContent === "Events in Search");
+  assert.equal(hitLinks.length, 1);
+  assert.equal(hitLinks[0].getAttribute("title"), "Raw events between 10.0.0.99 and 203.0.113.200");
+  assert.ok(c2.textContent.includes(contactOnlyText(5)));
+  assert.equal(cellsOf(srcRow(page, "10.0.0.99"))[0].textContent, "no analysed session");
+  assert.ok(cellsOf(srcRow(page, "10.0.0.99")).some((td) => td.textContent === "0 analysed"));
+  // Patterns and Flagged: words ("none", titled "no analysed session"), not "–", which is for what was not looked up or is
+  // not available (spec 2.1; review R10)
+  const heads99 = findAll(srcTable(page), (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼?]/g, "").trim());
+  for (const col of ["Patterns", "Flagged"]) {
+    const cell = cellsOf(srcRow(page, "10.0.0.99"))[heads99.indexOf(col)];
+    assert.equal(cell.textContent, "none", col);
+    assert.equal(find(cell, (el) => el.hasAttribute?.("title"))?.getAttribute("title"), "no analysed session", col);
+  }
+  // the buttons: the network graph with the source IP, Destinations with its pairs (src:), Anomalies with a session
+  await click(srcRow(page, "10.0.0.1"));
+  await settle(8);
+  await click(byText(panelCard(page), "button", "Its destinations"));
+  await pause();
+  assert.equal(page.selected(), "Destinations");
+  assert.deepEqual([page.sent("destinations").kind, page.sent("destinations").q], ["pair", "src:10.0.0.1"]);
+  assert.equal(find(page.root, (el) => el.getAttribute("aria-label") === "Filter").value, "src:10.0.0.1");
+  assert.equal(byText(page.root, "button", "Source → destination pairs").getAttribute("aria-pressed"), "true");
+  // read once: Destinations opened again keeps what the user has since typed
+  await type(find(page.root, (el) => el.getAttribute("aria-label") === "Filter"), "10.0.0.9");
+  await page.open("Threat IPs");
+  await page.open("Destinations");
+  await pause();
+  assert.equal(find(page.root, (el) => el.getAttribute("aria-label") === "Filter").value, "", "the view's own start, not the old filter again");
+  await page.open("Threat IPs");
+  await click(srcRow(page, "10.0.0.1"));
+  await settle(8);
+  await click(byText(panelCard(page), "button", "Show in network graph"));
+  await settle(6);
+  assert.equal(page.selected(), "Network graph");
+  assert.equal(globalThis.fpPageCtx.focus.graphEntity, "10.0.0.1");
+  await page.open("Threat IPs");
+  await click(srcRow(page, "10.0.0.1"));
+  await settle(8);
+  await click(bodyRows(tableIn(panelCard(page), "Sessions of 10.0.0.1"))[1]);
+  await settle(8);
+  assert.ok(page.selected().startsWith("Anomalies"));
+  page.close();
+});
+
+test("Threat IPs Events in Search: the SPL quotes every address with q() (a source IP and a peer holding a quote and a pipe) and the link is URL-encoded", LIMIT_SLOW, async () => {
+  const A = await threatHost();
+  const env = splunkWebEnv();
+  const page = await appPage(A, "threats", { ui: threatsUi, env });
+  const params = (a) => new URL(a.getAttribute("href"), "http://127.0.0.1:8000").searchParams;
+  const encoded = (a) => {
+    const href = a.getAttribute("href");
+    assert.ok(href.startsWith("/en-US/app/fortiprint/search?q="), href);
+    // nothing of the SPL as typed: quotes, pipes and spaces are encoded
+    assert.ok(!/["| ]/.test(href), href);
+  };
+  // the source holding a quote and a pipe: its panel's two links
+  await choose(showSelect(page), "all");
+  await settle(6);
+  await click(srcRow(page, QSRC));
+  await settle(8);
+  const card = panelCard(page);
+  const drill = A.drillSource("live");
+  const want = buildRawEventsSpl(A.cfg, QSRC, drill);
+  assert.ok(want.includes('srcip="10.0.0.66\\"|outputlookup x"'), want);
+  const win = linkIn(card, "Events in Search"), week = linkIn(card, "Events in Search, last 7 days");
+  encoded(win); encoded(week);
+  assert.equal(params(win).get("q"), want);
+  assert.deepEqual([params(win).get("earliest"), params(win).get("latest")], [String(TD0 + TDAY + 200 - 60), String(TD0 + TDAY + 300 + 60)]);
+  assert.equal(params(week).get("q"), want);
+  assert.deepEqual([params(week).get("earliest"), params(week).get("latest")], ["-7d@d", "now"]);
+  // the peer holding a quote and a pipe: its row's strip, the hit's link (both addresses quoted, either way)
+  const addr = tableIn(page.root, "Listed and rare addresses");
+  await click(bodyRows(addr).find((tr) => tr.getAttribute("data-row-key") === QPEER));
+  await settle(8);
+  const strip = find(page.root, (el) => el.getAttribute("role") === "region" && el.getAttribute("aria-label") === `Hits of ${QPEER}`);
+  const hit = linkIn(strip, "Events in Search");
+  encoded(hit);
+  const pair = buildPairEventsSpl(A.cfg, "10.0.0.1", QPEER, drill);
+  assert.ok(pair.includes('dstip="203.0.113.9\\" | delete"') && pair.includes('srcip="10.0.0.1"'), pair);
+  assert.equal(params(hit).get("q"), pair);
+  assert.deepEqual([params(hit).get("earliest"), params(hit).get("latest")], [String(TD0 + 1300 - 60), String(TD0 + 1360 + 60)]);
+  // outside Splunk Web: no search link
+  page.close();
+  const p2 = await appPage(A, "threats", { ui: threatsUi, env: { ...env, inSplunk: false } });
+  await click(srcRow(p2, "10.0.0.1"));
+  await settle(8);
+  noNode(linkIn(panelCard(p2), "Events in Search"), "no link outside Splunk Web");
+  p2.close();
+});
+
+test("Threat IPs second table: the listed, rare, beacon and upload rows with their badges; a row's strip with its hits, Source IP in this tab and Pairs in Destinations", LIMIT_SLOW, async () => {
+  const A = await threatHost();
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  const addr = () => tableIn(page.root, "Listed and rare addresses");
+  const card = page.card("Listed and rare addresses");
+  assert.ok(card.textContent.includes(ADDRESSES_SUB));
+  const rowOf = (a) => bodyRows(addr()).find((tr) => tr.getAttribute("data-row-key") === a);
+  const badges = (a) => findAll(cellsOf(rowOf(a))[1], (el) => hasClass(el, "fp-tag")).map((el) => el.textContent);
+  assert.deepEqual(badges("203.0.113.200"), ["listed"]);
+  assert.deepEqual(badges("203.0.113.5"), ["rare external peer"]);
+  assert.deepEqual(badges("198.51.100.50"), ["beacon"]);
+  assert.deepEqual(badges("192.0.2.77"), ["upload"]);
+  assert.deepEqual(badges(QPEER), ["upload"]);
+  // the usable listed address first; the others by flagged sources, sent, flows
+  assert.equal(bodyRows(addr())[0].getAttribute("data-row-key"), "203.0.113.200");
+  const cells = cellsOf(rowOf("192.0.2.77")).map((td) => td.textContent);
+  assert.deepEqual([cells[2], cells[3], cells[4], cells[5]], ["out", "1 (1)", "5", "0"]);
+  assert.equal(cells[9], "analysed sessions");
+  assert.equal(cellsOf(rowOf("203.0.113.200"))[9].textContent, "whole load");
+  // a row's strip: its hits; Source IP in this tab opens the peer's panel; Pairs in Destinations (analysed sessions only)
+  await click(rowOf("192.0.2.77"));
+  await settle(8);
+  const strip = () => find(page.root, (el) => el.getAttribute("role") === "region" && (el.getAttribute("aria-label") || "").startsWith("Hits of"));
+  assert.equal(strip().getAttribute("aria-label"), "Hits of 192.0.2.77");
+  assert.equal(bodyRows(tableIn(strip(), "Hits of 192.0.2.77")).length, 1);
+  assert.equal(page.sent("threatAddress").scope, null, "the strip asks for the scope shown (the worker's default)");
+  await click(byText(strip(), "button", "Source IP in this tab"));
+  await settle(10);
+  assert.equal(find(panelCard(page), (el) => el.localName === "h2").textContent, "10.0.0.8");
+  // its row is the table's one row (chip "source IP"), whatever the Show option and page
+  assert.deepEqual(srcIps(page), ["10.0.0.8"]);
+  assert.equal(find(page.root, (el) => hasClass(el, "fp-chip"))?.firstChild.textContent, "source IP 10.0.0.8");
+  await click(byText(strip(), "button", "Pairs in Destinations"));
+  await pause();
+  assert.equal(page.selected(), "Destinations");
+  assert.deepEqual([page.sent("destinations").kind, page.sent("destinations").q], ["pair", "dst:192.0.2.77"]);
+  // a listed address found over the whole load only: no Pairs in Destinations; its contact-only peer opens its panel
+  await page.open("Threat IPs");
+  await click(rowOf("203.0.113.200"));
+  await settle(8);
+  noNode(byText(strip(), "button", "Pairs in Destinations"), "no pairs for a hit outside the analysed sessions");
+  await click(byText(strip(), "button", "Source IP in this tab"));
+  await settle(10);
+  assert.equal(find(panelCard(page), (el) => el.localName === "h2").textContent, "10.0.0.99");
+  // Close
+  await click(byText(strip(), "button", "Close"));
+  noNode(strip(), "the strip is closed");
+  // the strip follows the scope, as its row's count does (review R8)
+  await click(find(page.root, (el) => el.localName === "button" && el.textContent === "Internal" && el.parentNode?.getAttribute("role") === "group"));
+  await settle(10);
+  await click(rowOf("192.0.2.77"));
+  await settle(8);
+  assert.equal(page.sent("threatAddress").scope, "internal");
+  assert.equal(bodyRows(tableIn(strip(), "Hits of 192.0.2.77")).length, 1);
+  page.close();
+});
+
+test("Threat IPs second table: Show more adds its page only to the rows it continues; a page asked for before a scope change is dropped, not added to the new scope's rows", LIMIT_SLOW, async () => {
+  const A = await threatHost();
+  // the worker answers the first page with 600 more rows than it holds, so Show more is offered; the next page waits
+  const orig = A.rpc_threatAddresses.bind(A);
+  let release = null;
+  const late = { address: "192.0.2.250", reasons: ["upload"], usable: false, direction: "out", sources: 1, flagged_sources: 1, flows: 5, blocked: 0, sent: 10,
+    rcvd: 0, top_services: [], first: TD0 + 100, last: TD0 + 200, window: "analysed" };
+  A.rpc_threatAddresses = async (args) => {
+    const d = await orig(args);
+    if (!args.offset) return { ...d, total: d.total + 600 };
+    await new Promise((res) => { release = res; });
+    return { ...d, rows: [late], total: d.total + 600 };
+  };
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  const keys = () => bodyRows(tableIn(page.root, "Listed and rare addresses")).map((tr) => tr.getAttribute("data-row-key"));
+  const card = page.card("Listed and rare addresses");
+  const moreButton = byText(card, "button", "Show 500 more");
+  assert.ok(moreButton, "Show 500 more");
+  await click(moreButton);
+  await settle(4);
+  assert.deepEqual([page.sent("threatAddresses").offset, page.sent("threatAddresses").scope], [5, null], "the next page of the rows shown, their scope");
+  assert.ok(release, "the next page is on its way");
+  // the scope changes meanwhile: the rows of the new scope come
+  await click(find(page.root, (el) => el.localName === "button" && el.textContent === "Internal" && el.parentNode?.getAttribute("role") === "group"));
+  await settle(10);
+  assert.equal(page.sent("threatAddresses").scope, "internal");
+  const now = keys();
+  assert.ok(now.length > 0 && !now.includes("192.0.2.250"));
+  // the old scope's page arrives: dropped
+  release();
+  await settle(10);
+  assert.deepEqual(keys(), now, "the late page is not added to the new scope's rows");
+  // a page asked for the rows shown is added to them
+  await click(byText(page.card("Listed and rare addresses"), "button", "Show 500 more"));
+  await settle(4);
+  assert.equal(page.sent("threatAddresses").scope, "internal");
+  release();
+  await settle(10);
+  assert.deepEqual(keys(), [...now, "192.0.2.250"]);
+  page.close();
+});
+
+test("Threat IPs scope (user answer 4): Internal / External / All, All by default for a run with external source IPs; the tiles, the tables and the External columns follow it, sorted in the worker", LIMIT_SLOW, async () => {
+  const A = await threatHost();
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  const seg = (label) => find(page.root, (el) => el.localName === "button" && el.textContent === label && el.parentNode?.getAttribute("role") === "group"
+    && el.parentNode.parentNode?.getAttribute("aria-label") === "Source IPs counted");
+  assert.equal(seg("All").getAttribute("aria-pressed"), "true");
+  assert.equal(page.sent("threatSummary").scope, null, "the worker's default");
+  await click(seg("External"));
+  await settle(10);
+  assert.equal(seg("External").getAttribute("aria-pressed"), "true");
+  assert.equal(page.sent("threatSummary").scope, "external");
+  assert.equal(page.sent("threatSources").scope, "external");
+  assert.equal(page.sent("threatAddresses").scope, "external");
+  assert.equal(tileParts(page, "Source IPs").value, "2");
+  assert.equal(tileParts(page, "New vs baseline").note, "returning 0 · thin history 0 · new in a known /24 0 · 2 outside the baseline's scope (not counted)");
+  await choose(showSelect(page), "all");
+  await settle(6);
+  assert.deepEqual(srcIps(page), ["198.51.100.7", QSRC]);
+  const head = findAll(srcTable(page), (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼?]/g, "").trim());
+  assert.deepEqual(head, ["Level", "Score", "Source IP", "Patterns", "Flagged", "Permitted / blocked", "After a block", "Internal targets", "Services", "Seen (UTC)", "Baseline"]);
+  const cells = cellsOf(srcRow(page, "198.51.100.7")).map((td) => td.textContent);
+  assert.deepEqual(cells.slice(5, 9), ["7 / 3", "0", "2", "2"]);
+  assert.equal(cells[10], "outside the baseline's scope");
+  assert.ok(cells[2].includes("external"));
+  // the inbound columns are sorted by the worker too, each in the order of its figures (desc, then asc; a tie keeps the
+  // default order: 198.51.100.7 first, 10 analysed flows to QSRC's 6). 198.51.100.7: 7 permitted, 0 after a block, 2
+  // internal targets, 2 services, first seen on the first day; QSRC: 6, 0, 1, 1, the second day
+  const thOf = (start) => findAll(srcTable(page), (el) => el.localName === "th").find((th) => th.textContent.startsWith(start));
+  const sortBy = async (start) => { await click(find(thOf(start), (el) => el.localName === "button")); await settle(6); };
+  const want = { "Permitted / blocked": ["permitted", ["198.51.100.7", QSRC], [QSRC, "198.51.100.7"]],
+    "After a block": ["after_block", ["198.51.100.7", QSRC], ["198.51.100.7", QSRC]],
+    "Internal targets": ["targets", ["198.51.100.7", QSRC], [QSRC, "198.51.100.7"]],
+    "Services": ["services", ["198.51.100.7", QSRC], [QSRC, "198.51.100.7"]],
+    "Seen (UTC)": ["seen", [QSRC, "198.51.100.7"], ["198.51.100.7", QSRC]] };
+  for (const [head, [key, desc, asc]] of Object.entries(want)) {
+    await sortBy(head);
+    assert.deepEqual([page.sent("threatSources").sort, page.sent("threatSources").dir], [key, "desc"], head);
+    assert.equal(thOf(head).getAttribute("aria-sort"), "descending", head);
+    assert.deepEqual(srcIps(page), desc, `${head} desc`);
+    await sortBy(head);
+    assert.deepEqual([page.sent("threatSources").sort, page.sent("threatSources").dir], [key, "asc"], head);
+    assert.deepEqual(srcIps(page), asc, `${head} asc`);
+  }
+  await sortBy("Internal targets");
+  assert.deepEqual([page.sent("threatSources").sort, page.sent("threatSources").dir], ["targets", "desc"]);
+  // Internal: without the external source IPs; the sort by an External column is dropped (its column is not shown): the
+  // worker gets the default order, the table and its export are in it, and no header claims a sort (review R1)
+  await click(seg("Internal"));
+  await settle(10);
+  assert.equal(tileParts(page, "Source IPs").value, "6");
+  assert.deepEqual(srcIps(page).filter((ip) => ip === QSRC || ip.startsWith("198.")), []);
+  assert.deepEqual([page.sent("threatSources").sort, page.sent("threatSources").dir], ["default", "desc"]);
+  const heads = () => findAll(srcTable(page), (el) => el.localName === "th");
+  assert.deepEqual(heads().filter((th) => th.getAttribute("aria-sort") !== "none").map((th) => th.textContent), [], "no header claims a sort");
+  assert.deepEqual(heads().filter((th) => /[▲▼]/.test(th.textContent)).map((th) => th.textContent), [], "no sort arrow");
+  // (the default order: the flagged by level, the contact-only 10.0.0.99 by its intel rank, 10.0.5.4 by its leading
+  // not-flagged pattern, then by flows)
+  assert.deepEqual(srcIps(page), ["10.0.0.6", "10.0.0.1", "10.0.0.8", "10.0.0.99", "10.0.5.4", "10.0.0.3", "10.0.0.2"], "the default order");
+  let saved = null;
+  const create = globalThis.URL.createObjectURL;
+  globalThis.URL.createObjectURL = (blob) => { saved = blob; return "blob:test"; };
+  try { await click(byText(page.root, "button", "Export CSV")); await settle(6); } finally { globalThis.URL.createObjectURL = create; }
+  assert.deepEqual([page.sent("threatExport").sort, page.sent("threatExport").dir, page.sent("threatExport").scope], ["default", "desc", "internal"]);
+  assert.ok(saved, "the CSV was written");
+  // back to External: the dropped sort does not come back
+  await click(seg("External"));
+  await settle(10);
+  assert.equal(page.sent("threatSources").sort, "default");
+  assert.deepEqual(heads().filter((th) => th.getAttribute("aria-sort") !== "none").map((th) => th.textContent), []);
+  // a sort by a column every scope shows (Flows in All and Internal) is kept across the scope change
+  await click(seg("All"));
+  await settle(10);
+  await sortBy("Flows");
+  await click(seg("Internal"));
+  await settle(10);
+  assert.deepEqual([page.sent("threatSources").sort, page.sent("threatSources").dir], ["flows", "desc"]);
+  assert.equal(thOf("Flows").getAttribute("aria-sort"), "descending");
+  // and dropped under External, which has no Flows column
+  await click(seg("External"));
+  await settle(10);
+  assert.equal(page.sent("threatSources").sort, "default");
+  // Show External (the external source IPs) is offered only in the scope All: under Internal it would be empty, under
+  // External every row (review R7); picked in All, a scope change makes it All
+  const options = () => findAll(showSelect(page), (el) => el.localName === "option").map((o) => o.value);
+  assert.ok(!options().includes("external"), "no External option under External");
+  await click(seg("Internal"));
+  await settle(10);
+  assert.ok(!options().includes("external"), "no External option under Internal");
+  await click(seg("All"));
+  await settle(10);
+  assert.ok(options().includes("external"), "External in the scope All");
+  await choose(showSelect(page), "external");
+  await settle(6);
+  assert.deepEqual(srcIps(page), ["198.51.100.7", QSRC]);
+  await click(seg("External"));
+  await settle(10);
+  assert.equal(showSelect(page).value, "all", "under External: All (the same rows), not an option the select no longer has");
+  assert.deepEqual(srcIps(page), ["198.51.100.7", QSRC]);
+  await click(seg("All"));
+  await settle(10);
+  await choose(showSelect(page), "external");
+  await settle(6);
+  await click(seg("Internal"));
+  await settle(10);
+  assert.equal(showSelect(page).value, "all");
+  assert.equal(page.sent("threatSources").show, "all");
+  assert.ok(srcIps(page).length > 0, "rows, not an empty table");
+  // a new run while the tab is open (here the page's refresh, as after Analyse): the worker's default scope again (All), so
+  // a sort by an External column is dropped, with its arrow; a sort by a column the default scope shows is kept
+  await page.open("Network graph");
+  const ctx = globalThis.fpPageCtx;
+  await page.open("Threat IPs");
+  await pause();
+  await click(seg("External"));
+  await pause();
+  await choose(showSelect(page), "all");
+  await pause();
+  await sortBy("Internal targets");
+  assert.equal(page.sent("threatSources").sort, "targets");
+  A.run.at += 1;
+  await ctx.refresh();
+  await pause();
+  assert.equal(seg("All").getAttribute("aria-pressed"), "true");
+  assert.deepEqual([page.sent("threatSources").sort, page.sent("threatSources").dir, page.sent("threatSources").scope], ["default", "desc", null]);
+  assert.ok(findAll(srcTable(page), (el) => el.localName === "th").every((th) => (th.getAttribute("aria-sort") ?? "none") === "none"));
+  await sortBy("Flows");
+  A.run.at += 1;
+  await ctx.refresh();
+  await pause();
+  assert.deepEqual([page.sent("threatSources").sort, page.sent("threatSources").dir], ["flows", "desc"]);
+  assert.equal(thOf("Flows").getAttribute("aria-sort"), "descending");
+  page.close();
+});
+
+test("Overview: a bar of Source IPs to look at opens the source IP in Threat IPs, its panel open", LIMIT_SLOW, async () => {
+  const { A } = await twoTabs();
+  const page = await appPage(A, "overview", { ui: threatsUi });
+  const card = page.card("Source IPs to look at");
+  assert.ok(card.textContent.includes("Click a bar to open the source IP in Threat IPs."));
+  const chart = globalThis.fpCharts.findLast((c) => c.label === "Source IPs ranked");
+  chart.onClick({ name: "10.30.0.2" });
+  await settle(10);
+  assert.equal(page.selected(), "Threat IPs");
+  assert.equal(find(panelCard(page), (el) => el.localName === "h2").textContent, "10.30.0.2");
+  // the heatmap still opens the network graph (its click is unchanged)
+  page.close();
+});
+
+test("Threat IPs: a source IP opened from another view is the table's one row (chip \"source IP\", Show All), wherever it is in the whole list (beyond the first 500 rows too); Escape gives the focus back to its row; answers of an older run are dropped", LIMIT_SLOW, async () => {
+  // 1,019 rows: 10.1.4.9 is at position 1,018 of Show All, far beyond the first page of 500 (review R2)
+  const A = await threatHost({ extra: 1010 });
+  // the external source 198.51.100.7 is listed, and reached the internal source 10.0.0.8 (an inbound hit)
+  A.run.intel.listed["198.51.100.7"] = [0];
+  A.run.intel.hits.push({ addr: "198.51.100.7", peer: "10.0.0.8", dir: "in", usable: true, outcome: "permitted", flows: 1, blocked: 0, sent: 10, rcvd: 0,
+    first: TD0 + 600, last: TD0 + 600, window: "analysed", service: "22/tcp" });
+  const all = (await A.call("threatSources", { show: "all", offset: 0, limit: 5000 })).rows.map((r) => r.ip);
+  assert.ok(all.indexOf("10.1.4.9") >= 500, `10.1.4.9 at ${all.indexOf("10.1.4.9")}`);
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  const search = () => find(page.root, (el) => el.getAttribute("aria-label") === "Search source IPs");
+  const chips = () => findAll(page.root, (el) => hasClass(el, "fp-chip")).map((el) => el.firstChild.textContent);
+  // a search text typed before: the request replaces it (it could hide the row)
+  await searchFor(search(), "10.1.0.");
+  // the page's showSource (as the session panel's "Source IP in Threat IPs" calls it), from the network graph (a
+  // placeholder here, which hands the test the page's context): an unflagged source the default view does not show
+  await page.open("Network graph");
+  globalThis.fpPageCtx.showSource("10.1.4.9");
+  await settle(14);
+  assert.equal(page.selected(), "Threat IPs");
+  assert.equal(find(panelCard(page), (el) => el.localName === "h2").textContent, "10.1.4.9");
+  assert.equal(showSelect(page).value, "all");
+  assert.deepEqual(chips(), ["source IP 10.1.4.9"]);
+  assert.equal(search().value, "");
+  assert.deepEqual(page.sent("threatSources").chips, [{ kind: "source", ip: "10.1.4.9" }]);
+  assert.deepEqual(srcIps(page), ["10.1.4.9"]);
+  assert.equal(statusLine(page), "showing 1 of 1");
+  assert.equal(srcRow(page, "10.1.4.9").getAttribute("aria-selected"), "true");
+  // Escape in the panel: closed, the focus on its row (not on the table)
+  await press(byText(panelCard(page), "button", "Its destinations"), "Escape");
+  await settle(4);
+  noNode(panelCard(page), "the panel is closed");
+  sameNode(page.document.activeElement, srcRow(page, "10.1.4.9"), "the focus is back on the row");
+  // the chip is removed with the keyboard: every row again (in pages)
+  const remove = find(find(page.root, (el) => hasClass(el, "fp-chip")), (el) => el.localName === "button");
+  assert.equal(accessibleName(remove), "Remove the filter source IP 10.1.4.9");
+  await press(remove, "Enter");
+  await settle(8);
+  assert.deepEqual(chips(), []);
+  assert.equal(statusLine(page), "showing 500 of 1,019");
+  // another chip (here "contacted", from the second table) replaces the source IP chip, which keeps one row only
+  await page.open("Network graph");
+  globalThis.fpPageCtx.showSource("10.0.0.1");
+  await settle(14);
+  assert.deepEqual(chips(), ["source IP 10.0.0.1"]);
+  await click(bodyRows(tableIn(page.root, "Listed and rare addresses")).find((tr) => tr.getAttribute("data-row-key") === "203.0.113.5"));
+  await settle(8);
+  await click(byText(page.root, "button", "Show its source IPs"));
+  await settle(8);
+  assert.deepEqual(chips(), ["contacted 203.0.113.5"]);
+  // a source outside the scope chosen: every source IP again (the worker's default, All), so its row is shown. Under External,
+  // the listed external source 198.51.100.7's inbound hit (kept in every scope) names the internal source 10.0.0.8 it reached
+  const seg = (label) => find(page.root, (el) => el.localName === "button" && el.textContent === label && el.parentNode?.getAttribute("role") === "group"
+    && el.parentNode.parentNode?.getAttribute("aria-label") === "Source IPs counted");
+  await click(seg("External"));
+  await settle(10);
+  await click(bodyRows(tableIn(page.root, "Listed and rare addresses")).find((tr) => tr.getAttribute("data-row-key") === "198.51.100.7"));
+  await settle(8);
+  const strip = find(page.root, (el) => el.getAttribute("role") === "region" && el.getAttribute("aria-label") === "Hits of 198.51.100.7");
+  await click(byText(strip, "button", "Source IP in this tab"));
+  await settle(16);
+  assert.equal(find(panelCard(page), (el) => el.localName === "h2").textContent, "10.0.0.8");
+  assert.equal(seg("All").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(srcIps(page), ["10.0.0.8"]);
+  // an answer of another run (another tab's detection meanwhile) is not shown
+  const orig = A.rpc_threatSummary.bind(A);
+  A.rpc_threatSummary = async (args) => ({ ...(await orig(args)), at: 1 });
+  await page.open("Network graph");
+  await page.open("Threat IPs");
+  assert.ok(page.root.textContent.includes("Loading…"));
+  noNode(tileOf(page, "Source IPs"), "no tiles of another run");
+  page.close();
+});
+
+test("page: a toast already pushed out by newer ones does not render the page again when its time ends", LIMIT, async () => {
+  const { A } = await twoTabs({ analysed: false });
+  const page = await appPage(A, "overview");
+  let renders = 0, ctx = globalThis.fpPageCtx;
+  // the placeholder view hands the page's context to the test at each render of the page (test/_dom.mjs viewStubs)
+  Object.defineProperty(globalThis, "fpPageCtx", { configurable: true, get: () => ctx, set: (v) => { renders++; ctx = v; } });
+  try {
+    await settle(4);
+    ctx.toast("first", "info", 40);
+    ctx.toast("second", "info", 1500);
+    ctx.toast("third", "info", 1500);
+    await settle(4);
+    assert.deepEqual(page.toasts(), ["second", "third"], "two toasts at most: the first one is gone");
+    const before = renders;
+    await new Promise((res) => setTimeout(res, 80)); // the first toast's time ends
+    await settle(4);
+    assert.equal(renders, before, "no render for a toast no longer shown");
+    assert.deepEqual(page.toasts(), ["second", "third"]);
+    await new Promise((res) => setTimeout(res, 1600));
+    await settle(4);
+    assert.deepEqual(page.toasts(), []);
+    assert.ok(renders > before, "a toast shown that ends renders the page");
+  } finally {
+    delete globalThis.fpPageCtx;
+    globalThis.fpPageCtx = ctx;
+  }
   page.close();
 });

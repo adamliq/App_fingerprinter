@@ -916,3 +916,87 @@ export function catalogueFooter(rows) {
   const n = (c) => (rows || []).filter((r) => r.coverage === c).length;
   return `${fmtNum(n("covered"))} covered · ${fmtNum(n("partly"))} partly · ${fmtNum(n("not covered"))} not covered · ${fmtNum(n("not checked"))} not checked`;
 }
+
+// ---- Threat IPs (spec 2.2; WP3b): the header, the notes, the tiles' words, the baseline classes ----
+/**
+ * The Threat IPs header (spec 2.2), from the run's session settings (else cfg): what a row is, how much of each session is
+ * analysed, the smallest session, what "seen before" means, and what an IP address is.
+ */
+export function threatsLimits(run, cfg) {
+  const p = { ...cfg, ...(run?.session_params || {}) };
+  const part = p.window > 0 ? `Only the first ${minutes(p.window)} of each session is analysed; flows after it are counted, not analysed.`
+    : "Whole sessions are analysed.";
+  return "One row per source IP FortiPrint analysed in the last run (internal source IPs unless Settings → Sources is all), plus hosts "
+    + `that contacted a listed address outside an analysed session. ${part} Sessions under ${pl(p.min_flows, "flow")} are not analysed or `
+    + "counted. 'Seen before' is the baseline at detection. An IP address is a network endpoint at a time (NAT, VPN pools, DHCP), not a "
+    + "device or person.";
+}
+/** The Show options of the source table (spec 2.2), [value, label]; External only when the run has external source IPs. */
+export const THREAT_SHOW = Object.freeze([["flagged_or_intel", "Flagged or intel"], ["likely_suspected", "Likely or suspected"], ["flagged", "Flagged"],
+  ["intel", "Intel"], ["listed_not_usable", "Listed, not usable"], ["patterns_not_flagged", "Patterns, not flagged"], ["new", "New"], ["all", "All"],
+  ["external", "External"]]);
+/** The scope control (user answer 4): which source IPs the tiles, charts and tables count. */
+export const THREAT_SCOPES = Object.freeze([["internal", "Internal"], ["external", "External"], ["all", "All"]]);
+export const THREATS_EMPTY = "No flagged source IPs and no listed contacts in this run.";
+export const ADDRESSES_SUB = "A rare external peer is not malicious: CDNs rotate addresses. Permitted is not success. A listing is reputation, not behaviour.";
+export const AI_UNKNOWN = "AI involvement: unknown; no corroborating evidence.";
+/** The note under the header for a run that loaded internal source IPs only (user answer 4: how to include external ones). */
+export const SOURCES_INTERNAL_NOTE = "External source IPs are not loaded: this run's sessions were cut with Settings → Sources: internal. To include "
+  + "them, set Sources: all, then build the baseline and load the live data again (both need it; more data, and every external source "
+  + "is new until the baseline holds it). Listed external addresses that reached your hosts are in Listed and rare addresses either way.";
+export const SOURCES_MIXED_NOTE = "This run's session files were cut with different Sources settings: external source IPs are only those of the files "
+  + "cut with Sources: all.";
+export const BASELINE_INTERNAL_NOTE = "The baseline was built with Sources: internal: external source IPs read \"outside the baseline's scope\", not "
+  + "new, and are not counted in New vs baseline.";
+/** The panel's words for a contact-only row (no analysed session). */
+export const contactOnlyText = (minFlows) => "No analysed session: these contacts were found by the contacts search over the whole load "
+  + `(sessions under ${pl(minFlows, "flow")} are not analysed).`;
+/** The header note of a source-IP-filtered run (run.source.sourceIps). */
+export function filteredNote(ips) {
+  const list = ips.length > 5 ? `${ips.slice(0, 5).join(", ")} and ${fmtNum(ips.length - 5)} more` : ips.join(", ");
+  return `Only these source IPs were loaded (${list}): no change over time is shown, and CLUSTER compares only them.`;
+}
+export const learnedNote = (n) => `${pl(n, "clean session")} ${n === 1 ? "was" : "were"} learned after this run; Baseline shows the state at detection.`;
+
+/** A baseline class (spec 3.11) in words; "new in a known /64" for an IPv6 address. */
+export function baselineText(cls, ip = "") {
+  if (cls === "new_in_known_net") return `new in a known ${String(ip).includes(":") ? "/64" : "/24"}`;
+  return { returning: "returning", thin_history: "thin history", new: "new", out_of_scope: "outside the baseline's scope" }[cls] ?? "–";
+}
+
+// what "–" stands for on this tab beyond REASON's codes (the worker's own): words only, never a count of 0
+const THREAT_REASON = Object.freeze({
+  sources_internal: "external source IPs are not loaded (Settings → Sources is internal)",
+  not_answered: "no threat-intel source answered",
+  no_flows: "no analysed flows",
+});
+/** The words for a reason the Threat IPs answers give (REASON's codes and the tab's own). */
+export const threatReasonText = (code) => (Object.hasOwn(THREAT_REASON, code) ? THREAT_REASON[code] : reasonText(code));
+
+const signed = (n) => `${n < 0 ? "-" : "+"}${fmtNum(Math.abs(n))}`;
+/** A change ({a, b, diff, pct}) as tiles 1, 2 and 4 show it: "+12 (+4%) second half vs first half". */
+export function changeText(c) {
+  if (!c || numberOf(c.diff) === null) return "";
+  const pct = numberOf(c.pct) === null ? "first half 0" : `${c.pct < 0 ? "-" : "+"}${fmtNum(Math.abs(c.pct))}%`;
+  return `${signed(c.diff)} (${pct}) second half vs first half`;
+}
+const dayOf = (t) => new Date(t * 1000).toISOString().slice(0, 10);
+/** The compared halves in UTC days: "2026-12-01 to 2026-12-02". */
+export const halfText = ([s, e]) => (e - s <= 86400 ? dayOf(s) : `${dayOf(s)} to ${dayOf(e - 86400)}`);
+const slackWords = (s) => (s >= 3600 ? "1 hour" : s > 0 ? minutes(s) : "nothing");
+/**
+ * The charts' subtitle line about the change (spec 3.12 and the WP2 decision): the halves compared when it is shown, else
+ * the rule and how many whole UTC days this run covers.
+ */
+export function changeRuleText(change) {
+  if (!change) return "";
+  if (change.shown) return `Shaded: the compared halves, first ${halfText(change.a)} and second ${halfText(change.b)} (UTC).`;
+  if (change.reason === "filtered") return "No change over time: this run loaded only some source IPs.";
+  if (change.reason === "sources_internal") return threatReasonText("sources_internal");
+  if (change.reason === "no_sessions") return "No analysed session in this run.";
+  const n = numberOf(change.whole_days);
+  return "Change is shown when the sessions cover 2 or more whole UTC days (first session start to last session end, up to "
+    + `${slackWords(numberOf(change.slack_s) ?? 0)} missing at each end)${n === null ? "." : `; this run covers ${pl(n, "whole day")}.`}`;
+}
+/** A blocked share (0-1) as a percentage; null: "–". */
+export const sharePct = (x) => pct(x, 1);

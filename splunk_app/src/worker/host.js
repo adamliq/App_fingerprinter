@@ -16,7 +16,7 @@ import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
 import { SplunkClient } from "../splunk/rest.js";
 import {
-  buildEdgesSpl, buildRawEventsSpl, buildSkewSpl, buildSummaryCountSpl, sourceOf, validateSource,
+  buildEdgesSpl, buildRawEventsSpl, buildPairEventsSpl, buildSkewSpl, buildSummaryCountSpl, sourceOf, validateSource,
   DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER, SOURCES, dmFilterWarnings, parseHosts, hostPushdownNote, rawHead,
 } from "../splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
@@ -1928,16 +1928,19 @@ export class EngineHost {
     return { rows: rows.slice(from, from + n).map((r) => this.servedThreatRow(st, r, disp)), total: rows.length, offset: from, scope: sc, at: st.at };
   }
 
-  /** Threat IPs: one source IP's panel (threats.js sourcePanel), with its raw-events search. */
+  /** Threat IPs: one source IP's panel (threats.js sourcePanel), with its raw-events search and each hit's. */
   async rpc_threatSource({ ip } = {}) {
     const st = this.threatState();
     if (typeof ip !== "string" || !st.roll.byIp.has(ip)) throw new Error(`unknown source IP ${ip}`);
     // everything of the run before the dispositions read: a run may end or be cleared meanwhile
     const rescored = !!st.run.source?.rescored;
     const spl = st.roll.byIp.get(ip).contact_only ? null : buildRawEventsSpl(this.cfg, ip, this.drillSource("live"));
+    const drill = this.drillSource("live");
     const disp = await this.readDispositions();
     const p = sourcePanel(st.roll, ip, disp);
-    return { ...p, row: this.servedThreatRow(st, p.row, disp), rescored, spl, at: st.at };
+    // each threat-intel hit with the SPL of the raw events between its two addresses (its "Events in Search")
+    const hits = p.hits.map((h) => ({ ...h, spl: buildPairEventsSpl(this.cfg, h.peer, h.addr, drill) }));
+    return { ...p, hits, row: this.servedThreatRow(st, p.row, disp), rescored, spl, at: st.at };
   }
 
   /** Threat IPs: a page of the listed and rare addresses (at most 2,000 built; `more` the rest) for a search text and scope. */
@@ -1951,11 +1954,18 @@ export class EngineHost {
     return { rows: rows.slice(from, from + n), total: rows.length, more: all.more, offset: from, scope: sc, at: st.at };
   }
 
-  /** Threat IPs: one listed or rare address's hits (threats.js addressHits). */
-  async rpc_threatAddress({ address } = {}) {
+  /**
+   * Threat IPs: one listed or rare address's hits (threats.js addressHits) for the source IPs in the scope (as its row in
+   * the second table counts them), each with the SPL of the raw events between its two addresses (spl.js
+   * buildPairEventsSpl, both quoted: they come from events) for its "Events in Search".
+   */
+  async rpc_threatAddress({ address, scope = null } = {}) {
     const st = this.threatState();
     if (typeof address !== "string" || !address) throw new Error("no address");
-    return { address, hits: addressHits(st.roll, st.run, address), at: st.at };
+    const sc = this.threatScope(st, scope);
+    const drill = this.drillSource("live");
+    const hits = addressHits(st.roll, st.run, address, sc).map((h) => ({ ...h, spl: buildPairEventsSpl(this.cfg, h.peer, h.addr, drill) }));
+    return { address, hits, scope: sc, at: st.at };
   }
 
   /** Threat IPs: the CSV of every row of the current filter and order: the source table (what "sources") or the addresses. */

@@ -389,6 +389,13 @@ const SORT_KEYS = {
   flows: (r) => (r.contact_only ? null : r.flows),
   blocked_share: (r) => r.blocked_share,
   baseline: (r) => (r.baseline ? BASELINE_ORDER[r.baseline.class] ?? 0 : null),
+  // the External scope's inbound columns (user answer 4; WP3b): permitted flows, permitted after a block, distinct internal
+  // targets, services, first seen
+  permitted: (r) => (r.contact_only ? null : r.permitted),
+  after_block: (r) => (r.contact_only ? null : r.permitted_after_block?.flows ?? null),
+  targets: (r) => (r.contact_only ? null : r.peers_int),
+  services: (r) => (r.contact_only ? null : r.services),
+  seen: (r) => (Number.isFinite(r.first) ? r.first : null),
 };
 export const SOURCE_SORTS = Object.keys(SORT_KEYS);
 
@@ -444,7 +451,8 @@ export function sourceSearch(q) {
 
 /**
  * The rows that pass the scope, the Show option, the search text and the chips ([{kind: "pattern", key} | {kind:
- * "campaign", id} | {kind: "contacted", address}]); `contacted(address)` gives the Set of source IPs that contacted it.
+ * "campaign", id} | {kind: "contacted", address} | {kind: "source", ip}]); `contacted(address)` gives the Set of source IPs
+ * that contacted it. The "source" chip (a source IP another view opened, WP3b fix round) keeps that one row.
  */
 export function filterSources(rows, { scope = "all", show = "flagged_or_intel", q = "", chips = [], contacted = () => new Set() } = {}) {
   if (!SCOPES.includes(scope)) throw new Error(`unknown scope ${scope}`);
@@ -456,6 +464,7 @@ export function filterSources(rows, { scope = "all", show = "flagged_or_intel", 
     if (c?.kind === "pattern" && typeof c.key === "string") {
       tests.push((r) => r.patterns.includes(c.key) || (r.patterns_not_flagged || []).includes(c.key));
     } else if (c?.kind === "campaign" && typeof c.id === "string") tests.push((r) => r.campaigns.includes(c.id));
+    else if (c?.kind === "source" && typeof c.ip === "string") tests.push((r) => r.ip === c.ip);
     else if (c?.kind === "contacted" && typeof c.address === "string") {
       const set = contacted(c.address);
       tests.push((r) => set.has(r.ip));
@@ -775,14 +784,18 @@ export function addressSearch(q) {
 /**
  * One address's hits: its threat-intel hits, then, per source IP that reached it in an analysed session and has no hit
  * for it, the analysed pair (peer, direction "out", outcome, flows, blocked, sent, received, first, last, at most 8
- * session ids, flagged).
+ * session ids, flagged). For the source IPs in `scope`, as addressRows counts them (so the strip lists the peers its row
+ * counts): an "out" hit and an analysed pair by its source IP (the peer); an "in" hit (a listed source that reached a host)
+ * in every scope.
  */
-export function addressHits(roll, run, address) {
-  const hits = (Array.isArray(run?.intel?.hits) ? run.intel.hits : []).filter((h) => h?.addr === address);
+export function addressHits(roll, run, address, scope = "all") {
+  const ok = inScope(scope);
+  const srcOk = (ip) => ok({ external: roll.byIp.get(ip)?.external ?? false });
+  const hits = (Array.isArray(run?.intel?.hits) ? run.intel.hits : []).filter((h) => h?.addr === address && (h.dir !== "out" || srcOk(h.peer)));
   const have = new Set(hits.map((h) => h.peer));
   const pairs = new Map();
   for (const [ip, list] of roll.sessionsOf) {
-    if (have.has(ip)) continue;
+    if (have.has(ip) || !srcOk(ip)) continue;
     for (const g of list) {
       for (const e of g.edges || []) {
         if (e.dst !== address) continue;

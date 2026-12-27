@@ -32,7 +32,7 @@ function ValidationTable({ name, rows }) {
 }
 
 export function OverviewView() {
-  const { status, run, dispositions, openSession, showGraph, setTab } = useContext(Ctx);
+  const { status, run, dispositions, openSession, showGraph, showSource, setTab } = useContext(Ctx);
   const [hostMetric, setHostMetric] = useState("anomalies");
   const [showTable, setShowTable] = useState(false);
 
@@ -138,14 +138,14 @@ export function OverviewView() {
       </div>
 
       <div class="fp-grid cols-2" style={{ marginTop: "14px" }}>
-        <Card title="Source IPs to look at" sub="Click a bar to open the source IP in the network graph."
+        <Card title="Source IPs to look at" sub={showSource ? "Click a bar to open the source IP in Threat IPs." : "Click a bar to open the source IP in the network graph."}
               actions={<Seg value={metric} onChange={setHostMetric} options={[["anomalies", "By anomalies"],
                 ["score", "By max attack score", legacy ? { disabled: true, title: "Not available for runs made by an older version" } : undefined]]} />}>
           {topHosts.length ? (
             <Chart height={Math.max(160, 26 * topHosts.length + 40)} label="Source IPs ranked"
                    option={rankedBarsOption({ items: topHosts.map((h) => ({ label: h.entity, id: h.entity, value: metric === "anomalies" ? h.anomalies : h.score })),
                                               valueName: metric === "anomalies" ? "anomalous sessions" : "max attack score" })}
-                   onClick={(p) => p.name && showGraph(p.name)} />
+                   onClick={(p) => p.name && (showSource ? showSource(p.name) : showGraph(p.name))} />
           ) : <div class="fp-muted">No anomalous source IPs in this run.</div>}
         </Card>
         <Card title="What made them stand out" sub="Key signals in anomalous sessions, per source IP (sessions with the signal).">

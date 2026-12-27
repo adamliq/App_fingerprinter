@@ -47,11 +47,20 @@ function columnsOf(kind) {
 
 /** Destinations of the last run (P2.5): per destination, per destination and service, and per source → destination pair. */
 export function DestinationsView() {
-  const { engine, run, status, toast, openSession, setTab } = useContext(Ctx);
+  const { engine, run, status, toast, openSession, setTab, focus, setFocus } = useContext(Ctx);
   const [kind, setKind] = useState("dst");
   const [scope, setScope] = useState("all");
   const [q, setQ] = useState("");
   const [data, setData] = useState(null);
+
+  // a filter from another view (showDestinations: Threat IPs' "Its destinations", src:{ip}, and its "Pairs in
+  // Destinations", dst:{address} or src:{address}), read once: the source -> destination pairs it names, of all sessions
+  useEffect(() => {
+    const f = focus?.destFilter;
+    if (f === null || f === undefined) return;
+    if (typeof f === "string") { setKind("pair"); setScope("all"); setQ(f); }
+    setFocus((x) => ({ ...x, destFilter: null }));
+  }, [focus?.destFilter]);
 
   useEffect(() => {
     if (!run) { setData(null); return; }

@@ -4,6 +4,7 @@ import { fmtNum, fmtWhen } from "./format.js";
 import { OverviewView } from "./views/overview.jsx";
 import { AnomaliesView } from "./views/anomalies.jsx";
 import { PatternsView } from "./views/patterns.jsx";
+import { ThreatsView } from "./views/threats.jsx";
 import { DestinationsView } from "./views/destinations.jsx";
 import { GraphView } from "./views/graph.jsx";
 import { MapView } from "./views/map.jsx";
@@ -17,7 +18,7 @@ import { busyError, FINISHING, lateCancelText, QUICK_CALLS } from "./busy.js";
 export const Ctx = createContext(null);
 
 const TABS = [
-  ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["destinations", "Destinations"], ["graph", "Network graph"], ["map", "Embedding map"],
+  ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["threats", "Threat IPs"], ["destinations", "Destinations"], ["graph", "Network graph"], ["map", "Embedding map"],
   ["vdb", "Vector DB"], ["data", "Data & baseline"], ["settings", "Settings"],
 ];
 
@@ -267,6 +268,7 @@ export function App({ engine, env }) {
             {tab === "overview" && <OverviewView />}
             {tab === "anomalies" && <AnomaliesView />}
             {tab === "patterns" && <PatternsView />}
+            {tab === "threats" && <ThreatsView />}
             {tab === "destinations" && <DestinationsView />}
             {tab === "graph" && <GraphView />}
             {tab === "map" && <MapView />}

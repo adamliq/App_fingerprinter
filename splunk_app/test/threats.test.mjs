@@ -383,6 +383,70 @@ test("threats: Show options, search text, chips, header sort (ties keep the defa
   assert.deepEqual([bad.rows.length, bad.more, bad.total], [ADDRESS_CAP, 38, ADDRESS_CAP + 38]);
 });
 
+test("threats: the External columns' sorts (permitted, after a block, internal targets, services, first seen; WP3b) - each in the order of its figure, ties in the default order, rows without the figure last both ways", () => {
+  const { run, aggs } = handRun();
+  // a contact-only row (10.0.0.16: a listed contact outside an analysed session) has none of these figures
+  const hit = { addr: "203.0.113.77", peer: "10.0.0.16", dir: "out", usable: true, outcome: "permitted", flows: 3, blocked: 0, sent: 10, rcvd: 0,
+    first: D0 + 100, last: D0 + 200, window: "range", sessions: [] };
+  const r = { ...run, intel: { v: 1, sources: [{ key: "typed", status: "ok" }], contacts: { status: "ok" }, hits: [hit] } };
+  const roll = threatRollup(r, aggs, makeConfig());
+  const ips = (rows) => rows.map((x) => x.ip);
+  // the default order: the flagged by level, the contact-only row by its intel rank, 10.0.5.4 by its leading not-flagged
+  // pattern, then by analysed flows
+  assert.deepEqual(ips(roll.rows), ["10.0.0.6", "10.0.0.1", "10.0.0.8", "10.0.0.16", "10.0.5.4", "10.0.0.2", "10.0.0.3", "198.51.100.7"]);
+  // the figures (hand-counted from handRun's edges): permitted = flows - blocked; internal targets; services; first start;
+  // permitted after a block (10.0.0.1: 3389/tcp after the fully blocked 445/tcp, 8 - 2 flows)
+  const fig = (ip) => { const x = roll.byIp.get(ip); return [x.permitted, x.permitted_after_block?.flows ?? null, x.peers_int, x.services, x.first]; };
+  assert.deepEqual(["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.5.4", "10.0.0.6", "198.51.100.7", "10.0.0.8"].map(fig), [
+    [26, 6, 4, 3, D0 + 1000], [12, 0, 1, 1, D0 + 3600], [9, 0, 0, 1, D0 + 7200], [6, 0, 1, 1, D0 + DAY + 5000], [17, 0, 2, 2, D0 + 2000],
+    [1, 0, 1, 1, D0 + 600], [3, 0, 0, 1, D0 + 1100]]);
+  const want = {
+    permitted: [["10.0.0.1", "10.0.0.6", "10.0.0.2", "10.0.0.3", "10.0.5.4", "10.0.0.8", "198.51.100.7"],
+                ["198.51.100.7", "10.0.0.8", "10.0.5.4", "10.0.0.3", "10.0.0.2", "10.0.0.6", "10.0.0.1"]],
+    // one source with flows after a block; the rest tie at 0 and keep the default order both ways
+    after_block: [["10.0.0.1", "10.0.0.6", "10.0.0.8", "10.0.5.4", "10.0.0.2", "10.0.0.3", "198.51.100.7"],
+                  ["10.0.0.6", "10.0.0.8", "10.0.5.4", "10.0.0.2", "10.0.0.3", "198.51.100.7", "10.0.0.1"]],
+    targets: [["10.0.0.1", "10.0.0.6", "10.0.5.4", "10.0.0.2", "198.51.100.7", "10.0.0.8", "10.0.0.3"],
+              ["10.0.0.8", "10.0.0.3", "10.0.5.4", "10.0.0.2", "198.51.100.7", "10.0.0.6", "10.0.0.1"]],
+    services: [["10.0.0.1", "10.0.0.6", "10.0.0.8", "10.0.5.4", "10.0.0.2", "10.0.0.3", "198.51.100.7"],
+               ["10.0.0.8", "10.0.5.4", "10.0.0.2", "10.0.0.3", "198.51.100.7", "10.0.0.6", "10.0.0.1"]],
+    seen: [["10.0.5.4", "10.0.0.3", "10.0.0.2", "10.0.0.6", "10.0.0.8", "10.0.0.1", "198.51.100.7"],
+           ["198.51.100.7", "10.0.0.1", "10.0.0.8", "10.0.0.6", "10.0.0.2", "10.0.0.3", "10.0.5.4"]],
+  };
+  for (const [key, [desc, asc]] of Object.entries(want)) {
+    assert.deepEqual(ips(sortSources(roll.rows, key, "desc")), [...desc, "10.0.0.16"], `${key} desc`);
+    assert.deepEqual(ips(sortSources(roll.rows, key, "asc")), [...asc, "10.0.0.16"], `${key} asc`);
+  }
+});
+
+test("threats: the \"source IP\" chip keeps that one row (a source IP another view opened); a listed or rare address's hits follow the scope as its row counts them (an \"in\" hit in every scope)", () => {
+  const { run, aggs } = handRun();
+  const hit = (addr, peer, dir, more = {}) => ({ addr, peer, dir, usable: true, outcome: "permitted", flows: 3, blocked: 0, sent: 10, rcvd: 0,
+    first: D0 + 100, last: D0 + 200, window: "range", sessions: [], ...more });
+  // 203.0.113.5: rare peer, beacon and upload of internal source IPs, and listed: an out hit of the internal 10.0.0.1; an
+  // out hit of the external source 198.51.100.7 too; 198.51.100.7 is itself a listed source that reached 10.0.0.23 (in)
+  const r = { ...run, intel: { v: 1, sources: [{ key: "typed", status: "ok" }], contacts: { status: "ok" },
+    hits: [hit("203.0.113.5", "10.0.0.1", "out", { window: "both" }), hit("203.0.113.5", "198.51.100.7", "out"), hit("198.51.100.7", "10.0.0.23", "in")] } };
+  const roll = threatRollup(r, aggs, makeConfig());
+  const ips = (rows) => rows.map((x) => x.ip);
+  assert.deepEqual(ips(filterSources(roll.rows, { show: "all", chips: [{ kind: "source", ip: "10.0.5.4" }] })), ["10.0.5.4"]);
+  assert.deepEqual(ips(filterSources(roll.rows, { show: "all", chips: [{ kind: "source", ip: "10.9.9.9" }] })), []);
+  assert.throws(() => filterSources(roll.rows, { chips: [{ kind: "source" }] }), /unknown chip/);
+  const peers = (address, scope) => addressHits(roll, r, address, scope).map((h) => `${h.peer} ${h.dir} ${h.window}`);
+  assert.deepEqual(peers("203.0.113.5", "all"), ["10.0.0.1 out both", "198.51.100.7 out range", "10.0.0.8 out analysed"]);
+  assert.deepEqual(peers("203.0.113.5", "internal"), ["10.0.0.1 out both", "10.0.0.8 out analysed"]);
+  assert.deepEqual(peers("203.0.113.5", "external"), ["198.51.100.7 out range"]);
+  assert.deepEqual(peers("203.0.113.5"), peers("203.0.113.5", "all"), "every source IP by default");
+  // the row's hits are those of the scope too (addressRows: the out hits of source IPs in the scope)
+  const rowPeers = (scope) => addressRows(roll, r, scope).rows.find((x) => x.address === "203.0.113.5")?.sources ?? 0;
+  assert.deepEqual(["all", "internal", "external"].map(rowPeers), [2, 1, 1]);
+  // the listed source's inbound hit: in every scope, as its row is
+  for (const scope of ["all", "internal", "external"]) {
+    assert.deepEqual(peers("198.51.100.7", scope), ["10.0.0.23 in range"], scope);
+    assert.ok(addressRows(roll, r, scope).rows.some((x) => x.address === "198.51.100.7"), scope);
+  }
+});
+
 test("threats: CSV cells are formula-escaped as the run export; the export holds every metric", () => {
   assert.deepEqual(["=cmd", "+1", "-x", "@a", "\tz", "a,b", 'q"q', -3, null, ["a", "b"]].map(csvCell),
     ["'=cmd", "'+1", "'-x", "'@a", "'\tz", '"a,b"', '"q""q"', "-3", "", "a|b"]);

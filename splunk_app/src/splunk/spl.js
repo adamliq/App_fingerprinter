@@ -529,3 +529,24 @@ export function buildRawEventsSpl(cfg, entity, opts = {}) {
   return `${head}${f("src")}=${q(entity)}${filter}\n`
     + `| table _time ${["src", "dest", "dest_port", "transport", "action", "bytes_out", "bytes_in", "session_id", "dvc"].map(f).join(" ")} index sourcetype`;
 }
+
+/**
+ * SPL to pull the raw events between two addresses, either way (Threat IPs' "Events in Search" for a contact: the source
+ * IP and the address it reached, or the listed source and the host it reached). Both addresses come from events and are not
+ * validated (rows.js), so each is quoted with q(); the same sources and tables as buildRawEventsSpl.
+ */
+export function buildPairEventsSpl(cfg, a, b, opts = {}) {
+  const src = sourceOf(opts);
+  const rawTable = "| table _time srcip dstip dstport proto service action vendor_action logid sentbyte rcvdbyte policyid app";
+  const from = (x) => `(srcip=${q(x)} OR src_ip=${q(x)})`, to = (x) => `(dstip=${q(x)} OR dest_ip=${q(x)})`;
+  const who = `((${from(a)} ${to(b)}) OR (${from(b)} ${to(a)}))`;
+  if (src.source === "raw") return `${rawHead(src.baseSearch)}\n| search ${who}\n${rawTable}`;
+  const [model, ds] = dataModelParts(src.dataModel);
+  const head = `| datamodel ${model} ${ds} strict_fields=false search\n| search `;
+  const filter = src.dmFilter ? ` ${src.dmFilter}` : "";
+  if (src.source === "datamodel") return `${head}${who}${filter}\n${rawTable} index sourcetype`;
+  const f = (x) => `${ds}.${x}`;
+  const pair = (x, y) => `(${f("src")}=${q(x)} ${f("dest")}=${q(y)})`;
+  return `${head}(${pair(a, b)} OR ${pair(b, a)})${filter}\n`
+    + `| table _time ${["src", "dest", "dest_port", "transport", "action", "bytes_out", "bytes_in", "session_id", "dvc"].map(f).join(" ")} index sourcetype`;
+}

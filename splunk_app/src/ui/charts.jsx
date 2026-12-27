@@ -2,9 +2,9 @@
 // custom properties on .fp-root so light/dark mode swap in one place.
 import { useEffect, useRef, useState } from "preact/hooks";
 import * as echarts from "echarts/core";
-import { BarChart, ScatterChart, HeatmapChart } from "echarts/charts";
+import { BarChart, ScatterChart, HeatmapChart, LineChart } from "echarts/charts";
 import {
-  GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, DataZoomComponent,
+  GridComponent, TooltipComponent, LegendComponent, MarkLineComponent, MarkAreaComponent, DataZoomComponent,
   BrushComponent, VisualMapComponent,
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
@@ -13,8 +13,8 @@ import { timelineThresholdKeys } from "./triage.js";
 
 // No ToolboxComponent: it always registers saveAsImage and dataView, whose fallbacks use an
 // iframe, window.open and document.write. The brush is driven by the app's own buttons instead.
-echarts.use([BarChart, ScatterChart, HeatmapChart, GridComponent, TooltipComponent, LegendComponent,
-  MarkLineComponent, DataZoomComponent, BrushComponent, VisualMapComponent, CanvasRenderer]);
+echarts.use([BarChart, ScatterChart, HeatmapChart, LineChart, GridComponent, TooltipComponent, LegendComponent,
+  MarkLineComponent, MarkAreaComponent, DataZoomComponent, BrushComponent, VisualMapComponent, CanvasRenderer]);
 
 export function themeVars() {
   const el = document.querySelector(".fp-root") || document.body;
@@ -226,5 +226,98 @@ export function simpleBarsOption({ hist, xName, yName = "count", logX = false })
     yAxis: { type: "value", minInterval: 1, ...axisCommon(t) },
     series: [{ type: "bar", barWidth: "88%", data: hist.counts.map((c, i) => [hist.lo + (i + 0.5) * w, c, hist.lo + i * w, hist.lo + (i + 1) * w]),
                itemStyle: { color: t.s1, borderRadius: [3, 3, 0, 0] } }],
+  };
+}
+
+// ---- Threat IPs (spec 2.2, 3.12; WP3b): the activity charts ----
+const utcLabel = (ms, unit) => new Date(ms).toISOString().slice(unit >= 86400 ? 0 : 5, unit >= 86400 ? 10 : 16).replace("T", " ");
+/**
+ * A value axis whose name stays inside the chart: ECharts centres a name over its axis line and containLabel leaves names
+ * out, so a name wider than the space beside the axis was cut at the canvas edge ("likely or suspect"). The left axis's
+ * name starts at its line and the right one's ends at it, both over the plot, in a band of their own under the legend
+ * (TOP_BAND: the legend's line, then the names' line; the legend scrolls rather than wrap onto the names).
+ */
+const TOP_BAND = 50;
+const bandLegend = (t) => ({ type: "scroll", top: 0, textStyle: { color: t.text2, fontSize: 11 }, itemWidth: 14, itemHeight: 10, pageTextStyle: { color: t.text2 },
+  pageIconColor: t.text2, pageIconInactiveColor: t.grid });
+const valueAxis = (t, name, side = "left", more = {}) => ({ type: "value", name, minInterval: 1, ...axisCommon(t),
+  nameTextStyle: { ...axisCommon(t).nameTextStyle, align: side }, ...(side === "right" ? { position: "right", splitLine: { show: false } } : {}), ...more });
+/**
+ * Threat IPs' activity charts (ECharts option) from threatSummary's series ({unit, buckets: [{t, sources, likely_suspected,
+ * flows, blocked}]}) and change: kind "sources" draws active source IPs (bars) and likely or suspected source IPs (a line on
+ * its own right axis); kind "flows" analysed flows and blocked flows by session start (bars). When the change is shown, the
+ * two compared halves are shaded and named ("first half", "second half"). Bars sit in the middle of their bucket on a time
+ * axis, so a shaded half covers its buckets whole.
+ */
+export function threatActivityOption({ series, change = null, kind = "sources" }) {
+  const t = themeVars();
+  const unit = series?.unit || 3600, buckets = series?.buckets || [];
+  const at = (b) => (b.t + unit / 2) * 1000;
+  const halves = change?.shown ? [["first half", change.a], ["second half", change.b]] : [];
+  const area = halves.length ? { silent: true, itemStyle: { color: t.grid, opacity: 0.55 },
+    label: { color: t.text2, fontSize: 11, position: "insideTop" },
+    data: halves.map(([name, [s, e]]) => [{ name, xAxis: s * 1000 }, { xAxis: e * 1000 }]) } : undefined;
+  const bars = kind === "sources"
+    ? [{ name: "Active source IPs", key: "sources", color: t.s1 }]
+    : [{ name: "Analysed flows", key: "flows", color: t.s1 }, { name: "Blocked flows", key: "blocked", color: t.serious }];
+  const out = bars.map((b, i) => ({
+    name: b.name, type: "bar", barMaxWidth: 18, barGap: "10%", itemStyle: { color: b.color, borderRadius: [2, 2, 0, 0] },
+    data: buckets.map((x) => [at(x), x[b.key]]), ...(i === 0 && area ? { markArea: area } : {}),
+  }));
+  if (kind === "sources") {
+    out.push({ name: "Likely or suspected source IPs", type: "line", yAxisIndex: 1, symbol: "circle", symbolSize: 5, showSymbol: buckets.length <= 60,
+      lineStyle: { color: t.critical, width: 2 }, itemStyle: { color: t.critical }, data: buckets.map((x) => [at(x), x.likely_suspected]) });
+  }
+  const yName = kind === "sources" ? "source IPs" : "flows";
+  return {
+    animation: false,
+    legend: bandLegend(t),
+    grid: { left: 8, right: 16, top: TOP_BAND, bottom: 8, containLabel: true },
+    tooltip: { ...tooltipBase(t), trigger: "axis", axisPointer: { type: "shadow" },
+      formatter: (ps) => {
+        const list = Array.isArray(ps) ? ps : [ps];
+        const head = list.length ? `${esc(utcLabel(list[0].value[0] - (unit / 2) * 1000, unit))} UTC` : "";
+        return `${head}${list.map((p) => `<br/>${p.marker}${esc(p.seriesName)}: <b>${esc(fmtNum(Number(p.value[1]) || 0))}</b>`).join("")}`;
+      } },
+    xAxis: { type: "time", ...axisCommon(t), splitLine: { show: false },
+             axisLabel: { ...axisCommon(t).axisLabel, hideOverlap: true, formatter: (v) => utcLabel(v, unit) } },
+    yAxis: [valueAxis(t, yName), ...(kind === "sources" ? [valueAxis(t, "likely or suspected", "right")] : [])],
+    series: out,
+  };
+}
+
+/**
+ * One source IP's activity (Threat IPs panel, spec 3.12 panel buckets; ECharts option): sessions started and flows by bucket
+ * (bars), and markers at "first flagged" and "first listed contact" (vertical lines, named in the legend line under the
+ * chart by the view).
+ */
+export function sourceActivityOption({ activity, firstFlagged = null, firstListed = null }) {
+  const t = themeVars();
+  const step = activity?.step || 3600, buckets = activity?.buckets || [];
+  const at = (b) => (b.t + step / 2) * 1000;
+  const marks = [];
+  // neutral lines, solid and dashed, as the view's key under the chart draws them (.fp-chart-key .sw.line, .dashed)
+  if (Number.isFinite(firstFlagged)) marks.push({ name: "first flagged", xAxis: firstFlagged * 1000, lineStyle: { color: t.text2, width: 1.5, type: "solid" } });
+  if (Number.isFinite(firstListed)) marks.push({ name: "first listed contact", xAxis: firstListed * 1000, lineStyle: { color: t.text2, width: 1.5, type: "dashed" } });
+  return {
+    animation: false,
+    legend: bandLegend(t),
+    grid: { left: 8, right: 12, top: TOP_BAND, bottom: 8, containLabel: true },
+    tooltip: { ...tooltipBase(t), trigger: "axis", axisPointer: { type: "shadow" },
+      formatter: (ps) => {
+        const list = Array.isArray(ps) ? ps : [ps];
+        const head = list.length ? `${esc(utcLabel(list[0].value[0] - (step / 2) * 1000, step))} UTC` : "";
+        return `${head}${list.map((p) => `<br/>${p.marker}${esc(p.seriesName)}: <b>${esc(fmtNum(Number(p.value[1]) || 0))}</b>`).join("")}`;
+      } },
+    xAxis: { type: "time", ...axisCommon(t), splitLine: { show: false },
+             axisLabel: { ...axisCommon(t).axisLabel, hideOverlap: true, formatter: (v) => utcLabel(v, step) } },
+    yAxis: [valueAxis(t, "sessions"), valueAxis(t, "flows", "right")],
+    series: [
+      { name: "Sessions started", type: "bar", barMaxWidth: 14, itemStyle: { color: t.s1 }, data: buckets.map((b) => [at(b), b.started]),
+        markLine: marks.length ? { symbol: "none", silent: true, label: { show: false }, data: marks } : undefined },
+      { name: "Flagged sessions active", type: "bar", barMaxWidth: 14, itemStyle: { color: t.critical }, data: buckets.map((b) => [at(b), b.flagged]) },
+      { name: "Flows", type: "line", yAxisIndex: 1, symbol: "circle", symbolSize: 4, showSymbol: buckets.length <= 60, lineStyle: { color: t.s2, width: 1.5 },
+        itemStyle: { color: t.s2 }, data: buckets.map((b) => [at(b), b.flows]) },
+    ],
   };
 }

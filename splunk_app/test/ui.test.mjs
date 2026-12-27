@@ -17,7 +17,10 @@ import {
   BASELINE_CHANGED, applyBlock,
   REASON, NO_LOOKUP_ES, reasonText, runAge, CATALOGUE, ROUTINE, patternMeta, ceilingText, NOT_FLAGGED_TITLE, ROUTINE_HELP, NOT_FLAGGED_SESSION,
   attackOf, levelCountsText, notFlaggedText, patternsFooter, COVERAGE, catalogueFooter, listedView, EVIDENCE_REASON, evidenceReasonText,
+  threatsLimits, THREAT_SHOW, THREAT_SCOPES, SOURCES_INTERNAL_NOTE, contactOnlyText, filteredNote, learnedNote, baselineText, threatReasonText,
+  changeText, halfText, changeRuleText, sharePct,
 } from "../src/ui/triage.js";
+import { SHOW as WORKER_SHOW, SCOPES as WORKER_SCOPES } from "../src/worker/threats.js";
 import { PATTERNS } from "../src/engine/analyst.js";
 import { GROUPS, FIELD_LABEL, checkSettingsForm, refusedText, engineRefusal, labelled, changedOnly, settingsFields, pickSource, FORM_LABEL,
   shownValue, savedElsewhereNote, UNSAVED_SETTINGS } from "../src/ui/settingsform.js";
@@ -1490,4 +1493,76 @@ test("listedView: an unflagged session's patterns with their ceiling, ATT&CK, ev
     assert.deepEqual(w.rows.map((x) => [x.key, x.evidence.length]), [["vertical_scanning", 0]]);
     assert.equal(w.approved, false);
   }
+});
+
+// ---- Threat IPs (spec 2.2, user answer 4; WP3b): the tab's words ----
+
+test("Threat IPs header: what a row is, the window and the smallest session from the run's session settings, what an address is", () => {
+  const cfg = makeConfig();
+  const text = threatsLimits({ session_params: { window: 900, min_flows: 5 } }, cfg);
+  assert.equal(text, "One row per source IP FortiPrint analysed in the last run (internal source IPs unless Settings → Sources is all), plus hosts "
+    + "that contacted a listed address outside an analysed session. Only the first 15 minutes of each session is analysed; flows after it are "
+    + "counted, not analysed. Sessions under 5 flows are not analysed or counted. 'Seen before' is the baseline at detection. An IP address is a "
+    + "network endpoint at a time (NAT, VPN pools, DHCP), not a device or person.");
+  // the run's settings, not the current ones; a window of 0: whole sessions
+  const whole = threatsLimits({ session_params: { window: 0, min_flows: 1 } }, { ...cfg, window: 900 });
+  assert.ok(whole.includes("Whole sessions are analysed.") && whole.includes("Sessions under 1 flow are not"));
+  assert.ok(!whole.includes("15 minutes"));
+});
+
+test("Threat IPs Show options and scopes: the worker's, each with its words", () => {
+  assert.deepEqual(THREAT_SHOW.map(([v]) => v), WORKER_SHOW);
+  assert.deepEqual(THREAT_SHOW.map(([, l]) => l), ["Flagged or intel", "Likely or suspected", "Flagged", "Intel", "Listed, not usable", "Patterns, not flagged", "New", "All", "External"]);
+  assert.deepEqual(THREAT_SCOPES.map(([v]) => v).sort(), [...WORKER_SCOPES].sort());
+  assert.deepEqual(THREAT_SCOPES.map(([, l]) => l), ["Internal", "External", "All"]);
+});
+
+test("Threat IPs notes: Sources internal (user answer 4: how to include external source IPs), a filtered run, learned sessions, a contact-only row", () => {
+  // both steps are named: the baseline build and the live load
+  assert.ok(SOURCES_INTERNAL_NOTE.startsWith("External source IPs are not loaded"));
+  assert.ok(/set Sources: all, then build the baseline and load the live data again/.test(SOURCES_INTERNAL_NOTE));
+  assert.equal(filteredNote(["10.0.0.1", "10.0.0.2"]), "Only these source IPs were loaded (10.0.0.1, 10.0.0.2): no change over time is shown, and CLUSTER compares only them.");
+  assert.ok(filteredNote(["a", "b", "c", "d", "e", "f", "g"]).includes("(a, b, c, d, e and 2 more)"));
+  assert.equal(learnedNote(1), "1 clean session was learned after this run; Baseline shows the state at detection.");
+  assert.equal(learnedNote(3), "3 clean sessions were learned after this run; Baseline shows the state at detection.");
+  assert.equal(contactOnlyText(5), "No analysed session: these contacts were found by the contacts search over the whole load (sessions under 5 flows are not analysed).");
+});
+
+test("Threat IPs baseline classes in words (an IPv6 address's known net is a /64); anything else is \"–\"", () => {
+  assert.deepEqual(["returning", "thin_history", "new", "out_of_scope"].map((c) => baselineText(c, "10.0.0.1")),
+    ["returning", "thin history", "new", "outside the baseline's scope"]);
+  assert.equal(baselineText("new_in_known_net", "10.0.0.1"), "new in a known /24");
+  assert.equal(baselineText("new_in_known_net", "2001:db8::5"), "new in a known /64");
+  assert.equal(baselineText(undefined), "–");
+});
+
+test("Threat IPs reasons: REASON's words, and the tab's own (external not loaded, no source answered, no analysed flows); never a 0", () => {
+  assert.equal(threatReasonText("before_050"), REASON.before_050);
+  assert.equal(threatReasonText("off"), reasonText("off"));
+  assert.equal(threatReasonText("sources_internal"), "external source IPs are not loaded (Settings → Sources is internal)");
+  assert.equal(threatReasonText("not_answered"), "no threat-intel source answered");
+  assert.equal(threatReasonText("no_flows"), "no analysed flows");
+  // REASON itself is unchanged (its own test checks its codes exactly)
+  for (const k of ["sources_internal", "not_answered", "no_flows"]) assert.ok(!Object.hasOwn(REASON, k), k);
+});
+
+test("Threat IPs change: \"+12 (+4%) second half vs first half\", a fall with a minus, a first half of 0 without a percentage; the charts' rule line (the WP2 decision's wording)", () => {
+  assert.equal(changeText({ a: 300, b: 312, diff: 12, pct: 4 }), "+12 (+4%) second half vs first half");
+  assert.equal(changeText({ a: 63, b: 38, diff: -25, pct: -40 }), "-25 (-40%) second half vs first half");
+  assert.equal(changeText({ a: 0, b: 1200, diff: 1200, pct: null }), "+1,200 (first half 0) second half vs first half");
+  assert.equal(changeText({ a: 5, b: 5, diff: 0, pct: 0 }), "+0 (+0%) second half vs first half");
+  assert.equal(changeText(null), "");
+  const D = 86400, D0 = Date.UTC(2026, 11, 1) / 1000;
+  assert.equal(halfText([D0, D0 + D]), "2026-12-01");
+  assert.equal(halfText([D0, D0 + 3 * D]), "2026-12-01 to 2026-12-03");
+  assert.equal(changeRuleText({ shown: true, a: [D0, D0 + D], b: [D0 + D, D0 + 2 * D] }), "Shaded: the compared halves, first 2026-12-01 and second 2026-12-02 (UTC).");
+  assert.equal(changeRuleText({ shown: false, reason: "short", whole_days: 1, slack_s: 1800 }),
+    "Change is shown when the sessions cover 2 or more whole UTC days (first session start to last session end, up to 30 minutes missing at each end); this run covers 1 whole day.");
+  assert.equal(changeRuleText({ shown: false, reason: "short", whole_days: 0, slack_s: 3600 }),
+    "Change is shown when the sessions cover 2 or more whole UTC days (first session start to last session end, up to 1 hour missing at each end); this run covers 0 whole days.");
+  assert.equal(changeRuleText({ shown: false, reason: "filtered", whole_days: 3, slack_s: 1800 }), "No change over time: this run loaded only some source IPs.");
+  assert.equal(changeRuleText({ shown: false, reason: "sources_internal" }), threatReasonText("sources_internal"));
+  assert.equal(changeRuleText({ shown: false, reason: "no_sessions" }), "No analysed session in this run.");
+  assert.equal(sharePct(0.1584), "15.8%");
+  assert.equal(sharePct(null), "–");
 });
