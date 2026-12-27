@@ -10,7 +10,7 @@
 import {
   makeConfig, sanitizeConfigWithNotes, validateConfig, appliedThresholds, ProfileStore, fingerprintInOrder, fingerprintAgg, HashingEmbedder, detect, tune, analyseAll,
   parseText, sessionize, aggregate, NetClassifier, edgeTable, edgeSequence, buildPrompt, annotateAnomaly, FORMAT_VERSION, formatOf, pyRound, parseIP,
-  cidrEntry, APP_VERSION, PATTERNS, notFlaggedMatches,
+  cidrEntry, APP_VERSION, PATTERNS, notFlaggedMatches, patternMatches, LEVEL_RANK, CATALOGUE,
 } from "../engine/index.js";
 import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
@@ -21,6 +21,10 @@ import {
 } from "../splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
 import { pca2, umapLayout } from "./project.js";
+import {
+  threatRollup, summaryOf, sortSources, filterSources, sourcePanel, dispositionCounts, tagsOf, addressRows, addressSearch, addressHits,
+  contactedBy, sourcesCsv, addressesCsv, sourceBaselineOf, listedSetOf, SCOPES,
+} from "./threats.js";
 import { buildGraph, columnsLayout, forceLayout } from "./graph.js";
 import {
   parseNpy, encodeBundle, decodeBundle, cleanBaselineInfo, cleanSessionParams, cleanTune, cleanDispositions, trimDispositions, mergeDispositions,
@@ -384,22 +388,201 @@ export function destinationRows(aggs, anomalous, { kind = "dst", scope = "all" }
 
 /**
  * The Destinations view's text filter: "dst:" and a complete IP address selects rows whose destination is that address
- * (what a click on a destination row sets), "dst:" and other text rows whose destination contains it; a complete IP
- * address alone selects rows whose source or destination is that address; other text matches part of the source,
- * destination or service (case-insensitive). Null for an empty filter.
+ * (what a click on a destination row sets), "dst:" and other text rows whose destination contains it; "src:" the same for
+ * the source (pair rows; what Threat IPs' "Its destinations" sets); the word "listed" rows whose destination or source is
+ * a listed address (`listed`, a Set: the run's threat-intel listed addresses; none without one); a complete IP address
+ * alone selects rows whose source or destination is that address; other text matches part of the source, destination or
+ * service (case-insensitive). Null for an empty filter.
  */
-export function destinationFilter(q) {
+export function destinationFilter(q, { listed = null } = {}) {
   let needle = typeof q === "string" ? q.trim().toLowerCase() : "";
-  if (needle.startsWith("dst:")) {
+  for (const side of ["dst", "src"]) {
+    if (!needle.startsWith(`${side}:`)) continue;
     needle = needle.slice(4).trim();
     if (!needle) return null;
-    if (parseIP(needle)) return (r) => r.dst?.toLowerCase() === needle;
-    return (r) => typeof r.dst === "string" && r.dst.toLowerCase().includes(needle);
+    if (parseIP(needle)) return (r) => r[side]?.toLowerCase() === needle;
+    return (r) => typeof r[side] === "string" && r[side].toLowerCase().includes(needle);
   }
+  if (needle === "listed") return (r) => !!listed && (listed.has(r.dst) || (typeof r.src === "string" && listed.has(r.src)));
   if (!needle) return null;
   if (parseIP(needle)) return (r) => r.dst?.toLowerCase() === needle || r.src?.toLowerCase() === needle;
   const has = (v) => typeof v === "string" && v.toLowerCase().includes(needle);
   return (r) => has(r.dst) || has(r.src) || has(r.service) || (r.service_list || []).some(has);
+}
+
+// ---- Patterns tab (spec 2.3) ----
+/** The drill-down's page: at most this many sessions, so a page reads at most this many live documents. */
+export const PATTERN_PAGE = 50;
+const PATTERN_LEVELS = ["likely", "suspected", "possible", "unknown", "no_indication"];
+
+/** Whether the run looked up threat intel with any source on (run.intel.sources, spec 3.3): then the tab lists listed_contact. */
+export function intelOnFor(run) {
+  const sources = Array.isArray(run?.intel?.sources) ? run.intel.sources : [];
+  return sources.some((s) => s && s.status !== "off");
+}
+
+/**
+ * The run's sessions per pattern (spec 2.3): keys (PATTERNS' attack-type rows in table order, then listed_contact when an
+ * intel source was on) and per key its flagged sessions (anomalies whose patterns hold it: results[].patterns, which detect
+ * takes from patternMatches over the anomaly's own signals, as run.patterns counts them; listed_contact from the
+ * anomaly's triage) and its unflagged ones (results[].patterns; listed_contact: a permitted contact with a usable listed
+ * address, results[].intel.o > 0), each {session_id, entity, start, flagged, types, level, score, approved}. approved is
+ * what detect recorded (results[].approved), never the approved list as it is now. age: "before_040" (a run in an older
+ * format: no assessment levels, no counts), "before_050" (a 0.4.x run: flagged sessions from the stored analyses' patterns,
+ * no record of unflagged ones) or null. anomalies_without_pattern counts the anomalies with no attack-type pattern.
+ */
+export function patternIndex(run) {
+  const age = formatOf(run) < FORMAT_VERSION ? "before_040" : run?.patterns ? null : "before_050";
+  const intel = age === null && intelOnFor(run);
+  const keys = [...Object.keys(PATTERNS).filter((k) => k !== "listed_contact"), ...(intel ? ["listed_contact"] : [])];
+  const by = new Map(keys.map((k) => [k, { flagged: [], unflagged: [] }]));
+  const out = { age, intel, keys, by, with_pattern: 0, flagged_with: 0, not_flagged: 0, anomalies_without_pattern: age === "before_040" ? null : 0 };
+  if (age === "before_040") return out;
+  const anomalyById = new Map((run.anomalies || []).map((a) => [a.session_id, a]));
+  const triageKeys = (a) => [...new Set((a?.analysis?.attack_assessment?.patterns || []).map((p) => p?.key).filter((k) => typeof k === "string"))];
+  for (const r of run.results || []) {
+    if (!r || typeof r.session_id !== "string") continue;
+    const flagged = Array.isArray(r.types) && r.types.length > 0;
+    const a = flagged ? anomalyById.get(r.session_id) : null;
+    const own = age ? [] : Array.isArray(r.patterns) ? r.patterns : [];
+    let ks;
+    if (flagged) {
+      const tk = triageKeys(a);
+      ks = age ? tk : [...own, ...(tk.includes("listed_contact") ? ["listed_contact"] : [])];
+    } else ks = [...own, ...(intel && r.intel?.o > 0 ? ["listed_contact"] : [])];
+    ks = [...new Set(ks)].filter((k) => by.has(k));
+    if (flagged && !ks.some((k) => k !== "listed_contact")) out.anomalies_without_pattern++;
+    if (!ks.length) continue;
+    const aa = a?.analysis?.attack_assessment;
+    const e = { session_id: r.session_id, entity: typeof r.entity === "string" ? r.entity : "", start: typeof r.start === "number" ? r.start : null,
+                flagged, types: flagged ? [...r.types] : [],
+                level: flagged ? (typeof aa?.level === "string" ? aa.level : null) : null,
+                score: flagged && typeof aa?.score === "number" ? aa.score : null,
+                // an unflagged session: what detect recorded; an anomaly: its approved-source annotation (it is still scored)
+                approved: flagged ? !!(a?.annotations?.approved_source && !a.annotations.approved_source.expired) : r.approved === true };
+    for (const k of ks) by.get(k)[flagged ? "flagged" : "unflagged"].push(e);
+  }
+  return out;
+}
+
+const bySource = (ea, eb) => (ea < eb ? -1 : ea > eb ? 1 : 0);
+
+/**
+ * The Patterns library (spec 2.3) from patternIndex: a row per key, in its order, at 0 too: flagged (by level), not_flagged
+ * (with hideApproved: without the sessions from approved sources, not_flagged_hidden of them), not_flagged_approved,
+ * sources ("{a} flagged" of them), top_sources (at most 3: flagged first, then by sessions, then the address; patternSummary's
+ * order); a count the run has no record of is null (age), and so is top_sources for a run in an older format. The totals
+ * are the footer's.
+ */
+export function patternLibrary(index, { hideApproved = true } = {}) {
+  const { age } = index;
+  let notFlagged = 0, hiddenAll = 0;
+  const sessions = new Set(), flaggedWith = new Set();
+  const rows = index.keys.map((key) => {
+    const { flagged, unflagged } = index.by.get(key);
+    const shown = hideApproved ? unflagged.filter((e) => !e.approved) : unflagged;
+    const byLevel = Object.fromEntries(PATTERN_LEVELS.map((l) => [l, 0]));
+    const srcs = new Map(); // entity -> [flagged sessions, sessions, the highest level of its flagged sessions]
+    for (const e of flagged) {
+      if (Object.hasOwn(byLevel, e.level)) byLevel[e.level]++;
+      const n = srcs.get(e.entity) || [0, 0, null];
+      n[0]++; n[1]++;
+      if (Object.hasOwn(LEVEL_RANK, e.level) && (n[2] === null || LEVEL_RANK[e.level] > LEVEL_RANK[n[2]])) n[2] = e.level;
+      srcs.set(e.entity, n);
+      sessions.add(e.session_id); flaggedWith.add(e.session_id);
+    }
+    for (const e of shown) {
+      const n = srcs.get(e.entity) || [0, 0, null];
+      n[1]++;
+      srcs.set(e.entity, n);
+      sessions.add(e.session_id);
+    }
+    const ranked = [...srcs].sort(([ea, a], [eb, b]) => (a[0] === 0) - (b[0] === 0) || b[1] - a[1] || bySource(ea, eb));
+    const approved = unflagged.filter((e) => e.approved).length;
+    // the chart's bar: its source IPs by the highest level of their flagged sessions with the pattern, else not flagged
+    const sourcesBy = Object.fromEntries([...PATTERN_LEVELS, "not_flagged"].map((l) => [l, 0]));
+    for (const [, n] of srcs) sourcesBy[n[0] ? n[2] ?? "unknown" : "not_flagged"]++;
+    return {
+      key, flagged: age === "before_040" ? null : flagged.length, flagged_by_level: byLevel,
+      not_flagged: age ? null : shown.length, not_flagged_hidden: age ? 0 : unflagged.length - shown.length,
+      not_flagged_approved: age ? null : approved,
+      sources: age ? null : srcs.size, flagged_sources: age === "before_040" ? null : ranked.filter(([, n]) => n[0]).length,
+      // none known for a run in an older format (no assessment levels): null, never an empty list ("none")
+      top_sources: age === "before_040" ? null : ranked.slice(0, 3).map(([ip, n]) => ({ ip, flagged: n[0], sessions: n[1] })),
+      sources_by_level: age ? null : sourcesBy,
+    };
+  });
+  // the sessions (each once) and how many of the unflagged ones were left out
+  const unflaggedIds = new Set(), hiddenIds = new Set();
+  // (an anomaly's approved flag is its annotation: Hide approved sources leaves out unflagged sessions only)
+  for (const key of index.keys) {
+    for (const e of index.by.get(key).unflagged) {
+      if (hideApproved && e.approved) hiddenIds.add(e.session_id); else unflaggedIds.add(e.session_id);
+    }
+  }
+  notFlagged = unflaggedIds.size; hiddenAll = hiddenIds.size;
+  return {
+    rows, age, intel: index.intel, hideApproved: !!hideApproved,
+    totals: { with_pattern: age ? null : sessions.size, flagged_with: age === "before_040" ? null : flaggedWith.size,
+              not_flagged: age ? null : notFlagged, not_flagged_hidden: age ? 0 : hiddenAll, anomalies_without_pattern: index.anomalies_without_pattern },
+  };
+}
+
+/**
+ * One pattern's drill-down list (spec 2.3): its flagged sessions first (level, then score, highest first), then its
+ * unflagged ones by start (with hideApproved: without those from approved sources).
+ */
+export function patternSessions(index, key, { hideApproved = true } = {}) {
+  const e = index.by.get(key);
+  if (!e) return [];
+  const rank = (l) => (Object.hasOwn(LEVEL_RANK, l) ? LEVEL_RANK[l] : -1);
+  const tie = (a, b) => (a.start ?? 0) - (b.start ?? 0) || bySource(a.session_id, b.session_id);
+  const flagged = [...e.flagged].sort((a, b) => rank(b.level) - rank(a.level) || (b.score ?? -1) - (a.score ?? -1) || tie(a, b));
+  const unflagged = (hideApproved ? e.unflagged.filter((x) => !x.approved) : [...e.unflagged]).sort(tie);
+  return [...flagged, ...unflagged];
+}
+
+/**
+ * A drill-down row's first evidence line for the pattern, and why there is none: {evidence, evidence_reason}. An anomaly's
+ * comes from its triage (the pattern's own evidence; reason "no_line" when the triage holds none for the pattern). An
+ * unflagged session's comes from patternMatches over its live document's signals and features: reason "not_read" when no
+ * document was read for it (`read` false: listed_contact, which a listing feeds, not the signals; the session panel's
+ * Threat intel section shows it), "not_found" when the document is not stored, "no_match" when the stored document holds
+ * no match for the pattern (another browser tab's newer run replaced the live documents).
+ */
+export function sessionEvidence(e, key, anomaly, doc, { read = true } = {}) {
+  const first = (ev) => (Array.isArray(ev) ? ev.find((x) => typeof x === "string" && x) ?? null : null);
+  const of = (text, reason) => (text ? { evidence: text, evidence_reason: null } : { evidence: null, evidence_reason: reason });
+  if (e.flagged) {
+    const p = (anomaly?.analysis?.attack_assessment?.patterns || []).find((x) => x?.key === key);
+    return of(first(p?.evidence), "no_line");
+  }
+  if (!read) return of(null, "not_read");
+  if (!doc || typeof doc !== "object") return of(null, "not_found");
+  let text = null;
+  try { text = Array.isArray(doc.signals) ? first(patternMatches(doc.signals, doc.features || {}).find((m) => m.key === key)?.evidence) : null; } catch { text = null; }
+  return of(text, "no_match");
+}
+
+/**
+ * The Catalogue view (spec 2.3, 3.9): the catalogue rows with, for a row with a signal, this run's sessions carrying it
+ * (flagged / not flagged, from results[].signals), and the current Settings value of each threshold it names.
+ */
+export function patternCatalogue(run, cfg) {
+  const counts = new Map();
+  for (const r of run?.results || []) {
+    const flagged = Array.isArray(r?.types) && r.types.length > 0;
+    for (const k of new Set(Array.isArray(r?.signals) ? r.signals : [])) {
+      const c = counts.get(k) || { flagged: 0, not_flagged: 0 };
+      c[flagged ? "flagged" : "not_flagged"]++;
+      counts.set(k, c);
+    }
+  }
+  const rows = CATALOGUE.rows.map((row) => ({
+    ...row, thresholds: (row.config || []).map((k) => [k, cfg?.[k] ?? null]),
+    run: row.signal ? counts.get(row.signal) || { flagged: 0, not_flagged: 0 } : null,
+  }));
+  return { rows, pattern_gaps: CATALOGUE.pattern_gaps, routine_patterns: CATALOGUE.routine_patterns };
 }
 
 /** Nearest-rank percentiles (q 0.5, 0.9, 0.99) and the maximum of a list of numbers: {p50, p90, p99, max, n}; nulls below 20 values. */
@@ -494,7 +677,8 @@ export class EngineHost {
 
   /** Dispatch an RPC call; one long operation at a time. */
   async call(method, args = {}) {
-    const quick = new Set(["status", "sessionDetail", "neighbours", "query", "vdbStats", "getSpl", "prompt", "destinations", "dispositions", "setDisposition"]);
+    const quick = new Set(["status", "sessionDetail", "neighbours", "query", "vdbStats", "getSpl", "prompt", "destinations", "dispositions", "setDisposition",
+      "threatSummary", "threatSources", "threatSource", "threatAddresses", "threatAddress", "threatExport", "patterns"]);
     if (typeof this[`rpc_${method}`] !== "function") throw new Error(`unknown method ${method}`);
     if (!quick.has(method)) {
       if (this.busy) throw new Error(`busy with ${this.busy}`);
@@ -582,6 +766,8 @@ export class EngineHost {
     // analyst dispositions per session id, kept across runs (session ids are stable for the same data)
     this.dispositions = cleanDispositions(await this.db.getValue("dispositions"));
     this.destCache = new Map(); // the Destinations view's sorted rows of the last run (rpc_destinations)
+    this.threatCache = null; // Threat IPs: the last run's per-source rollup and its sorted rows (threatState)
+    this.patternCache = null; // Patterns: the last run's pattern index and its drill-down lists (patternState)
     if (splunk) this.splunk = new SplunkClient(splunk);
     const future = this.futureFormat();
     if (future) {
@@ -1443,6 +1629,11 @@ export class EngineHost {
     const fpById = new Map(report.fingerprints.map((fp) => [fp.session_id, fp]));
     const aggById = new Map(aggs.map((a) => [a.session_id, a]));
     const anomalyById = new Map(report.anomalies.map((a) => [a.session_id, a]));
+    // new vs baseline (Threat IPs): each source IP's standing in the baseline as detection compared it, taken before learning
+    // replaces the profiles; with the baseline's Sources setting (none recorded: internal) and min_history, so the classes stay
+    // those of detection whatever the baseline or Settings become
+    const sourceBaseline = sourceBaselineOf(aggs.map((a) => a.entity), this.profiles);
+    const sourceBaselineParams = { sources: this.baselineInfo?.session_params?.sources === "all" ? "all" : "internal", min_history: this.cfg.min_history };
 
     let learned = 0;
     if (learn && paramDiffs.length) {
@@ -1499,6 +1690,7 @@ export class EngineHost {
       score_hist: histogram(scores, { bins: 50, lo: Math.min(0, minOf(scores)), hi: 1 }),
       // per pattern: anomalies and unflagged sessions with it (results[].patterns holds each session's keys)
       patterns: report.patterns,
+      source_baseline: sourceBaseline, source_baseline_params: sourceBaselineParams,
     };
     // live collection: every analysed session, for neighbour search and the
     // embedding map; saved together with the run (the last run wins across tabs)
@@ -1514,6 +1706,8 @@ export class EngineHost {
     this.live = live;
     this.runAggs = aggById;
     this.destCache = new Map();
+    this.threatCache = null;
+    this.patternCache = null;
     this.log(`Detection: ${report.sessions} sessions, ${report.anomalies.length} anomalies${learned ? `, ${learned} clean sessions learned` : ""}`);
     return { summary: this.runSummary(), run: this.run };
   }
@@ -1663,10 +1857,171 @@ export class EngineHost {
     else rows = destinationRows(this.runAggs.values(), new Set(this.run.anomalies.map((a) => a.session_id)), { kind, scope });
     this.destCache.set(key, rows);
     while (this.destCache.size > 2) this.destCache.delete(this.destCache.keys().next().value);
-    const hit = destinationFilter(q);
+    const hit = destinationFilter(q, { listed: listedSetOf(this.run) });
     const matched = hit ? rows.filter(hit) : rows;
     const n = Number.isInteger(limit) && limit > 0 ? limit : 500;
     return { rows: matched.slice(0, n), total: matched.length, kind, scope };
+  }
+
+  // ------------------------------------------------------------------ Threat IPs
+  /**
+   * The last run's Threat IPs state (threats.js): the run it is of (`run`: every threat RPC reads this, never this.run, so an
+   * answer that waits for a read while a detection or a clear ends is still of one run), its per-source rollup, the summary
+   * per scope, the sorted source rows per (sort, dir) with the two used last kept (as the Destinations lists), the listed and
+   * rare addresses per scope and the source IPs that contacted an address. Built at the first call for a run; dropped with
+   * the run, a new run and a reload. Each answer carries `at`, the run's time, so the page can tell answers of another run.
+   */
+  threatState() {
+    if (!this.run) throw new Error("run a detection first");
+    if (this.threatCache?.at !== this.run.at) {
+      this.threatCache = { at: this.run.at, run: this.run, roll: threatRollup(this.run, this.runAggs.values(), this.cfg), summaries: new Map(),
+                           sorted: new Map(), addresses: new Map(), contacted: new Map() };
+    }
+    return this.threatCache;
+  }
+
+  /** The scope asked for, else the default: every source IP when the run analysed external ones, else the internal ones. */
+  threatScope(st, scope) {
+    const sc = scope ?? (st.roll.hasExternal ? "all" : "internal");
+    if (!SCOPES.includes(sc)) throw new Error(`unknown scope ${sc}`);
+    return sc;
+  }
+
+  /** The source rows of a filter in the order asked for (threats.js sortSources, filterSources). */
+  threatRows(st, { show = "flagged_or_intel", q = "", chips = [], sort = "default", dir = "desc", scope = null } = {}) {
+    if (dir !== "asc" && dir !== "desc") throw new Error(`unknown sort direction ${dir}`);
+    const key = `${sort}|${dir}`;
+    let rows = st.sorted.get(key);
+    if (rows) st.sorted.delete(key); // re-inserted below: most recently used last
+    else rows = sortSources(st.roll.rows, sort, dir);
+    st.sorted.set(key, rows);
+    while (st.sorted.size > 2) st.sorted.delete(st.sorted.keys().next().value);
+    const contacted = (address) => {
+      if (!st.contacted.has(address)) {
+        st.contacted.set(address, contactedBy(st.roll, st.run, address));
+        while (st.contacted.size > 8) st.contacted.delete(st.contacted.keys().next().value);
+      }
+      return st.contacted.get(address);
+    };
+    return filterSources(rows, { scope: this.threatScope(st, scope), show, q, chips, contacted });
+  }
+
+  /** A row as served: with its current tags (Settings: approved sources, asset roles) and its sessions' dispositions. */
+  servedThreatRow(st, row, dispositions) {
+    return { ...row, tags: tagsOf(row, this.cfg, st.roll), dispositions: dispositionCounts(st.roll, row.ip, dispositions) };
+  }
+
+  /** Threat IPs: the tiles, the activity series, the change line and the notes of the last run, for a scope. */
+  async rpc_threatSummary({ scope = null } = {}) {
+    const st = this.threatState();
+    const sc = this.threatScope(st, scope);
+    if (!st.summaries.has(sc)) st.summaries.set(sc, summaryOf(st.roll, st.run, sc));
+    return { ...st.summaries.get(sc), at: st.at };
+  }
+
+  /** Threat IPs: a page of the source table (offset, limit) for a Show option, search text, chips, sort and scope. */
+  async rpc_threatSources({ show, q, chips, sort, dir, scope, offset = 0, limit = 500 } = {}) {
+    const st = this.threatState();
+    const rows = this.threatRows(st, { show, q, chips, sort, dir, scope }), sc = this.threatScope(st, scope);
+    const from = Number.isInteger(offset) && offset > 0 ? offset : 0, n = Number.isInteger(limit) && limit > 0 ? limit : 500;
+    const disp = await this.readDispositions(); // st only from here on: a run may end or be cleared meanwhile
+    return { rows: rows.slice(from, from + n).map((r) => this.servedThreatRow(st, r, disp)), total: rows.length, offset: from, scope: sc, at: st.at };
+  }
+
+  /** Threat IPs: one source IP's panel (threats.js sourcePanel), with its raw-events search. */
+  async rpc_threatSource({ ip } = {}) {
+    const st = this.threatState();
+    if (typeof ip !== "string" || !st.roll.byIp.has(ip)) throw new Error(`unknown source IP ${ip}`);
+    // everything of the run before the dispositions read: a run may end or be cleared meanwhile
+    const rescored = !!st.run.source?.rescored;
+    const spl = st.roll.byIp.get(ip).contact_only ? null : buildRawEventsSpl(this.cfg, ip, this.drillSource("live"));
+    const disp = await this.readDispositions();
+    const p = sourcePanel(st.roll, ip, disp);
+    return { ...p, row: this.servedThreatRow(st, p.row, disp), rescored, spl, at: st.at };
+  }
+
+  /** Threat IPs: a page of the listed and rare addresses (at most 2,000 built; `more` the rest) for a search text and scope. */
+  async rpc_threatAddresses({ q = "", scope = null, offset = 0, limit = 500 } = {}) {
+    const st = this.threatState();
+    const sc = this.threatScope(st, scope);
+    if (!st.addresses.has(sc)) st.addresses.set(sc, addressRows(st.roll, st.run, sc));
+    const all = st.addresses.get(sc), hit = addressSearch(q);
+    const rows = hit ? all.rows.filter(hit) : all.rows;
+    const from = Number.isInteger(offset) && offset > 0 ? offset : 0, n = Number.isInteger(limit) && limit > 0 ? limit : 500;
+    return { rows: rows.slice(from, from + n), total: rows.length, more: all.more, offset: from, scope: sc, at: st.at };
+  }
+
+  /** Threat IPs: one listed or rare address's hits (threats.js addressHits). */
+  async rpc_threatAddress({ address } = {}) {
+    const st = this.threatState();
+    if (typeof address !== "string" || !address) throw new Error("no address");
+    return { address, hits: addressHits(st.roll, st.run, address), at: st.at };
+  }
+
+  /** Threat IPs: the CSV of every row of the current filter and order: the source table (what "sources") or the addresses. */
+  async rpc_threatExport({ what = "sources", show, q, chips, sort, dir, scope } = {}) {
+    const st = this.threatState();
+    if (what === "addresses") {
+      const sc = this.threatScope(st, scope);
+      if (!st.addresses.has(sc)) st.addresses.set(sc, addressRows(st.roll, st.run, sc));
+      const hit = addressSearch(q), rows = st.addresses.get(sc).rows;
+      return { text: addressesCsv(hit ? rows.filter(hit) : rows), mime: "text/csv", at: st.at };
+    }
+    if (what !== "sources") throw new Error(`unknown export ${what}`);
+    const rows = this.threatRows(st, { show, q, chips, sort, dir, scope });
+    const disp = await this.readDispositions(); // st only from here on
+    return { text: sourcesCsv(rows.map((r) => this.servedThreatRow(st, r, disp))), mime: "text/csv", at: st.at };
+  }
+
+  // ------------------------------------------------------------------ Patterns
+  /**
+   * The last run's Patterns state: the run it is of (`run`: rpc_patterns reads this, never this.run, so an answer that
+   * waits for the documents' read while a detection or a clear ends is still of one run), its pattern index
+   * (patternIndex) and the drill-down lists per (pattern, Hide approved sources), the two used last kept. Built at the
+   * first call for a run; dropped with the run, a new run and a reload.
+   */
+  patternState() {
+    if (!this.run) throw new Error("run a detection first");
+    if (this.patternCache?.at !== this.run.at) this.patternCache = { at: this.run.at, run: this.run, index: patternIndex(this.run), lists: new Map() };
+    return this.patternCache;
+  }
+
+  /**
+   * The Patterns tab (spec 2.3), from run.patterns, run.results and run.anomalies: view "library" (the pattern rows and the
+   * footer's totals), "sessions" (one pattern's drill-down: a page of at most 50 sessions from offset, flagged first, with
+   * the first evidence line of each, or the reason for none (sessionEvidence): an anomaly's from its triage, an unflagged
+   * session's from its live document, so a page reads at most 50 documents) or "catalogue" (the detection catalogue with this run's sessions per signal and the
+   * current thresholds). hideApproved (on by default) leaves the unflagged sessions from approved sources out of the
+   * not-flagged counts and the drill-down, and names how many. Each answer carries `at`, the run's time.
+   */
+  async rpc_patterns({ view = "library", key = null, offset = 0, limit = PATTERN_PAGE, hideApproved = true } = {}) {
+    const st = this.patternState();
+    const hide = hideApproved !== false;
+    if (view === "library") return { ...patternLibrary(st.index, { hideApproved: hide }), at: st.at };
+    if (view === "catalogue") return { ...patternCatalogue(st.run, this.cfg), at: st.at };
+    if (view !== "sessions") throw new Error(`unknown patterns view ${view}`);
+    if (!st.index.keys.includes(key)) throw new Error(`unknown pattern ${key}`);
+    const lk = `${key}|${hide}`;
+    let list = st.lists.get(lk);
+    if (list) st.lists.delete(lk); // re-inserted below: most recently used last
+    else list = patternSessions(st.index, key, { hideApproved: hide });
+    st.lists.set(lk, list);
+    while (st.lists.size > 2) st.lists.delete(st.lists.keys().next().value);
+    const from = Number.isInteger(offset) && offset > 0 ? offset : 0;
+    const n = Number.isInteger(limit) && limit > 0 ? Math.min(limit, PATTERN_PAGE) : PATTERN_PAGE;
+    const page = list.slice(from, from + n);
+    // the unflagged sessions' evidence: their live documents hold their signals and features (docOf in rpc_detect);
+    // listed_contact's are not read (a listing is not in the signals)
+    const read = key !== "listed_contact";
+    const ids = read ? page.filter((e) => !e.flagged).map((e) => e.session_id) : [];
+    const docs = ids.length ? await this.db.getDocs("live", ids) : [];
+    const docById = new Map(ids.map((sid, i) => [sid, docs[i]]));
+    const anomalyById = new Map(st.run.anomalies.map((a) => [a.session_id, a]));
+    const rows = page.map((e) => ({ ...e, ...sessionEvidence(e, key, e.flagged ? anomalyById.get(e.session_id) : null, docById.get(e.session_id), { read }) }));
+    const hidden = hide ? st.index.by.get(key).unflagged.filter((e) => e.approved).length : 0;
+    // its source IPs in the list's order (flagged first), for "Show in network graph"
+    const sources = [...new Set(list.map((e) => e.entity))];
+    return { key, rows, total: list.length, offset: from, limit: n, hidden, sources, age: st.index.age, at: st.at };
   }
 
   // ------------------------------------------------------------------ vector DB queries
@@ -1691,7 +2046,11 @@ export class EngineHost {
     const accepted = this.accepted(sessionId) ? { at: (await this.db.getDoc("baseline", sessionId))?.accepted_at ?? null } : null;
     // the thresholds the run compared the session with (the session panel's Result line)
     const thresholds = name === "live" ? this.run?.thresholds ?? null : null;
-    return { collection: name, doc, anomaly, neighbours, clusterEvidence, accepted, thresholds,
+    // an unflagged session of the run with pattern matches (listed, not assessed): its keys and whether detect found it
+    // from an approved source (recorded on the result, as run.patterns counted it)
+    const result = name === "live" && this.run?.patterns ? this.run.results.find((r) => r.session_id === sessionId) : null;
+    const listed = result && !result.types?.length && result.patterns?.length ? { patterns: [...result.patterns], approved: result.approved === true } : null;
+    return { collection: name, doc, anomaly, neighbours, clusterEvidence, accepted, thresholds, listed,
              spl: buildRawEventsSpl(this.cfg, doc?.entity || sessionId.split("@")[0], this.drillSource(name)) };
   }
 
@@ -1786,10 +2145,10 @@ export class EngineHost {
   }
 
   // ------------------------------------------------------------------ visual data
-  async rpc_graph({ scope = "anomalies", entity = null, maxSessions = 2500, layout = "force", iterations = 300 }) {
+  async rpc_graph({ scope = "anomalies", entity = null, entities = null, maxSessions = 2500, layout = "force", iterations = 300 }) {
     if (!this.run) throw new Error("run a detection first");
     const data = buildGraph(this.run, this.runAggs, {
-      scope, entity, maxSessions, peerPopularity: (dst) => this.profiles.peerPopularity(dst, null),
+      scope, entity, entities, maxSessions, peerPopularity: (dst) => this.profiles.peerPopularity(dst, null),
     });
     data.pos = layout === "columns" ? columnsLayout(data)
       : forceLayout(data, { iterations, onProgress: (d, n, p) => this.progress("graph", d, n, p) });
@@ -1944,7 +2303,7 @@ export class EngineHost {
     if (what === "run") {
       await this.db.drop("live");
       this.live = new SparseVectorStore({ name: "live" });
-      this.run = null; this.runAggs = new Map(); this.destCache = new Map();
+      this.run = null; this.runAggs = new Map(); this.destCache = new Map(); this.threatCache = null; this.patternCache = null;
       await this.db.delValue("run"); await this.db.delValue("run_aggs");
     } else {
       await this.db.clearAll();

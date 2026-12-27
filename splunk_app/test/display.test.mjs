@@ -1,6 +1,6 @@
 // 0.4.1's display fixes, checked in node: the similarity histograms' chart option as ECharts itself lays it out (its
 // server-side renderer, the bars' drawn heights in px), the Sessions over time chart's threshold lines and their key, the
-// Network graph's label placement, and the line over a table wider than its box. What a browser draws is measured by
+// Network graph's label placement, and the line over a table wider than its box; 0.5.0's Source IPs per pattern chart. What a browser draws is measured by
 // tools/ui_layout_check.cjs (npm run check:layout) in Chromium; the page's rendered parts by forms.test.mjs.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
@@ -9,14 +9,16 @@ import { newPage, loadUi } from "./_dom.mjs";
 import { placeLabels, placeLabelsWithStats, LABEL_SIDES, PLACE_BUDGET, segmentHits } from "../src/ui/graphlabels.js";
 import { timelineThresholdKeys } from "../src/ui/triage.js";
 import { fmtNum } from "../src/ui/format.js";
+import { PATTERNS } from "../src/engine/analyst.js";
 
 const VARS = { "--surface-1": "#ffffff", "--text-primary": "#1d1d1f", "--text-secondary": "#5b5b66", "--series-1": "#2a78d6" };
-let ui;
+let ui, patUi;
 before(async () => {
   newPage();
   // the theme's colours (charts.jsx's themeVars reads them from the page's computed style)
   globalThis.getComputedStyle = () => ({ getPropertyValue: (n) => VARS[n] ?? "#808080" });
   ui = await loadUi({ "./charts.jsx": ["histogramOption", "timelineOption", "LOG_AXIS_MIN"], "./components.jsx": ["columnsOutOfView", "scrollHintText"] });
+  patUi = await loadUi({ "./views/patterns.jsx": ["patternChartOption"] }, { views: ["patterns"] });
   // ECharts measures text with a canvas, which node has not: 7 px a character
   echarts.setPlatformAPI({ measureText: (text) => ({ width: String(text).length * 7 }) });
 }, { timeout: 120_000 });
@@ -280,4 +282,76 @@ test("a table wider than its box: the line over it names the columns out of view
   // a column within a pixel of the edge is in view; a table that fits says nothing
   assert.deepEqual(ui.columnsOutOfView({ left: 10, right: 100 }, [{ label: "x", left: 9.5, right: 100.8 }]), []);
   assert.equal(ui.scrollHintText([]), "");
+});
+
+test("Source IPs per pattern (0.5.0): a bar per pattern in the library's order, stacked by level and a hatched \"not flagged\" segment; each bar's drawn length follows its source IPs", () => {
+  const T = { surface: "#ffffff", text: "#1d1d1f", text2: "#5b5b66", grid: "#e5e5ea", axis: "#c7c7cc", base: "#8e8e93",
+              critical: "#c0392b", serious: "#d35400", warning: "#b7950b" };
+  const lv = (likely, suspected, possible, nf) => ({ likely, suspected, possible, unknown: 0, no_indication: 0, not_flagged: nf });
+  const rows = [
+    { key: "horizontal_scanning", sources: 3, sources_by_level: lv(3, 0, 0, 0) },
+    { key: "management_service_access", sources: 58, sources_by_level: lv(3, 0, 0, 55) },
+    { key: "vertical_scanning", sources: 0, sources_by_level: lv(0, 0, 0, 0) },
+    { key: "command_and_control", sources: 12, sources_by_level: lv(1, 4, 2, 5) },
+  ];
+  const option = patUi.patternChartOption({ rows, t: T });
+  assert.deepEqual(option.yAxis.data, rows.map((r) => PATTERNS[r.key][0]));
+  assert.equal(option.yAxis.data[1], "new management-service access");
+  assert.deepEqual(option.series.map((x) => x.name), ["likely", "suspected", "possible", "unknown", "no indication", "not flagged"]);
+  assert.ok(option.series.every((x) => x.stack === "sources" && x.type === "bar"));
+  const nf = option.series.at(-1);
+  assert.ok(nf.itemStyle.decal, "the not-flagged segment is hatched (not colour alone)");
+  assert.equal(nf.itemStyle.borderType, "dashed");
+  assert.deepEqual(option.series.slice(0, 3).map((x) => x.itemStyle.color), [T.critical, T.serious, T.warning]);
+  // each bar's segments add up to its source IPs
+  rows.forEach((r, i) => assert.equal(option.series.reduce((n, x) => n + (x.data[i] ?? 0), 0), r.sources, r.key));
+  // laid out by ECharts: the stacked length of each bar is in proportion to its source IPs; a pattern at 0 draws nothing
+  const c = echarts.init(null, null, { renderer: "svg", ssr: true, width: 600, height: 240 });
+  try {
+    c.setOption(option);
+    const len = rows.map((_, i) => option.series.reduce((n, _x, k) => n + Math.abs(c.getModel().getSeriesByIndex(k).getData().getItemLayout(i)?.width || 0), 0));
+    assert.equal(len[2], 0);
+    assert.ok(Math.abs(len[1] / len[0] - 58 / 3) < 0.5, `58 against 3 source IPs: ${len[1]} px against ${len[0]} px`);
+    assert.ok(Math.abs(len[3] / len[0] - 12 / 3) < 0.2, `12 against 3: ${len[3]} px against ${len[0]} px`);
+    const texts = c.getZr().storage.getDisplayList(true).filter((el) => el.style?.text).map((el) => el.style.text);
+    assert.ok(texts.includes("not flagged") && texts.includes("likely"), "the legend names the segments");
+    assert.ok(texts.includes("source IPs"));
+  } finally { c.dispose(); }
+});
+
+test("Source IPs per pattern: a segment at 0 is no data, so nothing is drawn for it (at 0 the not-flagged segment's dashed border drew a tick at the bar's end, and a bar at 0 one at the axis); the tooltip still reads 0 for it", () => {
+  const T = { surface: "#ffffff", text: "#1d1d1f", text2: "#5b5b66", grid: "#e5e5ea", axis: "#c7c7cc", base: "#8e8e93",
+              critical: "#c0392b", serious: "#d35400", warning: "#b7950b" };
+  const KEYS = ["likely", "suspected", "possible", "unknown", "no_indication", "not_flagged"];
+  const lv = (likely, suspected, possible, nf) => ({ likely, suspected, possible, unknown: 0, no_indication: 0, not_flagged: nf });
+  const rows = [
+    { key: "horizontal_scanning", sources: 3, sources_by_level: lv(3, 0, 0, 0) },
+    { key: "management_service_access", sources: 58, sources_by_level: lv(3, 0, 0, 55) },
+    { key: "vertical_scanning", sources: 0, sources_by_level: lv(0, 0, 0, 0) },
+    { key: "exfiltration", sources: 2, sources_by_level: lv(0, 0, 0, 2) },
+  ];
+  const option = patUi.patternChartOption({ rows, t: T });
+  assert.deepEqual(option.series.map((x) => x.data.map((v) => v ?? 0)), KEYS.map((k) => rows.map((r) => r.sources_by_level[k])), "the numbers, a 0 as no data");
+  const c = echarts.init(null, null, { renderer: "svg", ssr: true, width: 600, height: 240 });
+  try {
+    c.setOption(option);
+    let drawn = 0;
+    option.series.forEach((x, k) => {
+      const data = c.getModel().getSeriesByIndex(k).getData();
+      rows.forEach((r, i) => {
+        const v = r.sources_by_level[KEYS[k]], el = data.getItemGraphicEl(i);
+        if (v) { assert.ok(el && Math.abs(el.shape.width) > 0, `${x.name} of ${r.key} (${v}) is drawn`); drawn++; }
+        else assert.ok(!el, `${x.name} of ${r.key} at 0: nothing drawn (${el ? `a ${el.shape?.width} px rect, stroke ${el.style?.stroke}` : ""})`);
+      });
+    });
+    assert.equal(drawn, 4, "one element per non-zero segment");
+    // and in what the renderer draws: no rect with the not-flagged segment's dashed border outside its 2 non-zero bars
+    const dashed = c.getZr().storage.getDisplayList(true).filter((el) => el.type === "rect" && el.style?.lineDash && el.style?.stroke === T.text2);
+    assert.equal(dashed.length, 2, `dashed rects: ${dashed.length}`);
+  } finally { c.dispose(); }
+  // the tooltip reads a segment at 0 as 0, not as ECharts' "-" for no data
+  assert.equal(option.tooltip.valueFormatter(null), "0");
+  assert.equal(option.tooltip.valueFormatter(undefined), "0");
+  assert.equal(option.tooltip.valueFormatter(55), "55");
+  assert.equal(option.tooltip.valueFormatter(1234), "1,234");
 });

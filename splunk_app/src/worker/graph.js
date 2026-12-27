@@ -12,10 +12,12 @@ const peerKey = (p) => `p:${p}`;
 /**
  * run: {results: [{session_id, entity, nn_score, types, cluster, signals}], anomalies, clusters}
  * aggs: Map(session id -> SessionAgg)
- * opts: {scope: "anomalies"|"all"|"entity", entity, maxSessions, peerPopularity(dst) -> int, minFlows}
+ * opts: {scope: "anomalies"|"all"|"entity"|"entities", entity, entities (scope "entities": at most ENTITIES_MAX source IPs,
+ * the first ones by the list's order), maxSessions, peerPopularity(dst) -> int, minFlows}
  */
+export const ENTITIES_MAX = 50;
 export function buildGraph(run, aggs, opts = {}) {
-  const { scope = "anomalies", entity = null, maxSessions = 3000, peerPopularity = null, minFlows = 1,
+  const { scope = "anomalies", entity = null, entities = null, maxSessions = 3000, peerPopularity = null, minFlows = 1,
           includeSimilarity = true } = opts;
   let picked = run.results;
   if (scope === "anomalies") {
@@ -23,6 +25,9 @@ export function buildGraph(run, aggs, opts = {}) {
     picked = run.results.filter((r) => hosts.has(r.entity)); // anomalous hosts with their normal sessions for contrast
   } else if (scope === "entity" && entity) {
     picked = run.results.filter((r) => r.entity === entity);
+  } else if (scope === "entities") {
+    const want = new Set((Array.isArray(entities) ? entities : []).filter((x) => typeof x === "string").slice(0, ENTITIES_MAX));
+    picked = run.results.filter((r) => want.has(r.entity));
   }
   const dropped = Math.max(0, picked.length - maxSessions);
   if (dropped) {

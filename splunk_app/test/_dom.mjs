@@ -223,6 +223,34 @@ export async function click(el) {
   el.dispatchEvent(event("click", el));
   await settle();
 }
+/**
+ * The elements Tab reaches inside `root`, in order (sequential focus navigation; the page sets no positive tabindex):
+ * buttons, fields, links with an href and elements with tabindex >= 0, not disabled, not hidden; tabindex -1 is left out.
+ */
+export function tabOrder(root) {
+  const out = [];
+  const walk = (n) => {
+    if (n.nodeType !== 1 || n.hasAttribute("hidden")) return;
+    const ti = n.getAttribute("tabindex") ?? n.getAttribute("tabIndex");
+    const native = ["button", "input", "select", "textarea"].includes(n.localName) || (n.localName === "a" && n.hasAttribute("href"));
+    if (!n.disabled && (ti !== null ? Number(ti) >= 0 : native) && n.getAttribute("type") !== "hidden") out.push(n);
+    for (const c of n.childNodes) walk(c);
+  };
+  walk(root);
+  return out;
+}
+/**
+ * A key pressed while `el` has the focus: keydown (it bubbles), then what a browser does by default: Enter or Space on a
+ * button clicks it. Then the renders it causes.
+ */
+export async function press(el, key) {
+  if (!el) throw new Error("press: no element");
+  el.focus();
+  const ev = event("keydown", el, { key });
+  el.dispatchEvent(ev);
+  if (!ev.defaultPrevented && el.localName === "button" && !el.disabled && (key === "Enter" || key === " ")) el.dispatchEvent(event("click", el));
+  await settle();
+}
 /** Lets the renders already queued run (Preact renders in a microtask), not the effects (at the next timeout). */
 export async function microtasks(n = 5) {
   for (let i = 0; i < n; i++) await Promise.resolve();
@@ -279,11 +307,12 @@ export async function choose(el, value) {
 // are; views: [...] keeps those named as they are
 // too (with charts: "stub"; the Network graph's sigma.js renderer then throws as without WebGL2, so the view shows its
 // layout's counts and its "needs WebGL2" box)
-const STUB_VIEWS = { overview: "OverviewView", destinations: "DestinationsView", graph: "GraphView", map: "MapView", vdb: "VectorDbView" };
+const STUB_VIEWS = { overview: "OverviewView", patterns: "PatternsView", destinations: "DestinationsView", graph: "GraphView", map: "MapView",
+                     vdb: "VectorDbView" };
 const viewStubs = (real = []) => ({
   name: "fortiprint-test-view-stubs",
   setup(b) {
-    b.onResolve({ filter: /^\.\/views\/(overview|destinations|graph|map|vdb)\.jsx$/ }, (a) => {
+    b.onResolve({ filter: /^\.\/views\/(overview|patterns|destinations|graph|map|vdb)\.jsx$/ }, (a) => {
       const view = a.path.match(/views\/(\w+)\.jsx$/)[1];
       return a.importer.endsWith("app.jsx") && !real.includes(view) ? { path: view, namespace: "fp-stub" } : undefined;
     });

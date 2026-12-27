@@ -12,15 +12,17 @@
 // to the views' handlers that breaks them fails here, not only a change to the source text.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
-import { newPage, loadUi, settle, microtasks, click, type, leave, toggle, choose, chooseFiles, byText, fieldIn, find, findAll, accessibleName, closePages } from "./_dom.mjs";
+import { newPage, loadUi, settle, microtasks, click, type, leave, toggle, choose, chooseFiles, byText, fieldIn, find, findAll, accessibleName, closePages,
+         tabOrder, press } from "./_dom.mjs";
 import { startWatchdog } from "./_watchdog.mjs";
 import { makeConfig, parseApprovedSources, parseAssetRoles } from "../src/engine/config.js";
 import { dataFields, DATA_SAME, draftOf, editDraft, followStored, savedElsewhere, sameNumber } from "../src/ui/drafts.js";
 import { settingsFields, SETTINGS_SAME, SAVED_ELSEWHERE_ID, savedElsewhereNote, UNSAVED_SETTINGS, FORM_LABEL } from "../src/ui/settingsform.js";
-import { tuneParams, DISPOSITION_SHORT } from "../src/ui/triage.js";
+import { tuneParams, DISPOSITION_SHORT, REASON, NOT_FLAGGED_TITLE, ROUTINE_HELP, NOT_FLAGGED_SESSION, patternMeta, CATALOGUE, EVIDENCE_REASON } from "../src/ui/triage.js";
+import { PATTERNS } from "../src/engine/analyst.js";
 import { placeLabels, LABEL_SIDES } from "../src/ui/graphlabels.js";
 import { fmtTime } from "../src/ui/format.js";
-import { EngineHost } from "../src/worker/host.js";
+import { EngineHost, patternIndex, patternLibrary, patternSessions, sessionEvidence } from "../src/worker/host.js";
 import { QUICK_CALLS, busyText } from "../src/ui/busy.js";
 import { VectorDB } from "../src/vdb/db.js";
 import { MemoryBackend } from "../src/vdb/storage.js";
@@ -43,7 +45,7 @@ const LIMIT = { timeout: 30_000 }, LIMIT_SLOW = { timeout: 60_000 };
 // next test or keeps the file running.
 startWatchdog({ file: "test/forms.test.mjs", stop: () => closePages({ now: true }), cleanup: () => closePages() });
 
-let ui, appUi, mapUi, pageUi, hookUi, overviewUi, graphUi;
+let ui, appUi, mapUi, pageUi, hookUi, overviewUi, graphUi, patternsUi;
 before(async () => {
   ui = await loadUi({ "./usedraft.js": ["useDraft"], "./views/settings.jsx": ["SettingsView"], "./components.jsx": ["Disposition", "analystActions"],
     "./views/vdb.jsx": ["TuneCard"] });
@@ -53,11 +55,13 @@ before(async () => {
   // the page with the views that call the engine when opened as they are (Network graph, Embedding map, Vector DB,
   // Destinations), with placeholder charts and no WebGL2
   pageUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, charts: "stub", views: ["graph", "map", "vdb", "destinations"] });
-  hookUi = await loadUi({ "./components.jsx": ["useViewOp", "DataTable"], "./busy.js": ["busyError"] });
+  hookUi = await loadUi({ "./components.jsx": ["useViewOp", "DataTable", "Tile", "SessionPanel", "isEditable"], "./busy.js": ["busyError"] });
   // the page with its Overview as it is (placeholder charts), and with its Network graph on a renderer that records what
   // the view gives it (the charts module as it is: the graph reads the theme's colours from it)
   overviewUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, charts: "stub", views: ["overview"] });
   graphUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, views: ["graph"], sigma: "record" });
+  // the page with its Patterns tab as it is (placeholder charts) and the Network graph's view (no WebGL2)
+  patternsUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, charts: "stub", views: ["patterns", "graph"] });
 }, { timeout: 120_000 });
 
 test("the test DOM's fields read keys and script writes as headless Chromium does", LIMIT, async () => {
@@ -521,7 +525,7 @@ test("page: an unsaved Settings edit is kept while another tab of the page is sh
   // named by their labels)
   assert.equal(accessibleName(page.tab("Settings")), "Settings (unsaved changes)");
   assert.deepEqual(findAll(page.root, (el) => el.getAttribute("role") === "tab").map(accessibleName),
-    ["Overview", "Anomalies", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings (unsaved changes)"]);
+    ["Overview", "Anomalies", "Patterns", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings (unsaved changes)"]);
   await page.open("Settings");
   assert.deepEqual([minFlows().value, cluster().value], ["7", "0.96"]);
   assert.ok(!marked(), "no mark on the tab shown");
@@ -649,9 +653,9 @@ test("page: Analyse goes to Overview only from Data & baseline, from every other
   // every tab of the page, as its tab bar lists them: one opened while detection runs is kept when it ends (its view shown,
   // not Overview's); from Data & baseline itself, Analyse goes on to Overview
   const labels = findAll(page.root, (el) => el.getAttribute("role") === "tab").map((el) => el.textContent.replace(/\d+$/, "").replace(" (unsaved changes)", ""));
-  assert.deepEqual(labels, ["Overview", "Anomalies", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings"]);
+  assert.deepEqual(labels, ["Overview", "Anomalies", "Patterns", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings"]);
   // what each tab shows (app.jsx; the chart views are placeholders here)
-  const VIEW = { Overview: "overview", Destinations: "destinations", "Network graph": "graph", "Embedding map": "map", "Vector DB": "vdb" };
+  const VIEW = { Overview: "overview", Patterns: "patterns", Destinations: "destinations", "Network graph": "graph", "Embedding map": "map", "Vector DB": "vdb" };
   const shows = (label) => (VIEW[label] ? !!find(page.root, (el) => el.getAttribute("data-view") === VIEW[label])
     : label === "Anomalies" ? !!find(page.root, (el) => el.localName === "h2" && el.textContent === "Anomalies (3)")
     : label === "Settings" ? !!page.field("fp-set-min_flows") : !!page.button("Analyse"));
@@ -2157,6 +2161,10 @@ test("busy.js: QUICK_CALLS are the calls the engine answers while it runs anothe
   A.busy = null;
   assert.deepEqual(answered.sort(), [...QUICK_CALLS].sort());
   assert.ok(methods.length > QUICK_CALLS.size + 10);
+  // the Threat IPs view's read-only calls work while a long operation runs, as the Destinations view's do
+  for (const m of ["threatSummary", "threatSources", "threatSource", "threatAddresses", "threatAddress", "threatExport"]) assert.ok(QUICK_CALLS.has(m), m);
+  // and the Patterns tab's (library, drill-down, catalogue)
+  assert.ok(QUICK_CALLS.has("patterns"));
 });
 
 // The hook behind the waits (components.jsx useViewOp), alone: what the page tests cannot make happen in order
@@ -2637,5 +2645,683 @@ test("style: from 1101 px the Anomalies table's column is as wide as the table n
     assert.ok([undefined, "none"].includes(d["background-image"]) && ["none", "transparent", undefined].includes(d["background-color"]), theme);
   }
   assert.notEqual(colours.light, colours.dark);
+  page.close();
+});
+
+// ---- 0.5.0 shared components and the Patterns tab (spec 2.1, 2.3, 2.5, 2.6; WP3a) ----
+
+// The Patterns tab's run: 60 source IPs at 09:00 on their own peers, and 57 of them (10.30.0.4-60) also with a first
+// permitted RDP connection to one of their peers (new management-service access, not flagged: OUTLIER threshold 0.5, no
+// CLUSTER), 10.30.0.5 and 10.30.0.6 approved sources; 10.30.0.1-3 each sweeping 20 new SSH peers at 14:00 (OUTLIER, likely:
+// horizontal scanning and new management-service access)
+const PAT_LIVE = [...Array.from({ length: 60 }, (_, s) => aggAt(`10.30.0.${s + 1}`, DAY4 + 9 * 3600 + s,
+  [[`10.40.${s}.1`, "445/tcp"], [`10.40.${s}.2`, "389/tcp"], ...(s >= 3 ? [[`10.40.${s}.1`, "3389/tcp"]] : [])])),
+  ...[1, 2, 3].map((s) => aggAt(`10.30.0.${s}`, DAY4 + 14 * 3600, Array.from({ length: 20 }, (_, i) => [`198.51.${100 + s}.${i + 1}`, "22/tcp"])))];
+const PAT_APPROVED = [{ cidr: "10.30.0.5/32", purpose: "backup", owner: "ops", expires: "" }, { cidr: "10.30.0.6/32", purpose: "backup", owner: "ops", expires: "" }];
+/** The engine with that run made (outlier: its OUTLIER threshold; -1 flags no session). */
+async function patternTabs({ outlier = 0.5 } = {}) {
+  const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  const A = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "patterns" });
+  await A.call("loadFiles", { purpose: "baseline", files: [sessionsFile(capAggs({ servers: 60, days: 3 }))] });
+  await A.call("buildBaseline", { mode: "replace" });
+  await A.call("setConfig", { cfg: { outlier_threshold: outlier, cluster_min_hosts: 1000, approved_sources: PAT_APPROVED } });
+  await A.call("loadFiles", { purpose: "live", files: [sessionsFile(PAT_LIVE)] });
+  await A.call("detect", {});
+  return A;
+}
+const NINE = Object.keys(PATTERNS).filter((k) => k !== "listed_contact");
+const tableIn = (node, label) => find(node, (el) => el.localName === "table" && (el.getAttribute("aria-label") || "").startsWith(label));
+const bodyRows = (table) => findAll(table, (el) => el.localName === "tr" && el.parentNode?.localName === "tbody");
+const cellsOf = (tr) => tr.childNodes.filter((el) => el.localName === "td");
+const libRows = (page) => bodyRows(tableIn(page.root, "Pattern library"));
+const libRow = (page, key) => libRows(page).find((tr) => cellsOf(tr)[0].textContent.startsWith(patternMeta(key).name));
+const hasClass = (el, c) => (el.getAttribute?.("class") || "").split(/\s+/).includes(c);
+const levelBadges = (node) => findAll(node, (el) => hasClass(el, "fp-verdict"));
+const hideBox = (page) => find(page.root, (el) => el.localName === "input" && el.getAttribute("type") === "checkbox" && el.parentNode?.textContent.includes("Hide approved sources"));
+// DOM nodes compared as booleans, with a message: a failing assert.equal or deepEqual on nodes formats their whole graph
+// (parents, children, the document), which keeps the event loop from running until the watchdog ends the file
+const nodeName = (el) => (el ? `${el.localName}${el.getAttribute?.("data-row-key") ? `[data-row-key=${el.getAttribute("data-row-key")}]` : ""}${el.getAttribute?.("aria-label") ? `[aria-label=${el.getAttribute("aria-label")}]` : ""}` : String(el));
+const sameNode = (a, b, msg) => assert.ok(a === b, `${msg}: ${nodeName(a)}, expected ${nodeName(b)}`);
+const noNode = (a, msg) => assert.ok(a === null || a === undefined, `${msg}: ${nodeName(a)}`);
+
+test("Patterns: every pattern is a row, also at 0; the routine tag; Hide approved sources changes the not-flagged counts; the footer", LIMIT_SLOW, async () => {
+  const A = await patternTabs();
+  const page = await appPage(A, "patterns", { ui: patternsUi });
+  assert.equal(page.selected(), "Patterns");
+  // the nine patterns in PATTERNS' order, whatever their counts (no intel source on: no listed_contact row)
+  assert.deepEqual(libRows(page).map((tr) => NINE.find((k) => cellsOf(tr)[0].textContent.startsWith(patternMeta(k).name))), NINE);
+  // a row at 0: its counts are 0 and its top sources "none", not "–"
+  const v = cellsOf(libRow(page, "vertical_scanning"));
+  assert.deepEqual([v[3].textContent, v[4].textContent, v[6].textContent], ["0", "0", "none"]);
+  assert.equal(v[1].textContent, "at most suspected");
+  assert.equal(v[2].textContent, "T1046 (possible)");
+  assert.equal(find(v[2], (el) => el.getAttribute("title") === PATTERNS.vertical_scanning[4])?.textContent, "T1046 (possible)");
+  // the routine tag (with its help) on the management-service row only; its key on hover; no ATT&CK technique
+  const m = cellsOf(libRow(page, "management_service_access"));
+  const routine = findAll(tableIn(page.root, "Pattern library"), (el) => hasClass(el, "fp-tag") && el.textContent === "routine");
+  assert.equal(routine.length, 1);
+  assert.ok(m[0].contains(routine[0]));
+  assert.equal(routine[0].getAttribute("title"), ROUTINE_HELP);
+  assert.ok(find(m[0], (el) => el.getAttribute("title") === "management_service_access"));
+  assert.equal(m[1].textContent, "at most possible");
+  assert.equal(m[2].textContent, "no technique");
+  // flagged: the count by level in words; not flagged: muted, its meaning on hover, the approved sessions left out and named
+  assert.equal(m[3].textContent, "3 likely");
+  const nf = () => find(cellsOf(libRow(page, "management_service_access"))[4], (el) => hasClass(el, "fp-notflagged"));
+  assert.equal(nf().textContent, "55 (2 approved hidden)");
+  assert.equal(nf().getAttribute("title"), NOT_FLAGGED_TITLE);
+  assert.equal(m[5].textContent, "583 flagged");
+  assert.deepEqual(findAll(m[6], (el) => el.localName === "span" && hasClass(el, "fp-mono")).map((el) => el.textContent), ["10.30.0.1", "10.30.0.2", "10.30.0.3"]);
+  assert.equal(m[7].textContent, "NOV-002");
+  assert.equal(m[8].textContent, "–");
+  const footer = () => page.card("Patterns").textContent;
+  assert.ok(footer().includes("A session with more than one pattern counts once in each row."));
+  assert.ok(footer().includes("58 sessions carry a pattern: 3 anomalies, 55 not flagged (only OUTLIER and CLUSTER flag a session)."), footer());
+  assert.ok(footer().includes("2 not-flagged sessions from approved sources are hidden (Hide approved sources)."));
+  assert.ok(footer().includes("0 anomalies carry no pattern: flagged for being unusual or clustered, with no attack-type signal."));
+  assert.ok(footer().includes("Pattern names describe connection patterns; they do not identify who operated the activity, and AI involvement is unknown."));
+  // Hide approved sources off: the approved sessions are counted
+  assert.equal(hideBox(page).checked, true);
+  await toggle(hideBox(page));
+  await settle(6);
+  assert.equal(page.sent("patterns").hideApproved, false);
+  assert.equal(nf().textContent, "57");
+  assert.equal(cellsOf(libRow(page, "management_service_access"))[5].textContent, "603 flagged");
+  assert.ok(footer().includes("60 sessions carry a pattern: 3 anomalies, 57 not flagged (only OUTLIER and CLUSTER flag a session)."), footer());
+  assert.ok(!footer().includes("are hidden"));
+  // the Show options
+  await click(byText(page.root, "button", "With flagged sessions"));
+  assert.equal(libRows(page).length, 2);
+  await click(byText(page.root, "button", "Not flagged only"));
+  assert.equal(libRows(page).length, 1);
+  await click(byText(page.root, "button", "All"));
+  assert.equal(libRows(page).length, 9);
+  // the chart, with its aria label, a "not flagged" series and its Table view
+  const chart = globalThis.fpCharts.findLast((c) => c.label?.startsWith("Source IPs per pattern"));
+  assert.ok(chart.option.series.some((x) => x.name === "not flagged" && x.itemStyle.decal));
+  await click(byText(page.root, "button", "Table view"));
+  assert.ok(tableIn(page.root, "Source IPs per pattern"));
+  page.close();
+});
+
+test("Patterns drill-down: flagged sessions first, then the not-flagged ones, in pages of 50 (at most 50 documents read); a not-flagged session never shows a level; its row opens it, with its Patterns (not flagged) block", LIMIT_SLOW, async () => {
+  const A = await patternTabs();
+  const reads = [];
+  const getDocs = A.db.getDocs.bind(A.db);
+  A.db.getDocs = async (name, ids) => { reads.push([name, ids.length]); return getDocs(name, ids); };
+  const page = await appPage(A, "patterns", { ui: patternsUi });
+  await click(libRow(page, "management_service_access"));
+  await settle(8);
+  const card = () => page.card("Pattern: new management-service access");
+  const text = card().textContent;
+  for (const t of ["at most possible", "no technique", PATTERNS.management_service_access[3], "Not visible in firewall logs:",
+    "GAP-001 Logon success or failure; GAP-008 Application identity beyond the port", ROUTINE_HELP]) assert.ok(text.includes(t), t);
+  const rows = () => bodyRows(tableIn(card(), "Sessions with"));
+  const status = () => find(card(), (el) => el.getAttribute("role") === "status")?.textContent;
+  assert.equal(rows().length, 50);
+  assert.equal(status(), "Sessions 1-50 of 58 · 2 not-flagged sessions from approved sources hidden");
+  // the three anomalies first, with their type and level; then the not-flagged sessions by start, the approved ones left out
+  const first = rows().slice(0, 3).map(cellsOf);
+  assert.deepEqual(first.map((c) => c[0].textContent), ["10.30.0.1", "10.30.0.2", "10.30.0.3"]);
+  for (const c of first) {
+    assert.ok(c[2].textContent.includes("OUTLIER"));
+    assert.equal(levelBadges(c[3]).length, 1);
+    assert.equal(c[3].textContent, "Likely (firewall-only)");
+    assert.equal(c[4].textContent, "New admin service permitted for this source IP: 22/tcp (SSH port)");
+  }
+  const later = rows().slice(3);
+  assert.deepEqual(later.slice(0, 3).map((tr) => cellsOf(tr)[0].textContent), ["10.30.0.4", "10.30.0.7", "10.30.0.8"]);
+  for (const tr of later) {
+    const c = cellsOf(tr);
+    assert.equal(c[2].textContent, "not flagged");
+    assert.equal(c[3].textContent, "not flagged");
+    assert.equal(levelBadges(tr).length, 0, "no level on a not-flagged session");
+    assert.ok(!find(tr, (el) => hasClass(el, "fp-badge")), "no OUTLIER or CLUSTER badge");
+    assert.equal(find(c[3], (el) => hasClass(el, "fp-notflagged"))?.getAttribute("title"), NOT_FLAGGED_TITLE);
+    assert.equal(c[4].textContent, "New admin service permitted for this source IP: 3389/tcp (RDP port)");
+  }
+  // the page read the evidence of its 47 not-flagged sessions only
+  assert.deepEqual(reads, [["live", 47]]);
+  // the next page: the 8 last
+  assert.ok(byText(card(), "button", "Previous 50").disabled);
+  await click(byText(card(), "button", "Next 50"));
+  await settle(6);
+  assert.equal(rows().length, 8);
+  assert.equal(status(), "Sessions 51-58 of 58 · 2 not-flagged sessions from approved sources hidden");
+  assert.deepEqual(page.sent("patterns"), { view: "sessions", key: "management_service_access", offset: 50, limit: 50, hideApproved: true });
+  assert.ok(byText(card(), "button", "Next 50").disabled);
+  assert.ok(reads.every(([, n]) => n <= 50));
+  assert.deepEqual(reads.at(-1), ["live", 8]);
+  await click(byText(card(), "button", "Previous 50"));
+  await settle(6);
+  assert.equal(rows().length, 50);
+  // Hide approved sources off: 60 sessions, the Approved column names the approved ones
+  await toggle(hideBox(page));
+  await settle(8);
+  assert.equal(status(), "Sessions 1-50 of 60");
+  const heads = findAll(tableIn(card(), "Sessions with"), (el) => el.localName === "th").map((el) => el.textContent);
+  assert.deepEqual(heads, ["Source IP", "Start (UTC)", "Flagged", "Level", "Evidence", "Approved"]);
+  const approved = rows().filter((tr) => cellsOf(tr)[5].textContent === "approved source").map((tr) => cellsOf(tr)[0].textContent);
+  assert.deepEqual(approved, ["10.30.0.5", "10.30.0.6"]);
+  // a not-flagged session's row opens it: Anomalies, its panel with the patterns it matched, never a level or a score
+  await click(rows().find((tr) => cellsOf(tr)[0].textContent === "10.30.0.5"));
+  await settle(8);
+  assert.equal(page.selected().replace(/\d+$/, ""), "Anomalies");
+  const panel = find(page.root, (el) => el.localName === "section" && el.hasAttribute("data-split-panel"));
+  assert.ok(find(panel, (el) => el.localName === "h2")?.textContent.startsWith("10.30.0.5@"));
+  const block = find(panel, (el) => el.getAttribute("aria-label") === "Patterns (not flagged)");
+  assert.ok(block, "Patterns (not flagged) block");
+  // a group named by its aria-label (an aria-label on a div with no role is ignored by screen readers)
+  assert.equal(block.getAttribute("role"), "group");
+  for (const t of ["Patterns (not flagged)", "new management-service access", "(at most possible)", "ATT&CK: no technique",
+    "New admin service permitted for this source IP: 3389/tcp (RDP port)", `Validate: ${PATTERNS.management_service_access[3]}`, "approved source", NOT_FLAGGED_SESSION]) {
+    assert.ok(block.textContent.includes(t), t);
+  }
+  assert.equal(levelBadges(panel).length, 0);
+  assert.ok(!panel.textContent.includes("Attack assessment"));
+  page.close();
+});
+
+test("Patterns drill-down buttons: Show in Anomalies (every session, a pattern chip removed with the keyboard, the not-flagged ones say so), Show in network graph (its first 50 source IPs); the filter text matches pattern keys", LIMIT_SLOW, async () => {
+  const A = await patternTabs();
+  const page = await appPage(A, "patterns", { ui: patternsUi });
+  await click(libRow(page, "management_service_access"));
+  await settle(8);
+  // no Threat IPs tab yet (WP3b): no button for it
+  assert.ok(!byText(page.root, "button", "Show in Threat IPs"));
+  await click(byText(page.root, "button", "Show in Anomalies"));
+  await settle(8);
+  assert.equal(page.selected().replace(/\d+$/, ""), "Anomalies");
+  assert.equal(byText(page.root, "button", "All sessions").getAttribute("aria-pressed"), "true");
+  const chip = () => find(page.root, (el) => hasClass(el, "fp-chip"));
+  assert.ok(chip().textContent.startsWith("pattern new management-service access"));
+  const heading = () => find(page.root, (el) => el.localName === "h2" && /^(Sessions|Anomalies) \(/.test(el.textContent))?.textContent;
+  assert.equal(heading(), "Sessions (60)");
+  const table = () => find(page.root, (el) => el.localName === "table" && el.parentNode && hasClass(el.parentNode, "fp-table-wrap"));
+  const assessments = () => bodyRows(table()).map((tr) => cellsOf(tr)[0]);
+  assert.equal(assessments().filter((td) => td.textContent === "not flagged").length, 57);
+  assert.equal(assessments().filter((td) => levelBadges(td).length).length, 3);
+  for (const td of assessments().filter((x) => x.textContent === "not flagged")) assert.equal(find(td, (el) => hasClass(el, "fp-notflagged")).getAttribute("title"), NOT_FLAGGED_TITLE);
+  // the chip goes with the keyboard: every session again
+  const remove = find(chip(), (el) => el.localName === "button");
+  assert.equal(accessibleName(remove), "Remove the filter pattern new management-service access");
+  assert.ok(tabOrder(page.root).includes(remove));
+  await press(remove, "Enter");
+  noNode(chip(), "the chip is gone");
+  assert.equal(heading(), "Sessions (63)");
+  // the filter text matches pattern keys
+  await type(find(page.root, (el) => el.getAttribute("aria-label") === "Filter"), "horizontal_scanning");
+  assert.equal(heading(), "Sessions (3)");
+  // Show in network graph: the pattern's source IPs, the first 50 (flagged first), with how many more
+  await page.open("Patterns");
+  await click(libRow(page, "management_service_access"));
+  await settle(8);
+  await click(byText(page.root, "button", "Show in network graph"));
+  await settle(10);
+  assert.equal(page.selected(), "Network graph");
+  const sent = page.sent("graph");
+  assert.equal(sent.scope, "entities");
+  assert.equal(sent.entities.length, 50);
+  assert.deepEqual(sent.entities.slice(0, 4), ["10.30.0.1", "10.30.0.2", "10.30.0.3", "10.30.0.4"]);
+  assert.equal(byText(page.root, "button", "50 source IPs (from Patterns)")?.getAttribute("aria-pressed"), "true");
+  assert.ok(page.root.textContent.includes("the first 50 by the list's order, and 8 more"));
+  page.close();
+});
+
+test("Patterns on a run made before 0.5.0: not flagged is \"–\" with its reason, the flagged columns come from the stored analyses; with no flagged session every pattern is still listed", LIMIT_SLOW, async () => {
+  const A = await patternTabs();
+  // as 0.4.x stored a run: no run.patterns or app_version, no pattern keys or approvals on its results
+  delete A.run.patterns; delete A.run.app_version;
+  for (const r of A.run.results) { delete r.patterns; delete r.approved; }
+  A.run.at += 1;
+  const page = await appPage(A, "patterns", { ui: patternsUi });
+  const m = cellsOf(libRow(page, "management_service_access"));
+  const dash = find(m[4], (el) => el.localName === "span" && el.textContent === "–");
+  assert.equal(dash.getAttribute("title"), REASON.before_050);
+  assert.ok(m[3].textContent.includes("3 likely"), "flagged from the stored analyses");
+  assert.equal(find(m[5], (el) => el.localName === "span" && el.textContent === "–")?.getAttribute("title"), REASON.before_050);
+  assert.ok(m[5].textContent.includes("3 flagged"));
+  assert.ok(cellsOf(libRow(page, "horizontal_scanning"))[3].textContent.includes("3 likely"));
+  assert.ok(page.card("Patterns").textContent.includes(`Not flagged: – (${REASON.before_050}).`));
+  assert.ok(page.card("Patterns").textContent.includes(`Sessions not flagged: – (${REASON.before_050}).`));
+  await click(libRow(page, "management_service_access"));
+  await settle(8);
+  const card = page.card("Pattern: new management-service access");
+  assert.equal(bodyRows(tableIn(card, "Sessions with")).length, 3);
+  assert.ok(card.textContent.includes(`Sessions not flagged: – (${REASON.before_050}).`));
+  // Top source IPs: the flagged ones it knows; for a pattern with no flagged session "–" with the reason, never "none"
+  assert.deepEqual(findAll(m[6], (el) => el.localName === "span" && hasClass(el, "fp-mono")).map((el) => el.textContent), ["10.30.0.1", "10.30.0.2", "10.30.0.3"]);
+  const vtop = cellsOf(libRow(page, "vertical_scanning"))[6];
+  assert.equal(find(vtop, (el) => el.localName === "span" && el.textContent === "–")?.getAttribute("title"), REASON.before_050);
+  assert.ok(!vtop.textContent.includes("none"));
+  await click(libRow(page, "vertical_scanning"));
+  await settle(8);
+  const vcard = page.card("Pattern: vertical scanning");
+  assert.equal(find(vcard, (el) => el.getAttribute("role") === "status" && !hasClass(el, "fp-warntext"))?.textContent, "No flagged session with this pattern in this run.");
+  assert.ok(vcard.textContent.includes(`Sessions not flagged: – (${REASON.before_050}).`));
+  // an unflagged session of that run: no Patterns (not flagged) block (no record of its matches)
+  const sid = A.run.results.find((r) => r.entity === "10.30.0.4").session_id;
+  assert.equal((await A.call("sessionDetail", { sessionId: sid })).listed, null);
+  page.close();
+
+  // a run that flags no session: Patterns still lists every pattern, with their not-flagged sessions
+  const B = await patternTabs({ outlier: -1 });
+  assert.equal(B.run.anomalies.length, 0);
+  const p2 = await appPage(B, "patterns", { ui: patternsUi });
+  assert.equal(libRows(p2).length, 9);
+  const mb = cellsOf(libRow(p2, "management_service_access"));
+  assert.equal(mb[3].textContent, "0");
+  assert.equal(find(mb[4], (el) => hasClass(el, "fp-notflagged")).textContent, "58 (2 approved hidden)");
+  assert.equal(find(cellsOf(libRow(p2, "horizontal_scanning"))[4], (el) => hasClass(el, "fp-notflagged")).textContent, "3");
+  assert.ok(p2.card("Patterns").textContent.includes("58 sessions carry a pattern: 0 anomalies, 58 not flagged"));
+  p2.close();
+});
+
+test("Patterns engine side: the library with Hide approved sources off counts as run.patterns does; on, the approved not-flagged sessions are left out and named; listed_contact with intel on; a run older than 0.4.0 has no counts", LIMIT_SLOW, async () => {
+  const A = await patternTabs();
+  const run = A.run, index = patternIndex(run);
+  const all = patternLibrary(index, { hideApproved: false });
+  assert.equal(all.rows.length, run.patterns.rows.length);
+  all.rows.forEach((r, i) => {
+    const p = run.patterns.rows[i];
+    assert.deepEqual([r.key, r.flagged, r.flagged_by_level, r.not_flagged, r.not_flagged_approved, r.sources, r.flagged_sources, r.top_sources.map((s) => s.ip)],
+      [p.key, p.flagged, p.flagged_by_level, p.not_flagged, p.not_flagged_approved, p.sources, p.flagged_sources, p.top_sources], p.key);
+  });
+  assert.deepEqual([all.totals.with_pattern, all.totals.not_flagged, all.totals.anomalies_without_pattern],
+    [run.patterns.with_pattern, run.patterns.not_flagged_sessions, run.patterns.anomalies_without_pattern]);
+  const hidden = patternLibrary(index, { hideApproved: true }).rows.find((r) => r.key === "management_service_access");
+  assert.deepEqual([hidden.not_flagged, hidden.not_flagged_hidden, hidden.not_flagged_approved, hidden.sources], [55, 2, 2, 58]);
+  // the drill-down's order: flagged by level then score, then by start; Hide approved leaves the approved ones out
+  const list = patternSessions(index, "management_service_access", { hideApproved: true });
+  assert.equal(list.length, 58);
+  assert.ok(list.slice(0, 3).every((e) => e.flagged) && list.slice(3).every((e) => !e.flagged && !e.approved));
+  assert.ok(list.slice(3).every((e, i, a) => i === 0 || a[i - 1].start <= e.start));
+  assert.equal(patternSessions(index, "management_service_access", { hideApproved: false }).length, 60);
+  // with an intel source on: listed_contact last; flagged from the anomalies' triage, not flagged from results[].intel.o
+  const withIntel = structuredClone(run);
+  withIntel.intel = { sources: [{ id: "builtin", status: "ok" }] };
+  withIntel.anomalies[0].analysis.attack_assessment.patterns.push({ key: "listed_contact", name: "contact with a listed address", evidence: ["x"] });
+  withIntel.results.find((r) => r.entity === "10.30.0.9" && !r.types.length).intel = { o: 1 };
+  const li = patternLibrary(patternIndex(withIntel), { hideApproved: true });
+  assert.deepEqual(li.rows.map((r) => r.key), [...NINE, "listed_contact"]);
+  const lc = li.rows.at(-1);
+  assert.deepEqual([lc.flagged, lc.not_flagged, lc.sources], [1, 1, 2]);
+  // the intel source off: no row
+  withIntel.intel.sources[0].status = "off";
+  assert.deepEqual(patternLibrary(patternIndex(withIntel)).rows.map((r) => r.key), NINE);
+  // a run older than 0.4.0 (format 1): every count "–" (null), with before_040
+  const legacy = { ...structuredClone(run), format_version: 1 };
+  const old = patternLibrary(patternIndex(legacy));
+  assert.equal(old.age, "before_040");
+  assert.ok(old.rows.every((r) => r.flagged === null && r.not_flagged === null && r.sources === null));
+  // the RPC answers per run: a drill-down page holds at most 50 sessions; an unknown key is refused
+  const page = await A.call("patterns", { view: "sessions", key: "management_service_access", limit: 500 });
+  assert.equal(page.rows.length, 50);
+  await assert.rejects(A.call("patterns", { view: "sessions", key: "nope" }), /unknown pattern nope/);
+  // the graph's scope "entities" (showGraph with a list): the sessions of those source IPs only, at most 50 of them
+  const g = await A.call("graph", { scope: "entities", entities: ["10.30.0.1", "10.30.0.4"], layout: "columns" });
+  const hosts = new Set(g.nodes.filter((nd) => nd.kind === "host" || nd.kind === "session").map((nd) => nd.entity));
+  assert.deepEqual([...hosts].sort(), ["10.30.0.1", "10.30.0.4"]);
+  const many = await A.call("graph", { scope: "entities", entities: Array.from({ length: 60 }, (_, i) => `10.30.0.${i + 1}`), layout: "columns" });
+  const ents = new Set(many.nodes.filter((nd) => nd.kind === "session").map((nd) => nd.entity));
+  assert.ok(ents.size <= 50, `at most 50 source IPs: ${ents.size}`);
+  const cat = await A.call("patterns", { view: "catalogue" });
+  const nov2 = cat.rows.find((r) => r.id === "NOV-002");
+  assert.deepEqual(nov2.run, { flagged: 3, not_flagged: 57 });
+  assert.deepEqual(cat.rows.find((r) => r.id === "STR-001").thresholds, [["sweep_hosts", 15]]);
+});
+
+test("Tile with onClick is a button: Tab reaches it, Enter and Space press it, aria-pressed says whether it is on; without onClick it stays a box; a focus ring in both themes", LIMIT, async () => {
+  const { h, render, Tile } = hookUi;
+  const { root } = newPage();
+  const pressed = [];
+  const draw = async (on) => {
+    render(h("div", null, h(Tile, { label: "Threat intel", value: "3", note: "listed", onClick: () => pressed.push("intel"), pressed: on }),
+      h(Tile, { label: "Sessions", value: "19" })), root);
+    await settle();
+  };
+  await draw(false);
+  const order = tabOrder(root);
+  assert.equal(order.length, 1, "Tab reaches the clickable tile, not the other");
+  const tile = order[0];
+  assert.deepEqual([tile.localName, tile.getAttribute("type"), tile.getAttribute("class"), tile.getAttribute("aria-pressed")], ["button", "button", "fp-tile", "false"]);
+  assert.equal(accessibleName(tile), "Threat intel 3 listed");
+  await press(tile, "Enter");
+  await press(tile, " ");
+  assert.deepEqual(pressed, ["intel", "intel"]);
+  await draw(true);
+  assert.equal(tabOrder(root)[0].getAttribute("aria-pressed"), "true");
+  const box = find(root, (el) => el.localName === "div" && el.getAttribute("class") === "fp-tile");
+  assert.ok(box && !tabOrder(root).includes(box));
+  render(null, root);
+  // the focus ring: style.css's rule for a focused tile, in the accent colour each theme sets
+  const rules = styleSheet().rules;
+  const decl = (r, k) => r?.decls.find(([name]) => name === k)?.[1];
+  const ring = rules.find((r) => r.selectors.some((x) => x.includes(".fp-tile:focus-visible")));
+  assert.ok(ring, "a :focus-visible rule for the tile");
+  assert.match(decl(ring, "outline"), /2px solid var\(--accent\)/);
+  const accent = (sel) => decl(rules.find((r) => r.selectors.some((x) => x.replace(/\s/g, "") === sel)), "--accent");
+  assert.ok(accent(".fp-root") && accent('.fp-root[data-theme="dark"]'), "--accent in both themes");
+  assert.notEqual(accent(".fp-root"), accent('.fp-root[data-theme="dark"]'));
+});
+
+test("DataTable controlled (sort, onSort): its rows as given, a button in each header that Tab reaches and Enter or Space presses, aria-sort on the th; without onSort it sorts itself as in 0.4.1", LIMIT, async () => {
+  const { h, render, DataTable } = hookUi;
+  const { root } = newPage();
+  const rows = [{ id: "b", n: 1 }, { id: "a", n: 3 }, { id: "c", n: 2 }];
+  const columns = [{ key: "id", label: "Id" }, { key: "n", label: "N", num: true }];
+  const asked = [];
+  render(h(DataTable, { rows, columns, rowKey: (r) => r.id, sort: { key: "n", dir: "desc" }, onSort: (s) => asked.push(s) }), root);
+  await settle();
+  const ids = () => bodyRows(find(root, (el) => el.localName === "table")).map((tr) => cellsOf(tr)[0].textContent);
+  assert.deepEqual(ids(), ["b", "a", "c"], "shown as given");
+  const ths = findAll(root, (el) => el.localName === "th");
+  assert.deepEqual(ths.map((th) => th.getAttribute("aria-sort")), ["none", "descending"]);
+  const buttons = ths.map((th) => find(th, (el) => el.localName === "button"));
+  const order = tabOrder(root);
+  assert.ok(order.length === buttons.length && order.every((el, i) => el === buttons[i]), `each header's button, in order: ${order.map(nodeName)}`);
+  await press(buttons[0], "Enter");
+  await press(buttons[1], " ");
+  assert.deepEqual(asked, [{ key: "id", dir: "desc" }, { key: "n", dir: "asc" }]);
+  assert.deepEqual(ids(), ["b", "a", "c"]);
+  // without onSort: no buttons, a header click sorts the rows
+  render(h(DataTable, { rows, columns, rowKey: (r) => r.id }), root);
+  await settle();
+  assert.equal(findAll(root, (el) => el.localName === "th" && find(el, (b) => b.localName === "button")).length, 0);
+  await click(findAll(root, (el) => el.localName === "th")[1]);
+  assert.deepEqual(ids(), ["a", "c", "b"]);
+  assert.equal(findAll(root, (el) => el.localName === "th")[1].getAttribute("aria-sort"), "descending");
+  render(null, root);
+});
+
+test("split layout (Anomalies): the clicked row keeps the focus while the panel opens; Escape in the panel or the table closes it and gives the focus back to the row; Escape in the filter field leaves it; the panel's heading is never focused by itself", LIMIT, async () => {
+  const { A } = await twoTabs();
+  const page = await appPage(A, "anomalies");
+  const row = () => bodyRows(find(page.root, (el) => el.localName === "table"))[0];
+  const panel = () => find(page.root, (el) => el.localName === "section" && el.hasAttribute("data-split-panel"));
+  const open = async () => { row().focus(); await click(row()); await settle(8); };
+  await open();
+  const sid = row().getAttribute("data-row-key");
+  const heading = find(panel(), (el) => el.localName === "h2");
+  assert.equal(heading.textContent, sid);
+  assert.equal(heading.getAttribute("tabIndex") ?? heading.getAttribute("tabindex"), "-1");
+  sameNode(page.document.activeElement, row(), "the row keeps the focus");
+  // Escape on a button of the panel
+  await press(byText(panel(), "button", "Show source IP in graph"), "Escape");
+  assert.ok(panel().textContent.includes("Select a session"));
+  sameNode(page.document.activeElement, row(), "focus back on the row after Escape on a panel button");
+  // Escape on the row
+  await open();
+  assert.equal(find(panel(), (el) => el.localName === "h2").textContent, sid);
+  await press(row(), "Escape");
+  assert.ok(panel().textContent.includes("Select a session"));
+  sameNode(page.document.activeElement, row(), "focus back on the row after Escape on the row");
+  // Escape in the filter field: the panel stays open
+  await open();
+  await press(find(page.root, (el) => el.getAttribute("aria-label") === "Filter"), "Escape");
+  assert.equal(find(panel(), (el) => el.localName === "h2").textContent, sid);
+  page.close();
+});
+
+test("session panel: Source IP in Threat IPs (showSource) beside Show source IP in graph, when the page has the Threat IPs tab", LIMIT, async () => {
+  const { h, render, SessionPanel } = hookUi;
+  const { root } = newPage();
+  const asked = [];
+  const detail = { collection: "live", doc: { session_id: "10.0.0.7@20261204T090000Z", entity: "10.0.0.7", start: 1, end: 2, signals: [], features: {}, types: [] },
+                   anomaly: null, neighbours: null, listed: null, spl: "" };
+  render(h(SessionPanel, { detail, onShowGraph: () => {}, onShowSource: (ip) => asked.push(ip) }), root);
+  await settle();
+  await click(byText(root, "button", "Source IP in Threat IPs"));
+  assert.deepEqual(asked, ["10.0.0.7"]);
+  assert.ok(byText(root, "button", "Show source IP in graph"));
+  render(h(SessionPanel, { detail, onShowGraph: () => {} }), root);
+  await settle();
+  noNode(byText(root, "button", "Source IP in Threat IPs"), "no Source IP in Threat IPs button without showSource");
+  render(null, root);
+});
+
+test("Patterns Catalogue (tier 2): every catalogue row with its coverage in words, the patterns it feeds, its thresholds and this run's counts; the coverage filter; the footer", LIMIT_SLOW, async () => {
+  const A = await patternTabs();
+  const page = await appPage(A, "patterns", { ui: patternsUi });
+  await click(byText(page.root, "button", "Catalogue"));
+  await settle(6);
+  assert.deepEqual(page.sent("patterns"), { view: "catalogue" });
+  const table = () => tableIn(page.root, "Detection catalogue");
+  const CAT = CATALOGUE;
+  assert.equal(bodyRows(table()).length, CAT.rows.length);
+  const nov2 = cellsOf(bodyRows(table()).find((tr) => cellsOf(tr)[0].textContent === "NOV-002"));
+  assert.equal(nov2[5].textContent, "new management-service access");
+  assert.equal(nov2[7].textContent, "3 flagged / 57 not flagged");
+  assert.equal(find(nov2[7], (el) => hasClass(el, "fp-notflagged")).getAttribute("title"), NOT_FLAGGED_TITLE);
+  const str1 = cellsOf(bodyRows(table()).find((tr) => cellsOf(tr)[0].textContent === "STR-001"));
+  assert.equal(str1[6].textContent, "sweep_hosts 15");
+  const n = (c) => CAT.rows.filter((r) => r.coverage === c).length;
+  assert.ok(page.root.textContent.includes(`${n("covered")} covered · ${n("partly")} partly · ${n("not covered")} not covered · ${n("not checked")} not checked`));
+  await click(byText(page.root, "button", "not covered"));
+  assert.equal(bodyRows(table()).length, n("not covered"));
+  assert.ok(bodyRows(table()).every((tr) => cellsOf(tr)[3].textContent.endsWith("not covered")));
+  page.close();
+});
+
+test("Patterns empty states: no baseline, then a baseline and no run", LIMIT_SLOW, async () => {
+  const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  const A = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "patterns-empty" });
+  let page = await appPage(A, "patterns", { ui: patternsUi });
+  assert.ok(page.root.textContent.includes("No baseline yet"));
+  assert.ok(page.root.textContent.includes("Build a baseline first."));
+  noNode(tableIn(page.root, "Pattern library"), "no Pattern library without a baseline");
+  page.close();
+  await A.call("loadFiles", { purpose: "baseline", files: [sessionsFile(capAggs({ servers: 20, days: 2 }))] });
+  await A.call("buildBaseline", { mode: "replace" });
+  page = await appPage(A, "patterns", { ui: patternsUi });
+  assert.ok(page.root.textContent.includes("No detection run yet: load data and Analyse on Data & baseline."));
+  page.close();
+});
+
+// ---- WP3a fix round: review findings R1-R8 ----
+// a table's rows of data (an empty table shows one "No rows" line); a "–" cell's reason (the span that carries it)
+const dataRows = (table) => bodyRows(table).filter((tr) => tr.hasAttribute("data-row-key"));
+const dashTitleIn = (cell) => find(cell, (n) => n.localName === "span" && n.textContent === "–" && n.hasAttribute("title"))?.getAttribute("title");
+
+test("split layout: Escape in a field of the session panel (the disposition note being typed) leaves the panel open and the typed note as it is; Escape on the panel's buttons still closes it; isEditable", LIMIT, async () => {
+  const { isEditable } = hookUi;
+  const { document } = newPage();
+  const el = (tag, attrs = {}) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+  for (const [n, want] of [[el("textarea"), true], [el("select"), true], [el("input"), true], [el("input", { type: "text" }), true],
+    [el("input", { type: "search" }), true], [el("input", { type: "number" }), true], [el("input", { type: "checkbox" }), false],
+    [el("input", { type: "radio" }), false], [el("button"), false], [el("tr"), false], [el("div", { contenteditable: "true" }), true],
+    [el("div", { contenteditable: "false" }), false], [null, false]]) {
+    assert.equal(isEditable(n), want, n ? `${n.localName} ${n.getAttribute("type") ?? ""} ${n.getAttribute("contenteditable") ?? ""}` : "null");
+  }
+  const inside = el("span");
+  el("div", { contenteditable: "" }).appendChild(inside);
+  assert.equal(isEditable(inside), true, "a child of editable text");
+  const { A } = await twoTabs();
+  const page = await appPage(A, "anomalies");
+  const row = () => bodyRows(find(page.root, (n) => n.localName === "table"))[0];
+  const panel = () => find(page.root, (n) => n.localName === "section" && n.hasAttribute("data-split-panel"));
+  const heading = () => find(panel(), (n) => n.localName === "h2")?.textContent;
+  row().focus();
+  await click(row());
+  await settle(8);
+  const sid = row().getAttribute("data-row-key");
+  assert.equal(heading(), sid);
+  await type(page.noteBox(), "half-written note");
+  await press(page.noteBox(), "Escape");
+  assert.equal(heading(), sid, "the panel stays open");
+  assert.equal(page.noteBox()?.value, "half-written note", "the typed note is kept");
+  sameNode(page.document.activeElement, page.noteBox(), "the note box keeps the focus");
+  // a button of the panel: Escape closes it and the focus goes back to the row
+  await press(byText(panel(), "button", "Show source IP in graph"), "Escape");
+  assert.ok(panel().textContent.includes("Select a session"));
+  sameNode(page.document.activeElement, row(), "focus back on the row");
+  page.close();
+});
+
+test("Patterns drill-down: another pattern, or Hide approved sources, starts at its first page with nothing of the pattern before shown while its answer is awaited, and asks for no other page", LIMIT_SLOW, async () => {
+  const A = await patternTabs();
+  const page = await appPage(A, "patterns", { ui: patternsUi });
+  const sessionCalls = () => page.calls.filter((c) => c.method === "patterns" && c.args.view === "sessions").map((c) => `${c.args.key}@${c.args.offset}${c.args.hideApproved ? "" : " all"}`);
+  const status = (card) => find(card, (n) => n.getAttribute("role") === "status")?.textContent;
+  const rows = (card) => dataRows(tableIn(card, "Sessions with"));
+  const mgmt = () => page.card("Pattern: new management-service access");
+  await click(libRow(page, "management_service_access"));
+  await settle(8);
+  await click(byText(mgmt(), "button", "Next 50"));
+  await settle(6);
+  assert.equal(rows(mgmt()).length, 8);
+  assert.equal(status(mgmt()), "Sessions 51-58 of 58 · 2 not-flagged sessions from approved sources hidden");
+  // another pattern while its answer is held: its title, no rows, "Loading…"; one request, at its first page
+  const n0 = sessionCalls().length;
+  page.holds.add("patterns");
+  await click(libRow(page, "horizontal_scanning"));
+  await settle(8);
+  const hs = () => page.card("Pattern: horizontal scanning");
+  assert.ok(hs());
+  noNode(mgmt(), "the card of the pattern before is gone");
+  assert.equal(rows(hs()).length, 0, "none of the pattern before's rows");
+  assert.equal(status(hs()), "Loading…");
+  assert.ok(!hs().textContent.includes("10.30.0.53"));
+  await page.release();
+  assert.deepEqual(sessionCalls().slice(n0), ["horizontal_scanning@0"]);
+  assert.deepEqual(rows(hs()).map((tr) => cellsOf(tr)[0].textContent), ["10.30.0.1", "10.30.0.2", "10.30.0.3"]);
+  assert.equal(status(hs()), "Sessions 1-3 of 3");
+  // Hide approved sources turned off on page 2: the first page of the whole list, one request
+  await click(libRow(page, "management_service_access"));
+  await settle(8);
+  await click(byText(mgmt(), "button", "Next 50"));
+  await settle(6);
+  const n1 = sessionCalls().length;
+  page.holds.add("patterns");
+  await toggle(hideBox(page));
+  await settle(8);
+  assert.equal(rows(mgmt()).length, 0);
+  assert.equal(status(mgmt()), "Loading…");
+  await page.release();
+  assert.deepEqual(sessionCalls().slice(n1), ["management_service_access@0 all"]);
+  assert.equal(status(mgmt()), "Sessions 1-50 of 60");
+  assert.equal(rows(mgmt()).length, 50);
+  page.close();
+});
+
+test("keyboard: Close on the drill-down gives the focus back to the pattern's row; a not-flagged session opened from it shows in All sessions with its row, to which Escape gives the focus back; a session whose row the filter hides: Escape puts the focus on the table", LIMIT_SLOW, async () => {
+  const A = await patternTabs();
+  const page = await appPage(A, "patterns", { ui: patternsUi });
+  const card = () => page.card("Pattern: new management-service access");
+  await press(libRow(page, "management_service_access"), "Enter");
+  await settle(8);
+  assert.ok(card(), "Enter on the row opens the drill-down");
+  await press(byText(card(), "button", "Close"), "Enter");
+  await settle(4);
+  noNode(card(), "the drill-down is closed");
+  sameNode(page.document.activeElement, libRow(page, "management_service_access"), "focus back on the pattern's row after Close");
+  // a not-flagged session opened from the drill-down with the keyboard
+  await press(libRow(page, "management_service_access"), "Enter");
+  await settle(8);
+  const tr = bodyRows(tableIn(card(), "Sessions with")).find((x) => cellsOf(x)[0].textContent === "10.30.0.4");
+  const sid = tr.getAttribute("data-row-key");
+  await press(tr, "Enter");
+  await settle(8);
+  assert.equal(page.selected().replace(/\d+$/, ""), "Anomalies");
+  assert.equal(byText(page.root, "button", "All sessions").getAttribute("aria-pressed"), "true", "every session shown: its row is in the table");
+  const table = () => find(page.root, (n) => n.localName === "table" && n.parentNode && hasClass(n.parentNode, "fp-table-wrap"));
+  const rowOf = () => bodyRows(table()).find((x) => x.getAttribute("data-row-key") === sid);
+  assert.ok(rowOf(), "its row");
+  const panel = () => find(page.root, (n) => n.localName === "section" && n.hasAttribute("data-split-panel"));
+  assert.equal(find(panel(), (n) => n.localName === "h2").textContent, sid);
+  await press(byText(panel(), "button", "Show source IP in graph"), "Escape");
+  assert.ok(panel().textContent.includes("Select a session"));
+  sameNode(page.document.activeElement, rowOf(), "focus back on the session's row");
+  // the filter hides its row: Escape gives the focus to the table, never to the page
+  await click(rowOf());
+  await settle(8);
+  await type(find(page.root, (n) => n.getAttribute("aria-label") === "Filter"), "horizontal_scanning");
+  noNode(rowOf(), "the filter hides the row");
+  assert.equal(find(panel(), (n) => n.localName === "h2").textContent, sid);
+  await press(byText(panel(), "button", "Show source IP in graph"), "Escape");
+  assert.ok(panel().textContent.includes("Select a session"));
+  sameNode(page.document.activeElement, table(), "focus on the table when the row is not in it");
+  assert.equal(table().getAttribute("tabindex") ?? table().getAttribute("tabIndex"), "-1");
+  assert.ok(!tabOrder(page.root).includes(table()), "the table is not a tab stop");
+  page.close();
+});
+
+test("Patterns on a run made before 0.4.0: every count, the top source IPs and the confirmed rate are \"–\" with its reason, never \"none\" or 0; the drill-down says \"Sessions: –\" with it", LIMIT_SLOW, async () => {
+  const A = await patternTabs();
+  A.run.format_version = 1;
+  A.run.at += 1;
+  const lib = patternLibrary(patternIndex(A.run));
+  assert.ok(lib.rows.every((r) => r.top_sources === null), "no top source IPs known");
+  const page = await appPage(A, "patterns", { ui: patternsUi });
+  const dashTitle = dashTitleIn;
+  for (const key of ["management_service_access", "vertical_scanning"]) {
+    const c = cellsOf(libRow(page, key));
+    for (const [i, name] of [[3, "Flagged"], [4, "Not flagged"], [5, "Source IPs"], [6, "Top source IPs"], [8, "Confirmed"]]) {
+      assert.equal(dashTitle(c[i]), REASON.before_040, `${key}: ${name}`);
+    }
+    assert.ok(!c[6].textContent.includes("none"));
+  }
+  const text = page.card("Patterns").textContent;
+  assert.ok(text.includes(`Counts: – (${REASON.before_040}).`), text);
+  assert.ok(text.includes(`Sessions: – (${REASON.before_040}).`));
+  assert.ok(!text.includes("Sessions not flagged"));
+  await click(libRow(page, "management_service_access"));
+  await settle(8);
+  const card = page.card("Pattern: new management-service access");
+  assert.equal(find(card, (n) => n.getAttribute("role") === "status")?.textContent, `Sessions: – (${REASON.before_040}).`);
+  assert.ok(!card.textContent.includes("No session with this pattern"));
+  assert.ok(!card.textContent.includes("Sessions not flagged"));
+  assert.equal(dataRows(tableIn(card, "Sessions with")).length, 0);
+  page.close();
+});
+
+test("Patterns drill-down Evidence: a \"–\" says why: no document read (listed_contact), the document not found, no match in the stored document, no evidence line in the assessment", LIMIT_SLOW, async () => {
+  // the worker's codes
+  const unflagged = { flagged: false };
+  assert.deepEqual(sessionEvidence({ flagged: true }, "horizontal_scanning", { analysis: { attack_assessment: { patterns: [] } } }, null), { evidence: null, evidence_reason: "no_line" });
+  assert.deepEqual(sessionEvidence(unflagged, "listed_contact", null, undefined, { read: false }), { evidence: null, evidence_reason: "not_read" });
+  assert.deepEqual(sessionEvidence(unflagged, "management_service_access", null, undefined), { evidence: null, evidence_reason: "not_found" });
+  assert.deepEqual(sessionEvidence(unflagged, "management_service_access", null, { signals: [], features: {} }), { evidence: null, evidence_reason: "no_match" });
+  // the page: a run with an intel source on, 10.30.0.9 unflagged with a permitted contact to a listed address
+  const A = await patternTabs();
+  A.run.intel = { sources: [{ id: "builtin", status: "ok" }] };
+  A.run.anomalies.find((a) => a.entity === "10.30.0.1").analysis.attack_assessment.patterns.push({ key: "listed_contact", name: "contact with a listed address", evidence: ["listed x"] });
+  A.run.results.find((r) => r.entity === "10.30.0.9" && !r.types.length).intel = { o: 1 };
+  // 10.30.0.2's assessment holds no evidence line for the management pattern
+  const a2 = A.run.anomalies.find((a) => a.entity === "10.30.0.2");
+  a2.analysis.attack_assessment.patterns.find((p) => p.key === "management_service_access").evidence = [];
+  A.run.at += 1;
+  // 10.30.0.4's document not stored; 10.30.0.7's stored document no longer matches (another tab's run replaced it)
+  const sidOf = (ip) => A.run.results.find((r) => r.entity === ip && !r.types.length).session_id;
+  const gone = sidOf("10.30.0.4"), replaced = sidOf("10.30.0.7");
+  const reads = [];
+  const getDocs = A.db.getDocs.bind(A.db);
+  A.db.getDocs = async (name, ids) => {
+    reads.push([name, ids.length]);
+    const docs = await getDocs(name, ids);
+    return ids.map((sid, i) => (sid === gone ? undefined : sid === replaced ? { ...docs[i], signals: [] } : docs[i]));
+  };
+  const page = await appPage(A, "patterns", { ui: patternsUi });
+  const evidence = (card, ip) => cellsOf(bodyRows(tableIn(card, "Sessions with")).find((tr) => cellsOf(tr)[0].textContent === ip))[4];
+  const dashTitle = dashTitleIn;
+  await click(libRow(page, "listed_contact"));
+  await settle(8);
+  let card = page.card("Pattern: contact with a listed address");
+  assert.equal(evidence(card, "10.30.0.1").textContent, "listed x");
+  assert.equal(dashTitle(evidence(card, "10.30.0.9")), EVIDENCE_REASON.not_read);
+  assert.ok(EVIDENCE_REASON.not_read.includes("Threat intel section"));
+  assert.deepEqual(reads, [], "no document read for listed_contact");
+  await click(libRow(page, "management_service_access"));
+  await settle(8);
+  card = page.card("Pattern: new management-service access");
+  assert.equal(dashTitle(evidence(card, "10.30.0.4")), EVIDENCE_REASON.not_found);
+  assert.equal(dashTitle(evidence(card, "10.30.0.7")), EVIDENCE_REASON.no_match);
+  assert.equal(dashTitle(evidence(card, "10.30.0.2")), EVIDENCE_REASON.no_line);
+  assert.equal(evidence(card, "10.30.0.8").textContent, "New admin service permitted for this source IP: 3389/tcp (RDP port)");
+  assert.equal(evidence(card, "10.30.0.1").textContent, "New admin service permitted for this source IP: 22/tcp (SSH port)");
+  // four different titles, none of them the old one-size "document was not found" for every case
+  assert.equal(new Set(Object.values(EVIDENCE_REASON)).size, 4);
   page.close();
 });

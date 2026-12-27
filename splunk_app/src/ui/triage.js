@@ -1,10 +1,11 @@
 // What the views show of the triage (heuristic, optional LLM): the five parts' labels, the session measures, the
 // analyst-validation tables and the texts derived from the settings. Plain JS (no JSX), so test/ui.test.mjs can run it
 // in Node; components.jsx and the views render it.
-import { PATTERNS, EXECUTION_LABEL, LEVEL_RANK, IMPACT_SENTENCE } from "../engine/analyst.js";
+import { PATTERNS, EXECUTION_LABEL, LEVEL_RANK, IMPACT_SENTENCE, patternMatches } from "../engine/analyst.js";
 import { FORMAT_VERSION, formatOf } from "../engine/version.js";
 import { CAP_TUNE_MIN } from "../engine/detect.js";
 import { pyFixed } from "../engine/pyfmt.js";
+import CATALOGUE from "../engine/generated/catalogue.json" with { type: "json" };
 import { fmtNum, fmtBytes } from "./format.js";
 import { parseHosts, hostPushdownNote } from "../splunk/spl.js";
 
@@ -731,4 +732,187 @@ export function hostHint(purpose, value, { source, clusterMin, oneSearch }) {
       + (source === "tstats" ? " A long connection crossing a slice boundary can also count as one flow or two, which can change scores slightly." : "");
   if (!hosts.length || errors.length || (source === "raw" && oneSearch === undefined)) return head + what;
   return `${head}${what} ${hostPushdownNote(source, hosts, { oneSearch }) || NARROWED[source] || ""}`;
+}
+
+// ---- "–" and its reasons (spec 2.1, 3.7): one table for the cells, tiles, notes and titles of the new views ----
+/**
+ * What "–" stands for, by reason code: "–" means only "not looked up" or "not available", always with one of these. Other
+ * empties have words ("not flagged", "no analysed session", "none"). The CLI prints the same words after "-".
+ */
+export const REASON = Object.freeze({
+  off: "threat intel is off",
+  before_050: "run made before 0.5.0: re-score it on Data & baseline",
+  before_040: "run made before 0.4.0: load the data again and analyse",
+  not_splunk: "not looked up: not running inside Splunk Web",
+  no_lookup: "lookup not found, not shared with FortiPrint, or not readable with your role",
+  not_shared: "the lookup is in another app and not shared with FortiPrint",
+  no_ip_values: "the lookup has no rows with a {field} value",
+  no_access: "your role cannot read the lookup",
+  session_expired: "your Splunk session expired: log in again",
+  over_cap: "over the 20,000-address cap",
+  over_budget: "over the 60-second lookup time budget",
+  chunk_failed: "its lookup search failed",
+  v6_truncated: "the lookup's IPv6 rows were cut at 10,000",
+  not_canonical: "not a canonical address",
+  not_narrowable: "could not be narrowed in this data source: matched in analysed sessions only",
+  history_off: "campaign history is off",
+});
+/** no_lookup for Enterprise Security's ip_intel lookup. */
+export const NO_LOOKUP_ES = "lookup not found: Enterprise Security is not installed or not visible to your role";
+
+/**
+ * The words for a reason code: REASON's text with {field} filled in (no_ip_values), no_lookup's Enterprise Security
+ * wording for the ip_intel lookup; a code without a text reads as its words ("–" for none).
+ */
+export function reasonText(code, { field = "ip", lookup = "" } = {}) {
+  if (typeof code !== "string" || !code) return "–";
+  if (code === "no_lookup" && lookup === "ip_intel") return NO_LOOKUP_ES;
+  return Object.hasOwn(REASON, code) ? REASON[code].replace("{field}", String(field)) : code.replace(/_/g, " ");
+}
+
+/**
+ * Which version made a run, for the cells it has no data for: "before_040" (a run in an older format: re-score refuses
+ * it), "before_050" (a 0.4.x run: no pattern matches of unflagged sessions, no new-vs-baseline record), else null.
+ */
+export function runAge(run) {
+  if (!run) return null;
+  if (isLegacyRun(run)) return "before_040";
+  return run.patterns ? null : "before_050";
+}
+
+// ---- Patterns (spec 2.3): the library's labels ----
+/** The detection catalogue (fortiprint/catalogue.json): its rows, the gaps each pattern cannot see, the routine patterns. */
+export { CATALOGUE };
+/** Patterns that are routine where they occur (catalogue.json routine_patterns): a "routine" tag, still counted and linked. */
+export const ROUTINE = new Set(CATALOGUE.routine_patterns || []);
+// listed_contact's PATTERNS row (spec 4.2), for a run that has it before this engine's PATTERNS lists it
+const LISTED_CONTACT = ["contact with a listed address", "intel", "possible", "A listing is reputation, not behaviour: check what the "
+  + "host exchanged with the address (proxy, DNS, EDR) before blocking; listed cloud and VPS addresses are often reassigned.", null];
+
+/**
+ * A pattern key's labels: {key, name, family, qualifier (its ceiling), validate, attack (the ATT&CK label or null), routine,
+ * catalogue (the ids of the catalogue rows feeding it), gaps (the catalogue gap rows it cannot see: {id, title})}.
+ */
+export function patternMeta(key) {
+  const p = (Object.hasOwn(PATTERNS, key) && PATTERNS[key]) || (key === "listed_contact" ? LISTED_CONTACT : null);
+  const rows = CATALOGUE.rows || [];
+  return {
+    key, name: p ? p[0] : String(key).replace(/_/g, " "), family: p ? p[1] : "", qualifier: p ? p[2] : null, validate: p ? p[3] : "",
+    attack: p ? p[4] : null, routine: ROUTINE.has(key),
+    catalogue: rows.filter((r) => (r.patterns || []).includes(key)).map((r) => r.id),
+    gaps: ((CATALOGUE.pattern_gaps || {})[key] || []).map((id) => ({ id, title: rows.find((r) => r.id === id)?.title || id })),
+  };
+}
+
+/** A pattern's family as its tag shows it (PATTERNS' family; listed_contact's is intel). */
+export const PATTERN_FAMILY = Object.freeze({ discovery: "discovery", access: "access", c2: "c2", exfil: "exfil", intel: "intel" });
+/** A pattern's ceiling (PATTERNS' qualifier): what it can carry at most, never a level. */
+export const CEILING = Object.freeze({ suspected: "at most suspected", possible: "at most possible", likely: "at most likely" });
+export const ceilingText = (q) => (Object.hasOwn(CEILING, q) ? CEILING[q] : "–");
+/** The help on a not-flagged count (cells, the chart's segment, the drill-down). */
+export const NOT_FLAGGED_TITLE = "not flagged: not anomalies; no assessment";
+/**
+ * Why a drill-down row's Evidence is "–", by the worker's code (host.js sessionEvidence): no document was read for the
+ * session, its document is not stored, the stored document holds no match for the pattern, or the assessment holds no
+ * evidence line for it.
+ */
+export const EVIDENCE_REASON = Object.freeze({
+  not_read: "not looked up: a listing is not in the session's signals; open the session for its Threat intel section",
+  not_found: "not available: the session's document was not found",
+  no_match: "not available: the session's stored document holds no match for this pattern (a newer run in another browser tab may have replaced it)",
+  no_line: "not available: the session's assessment holds no evidence line for this pattern",
+});
+/** The title of a "–" Evidence cell (EVIDENCE_REASON; an unknown code reads as "not available"). */
+export const evidenceReasonText = (code) => (Object.hasOwn(EVIDENCE_REASON, code) ? EVIDENCE_REASON[code] : "not available");
+/** The routine pattern's help (management_service_access). */
+export const ROUTINE_HELP = "A known source IP's first permitted connection to an admin or database port. Routine for new applications; a "
+  + "pattern, not an alert. It is matched against the baseline, so it repeats every day until the sessions are learned (Analyse and "
+  + "learn, or Accept as normal on the session).";
+/** The session panel's sentence under an unflagged session's patterns. */
+export const NOT_FLAGGED_SESSION = "This session was not flagged: it is listed because its signals match the pattern. No assessment was made.";
+/**
+ * The session panel's "Patterns (not flagged)" block (spec 2.6) for an unflagged session (listed: rpc_sessionDetail's
+ * {patterns: keys, approved}): {approved, rows: [{key, name, ceiling, attack, evidence: [text], validate}]}, or null when
+ * the session has no pattern. The evidence is recomputed from the stored document (its signals and features: objects only,
+ * as an imported bundle's documents can hold anything); never a level or a score.
+ */
+export function listedView(listed, doc) {
+  const l = objectOf(listed);
+  const keys = Array.isArray(l?.patterns) ? l.patterns.filter((k) => typeof k === "string" && k) : [];
+  if (!keys.length) return null;
+  const d = objectOf(doc) || {};
+  let found = [];
+  try { found = patternMatches(objectsOf(d.signals), objectOf(d.features) || {}); } catch { found = []; }
+  const evidence = new Map(found.map((m) => [m.key, textsOf(m.evidence)]));
+  return {
+    approved: l.approved === true,
+    rows: keys.map((k) => {
+      const m = patternMeta(k);
+      return { key: k, name: m.name, ceiling: ceilingText(m.qualifier), attack: m.attack || "no technique", evidence: evidence.get(k) || [], validate: m.validate };
+    }),
+  };
+}
+
+/** The Patterns tab's help line (what a match is and what it never does). */
+export const PATTERNS_SUB = "Attack-type patterns found in this run's sessions. Only OUTLIER and CLUSTER flag a session: a pattern found in "
+  + "a session that was not flagged is listed here, with no level and no assessment, and the session is learned as clean as before "
+  + "(a match is not a verdict).";
+
+/**
+ * A pattern's ATT&CK label split for the table: {id: "T1046", text: the whole label} ("T1048 / T1041" when it names two),
+ * or {id: null, text: "no technique"} for a pattern without one.
+ */
+export function attackOf(label) {
+  if (typeof label !== "string" || !label) return { id: null, text: "no technique" };
+  const ids = [...label.matchAll(/\bT\d{4}(?:\.\d{3})?\b/g)].map((m) => m[0]);
+  return { id: ids.length ? ids.join(" / ") : null, text: label };
+}
+
+/** "1 likely, 2 suspected": a stacked count's words (levels in LEVEL_ORDER, zeros left out); "none" without any. */
+export function levelCountsText(byLevel) {
+  const parts = LEVEL_ORDER.filter((l) => numberOf(byLevel?.[l]) > 0)
+    .map((l) => `${fmtNum(byLevel[l])} ${l === "no_indication" ? "no indication" : l}`);
+  return parts.length ? parts.join(", ") : "none";
+}
+
+/**
+ * The Not flagged cell's text (a patternLibrary row): the count, and with Hide approved sources on the sessions from approved
+ * sources it leaves out named ("41 (3 approved hidden)"); "–" when the run has no record of them (its reason is the
+ * cell's title).
+ */
+export function notFlaggedText(row) {
+  const n = numberOf(row?.not_flagged), hidden = numberOf(row?.not_flagged_hidden) || 0;
+  if (n === null) return "–";
+  return hidden ? `${fmtNum(n)} (${fmtNum(hidden)} approved hidden)` : fmtNum(n);
+}
+
+/** The library's footer lines (spec 2.3) from the RPC's totals; with an older run, its reason in place of the counts. */
+export function patternsFooter(t, age = null) {
+  const lines = ["A session with more than one pattern counts once in each row."];
+  // a run in an older format has no counts at all; a 0.4.x run none of its unflagged sessions
+  if (age) lines.push(`${age === "before_040" ? "Sessions" : "Sessions not flagged"}: – (${reasonText(age)}).`);
+  else if (t) {
+    lines.push(`${pl(t.with_pattern, "session")} ${t.with_pattern === 1 ? "carries" : "carry"} a pattern: ${pl(t.flagged_with, "anomaly", "anomalies")}, `
+      + `${fmtNum(t.not_flagged)} not flagged (only OUTLIER and CLUSTER flag a session).`);
+    if (t.not_flagged_hidden) {
+      lines.push(`${pl(t.not_flagged_hidden, "not-flagged session")} from approved sources ${t.not_flagged_hidden === 1 ? "is" : "are"} hidden (Hide approved sources).`);
+    }
+  }
+  if (t && numberOf(t.anomalies_without_pattern) !== null) {
+    lines.push(`${pl(t.anomalies_without_pattern, "anomaly", "anomalies")} ${t.anomalies_without_pattern === 1 ? "carries" : "carry"} no pattern: `
+      + "flagged for being unusual or clustered, with no attack-type signal.");
+  }
+  lines.push("Pattern names describe connection patterns; they do not identify who operated the activity, and AI involvement is unknown.");
+  return lines;
+}
+
+/** The catalogue's coverage states as words, each with its icon (status is never colour alone). */
+export const COVERAGE = Object.freeze({
+  covered: { label: "covered", icon: "●" }, partly: { label: "partly", icon: "◐" },
+  "not covered": { label: "not covered", icon: "○" }, "not checked": { label: "not checked", icon: "?" },
+});
+/** The catalogue view's footer: "{c} covered · {p} partly · {g} not covered · {n} not checked". */
+export function catalogueFooter(rows) {
+  const n = (c) => (rows || []).filter((r) => r.coverage === c).length;
+  return `${fmtNum(n("covered"))} covered · ${fmtNum(n("partly"))} partly · ${fmtNum(n("not covered"))} not covered · ${fmtNum(n("not checked"))} not checked`;
 }

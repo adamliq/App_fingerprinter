@@ -14,7 +14,9 @@
 //      2 px tall, an empty bin draws nothing, and the tooltip of each one-session bin and of the tallest bin gives the real
 //      count (the counts are read from the page's stored run and tuning result, not from the chart);
 //   2. the Anomalies table with the top session open: at 1600 px every column is in its box (no sideways scrolling, no cell
-//      cut); at any width where the table is wider than its box, the scroll hint is shown, and where it is not, no hint;
+//      cut); at any width where the table is wider than its box, the scroll hint is shown, and where it is not, no hint. The
+//      same rules apply to every table measured (tableAt): the Patterns tab's library and the drill-down of its pattern
+//      with the most sessions (0.5.0);
 //   3. every Settings field (with each data source shown): its placeholder and its value fit inside the field (the text's
 //      width, measured with the field's own font, against the field's inner width less the number field's spin buttons and
 //      the select's arrow);
@@ -157,10 +159,14 @@ const timeline = (page) => page.evaluate((label) => {
   return { present: true, grid, marks: marks.length, labels, keys };
 }, TIMELINE);
 
-/** The Anomalies table: its box against its width, each column header in view or not, cut cells, and the scroll hint. */
-const anomaliesTable = (page) => page.evaluate(() => {
-  const card = document.querySelector(".fp-grid.split > .fp-card:first-child");
-  const wrap = card?.querySelector(".fp-table-wrap");
+/**
+ * A table (DataTable's .fp-table-wrap, the first one `selector` names or holds): its box against its width, each column
+ * header in view or not, cut cells, and the scroll hint over it (the .fp-scroll-hint just before the box). panel: the
+ * selector of the split layout's panel beside it (its width and title), for a table with one.
+ */
+const tableAt = (page, selector, { panel = null } = {}) => page.evaluate(({ selector, panel }) => {
+  const at = document.querySelector(selector);
+  const wrap = at?.matches(".fp-table-wrap") ? at : at?.querySelector(".fp-table-wrap");
   if (!wrap) return { present: false };
   const wb = wrap.getBoundingClientRect();
   const heads = [...wrap.querySelectorAll("thead th")].map((th) => {
@@ -171,14 +177,22 @@ const anomaliesTable = (page) => page.evaluate(() => {
   wrap.querySelectorAll("tbody tr").forEach((tr, ri) => tr.querySelectorAll("td").forEach((td, ci) => {
     if (td.scrollWidth > td.clientWidth + 1) cells.push({ row: ri, column: heads[ci]?.text, scrollWidth: td.scrollWidth, clientWidth: td.clientWidth });
   }));
-  const hint = card.querySelector(".fp-scroll-hint");
+  const prev = wrap.previousElementSibling;
+  const hint = prev?.matches(".fp-scroll-hint") ? prev : null;
   const hb = hint?.getBoundingClientRect();
   const hintShown = !!hint && hb.width > 0 && hb.height > 0 && getComputedStyle(hint).visibility !== "hidden" && Number(getComputedStyle(hint).opacity) > 0.5;
-  const panel = document.querySelector(".fp-grid.split > .fp-card:nth-child(2)");
+  const side = panel ? document.querySelector(panel) : null;
   return { present: true, window_width: innerWidth, scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth, overflows: wrap.scrollWidth > wrap.clientWidth + 1,
     out_of_view: heads.filter((h) => !h.in_view).map((h) => h.text), heads, cut_cells: cells, hint: hint ? { shown: hintShown, text: hint.innerText.trim() } : null,
-    panel: panel ? { width: Math.round(panel.getBoundingClientRect().width), title: panel.querySelector("h2")?.innerText.trim() || null } : null };
-});
+    rows: wrap.querySelectorAll("tbody tr").length,
+    panel: side ? { width: Math.round(side.getBoundingClientRect().width), title: side.querySelector("h2")?.innerText.trim() || null } : null };
+}, { selector, panel });
+
+/** The Anomalies table (tableAt) with its session panel. */
+const anomaliesTable = (page) => tableAt(page, ".fp-grid.split > .fp-card:first-child", { panel: ".fp-grid.split > .fp-card:nth-child(2)" });
+/** The Patterns tab's tables: the library, and the drill-down of one pattern (0.5.0). */
+const PATTERN_TABLES = [["Pattern library", "patterns_library", '.fp-table-wrap:has(> table[aria-label="Pattern library"])'],
+  ["Pattern drill-down", "patterns_drill", '.fp-table-wrap:has(> table[aria-label^="Sessions with"])']];
 
 /** Chromium's number spin buttons: the width a number field gives up to them (the narrowest field that shows a value whole, less the value's width). */
 const spinWidth = (page) => page.evaluate((fallback) => {
@@ -290,17 +304,17 @@ function judge(m) {
     if (h.bad_tooltips.length) f.push(`${h.label}: tooltip not the real count (${h.bad_tooltips.map((b) => `${b.count} -> ${JSON.stringify(b.tooltip)}`).join("; ")})`);
   }
   if (m.histograms_expected && (m.histograms || []).length < m.histograms_expected) f.push(`only ${(m.histograms || []).length} of ${m.histograms_expected} histograms shown`);
-  const t = m.table;
-  if (t) {
-    if (!t.present) f.push("no Anomalies table");
-    else {
-      if (m.width >= 1600 && t.overflows) f.push(`Anomalies table at ${m.width} px: ${t.scrollWidth} px wide in a ${t.clientWidth} px box; out of view: ${t.out_of_view.join(", ")}`);
-      if (t.cut_cells.length) f.push(`Anomalies table at ${m.width} px: ${t.cut_cells.length} cell(s) cut (${t.cut_cells.slice(0, 4).map((c) => c.column).join(", ")})`);
-      if (t.heads.some((h) => h.cut)) f.push(`Anomalies table at ${m.width} px: header(s) cut`);
-      if (t.overflows && !t.hint?.shown) f.push(`Anomalies table at ${m.width} px scrolls sideways (${t.scrollWidth} in ${t.clientWidth} px) and nothing says so`);
-      if (!t.overflows && t.hint?.shown) f.push(`Anomalies table at ${m.width} px fits, yet the scroll hint is shown`);
-      if (!t.panel?.title) f.push(`Anomalies at ${m.width} px: no session open`);
-    }
+  // every table measured, by the same rules (the Anomalies table's as in 0.4.1, and it needs its session open)
+  const tables = [["Anomalies table", m.table, true], ...(m.tables || []).map((x) => [x.name, x.table, false])];
+  for (const [name, t, panel] of tables) {
+    if (!t) continue;
+    if (!t.present) { f.push(`no ${name}`); continue; }
+    if (m.width >= 1600 && t.overflows) f.push(`${name} at ${m.width} px: ${t.scrollWidth} px wide in a ${t.clientWidth} px box; out of view: ${t.out_of_view.join(", ")}`);
+    if (t.cut_cells.length) f.push(`${name} at ${m.width} px: ${t.cut_cells.length} cell(s) cut (${t.cut_cells.slice(0, 4).map((c) => c.column).join(", ")})`);
+    if (t.heads.some((h) => h.cut)) f.push(`${name} at ${m.width} px: header(s) cut`);
+    if (t.overflows && !t.hint?.shown) f.push(`${name} at ${m.width} px scrolls sideways (${t.scrollWidth} in ${t.clientWidth} px) and nothing says so`);
+    if (!t.overflows && t.hint?.shown) f.push(`${name} at ${m.width} px fits, yet the scroll hint is shown`);
+    if (panel && !t.panel?.title) f.push(`Anomalies at ${m.width} px: no session open`);
   }
   for (const s of m.settings || []) {
     if (s.placeholder_cut) f.push(`Settings at ${m.width} px (${s.source}): placeholder "${s.placeholder}" of "${s.label}" is cut (${s.placeholder_px} px of text in ${s.inner} px)`);
@@ -456,6 +470,27 @@ async function measureAll(page, width, { shots = null, tag = "" } = {}) {
   await settle(page);
   m.table = await anomaliesTable(page);
   await shot("anomalies");
+  // Patterns (0.5.0): the library, then the drill-down of the pattern with the most sessions (flagged and not flagged)
+  await tab(page, "Patterns");
+  await page.waitForSelector('table[aria-label="Pattern library"] tbody tr', { timeout: 60000 });
+  await settle(page);
+  m.tables = [{ name: PATTERN_TABLES[0][0], key: PATTERN_TABLES[0][1], table: await tableAt(page, PATTERN_TABLES[0][2]) }];
+  const pick = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('table[aria-label="Pattern library"] tbody tr')];
+    const n = (td) => Number((td?.innerText || "").replace(/[^\d,].*$/s, "").replace(/,/g, "")) || 0;
+    const sizes = rows.map((tr) => n(tr.children[3]) + n(tr.children[4]));
+    const i = sizes.indexOf(Math.max(...sizes));
+    return { index: i, sessions: sizes[i] ?? 0, name: rows[i]?.children[0]?.innerText.trim() || null };
+  });
+  m.patterns_pick = pick;
+  if (pick.index >= 0) {
+    await page.locator('table[aria-label="Pattern library"] tbody tr').nth(pick.index).click();
+    await page.waitForSelector('table[aria-label^="Sessions with"]', { timeout: 60000 });
+    await page.waitForFunction(() => /Sessions [\d,]+-[\d,]+ of|No session with this pattern/.test(document.querySelector(".fp-main")?.innerText || ""), null, { timeout: 60000 });
+    await settle(page);
+    m.tables.push({ name: PATTERN_TABLES[1][0], key: PATTERN_TABLES[1][1], table: await tableAt(page, PATTERN_TABLES[1][2]) });
+  }
+  await shot("patterns", { fullPage: true });
   await tab(page, "Settings");
   await settle(page, "#fp-set-source");
   const spin = await spinWidth(page);
@@ -546,15 +581,16 @@ async function main() {
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(out, null, 1));
   for (const c of out.cases) {
     const h = c.histograms.map((x) => `${x.min_nonempty_px ?? "-"} px`).join("/");
-    console.log(`${c.pass ? "pass" : "FAIL"}  ${c.theme} ${c.width} px  shortest bars ${h}  table ${c.table?.scrollWidth}/${c.table?.clientWidth} px${c.table?.hint?.shown ? " (hint)" : ""}  `
+    const more = (c.tables || []).map((x) => `${x.name} ${x.table?.scrollWidth}/${x.table?.clientWidth} px${x.table?.hint?.shown ? " (hint)" : ""}`).join(", ");
+    console.log(`${c.pass ? "pass" : "FAIL"}  ${c.theme} ${c.width} px  shortest bars ${h}  table ${c.table?.scrollWidth}/${c.table?.clientWidth} px${c.table?.hint?.shown ? " (hint)" : ""}  ${more}  `
       + `fields cut ${c.settings.filter((s) => s.placeholder_cut || s.value_cut).length}/${c.settings.length}  graph label overlaps ${c.graph?.overlapping_pairs?.length ?? "-"} (all source IPs ${c.graph_all?.overlapping_pairs?.length ?? "-"}), text under nodes ${c.graph?.text_under_nodes?.length ?? "-"}/${c.graph_all?.text_under_nodes?.length ?? "-"}`);
     for (const f of c.failures) console.log(`      ${f}`);
   }
   if (out.error) console.log(`      could not check: ${out.error.split("\n")[0]}`);
   if (errors.length) console.log(`      page errors: ${errors.join("; ")}`);
-  console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies table, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases (fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
+  console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies and Patterns tables, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases (fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
   process.exit(out.error ? 2 : out.pass ? 0 : 1);
 }
 
-module.exports = { patchBundle, stored, histograms, timeline, anomaliesTable, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions, HIST, MIN_BAR };
+module.exports = { patchBundle, stored, histograms, timeline, tableAt, anomaliesTable, PATTERN_TABLES, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions, HIST, MIN_BAR };
 if (require.main === module) main();

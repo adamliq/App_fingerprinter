@@ -5,21 +5,30 @@ import {
   LEVEL, EXEC_SHORT, QUALITY, BLOCKED_HELP, SCORE_HELP, ALLOWED_HELP, INTERVALS_HELP, isLegacyAnalysis, sessionMeasures, timingCells,
   DISPOSITION_OPTIONS, DISPOSITION_LABEL, NOTE_PLACEHOLDER, ACCEPT_HELP, UNDO_ACCEPT_TOAST, NO_SIGNALS, textsOf, analysisOf, capBoundaryLine,
   textOf, numberOf, labelIn, panelDoc, neighbourView, triageView, legacyTriageView,
+  listedView, NOT_FLAGGED_SESSION,
 } from "./triage.js";
 
 export { LEVEL, EXEC_SHORT, QUALITY, BLOCKED_HELP };
 
-export const Card = ({ title, sub, actions, children, style }) => (
-  <section class="fp-card" style={style}>
+// panel: the panel of a split layout (useSplitPanel: Escape in it closes it)
+export const Card = ({ title, sub, actions, children, style, panel = false }) => (
+  <section class="fp-card" style={style} data-split-panel={panel ? "" : undefined}>
     {(title || actions) && <div class="fp-card-head"><h2>{title}</h2>{actions && <div class="fp-row">{actions}</div>}</div>}
     {sub && <p class="sub">{sub}</p>}
     {children}
   </section>
 );
 
-export const Tile = ({ label, value, note }) => (
-  <div class="fp-tile"><div class="label">{label}</div><div class="value">{value}</div>{note && <div class="note">{note}</div>}</div>
-);
+/**
+ * A number with its label and note. With onClick it is a button (spec 2.1: reached with Tab, pressed with Enter or Space,
+ * aria-pressed from `pressed`, a focus ring in both themes); without, a plain box as in 0.4.1.
+ */
+export const Tile = ({ label, value, note, onClick, pressed = false, title }) => (onClick
+  ? <button type="button" class="fp-tile" aria-pressed={pressed ? "true" : "false"} title={title} onClick={onClick}>
+      {/* spaces between the parts: a screen reader names the button "label value note" */}
+      <span class="label">{label}</span>{" "}<span class="value">{value}</span>{note ? " " : null}{note && <span class="note">{note}</span>}
+    </button>
+  : <div class="fp-tile" title={title}><div class="label">{label}</div><div class="value">{value}</div>{note && <div class="note">{note}</div>}</div>);
 
 export const TypeBadge = ({ type }) => <span class={`fp-badge type-${type}`}><span class="dot" />{type}</span>;
 export const TypeBadges = ({ types }) => {
@@ -106,15 +115,89 @@ function naturalWidth(table) {
   return px;
 }
 
+/** The row of a DataTable (its data-row-key) inside `box`, the first in the page's order (the box's own table before a panel's), or null. */
+export function rowIn(box, key) {
+  if (!box || key === null || key === undefined) return null;
+  const want = String(key), stack = [box];
+  while (stack.length) {
+    const n = stack.pop();
+    if (n.nodeType === 1 && n.localName === "tr" && n.getAttribute("data-row-key") === want) return n;
+    const kids = n.childNodes || [];
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+  }
+  return null;
+}
+
+// whether `el` is in a table (.fp-table-wrap) or a split layout's panel (data-split-panel) inside `box`
+function inTableOrPanel(el, box) {
+  for (let n = el; n && n !== box; n = n.parentNode) {
+    if (n.nodeType !== 1) continue;
+    if ((n.getAttribute("class") || "").split(/\s+/).includes("fp-table-wrap") || n.hasAttribute("data-split-panel")) return true;
+  }
+  return false;
+}
+
+// input types that take typed text: Escape there belongs to the field (a browser clears a search field with it)
+const TEXT_INPUTS = new Set(["", "text", "search", "number", "email", "url", "tel", "password", "date", "datetime-local", "month", "time", "week"]);
+/** Whether `el` is a field being typed in or chosen from (a text box, a text-like input, a select, editable text). */
+export function isEditable(el) {
+  if (!el || el.nodeType !== 1) return false;
+  const name = el.localName;
+  if (name === "textarea" || name === "select") return true;
+  if (name === "input") return TEXT_INPUTS.has(String(el.getAttribute("type") || "").toLowerCase());
+  for (let n = el; n && n.nodeType === 1; n = n.parentNode) {
+    const ce = n.getAttribute("contenteditable");
+    if (ce !== null) return ce !== "false";
+  }
+  return false;
+}
+
+// the split layout's own table (the first .fp-table outside its panel), where the focus goes when the row is not in it
+function tableIn(box) {
+  const stack = [box];
+  while (stack.length) {
+    const n = stack.shift();
+    if (n.nodeType !== 1 || n.hasAttribute("data-split-panel")) continue;
+    if (n.localName === "table" && (n.getAttribute("class") || "").split(/\s+/).includes("fp-table")) return n;
+    stack.push(...(n.childNodes || []));
+  }
+  return null;
+}
+
+/**
+ * The split layout's keyboard (spec 2.1): Escape in the table or the panel (marked data-split-panel) closes the panel
+ * (close()) and gives the focus back to the row it shows (its key), which the click left focused; when that row is not in
+ * the table (a filter hides it, or the session is not one of its rows), to the table itself, so the focus never falls to
+ * the page. Put onKeyDown and ref on the box holding both. Escape elsewhere (the filter field) and in a field of the panel
+ * (the disposition note being typed: closing the panel would throw the text away) is left alone.
+ */
+export function useSplitPanel(key, close) {
+  const box = useRef(null);
+  const onKeyDown = (e) => {
+    if (e.key !== "Escape" || key === null || key === undefined || isEditable(e.target) || !inTableOrPanel(e.target, box.current)) return;
+    e.preventDefault?.();
+    const target = rowIn(box.current, key) || tableIn(box.current);
+    close();
+    target?.focus({ preventScroll: target.localName === "table" });
+  };
+  return { ref: box, onKeyDown };
+}
+
 /**
  * Sortable table. columns: [{key, label, num, nowrap, title, render(row), sort(row)}]; num and nowrap cells keep to one line.
+ * Controlled (onSort given): the rows are shown as given, in the order of `sort` ({key, dir}) that the caller applied; each
+ * header holds a button (reached with Tab, pressed with Enter or Space) that asks onSort for the next order, and the th
+ * keeps aria-sort. Without onSort the table sorts its rows itself, as in 0.4.1. sortable false: plain headers.
  * A table wider than its box scrolls sideways and says so in a line over it (scrollHintText): a scroll bar alone is not
  * always drawn (overlay scroll bars), and a column cut at the edge looks like the last one.
  * steadyWidth (a key, for example a run's): the table keeps the widest natural width it has had for that key, also across
  * a remount, so rows that a filter hides or shows do not change its width, nor a layout sized to it (Anomalies).
  */
-export function DataTable({ columns, rows, onRowClick, selectedKey, rowKey = (r) => r.session_id, maxHeight = 520, initialSort, steadyWidth = null }) {
-  const [sort, setSort] = useState(initialSort || null);
+export function DataTable({ columns, rows, onRowClick, selectedKey, rowKey = (r) => r.session_id, maxHeight = 520, initialSort, steadyWidth = null,
+                           sort: sortGiven = null, onSort = null, sortable = true, label }) {
+  const [sortOwn, setSort] = useState(initialSort || null);
+  const controlled = typeof onSort === "function";
+  const sort = controlled ? sortGiven : sortOwn;
   const wrapRef = useRef(null), tableRef = useRef(null), headRefs = useRef([]), colsRef = useRef(columns), steadyRef = useRef(steadyWidth);
   colsRef.current = columns;
   steadyRef.current = steadyWidth;
@@ -151,7 +234,7 @@ export function DataTable({ columns, rows, onRowClick, selectedKey, rowKey = (r)
     return () => { ro.disconnect(); wrap.removeEventListener("scroll", measure); };
   }, []);
   const sorted = useMemo(() => {
-    if (!sort) return rows;
+    if (!sort || controlled) return rows;
     const col = columns.find((c) => c.key === sort.key);
     const val = col?.sort || ((r) => r[sort.key]);
     return [...rows].sort((a, b) => {
@@ -159,20 +242,29 @@ export function DataTable({ columns, rows, onRowClick, selectedKey, rowKey = (r)
       const r = x === y ? 0 : x === null || x === undefined ? 1 : y === null || y === undefined ? -1 : x < y ? -1 : 1;
       return sort.dir === "asc" ? r : -r;
     });
-  }, [rows, sort, columns]);
+  }, [rows, sort, columns, controlled]);
+  const nextSort = (c) => ({ key: c.key, dir: sort?.key === c.key && sort.dir === "desc" ? "asc" : "desc" });
+  const head = (c) => <>{c.title ? <Help title={c.title}>{c.label}</Help> : c.label}{sort?.key === c.key ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}</>;
   return (
     <>
     {hidden.length > 0 && <p class="fp-scroll-hint">{scrollHintText(hidden)}</p>}
     <div class="fp-table-wrap" ref={wrapRef} style={{ maxHeight: `${maxHeight}px` }}>
-      <table class="fp-table" ref={tableRef} style={steadyWidth !== null && minWidth ? { minWidth: `${minWidth}px` } : undefined}>
-        <thead><tr>{columns.map((c, i) => (
-          <th key={c.key} ref={(el) => { headRefs.current[i] = el; }} class={c.num ? "num" : ""} style={{ cursor: "pointer" }} aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+      {/* a table of rows that open something: tabIndex -1, not a tab stop, but the split layout can give it the focus when
+          the row a panel showed is not in it (useSplitPanel) */}
+      <table class="fp-table" ref={tableRef} aria-label={label} tabIndex={onRowClick ? -1 : undefined} style={steadyWidth !== null && minWidth ? { minWidth: `${minWidth}px` } : undefined}>
+        <thead><tr>{columns.map((c, i) => (!sortable
+          ? <th key={c.key} ref={(el) => { headRefs.current[i] = el; }} class={c.num ? "num" : ""}>{head(c)}</th>
+          : controlled
+          ? <th key={c.key} ref={(el) => { headRefs.current[i] = el; }} class={c.num ? "num" : ""} aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+              <button type="button" class="fp-th-btn" onClick={() => onSort(nextSort(c))}>{head(c)}</button>
+            </th>
+          : <th key={c.key} ref={(el) => { headRefs.current[i] = el; }} class={c.num ? "num" : ""} style={{ cursor: "pointer" }} aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
               onClick={() => setSort((s) => ({ key: c.key, dir: s?.key === c.key && s.dir === "desc" ? "asc" : "desc" }))}>
-            {c.title ? <Help title={c.title}>{c.label}</Help> : c.label}{sort?.key === c.key ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
+            {head(c)}
           </th>))}</tr></thead>
         <tbody>
           {sorted.map((r) => (
-            <tr key={rowKey(r)} class={onRowClick ? "clickable" : ""} aria-selected={selectedKey && rowKey(r) === selectedKey ? "true" : "false"}
+            <tr key={rowKey(r)} data-row-key={String(rowKey(r))} class={onRowClick ? "clickable" : ""} aria-selected={selectedKey && rowKey(r) === selectedKey ? "true" : "false"}
                 onClick={onRowClick ? () => onRowClick(r) : undefined} tabIndex={onRowClick ? 0 : undefined}
                 onKeyDown={onRowClick ? (e) => { if (e.key === "Enter") onRowClick(r); } : undefined}>
               {columns.map((c) => <td key={c.key} class={[c.num && "num", (c.num || c.nowrap) && "nowrap"].filter(Boolean).join(" ")}>{c.render ? c.render(r) : r[c.key]}</td>)}
@@ -425,7 +517,32 @@ function Measures({ features, minIntervals }) {
 }
 
 /** Everything about one session: triage, signals, measures, fingerprint, vector-DB neighbours, connections. */
-export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, cfg, legacy = false, dispositions = null, actions = null, future = null }) {
+/**
+ * The session panel's "Patterns (not flagged)" block (spec 2.6): an unflagged session of the run whose signals match a
+ * pattern (detail.listed: its keys, and whether detect found it from an approved source). Each pattern with its ceiling,
+ * ATT&CK label, evidence and what to validate; never a level or a score: the session was not assessed.
+ */
+export function ListedPatterns({ listed, doc }) {
+  const v = listedView(listed, doc);
+  if (!v) return null;
+  return (
+    <div class="fp-listed" role="group" aria-label="Patterns (not flagged)">
+      <h3>Patterns (not flagged)</h3>
+      {v.rows.map((p) => (
+        <div class="fp-pattern" key={p.key}>
+          <b>{p.name}</b> <span class="fp-muted fp-small">({p.ceiling})</span>
+          <div class="fp-small fp-muted">ATT&amp;CK: {p.attack}</div>
+          {p.evidence.map((t, i) => <div class="fp-small" key={i}>{t}</div>)}
+          {p.validate && <div class="fp-note">Validate: {p.validate}</div>}
+        </div>
+      ))}
+      {v.approved && <div class="fp-small" style={{ marginTop: "6px" }}><span class="fp-tag" style={{ marginLeft: 0 }}>approved source</span></div>}
+      <p class="fp-small fp-muted" style={{ margin: "6px 0 0" }}>{NOT_FLAGGED_SESSION}</p>
+    </div>
+  );
+}
+
+export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, onShowSource = null, cfg, legacy = false, dispositions = null, actions = null, future = null }) {
   if (!detail) return <Empty title="Select a session">Pick a row to see its fingerprint, key signals and nearest baseline sessions.</Empty>;
   const { doc, anomaly, neighbours, spl, collection, clusterEvidence } = detail;
   const raw = anomaly?.analysis || doc?.analysis;
@@ -442,11 +559,12 @@ export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, 
   return (
     <div>
       <div class="fp-card-head">
-        <h2 class="fp-mono" style={{ fontSize: "13.5px" }}>{sid}</h2>
+        <h2 class="fp-mono" style={{ fontSize: "13.5px" }} tabIndex={-1}>{sid}</h2>
         <div class="fp-row">
           {env?.inSplunk && d.start !== null && <a class="fp-btn sm" href={env.searchUrl(spl, Math.floor(d.start) - 60, Math.ceil(d.end ?? d.start) + 60)} target="_blank" rel="noopener">Events in Search</a>}
           {anomaly && !old && <CopyButton label="Copy LLM prompt (optional second opinion)" toast={toast} text={async () => (await engine.call("prompt", { sessionId: sid })).prompt} />}
           {onShowGraph && collection === "live" && <button class="fp-btn sm" type="button" onClick={() => onShowGraph(d.entity)}>Show source IP in graph</button>}
+          {onShowSource && collection === "live" && d.entity && <button class="fp-btn sm" type="button" onClick={() => onShowSource(d.entity)}>Source IP in Threat IPs</button>}
         </div>
       </div>
       <dl class="fp-kv" style={{ margin: "8px 0" }}>
@@ -461,6 +579,7 @@ export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, 
         {anomaly?.cluster && <><dt>Cluster</dt><dd>{clusterLine(anomaly.cluster, clusterEvidence)}</dd></>}
       </dl>
       {a && (isLegacyAnalysis(a) ? <LegacyTriage a={a} /> : <Triage a={a} />)}
+      {!anomaly && collection === "live" && <ListedPatterns listed={detail.listed} doc={doc} />}
       {actions && (anomaly && !old
         ? <Disposition sid={sid} entry={dispositions?.entries?.[sid] || null} accepted={detail.accepted || null} actions={actions} future={future} />
         // accepted, and no longer an anomaly once re-scored (or not one of this run): Undo stays reachable

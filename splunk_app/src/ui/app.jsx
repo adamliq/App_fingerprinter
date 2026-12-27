@@ -3,6 +3,7 @@ import { createContext } from "preact";
 import { fmtNum, fmtWhen } from "./format.js";
 import { OverviewView } from "./views/overview.jsx";
 import { AnomaliesView } from "./views/anomalies.jsx";
+import { PatternsView } from "./views/patterns.jsx";
 import { DestinationsView } from "./views/destinations.jsx";
 import { GraphView } from "./views/graph.jsx";
 import { MapView } from "./views/map.jsx";
@@ -16,9 +17,14 @@ import { busyError, FINISHING, lateCancelText, QUICK_CALLS } from "./busy.js";
 export const Ctx = createContext(null);
 
 const TABS = [
-  ["overview", "Overview"], ["anomalies", "Anomalies"], ["destinations", "Destinations"], ["graph", "Network graph"], ["map", "Embedding map"],
+  ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["destinations", "Destinations"], ["graph", "Network graph"], ["map", "Embedding map"],
   ["vdb", "Vector DB"], ["data", "Data & baseline"], ["settings", "Settings"],
 ];
+
+// the tabs the page has (a navigation to a tab not built yet is not offered: its ctx function is null)
+const HAS_TAB = new Set(TABS.map(([k]) => k));
+// the Network graph's "source IPs" scope takes at most this many (spec 2.9: the first ones by the list's order)
+export const GRAPH_ENTITIES_MAX = 50;
 
 const OP_LABEL = {
   loadSplunk: "Running Splunk search", loadFiles: "Reading files", buildBaseline: "Building baseline",
@@ -58,7 +64,12 @@ export function App({ engine, env }) {
   });
   // charts read CSS custom properties while rendering, so flip the attribute first
   const setTheme = useCallback((t) => { document.querySelector(".fp-root")?.setAttribute("data-theme", t); setThemeState(t); }, []);
-  const [focus, setFocus] = useState({ session: null, graphEntity: null });
+  // what a view opens with, set by another view's navigation (ctx show* functions); the target view reads its field once and
+  // clears it: session (Anomalies' panel), graphEntity (the Network graph: a source IP, or {entities, more, from} for a list),
+  // anomaliesFilter (Anomalies: {pattern} chip), pattern (Patterns' drill-down), source (Threat IPs' panel), threatsFilter
+  // (Threat IPs: {pattern} chip), campaign (Campaigns), destFilter (Destinations' filter text)
+  const [focus, setFocus] = useState({ session: null, graphEntity: null, anomaliesFilter: null, pattern: null, source: null, threatsFilter: null,
+                                       campaign: null, destFilter: null });
   const logs = useRef([]);
   // forms' unsaved edits kept between visits of their tab (drafts.js): data, the Data tab's ranges, source IPs and learn
   // box; settings, the Settings page's fields
@@ -67,7 +78,9 @@ export function App({ engine, env }) {
   const toast = useCallback((message, level = "info", ms = null) => {
     const id = Math.random();
     setToasts((t) => [...t.slice(-1), { id, message, level }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), ms ?? (level === "error" ? 9000 : level === "warn" ? 6000 : 3000));
+    // A toast already pushed out by newer ones must not re-render the app when its timer ends:
+    // returning the same array keeps Preact from re-rendering (and charts from resetting their tooltips).
+    setTimeout(() => setToasts((t) => (t.some((x) => x.id === id) ? t.filter((x) => x.id !== id) : t)), ms ?? (level === "error" ? 9000 : level === "warn" ? 6000 : 3000));
   }, []);
 
   useEffect(() => { try { localStorage.setItem("fortiprint:theme", theme); } catch { /* storage blocked */ } }, [theme]);
@@ -189,12 +202,26 @@ export function App({ engine, env }) {
   const idle = useCallback(async () => { for (let m; (m = running.current || inEngine.current);) await m.done; }, []);
 
   const openSession = useCallback((sid) => { setFocus((f) => ({ ...f, session: sid })); setTab("anomalies"); }, []);
-  const showGraph = useCallback((entity) => { setFocus((f) => ({ ...f, graphEntity: entity })); setTab("graph"); }, []);
+  // a source IP, or a list of them (at most GRAPH_ENTITIES_MAX, the first by the list's order; from: the view that asked)
+  const showGraph = useCallback((entity, { from = null } = {}) => {
+    const list = Array.isArray(entity) ? [...new Set(entity.filter((x) => typeof x === "string" && x))] : null;
+    const graphEntity = list ? { entities: list.slice(0, GRAPH_ENTITIES_MAX), more: Math.max(0, list.length - GRAPH_ENTITIES_MAX), from } : entity;
+    setFocus((f) => ({ ...f, graphEntity }));
+    setTab("graph");
+  }, []);
+  const go = (key, field) => (HAS_TAB.has(key) ? (value) => { setFocus((f) => ({ ...f, [field]: value })); setTab(key); } : null);
+  // spec 2.1's navigation: null while the target tab is not built
+  const nav = useMemo(() => ({
+    showPattern: go("patterns", "pattern"), showSource: go("threats", "source"), showCampaign: go("campaigns", "campaign"),
+    showDestinations: go("destinations", "destFilter"),
+    // Anomalies with a chip ({pattern: key}), Threat IPs with a chip ({pattern: key})
+    showAnomalies: go("anomalies", "anomaliesFilter"), showThreats: go("threats", "threatsFilter"),
+  }), []);
 
   // setStatus: a save shows the status its call returned at once (the form it filled then follows the saved values)
   // engine: the page's (pageEngine); busyNow(): the name of the long operation running (runOp's or a long call), or null
   const ctx = { engine: pageEngine, env, status, setStatus, run, dispositions, refresh, refreshDispositions, runOp, busyNow, refuseBusy, idle, toast,
-    openSession, showGraph, focus, setFocus, setTab, logs, theme, drafts };
+    openSession, showGraph, ...nav, focus, setFocus, setTab, logs, theme, drafts };
   const anomalies = run?.anomalies?.length || 0;
   // another tab of the page shown while the Settings page's kept draft has edits not saved: the Settings tab is marked. They
   // are counted as Save counts them, against the saved values as they stand now (settingsform.js pendingFields, which brings
@@ -239,6 +266,7 @@ export function App({ engine, env }) {
           <>
             {tab === "overview" && <OverviewView />}
             {tab === "anomalies" && <AnomaliesView />}
+            {tab === "patterns" && <PatternsView />}
             {tab === "destinations" && <DestinationsView />}
             {tab === "graph" && <GraphView />}
             {tab === "map" && <MapView />}

@@ -1,5 +1,5 @@
 // One long engine operation at a time. The engine refuses every call but its quick ones (QUICK_CALLS: status, a session's
-// details, the vector database's statistics, destinations, labels and notes, the SPL card) while one runs, with "busy with
+// details, the vector database's statistics, destinations, Threat IPs, Patterns, labels and notes, the SPL card) while one runs, with "busy with
 // <name>" (src/worker/host.js call). The page starts each long one through runOp (app.jsx), which shows its progress box with
 // Cancel until it ends (or reaches its last step: FINISHING below), or calls it outside runOp (a settings save, the run's
 // export, the last run read again: no box). The page knows each one while the engine runs it, and refuses another asked for
@@ -8,7 +8,10 @@
 // instead and then runs (components.jsx useViewOp).
 
 /** The engine's quick calls, which it answers whatever else runs (src/worker/host.js call; test/forms.test.mjs checks both agree). */
-export const QUICK_CALLS = new Set(["status", "sessionDetail", "neighbours", "query", "vdbStats", "getSpl", "prompt", "destinations", "dispositions", "setDisposition"]);
+export const QUICK_CALLS = new Set(["status", "sessionDetail", "neighbours", "query", "vdbStats", "getSpl", "prompt", "destinations", "dispositions", "setDisposition",
+  "threatSummary", "threatSources", "threatSource", "threatAddresses", "threatAddress", "threatExport",
+  // the Patterns tab's library, drill-down and catalogue
+  "patterns"]);
 
 // each long operation as a sentence names it
 const OP_NOUN = {

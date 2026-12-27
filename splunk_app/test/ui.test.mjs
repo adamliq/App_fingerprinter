@@ -15,7 +15,10 @@ import {
   dataBlocks, tuneBlock, maintenanceBlocks, blockedNote, MIN_TUNE_SESSIONS, NO_BASELINE_DATA, THRESHOLDS_NOT_TUNED, thresholdsNotice,
   STORAGE_HELP, storagePill, NARROWED, hostHint, LEGACY_APPEND, KEEP_THRESHOLDS, KEEP_THRESHOLDS_HELP, capName, capNotice, RESCORE_HELP,
   BASELINE_CHANGED, applyBlock,
+  REASON, NO_LOOKUP_ES, reasonText, runAge, CATALOGUE, ROUTINE, patternMeta, ceilingText, NOT_FLAGGED_TITLE, ROUTINE_HELP, NOT_FLAGGED_SESSION,
+  attackOf, levelCountsText, notFlaggedText, patternsFooter, COVERAGE, catalogueFooter, listedView, EVIDENCE_REASON, evidenceReasonText,
 } from "../src/ui/triage.js";
+import { PATTERNS } from "../src/engine/analyst.js";
 import { GROUPS, FIELD_LABEL, checkSettingsForm, refusedText, engineRefusal, labelled, changedOnly, settingsFields, pickSource, FORM_LABEL,
   shownValue, savedElsewhereNote, UNSAVED_SETTINGS } from "../src/ui/settingsform.js";
 import { sameValue, draftOf, editDraft, followStored, savedElsewhere, takeStored, dataFields, DATA_SAME } from "../src/ui/drafts.js";
@@ -1333,4 +1336,158 @@ test("user guide: the 0.4.0 note says detection's progress and Cancel stay while
   assert.ok(guide.includes("An *Embedding map* drawn earlier is shown again at once when you come back to its tab, and is drawn again once "
     + "detection stores another run, also when you opened it while detection ran. Loading the page on the *Embedding map* tab projects the "
     + "map once."));
+});
+
+// ---- 0.5.0: "–" and its reasons (spec 2.1, 3.7), the Patterns tab's labels (spec 2.3) ----
+
+test("REASON: exactly the spec's reason codes and words; reasonText fills {field} and words the Enterprise Security lookup's no_lookup", () => {
+  assert.deepEqual({ ...REASON }, {
+    off: "threat intel is off",
+    before_050: "run made before 0.5.0: re-score it on Data & baseline",
+    before_040: "run made before 0.4.0: load the data again and analyse",
+    not_splunk: "not looked up: not running inside Splunk Web",
+    no_lookup: "lookup not found, not shared with FortiPrint, or not readable with your role",
+    not_shared: "the lookup is in another app and not shared with FortiPrint",
+    no_ip_values: "the lookup has no rows with a {field} value",
+    no_access: "your role cannot read the lookup",
+    session_expired: "your Splunk session expired: log in again",
+    over_cap: "over the 20,000-address cap",
+    over_budget: "over the 60-second lookup time budget",
+    chunk_failed: "its lookup search failed",
+    v6_truncated: "the lookup's IPv6 rows were cut at 10,000",
+    not_canonical: "not a canonical address",
+    not_narrowable: "could not be narrowed in this data source: matched in analysed sessions only",
+    history_off: "campaign history is off",
+  });
+  assert.ok(Object.isFrozen(REASON));
+  assert.equal(reasonText("no_ip_values", { field: "dest" }), "the lookup has no rows with a dest value");
+  assert.equal(reasonText("no_ip_values"), "the lookup has no rows with a ip value");
+  assert.equal(reasonText("no_lookup", { lookup: "ip_intel" }), NO_LOOKUP_ES);
+  assert.equal(NO_LOOKUP_ES, "lookup not found: Enterprise Security is not installed or not visible to your role");
+  assert.equal(reasonText("no_lookup", { lookup: "my_list" }), REASON.no_lookup);
+  assert.equal(reasonText("before_050"), REASON.before_050);
+  assert.equal(reasonText(null), "–");
+  assert.equal(reasonText("guard_dropped"), "guard dropped");
+});
+
+test("runAge: before_040 for a run in an older format, before_050 for a 0.4.x run (no run.patterns), null for a 0.5.0 run", () => {
+  assert.equal(runAge(null), null);
+  assert.equal(runAge({ format_version: 1, results: [], anomalies: [] }), "before_040");
+  assert.equal(runAge({ format_version: 2, results: [], anomalies: [] }), "before_050");
+  assert.equal(runAge({ format_version: 2, results: [], anomalies: [], patterns: { v: 1, rows: [] } }), null);
+});
+
+test("patternMeta: every PATTERNS key and listed_contact with name, family, ceiling, validation, ATT&CK, routine, catalogue rows and gaps", () => {
+  const keys = [...Object.keys(PATTERNS), "listed_contact"];
+  for (const k of keys) {
+    const m = patternMeta(k);
+    assert.equal(m.key, k);
+    assert.ok(m.name && m.family && m.validate, k);
+    assert.ok(["suspected", "possible", "likely"].includes(m.qualifier), k);
+    assert.ok(ceilingText(m.qualifier).startsWith("at most "), k);
+    assert.equal(m.routine, k === "management_service_access");
+    // the catalogue rows that feed it name it, and only those
+    assert.deepEqual(m.catalogue, CATALOGUE.rows.filter((r) => (r.patterns || []).includes(k)).map((r) => r.id), k);
+    for (const g of m.gaps) assert.ok(g.id.startsWith("GAP-") && g.title, k);
+  }
+  assert.deepEqual([...ROUTINE], ["management_service_access"]);
+  const msa = patternMeta("management_service_access");
+  assert.deepEqual([msa.name, msa.qualifier, msa.attack, msa.catalogue], ["new management-service access", "possible", null, ["NOV-002"]]);
+  assert.deepEqual(msa.gaps.map((g) => g.id), ["GAP-001", "GAP-008"]);
+  const lc = patternMeta("listed_contact");
+  assert.deepEqual([lc.name, lc.family, lc.qualifier, lc.attack], ["contact with a listed address", "intel", "possible", null]);
+  assert.ok(lc.validate.startsWith("A listing is reputation, not behaviour"));
+  assert.equal(ceilingText("unknown"), "–");
+  assert.equal(patternMeta("nope").name, "nope");
+});
+
+test("Patterns texts: ATT&CK cell, counts by level, the Not flagged cell, the footer and its older-run line, the catalogue footer", () => {
+  assert.deepEqual(attackOf(PATTERNS.vertical_scanning[4]), { id: "T1046", text: PATTERNS.vertical_scanning[4] });
+  const ex = Object.values(PATTERNS).map((p) => p[4]).find((a) => a && /T1048/.test(a) && /T1041/.test(a));
+  assert.ok(ex, "exfiltration names two techniques");
+  assert.equal(attackOf(ex).id, "T1048 / T1041");
+  assert.deepEqual(attackOf(null), { id: null, text: "no technique" });
+  assert.equal(levelCountsText({ likely: 1, suspected: 2, possible: 0, unknown: 0, no_indication: 3 }), "1 likely, 2 suspected, 3 no indication");
+  assert.equal(levelCountsText({}), "none");
+  assert.equal(notFlaggedText({ not_flagged: 41, not_flagged_hidden: 3 }), "41 (3 approved hidden)");
+  assert.equal(notFlaggedText({ not_flagged: 1234, not_flagged_hidden: 0 }), "1,234");
+  assert.equal(notFlaggedText({ not_flagged: null }), "–");
+  assert.equal(NOT_FLAGGED_TITLE, "not flagged: not anomalies; no assessment");
+  assert.ok(ROUTINE_HELP.startsWith("A known source IP's first permitted connection to an admin or database port."));
+  assert.equal(NOT_FLAGGED_SESSION, "This session was not flagged: it is listed because its signals match the pattern. No assessment was made.");
+  const t = { with_pattern: 58, flagged_with: 3, not_flagged: 55, not_flagged_hidden: 2, anomalies_without_pattern: 1 };
+  assert.deepEqual(patternsFooter(t), [
+    "A session with more than one pattern counts once in each row.",
+    "58 sessions carry a pattern: 3 anomalies, 55 not flagged (only OUTLIER and CLUSTER flag a session).",
+    "2 not-flagged sessions from approved sources are hidden (Hide approved sources).",
+    "1 anomaly carries no pattern: flagged for being unusual or clustered, with no attack-type signal.",
+    "Pattern names describe connection patterns; they do not identify who operated the activity, and AI involvement is unknown.",
+  ]);
+  const old = patternsFooter({ ...t, not_flagged: null, anomalies_without_pattern: 0 }, "before_050");
+  assert.ok(old.includes(`Sessions not flagged: – (${REASON.before_050}).`));
+  assert.ok(old.includes("0 anomalies carry no pattern: flagged for being unusual or clustered, with no attack-type signal."));
+  assert.ok(!old.some((l) => l.includes("carry a pattern")));
+  assert.equal(catalogueFooter([{ coverage: "covered" }, { coverage: "covered" }, { coverage: "partly" }, { coverage: "not checked" }]),
+    "2 covered · 1 partly · 0 not covered · 1 not checked");
+  // every coverage state the catalogue uses has words and an icon
+  for (const r of CATALOGUE.rows) assert.ok(COVERAGE[r.coverage], r.id);
+});
+
+test("views (source check): the Patterns tab and Anomalies show not-flagged sessions with NotFlagged and no Level badge; their '–' cells carry a reason", () => {
+  const pat = view("views/patterns.jsx");
+  assert.match(pat, /reasonText\(/);
+  assert.match(pat, /NOT_FLAGGED_TITLE/);
+  assert.ok(!/fp-verdict/.test(pat), "the Patterns view draws levels only through Level");
+  const an = view("views/anomalies.jsx");
+  assert.match(an, /NOT_FLAGGED_TITLE/);
+  assert.match(an, /useSplitPanel\(/);
+  // which version made the run: triage.js's runAge, one rule for the page (the worker's patternIndex says the same)
+  assert.match(pat, /import \{[^}]*\brunAge\b[^}]*\} from "\.\.\/triage\.js"/);
+  assert.match(pat, /runAge\(run\)/);
+  // a drill-down "–" Evidence cell takes its reason from the worker's code
+  assert.match(pat, /evidenceReasonText\(r\.evidence_reason\)/);
+});
+
+test("host.js (source check): percentileStats' comment sits right above it, not above the Patterns section", () => {
+  const lines = readFileSync(new URL("../src/worker/host.js", import.meta.url), "utf8").split("\n");
+  const at = lines.findIndex((l) => l.startsWith("export function percentileStats("));
+  assert.ok(at > 0);
+  assert.ok(lines[at - 1].startsWith("/** Nearest-rank percentiles"), lines[at - 1]);
+  const sec = lines.findIndex((l) => l.startsWith("// ---- Patterns tab"));
+  assert.ok(sec > 0 && !lines[sec - 1].includes("Nearest-rank percentiles"), lines[sec - 1]);
+});
+
+test("Patterns texts: a run in an older format says \"Sessions: –\" with its reason; a drill-down \"–\" Evidence says which of four reasons", () => {
+  const t = { with_pattern: null, flagged_with: null, not_flagged: null, not_flagged_hidden: 0, anomalies_without_pattern: null };
+  const lines = patternsFooter(t, "before_040");
+  assert.ok(lines.includes(`Sessions: – (${REASON.before_040}).`), lines.join("|"));
+  assert.ok(!lines.some((l) => l.startsWith("Sessions not flagged")));
+  assert.ok(!lines.some((l) => l.includes("carry no pattern")), "no count of anomalies without a pattern");
+  assert.deepEqual(Object.keys(EVIDENCE_REASON), ["not_read", "not_found", "no_match", "no_line"]);
+  for (const [code, text] of Object.entries(EVIDENCE_REASON)) {
+    assert.equal(evidenceReasonText(code), text);
+    assert.ok(/^(not looked up|not available): /.test(text), `"–" means not looked up or not available: ${text}`);
+  }
+  assert.ok(EVIDENCE_REASON.not_read.includes("Threat intel section"));
+  assert.equal(evidenceReasonText("other"), "not available");
+  assert.equal(evidenceReasonText(undefined), "not available");
+});
+
+test("listedView: an unflagged session's patterns with their ceiling, ATT&CK, evidence from its document and validation; crafted documents do not break it", () => {
+  const doc = { signals: [{ pillar: "novelty", kind: "novel_service", text: "x", value: 1, detail: { services: ["3389/tcp"] } }], features: {} };
+  const v = listedView({ patterns: ["management_service_access"], approved: true }, doc);
+  assert.equal(v.approved, true);
+  assert.equal(v.rows.length, 1);
+  const r = v.rows[0];
+  assert.deepEqual([r.key, r.name, r.ceiling, r.attack], ["management_service_access", "new management-service access", "at most possible", "no technique"]);
+  assert.equal(r.validate, PATTERNS.management_service_access[3]);
+  assert.ok(Array.isArray(r.evidence));
+  assert.ok(!("level" in r) && !("score" in r));
+  assert.equal(listedView(null, doc), null);
+  assert.equal(listedView({ patterns: [] }, doc), null);
+  for (const bad of [null, 3, "x", { signals: "x", features: 7 }, { signals: [null, 3, { kind: 9 }] }]) {
+    const w = listedView({ patterns: ["vertical_scanning", 7, null], approved: "yes" }, bad);
+    assert.deepEqual(w.rows.map((x) => [x.key, x.evidence.length]), [["vertical_scanning", 0]]);
+    assert.equal(w.approved, false);
+  }
 });

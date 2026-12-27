@@ -1,8 +1,8 @@
 import { useContext, useMemo, useState, useEffect } from "preact/hooks";
 import { Ctx } from "../app.jsx";
-import { Card, Empty, DataTable, Seg, TypeBadges, Verdict, Level, Score, SessionPanel, EXEC_SHORT, QUALITY, analystActions } from "../components.jsx";
+import { Card, Empty, DataTable, Seg, TypeBadges, Verdict, Level, Score, SessionPanel, EXEC_SHORT, QUALITY, analystActions, useSplitPanel } from "../components.jsx";
 import { fmtScore, fmtTime, fmtNum, download } from "../format.js";
-import { sigLabel } from "../triage.js";
+import { patternMeta, NOT_FLAGGED_TITLE, sigLabel } from "../triage.js";
 import { LEGACY_RUN_BANNER, QUALITY_SHORT, DISPOSITION_SHORT, isLegacyRun, isLegacyAnalysis, assessmentOf, labelAfterLevel, rankKey, capitalise, futureText,
          runThresholdsText, thresholdsChanged } from "../triage.js";
 
@@ -11,6 +11,12 @@ const SUB = "Only sessions flagged OUTLIER or CLUSTER are triaged. Sorted by att
   + "firewall-only assessment computed in your browser from attack-type signals: OUTLIER and CLUSTER say a session is unusual, not "
   + "that it is an attack. Copy the LLM prompt from a session for an optional second opinion.";
 const Dash = () => <span class="fp-muted">–</span>;
+/**
+ * A row's pattern keys (spec 2.5): a result's own (results[].patterns: every session's matches, flagged or not) and an
+ * anomaly's triage patterns.
+ */
+const patternKeysOf = (r) => [...new Set([...(Array.isArray(r.patterns) ? r.patterns.filter((k) => typeof k === "string") : []),
+  ...(r.analysis?.attack_assessment?.patterns || []).map((p) => p?.key).filter((k) => typeof k === "string")])];
 // fmtTime's "2026-12-10 08:41:00Z" as two unbreakable parts, so a narrow column puts the time under the date
 const DateTime = ({ text }) => {
   const i = text.indexOf(" ");
@@ -18,7 +24,7 @@ const DateTime = ({ text }) => {
 };
 
 export function AnomaliesView() {
-  const { engine, env, run, status, dispositions, refreshDispositions, runOp, refuseBusy, focus, setFocus, toast, showGraph, setTab } = useContext(Ctx);
+  const { engine, env, run, status, dispositions, refreshDispositions, runOp, refuseBusy, focus, setFocus, toast, showGraph, showSource, setTab } = useContext(Ctx);
   const [scope, setScope] = useState("anomalies");
   const [type, setType] = useState("all");
   const [q, setQ] = useState("");
@@ -30,7 +36,25 @@ export function AnomaliesView() {
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0); // the session was added to or removed from the baseline
+  // a pattern chip (from Patterns: "Show in Anomalies"): only sessions with the pattern, flagged or not
+  const [pattern, setPattern] = useState(null);
   const selected = focus.session;
+  // Escape in the table or the panel closes the panel and gives the focus back to the row
+  const split = useSplitPanel(selected, () => setFocus((f) => ({ ...f, session: null })));
+
+  // "Show in Anomalies" from Patterns: the pattern's chip, and every session (its unflagged ones show "not flagged"), once
+  useEffect(() => {
+    const chip = focus.anomaliesFilter;
+    if (!chip) return;
+    if (typeof chip.pattern === "string") { setPattern(chip.pattern); setScope("all"); }
+    setFocus((f) => ({ ...f, anomaliesFilter: null }));
+  }, [focus.anomaliesFilter]);
+  // a session of the run that is not an anomaly, opened here (from the Patterns drill-down, the Overview, the graph): every
+  // session is shown, so its row is in the table and Escape gives the focus back to it (spec 2.1)
+  useEffect(() => {
+    if (!run || !selected || scope !== "anomalies" || run.anomalies.some((a) => a.session_id === selected)) return;
+    if (run.results.some((r) => r.session_id === selected)) setScope("all");
+  }, [selected, run?.at]);
 
   // the stored labels and notes, those another browser tab saved included, are read when the table is shown and when a
   // session is opened: a label chosen in a tab that had not read them showed none, and its empty note box erased the stored
@@ -52,11 +76,13 @@ export function AnomaliesView() {
     const base = scope === "anomalies" ? run.anomalies : run.results.map((r) => anomalyById.get(r.session_id) || r);
     const needle = q.trim().toLowerCase();
     return base.filter((r) => (type === "all" || r.types.includes(type))
+      && (!pattern || patternKeysOf(r).includes(pattern))
       && ((r.analysis?.attack_assessment?.score ?? r.score ?? 0) >= minScore)
       && (level === "any" || assessmentOf(r)?.level === level)
       && (!needle || r.entity.toLowerCase().includes(needle) || r.session_id.toLowerCase().includes(needle)
-          || (r.signals || []).some((sg) => (typeof sg === "string" ? sg : `${sg.kind} ${sg.text}`).toLowerCase().includes(needle))));
-  }, [run, scope, type, q, minScore, level]);
+          || (r.signals || []).some((sg) => (typeof sg === "string" ? sg : `${sg.kind} ${sg.text}`).toLowerCase().includes(needle))
+          || patternKeysOf(r).some((k) => k.includes(needle) || patternMeta(k).name.includes(needle))));
+  }, [run, scope, type, q, minScore, level, pattern]);
 
   if (!run) return <Empty title="No detection run yet">Analyse recent traffic on <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button>.</Empty>;
 
@@ -74,6 +100,8 @@ export function AnomaliesView() {
     { key: "assessment", label: "Assessment", sort: rankKey, render: (r) => {
       if (isLegacyAnalysis(r.analysis)) return <Verdict verdict={r.analysis.verdict} muted />;
       const aa = assessmentOf(r);
+      // an unflagged session with a pattern: listed, never assessed (no level)
+      if (!aa && !r.types?.length && r.patterns?.length) return <span class="fp-notflagged" title={NOT_FLAGGED_TITLE}>not flagged</span>;
       if (!aa) return <Dash />;
       // the badge, then the patterns (two lines at most; the whole label on hover and in the session panel)
       const rest = labelAfterLevel(aa);
@@ -114,7 +142,7 @@ export function AnomaliesView() {
   ];
 
   return (
-    <div class="fp-grid split fp-split-table">
+    <div class="fp-grid split fp-split-table" ref={split.ref} onKeyDown={split.onKeyDown}>
       <Card title={scope === "anomalies" ? `Anomalies (${fmtNum(rows.length)})` : `Sessions (${fmtNum(rows.length)})`}
             sub={SUB}
             actions={<>
@@ -125,8 +153,10 @@ export function AnomaliesView() {
         {legacy && <p class="fp-warntext fp-small" role="status" style={{ margin: "0 0 10px" }}>{LEGACY_RUN_BANNER}</p>}
         <div class="fp-row" style={{ marginBottom: "10px" }}>
           <Seg value={scope} options={[["anomalies", "Anomalies"], ["all", "All sessions"]]} onChange={setScope} />
+          {pattern && <span class="fp-chip">pattern {patternMeta(pattern).name}
+            <button type="button" aria-label={`Remove the filter pattern ${patternMeta(pattern).name}`} title="Remove" onClick={() => setPattern(null)}>×</button></span>}
           <Seg value={type} options={[["all", "Any type"], ["OUTLIER", "OUTLIER"], ["CLUSTER", "CLUSTER"]]} onChange={setType} />
-          <input class="fp-input" type="search" placeholder="Filter source IP, session or signal" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter" />
+          <input class="fp-input" type="search" placeholder="Filter source IP, session, signal or pattern" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter" />
           <select class="fp-input" value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Level">
             {LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
@@ -143,9 +173,9 @@ export function AnomaliesView() {
         </p>
       </Card>
       {/* stuck below the 42 px tab bar; 112 = 52 + .fp-main's 60 px bottom padding, which the grid cannot pass */}
-      <Card style={{ position: "sticky", top: "52px", maxHeight: "calc(100vh - 112px)", overflow: "auto" }}>
+      <Card style={{ position: "sticky", top: "52px", maxHeight: "calc(100vh - 112px)", overflow: "auto" }} panel>
         {loading && !detail ? <div class="fp-muted">Loading…</div> : (
-          <SessionPanel detail={detail} env={env} toast={toast} engine={engine} onShowGraph={showGraph} cfg={status.cfg} legacy={legacy}
+          <SessionPanel detail={detail} env={env} toast={toast} engine={engine} onShowGraph={showGraph} onShowSource={showSource} cfg={status.cfg} legacy={legacy}
                         dispositions={dispositions} actions={actions} future={futureText(status)}
                         onOpen={(sid) => setFocus((f) => ({ ...f, session: sid }))} />
         )}

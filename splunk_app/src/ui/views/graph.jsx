@@ -95,8 +95,11 @@ function NodeInfo({ graph, node, onOpen, onHost, onClose }) {
 
 export function GraphView() {
   const { run, runOp, busyNow, idle, focus, setFocus, openSession, toast, setTab, theme } = useContext(Ctx);
-  const [scope, setScope] = useState(focus.graphEntity ? "entity" : "anomalies");
-  const [entity, setEntity] = useState(focus.graphEntity || "");
+  // a source IP (a string), or a list of them from another view ({entities, more, from}: spec 2.9's scope "entities")
+  const listOf = (g) => (g && typeof g === "object" && Array.isArray(g.entities) ? g : null);
+  const [scope, setScope] = useState(listOf(focus.graphEntity) ? "entities" : focus.graphEntity ? "entity" : "anomalies");
+  const [entity, setEntity] = useState(typeof focus.graphEntity === "string" ? focus.graphEntity : "");
+  const [list, setList] = useState(listOf(focus.graphEntity));
   const [layout, setLayout] = useState("force");
   // as typed, each keystroke (onInput: a re-render while the field has the focus must not put the older value back)
   const [maxText, setMaxText] = useState("1500");
@@ -123,8 +126,9 @@ export function GraphView() {
   // meanwhile (Clear last run, Clear everything): the view then says there is none, and nothing is asked
   const layOut = async (opts) => {
     if (!run) return;
-    const sc = opts.scope ?? scope, en = opts.entity ?? entity;
-    const d = await runOp("graph", { scope: sc, entity: en, layout: opts.layout ?? layout, maxSessions }, { refreshAfter: false, waits: true });
+    const sc = opts.scope ?? scope, en = opts.entity ?? entity, ents = (opts.list ?? list)?.entities ?? null;
+    const d = await runOp("graph", { scope: sc, entity: en, ...(sc === "entities" ? { entities: ents } : {}), layout: opts.layout ?? layout, maxSessions },
+                          { refreshAfter: false, waits: true });
     setSelected(null);
     setData(d);
     if (d.dropped) toast(`Showing ${fmtNum(d.sessions)} sessions; ${fmtNum(d.dropped)} more were left out (raise the limit or narrow the scope)`, "warn");
@@ -139,7 +143,9 @@ export function GraphView() {
   // follow "show source IP in graph" requests from other views
   useEffect(() => {
     if (!run) return;
-    if (focus.graphEntity) { setScope("entity"); setEntity(focus.graphEntity); draw({ scope: "entity", entity: focus.graphEntity }); setFocus((f) => ({ ...f, graphEntity: null })); }
+    const asked = listOf(focus.graphEntity);
+    if (asked) { setScope("entities"); setList(asked); draw({ scope: "entities", list: asked }); setFocus((f) => ({ ...f, graphEntity: null })); }
+    else if (focus.graphEntity) { setScope("entity"); setEntity(focus.graphEntity); draw({ scope: "entity", entity: focus.graphEntity }); setFocus((f) => ({ ...f, graphEntity: null })); }
     else if (!data) draw();
   }, [run?.at, focus.graphEntity]);
 
@@ -268,7 +274,10 @@ export function GraphView() {
   return (
     <Card title="Network graph" sub="Source IPs (squares) own sessions; sessions connect to the peers they talked to. OUTLIER sessions are diamonds, CLUSTER sessions triangles, joined to their look-alikes on other source IPs. Hover to trace, click to pin, double-click a session to open it. Scroll zooms inside the graph.">
       <div class="fp-row" style={{ marginBottom: "10px" }}>
-        <Seg value={scope} options={[["anomalies", "Anomalous source IPs"], ["all", "All source IPs"], ["entity", "One source IP"]]} onChange={(v) => { setScope(v); if (v !== "entity") draw({ scope: v }); else if (entity) draw({ scope: v }); }} />
+        <Seg value={scope} options={[["anomalies", "Anomalous source IPs"], ["all", "All source IPs"], ["entity", "One source IP"],
+          ...(list ? [["entities", `${fmtNum(list.entities.length)} source IPs${list.from ? ` (from ${list.from})` : ""}`]] : [])]}
+             onChange={(v) => { setScope(v); if (v !== "entity") draw({ scope: v }); else if (entity) draw({ scope: v }); }} />
+        {scope === "entities" && list?.more > 0 && <span class="fp-small fp-muted">the first {fmtNum(list.entities.length)} by the list's order, and {fmtNum(list.more)} more</span>}
         {scope === "entity" && (
           <select class="fp-input" value={entity} aria-label="Source IP" onChange={(e) => { setEntity(e.target.value); draw({ scope: "entity", entity: e.target.value }); }}>
             <option value="">Pick a source IP…</option>
