@@ -893,6 +893,9 @@ test("page: each field of the Settings form changed alone marks the Settings tab
     typed("approved_sources", APPROVED, ["cfg", parseApprovedSources(APPROVED).entries], parseApprovedSources("10.30.5.11/32, backup server, IT").entries,
       [`# reviewed\n${APPROVED}`]),
     typed("asset_roles", ROLES, ["cfg", parseAssetRoles(ROLES).entries], parseAssetRoles("10.31.0.0/16, workstation").entries, [`${ROLES}\n\n`]),
+    // the Campaigns card (spec 2.11): the history box (a setting), the days and the similarity (config)
+    { k: "campaignHistory", change: () => toggle(f("campaignHistory")), sent: ["settings", false] },
+    number("campaign_history_days", "45", 60, ["45.0"]), number("campaign_similarity", "0.97", 0.98, ["0.970"]),
   ];
   // every field of the form is changed
   assert.deepEqual([...new Set(CHANGES.map((c) => c.k))].sort(), Object.keys(settingsFields(CFG0, SETTINGS0)).sort());

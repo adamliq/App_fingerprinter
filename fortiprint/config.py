@@ -77,6 +77,8 @@ class Config:
     # --- campaigns (display only; spec 3.14) -----------------------------------
     # two flagged sessions with a shared pattern link when their vectors' cosine (6 decimals) is at least this; 0 = off
     campaign_similarity: float = 0.95
+    # campaign history (spec 3.15): flagged sessions kept this many UTC data days (counted from the newest one held)
+    campaign_history_days: int = 30
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -131,6 +133,7 @@ _RULES = {
     "min_timing_intervals": (2, math.inf, True),
     "outlier_threshold": (-1, 1, False), "cluster_threshold": (-1, 1, False), "cluster_min_hosts": (2, math.inf, True),
     "cluster_max_nn": (-1, 1, False),
+    "campaign_history_days": (1, 365, True),
 }
 
 

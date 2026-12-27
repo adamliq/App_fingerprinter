@@ -12,6 +12,8 @@ import {
   parseText, sessionize, aggregate, NetClassifier, edgeTable, edgeSequence, buildPrompt, annotateAnomaly, FORMAT_VERSION, formatOf, pyRound, parseIP,
   cidrEntry, APP_VERSION, PATTERNS, notFlaggedMatches, patternMatches, LEVEL_RANK, CATALOGUE,
   runCampaigns, popularitySnapshot, linkedBy, routineOnly, addrCompare, utcDay, linkWords, isFlagged, CAMPAIGN_SIMILAR_MAX,
+  linkHistory, relinkHistory, cleanHistory, historyStale, historyCampaigns, historyDays, historyLinkedBy, basisOf, runKey, sha12, analysedDays,
+  historyNewer, emptyHistory, runDays, sourceSelector,
 } from "../engine/index.js";
 import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
@@ -62,6 +64,9 @@ const DEFAULT_SETTINGS = Object.freeze({
   // the OUTLIER thresholds were set for the current baseline: an auto-tune result applied, or changed by hand, since it was
   // built or imported (a Replace build, an import and Reset to defaults clear it). The Data tab says so while it is false.
   thresholdsSet: false,
+  // Settings → Campaigns: keep the flagged sessions of each analysis in this browser (campaign_history), for campaigns
+  // across days (spec 3.15)
+  campaignHistory: true,
 });
 
 // The OUTLIER thresholds as a config holds them, and whether they were set at all (not the defaults): what an imported
@@ -826,6 +831,230 @@ export function campaignDetail(run, id, dispositions = {}) {
   };
 }
 
+// ------------------------------------------------------------------ campaign history (spec 2.4, 3.15)
+// The IndexedDB value campaign_history: the flagged sessions of each analysis (linkHistory, written after the run commit
+// while Settings → Campaigns keeps it), read only on detect, on a settings save and by the campaigns RPC (never at init).
+const HISTORY = "campaign_history";
+const RELINK_KEYS = ["approved_sources", "campaign_similarity", "campaign_history_days"];
+/** A stored history a newer version wrote (historyNewer): neither read nor written over; the Campaigns header says so. */
+export const HISTORY_NEWER = "campaign history written by a newer FortiPrint version; not changed";
+
+/**
+ * Where a run's sessions came from (3.15.1): a live Splunk load "splunk:{mode}:{sha256(base search, or data model name +
+ * filter)[:12]}", a file load "files" (the run's own source_key when it records one).
+ */
+export function historySourceKey(source) {
+  if (typeof source?.source_key === "string" && source.source_key) return source.source_key;
+  if (source?.kind === "splunk") {
+    const mode = source.mode || "raw";
+    return `splunk:${mode}:${sha12(mode === "raw" ? String(source.baseSearch ?? "") : `${source.dataModel ?? ""}${source.dmFilter ?? ""}`)}`;
+  }
+  return "files";
+}
+
+/**
+ * The run's row for linkHistory (3.15.1): its key, source key, range [from, to) (the load's resolved range when the run
+ * records one, else its first session start to its last session end), the source IP filter of a Splunk load, the basis
+ * (the baseline's built_at, FORMAT_VERSION and the fingerprint settings), the source IPs analysed and their UTC days.
+ */
+export function historyRunMeta(run, cfg, baselineInfo) {
+  const sk = historySourceKey(run?.source);
+  let from = Infinity, to = -Infinity;
+  const sessions = [];
+  for (const r of run?.results || []) {
+    if (typeof r.entity !== "string" || typeof r.start !== "number") continue;
+    const end = typeof r.end === "number" ? r.end : r.start;
+    from = Math.min(from, r.start);
+    to = Math.max(to, end);
+    sessions.push([r.entity, r.start, end]);
+  }
+  const range = run?.source?.range;
+  if (Array.isArray(range) && range.length === 2 && range.every(Number.isFinite)) [from, to] = range;
+  if (!Number.isFinite(from)) from = to = 0;
+  const filter = Array.isArray(run?.source?.sourceIps) && run.source.sourceIps.length ? [...run.source.sourceIps] : null;
+  return { key: runKey(sk, from, to, filter), source_key: sk, from, to, at: run?.at ?? null, basis: basisOf(baselineInfo?.built_at, cfg),
+           source_filter: filter, sources_analysed: new Set(sessions.map((s) => s[0])).size, analysed: analysedDays(sessions) };
+}
+
+/**
+ * "looks scheduled" (3.15.5): one source IP, members on at least 3 UTC days, every start within 30 minutes of one time of
+ * day (UTC): the start times of day fit in an hour, also across midnight.
+ */
+export function looksScheduled(members) {
+  if (new Set(members.map((m) => m.entity)).size !== 1 || new Set(members.map((m) => m.day)).size < 3) return false;
+  const tod = [...new Set(members.map((m) => ((Math.floor(m.start) % 86400) + 86400) % 86400))].sort((a, b) => a - b);
+  // the widest gap between neighbouring times (around the clock): the rest of the day is what the times span
+  let gap = tod[0] + 86400 - tod.at(-1);
+  for (let i = 1; i < tod.length; i++) gap = Math.max(gap, tod[i] - tod[i - 1]);
+  return 86400 - gap <= 3600;
+}
+
+/** The days a baseline rebuild shows on the timeline: a run whose basis differs from the one before it of its source key. */
+export function historyRebuilds(h) {
+  const last = new Map(), days = new Set();
+  for (const r of [...h.runs].sort((x, y) => x.from - y.from || x.to - y.to || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0))) {
+    if (last.has(r.source_key) && last.get(r.source_key) !== r.basis) days.add(utcDay(r.from));
+    last.set(r.source_key, r.basis);
+  }
+  return [...days].sort();
+}
+
+/** The UTC days of the history as the timeline's buckets (epoch seconds of each day's start). */
+const dayBuckets = (h) => historyDays(h).map((d) => Date.parse(`${d}T00:00:00Z`) / 1000);
+
+/**
+ * The Campaigns tab's list across days (spec 2.4): the history's campaigns (historyCampaigns) as campaignRows' rows, with
+ * linked_by in the history's words and the badges "looks scheduled" and "new in this run" (every member a session of the
+ * run of `runKey`). `dispositions`: {session_id: {label}}.
+ */
+export function historyRows(h, camps, { runKey: rk = null, intelOn = false, dispositions = {} } = {}) {
+  const bySid = new Map(h.entries.map((e) => [e.sid, e]));
+  return camps.map((c) => {
+    const members = c.sids.map((s) => bySid.get(s)).filter(Boolean);
+    const reviewed = { true_positive: 0, false_positive: 0, expected: 0, unknown: 0, not_reviewed: 0 };
+    for (const sid of c.sids) {
+      const label = Object.hasOwn(dispositions, sid) ? dispositions[sid]?.label : null;
+      if (DISPO_ORDER.includes(label)) reviewed[label]++; else reviewed.not_reviewed++;
+    }
+    return {
+      id: c.id, max_level: c.max_level, max_score: c.max_score, sources: [...c.sources], sessions: c.sids.length,
+      days: [...c.days], first_day: c.days[0] ?? null, last_day: c.days.at(-1) ?? null, first: c.first, last: c.last,
+      patterns: [...c.patterns], linked_by: historyLinkedBy(c),
+      intel: intelOn ? { keys: [...c.intel], reason: null } : { keys: [], reason: "off" },
+      reviewed, dimmed: c.sids.length > 0 && reviewed.expected + reviewed.false_positive === c.sids.length,
+      cluster_only: c.cluster_only === true, routine_only: routineOnly(c), scheduled: looksScheduled(members),
+      new_in_run: rk !== null && members.length > 0 && members.every((m) => m.run === rk),
+    };
+  }).sort(campaignOrder);
+}
+
+/** The UTC days each source key's run rows cover, each with its selection (the source IPs it analysed): {sk: [{days, sel}]}. */
+function runCover(h) {
+  const out = new Map();
+  for (const r of h.runs || []) {
+    if (!out.has(r.source_key)) out.set(r.source_key, []);
+    out.get(r.source_key).push({ days: new Set(runDays(r)), sel: sourceSelector(r.source_filter) });
+  }
+  return out;
+}
+
+/**
+ * Per UTC day of the history, a lane's cell (laneCells' states): flagged from the members, analysed from `seen`, else
+ * "unrecorded" or "none". `seen` keeps a source IP's analysed days only from the run that gave it its first entry (3.15.2),
+ * so on an earlier day that a run of its source key covered (and selected it) whether it was analysed is not known:
+ * "unrecorded", never "none". "none": no run of its source key covered the day, or one did after its days
+ * are kept and it had no session. `cover`: runCover(h).
+ */
+function historyCells(h, buckets, members, sources, sourceKeys, cover = runCover(h)) {
+  const analysed = new Set();
+  for (const sk of sourceKeys) for (const ip of sources) for (const d of h.seen?.[sk]?.[ip] || []) analysed.add(d);
+  // each member's source IP in its source key, with the first day kept for it (null: none kept)
+  const firsts = new Map();
+  for (const m of members) {
+    const k = `${m.source_key}\u0000${m.entity}`;
+    if (!firsts.has(k)) firsts.set(k, { sk: m.source_key, ip: m.entity, first: (h.seen?.[m.source_key]?.[m.entity] || []).reduce((a, d) => (a === null || d < a ? d : a), null) });
+  }
+  return buckets.map((t) => {
+    const n = members.filter((m) => m.start < t + 86400 && m.end >= t).length;
+    if (n) return { t, state: "flagged", n };
+    const day = utcDay(t);
+    if (analysed.has(day)) return { t, state: "analysed", n: 0 };
+    const unknown = [...firsts.values()].some((f) => (f.first === null || day < f.first)
+      && (cover.get(f.sk) || []).some((r) => r.days.has(day) && r.sel(f.ip)));
+    return { t, state: unknown ? "unrecorded" : "none", n: null };
+  });
+}
+
+/**
+ * The timeline across days (spec 2.4): x = the history's UTC days, lanes for the first 30 rows; the days a baseline was
+ * rebuilt (rebuilt). {unit: 86400, buckets, lanes: [{id, cells}], more, rebuilt}.
+ */
+export function historyTimeline(h, camps, rows) {
+  const buckets = dayBuckets(h);
+  const byId = new Map(camps.map((c) => [c.id, c]));
+  const bySid = new Map(h.entries.map((e) => [e.sid, e]));
+  const cover = runCover(h);
+  const lanes = rows.slice(0, CAMPAIGN_LANES).map((row) => {
+    const c = byId.get(row.id);
+    const members = c.sids.map((s) => bySid.get(s)).filter(Boolean);
+    return { id: row.id, cells: historyCells(h, buckets, members, c.sources, c.source_keys, cover) };
+  });
+  return { unit: 86400, buckets, lanes, more: Math.max(0, rows.length - CAMPAIGN_LANES), rebuilt: historyRebuilds(h) };
+}
+
+/**
+ * A campaign of the history (spec 2.4 Detail): campaignDetail's fields over UTC days, for the id asked or the campaign a
+ * merged id joined (merged_from). Sessions of the open run (`runSids`) open in Anomalies; the others are from an earlier
+ * run. Also: the baseline rebuilds inside it, "looks scheduled", the history's approved sessions left out.
+ */
+export function historyDetail(h, camps, id, { runSids = new Set(), intelOn = false, dispositions = {} } = {}) {
+  const merged = new Map(h.campaigns.filter((x) => "merged_into" in x).map((x) => [x.id, x.merged_into]));
+  let cid = id;
+  for (let i = 0; i <= merged.size && merged.has(cid); i++) cid = merged.get(cid);
+  const c = camps.find((x) => x.id === cid);
+  if (!c) return null;
+  const bySid = new Map(h.entries.map((e) => [e.sid, e]));
+  const members = c.sids.map((s) => bySid.get(s)).filter(Boolean);
+  const buckets = dayBuckets(h);
+  const ofSource = new Map(c.sources.map((ip) => [ip, []]));
+  for (const m of members) ofSource.get(m.entity)?.push(m);
+  const laneIps = [...c.sources].sort((x, y) => ofSource.get(y).length - ofSource.get(x).length || addrCompare(x, y)).slice(0, CAMPAIGN_LANES);
+  const cover = runCover(h);
+  const lanes = laneIps.map((ip) => ({ ip, cells: historyCells(h, buckets, ofSource.get(ip), [ip], c.source_keys, cover) }));
+  const sessions = members.map((m) => ({
+    session_id: m.sid, day: m.day, entity: m.entity, start: m.start, end: m.end, level: m.level, score: m.score,
+    patterns: [...m.patterns], types: [...m.types], cluster: m.cluster, current: runSids.has(m.sid),
+    disposition: Object.hasOwn(dispositions, m.sid) ? dispositions[m.sid]?.label ?? null : null,
+  }));
+  const holders = new Map();
+  for (const m of members) {
+    for (const d of m.dsts) {
+      if (!holders.has(d)) holders.set(d, new Set());
+      holders.get(d).add(m.entity);
+    }
+  }
+  const shared = new Set(c.dsts);
+  const addrs = [...holders.keys()].sort((x, y) => (shared.has(y) - shared.has(x)) || holders.get(y).size - holders.get(x).size || addrCompare(x, y));
+  const addresses = addrs.map((d) => {
+    const net = slash24(d);
+    return { address: d, shared: shared.has(d), sources: [...holders.get(d)].sort(addrCompare),
+             same24: net ? addrs.filter((o) => o !== d && slash24(o) === net) : [] };
+  });
+  const entityOf = (sid) => bySid.get(sid)?.entity ?? sid.split("@")[0];
+  // across days the same two source IPs link on several days: each line names its sessions' UTC days
+  const dayOf = (sid) => bySid.get(sid)?.day ?? null;
+  const links = c.links.map((l) => ({ ...l, a_entity: entityOf(l.a), b_entity: entityOf(l.b), a_day: dayOf(l.a), b_day: dayOf(l.b),
+    words: l.kind === "cluster" ? `same CLUSTER ${l.key} of one run` : linkWords(l) }));
+  const perHour = new Map();
+  for (const m of members) {
+    for (let hr = Math.floor(m.start / 3600); hr <= Math.floor(m.end / 3600); hr++) {
+      if (!perHour.has(hr)) perHour.set(hr, new Set());
+      perHour.get(hr).add(m.entity);
+    }
+  }
+  let concurrency = null;
+  for (const [hr, set] of [...perHour].sort((x, y) => x[0] - y[0])) {
+    if (!concurrency || set.size > concurrency.sources) concurrency = { sources: set.size, hour: hr * 3600 };
+  }
+  const first = c.days[0] ?? null, last = c.days.at(-1) ?? null;
+  return {
+    id: c.id, merged_from: cid !== id ? id : null, sessions_n: members.length, sources: [...c.sources], days: [...c.days], first: c.first,
+    last: c.last, first_day: first, last_day: last, max_level: c.max_level, max_score: c.max_score, patterns: [...c.patterns],
+    linked_by: historyLinkedBy(c), cluster_only: c.cluster_only === true, routine_only: routineOnly(c), scheduled: looksScheduled(members),
+    intel: intelOn ? { keys: [...c.intel], reason: null } : { keys: [], reason: "off" },
+    unit: 86400, buckets, lanes, lanes_more: c.sources.length - lanes.length, sessions, addresses, links, concurrency,
+    rebuilt: historyRebuilds(h).filter((d) => first !== null && d >= first && d <= last),
+    approved_left_out: h.entries.filter((e) => e.approved).length, earlier: sessions.filter((s) => !s.current).length,
+  };
+}
+
+/** The header's numbers of a history: {days (count), first, last (UTC days), sessions (flagged held), approved (left out)}. */
+export function historyHead(h) {
+  const days = historyDays(h);
+  return { days: days.length, first: days[0] ?? null, last: days.at(-1) ?? null, sessions: h.entries.length,
+           approved: h.entries.filter((e) => e.approved).length };
+}
+
 const sortAggs = (aggs) => aggs.sort((a, b) => a.start - b.start || (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0));
 
 export class EngineHost {
@@ -858,7 +1087,8 @@ export class EngineHost {
   /** Dispatch an RPC call; one long operation at a time. */
   async call(method, args = {}) {
     const quick = new Set(["status", "sessionDetail", "neighbours", "query", "vdbStats", "getSpl", "prompt", "destinations", "dispositions", "setDisposition",
-      "threatSummary", "threatSources", "threatSource", "threatAddresses", "threatAddress", "threatExport", "patterns", "campaigns"]);
+      "threatSummary", "threatSources", "threatSource", "threatAddresses", "threatAddress", "threatExport", "patterns", "campaigns",
+      "setCampaignDisposition"]);
     if (typeof this[`rpc_${method}`] !== "function") throw new Error(`unknown method ${method}`);
     if (!quick.has(method)) {
       if (this.busy) throw new Error(`busy with ${this.busy}`);
@@ -923,6 +1153,7 @@ export class EngineHost {
     });
     this.stale = false;
     this.corrupt = [];
+    this.historyError = null; // the history itself is read only when needed (spec 3.15.1), never here
     const conf = configRecord(await this.db.getValue("config"));
     this.adoptConfig(conf);
     for (const n of conf.notes) this.log(n, "warn");
@@ -1080,6 +1311,7 @@ export class EngineHost {
     });
     this.adoptConfig(rec);
     this.noteSessionChange(was);
+    await this.relinkHistory(was);
     return this.rpc_status();
   }
 
@@ -1089,7 +1321,105 @@ export class EngineHost {
     await this.db.setValue("config", rec);
     this.adoptConfig(rec);
     this.noteSessionChange(was);
+    await this.relinkHistory(was);
     return this.rpc_status();
+  }
+
+  // ------------------------------------------------------------------ campaign history (spec 3.15)
+  historyOn() { return this.settings?.campaignHistory !== false; }
+
+  /**
+   * The run's flagged sessions into the stored history (linkHistory), after the run is committed and only while the history
+   * is kept: one read-modify-write step (db.updateValue), so another tab's write lands before or after it, never in between.
+   * A failed write is logged and kept (historyError: the message and the run's key, shown by the Campaigns tab); the run stays.
+   */
+  async writeHistory(run) {
+    if (!this.historyOn()) return;
+    const meta = historyRunMeta(run, this.cfg, this.baselineInfo);
+    const entries = run.campaigns?.entries || [];
+    try {
+      // a history a newer version wrote is left as it is (a throw writes nothing): the header says so
+      await this.db.updateValue(HISTORY, (stored) => {
+        if (historyNewer(stored)) throw new Error(HISTORY_NEWER);
+        return linkHistory(stored, entries, meta, this.cfg, Date.now() / 1000);
+      });
+      this.historyError = null;
+    } catch (e) {
+      this.historyError = { message: String(e?.message || e), run: meta.key };
+      this.log(`The campaign history was not saved: ${this.historyError.message}. The run is kept.`, "warn");
+    }
+  }
+
+  /**
+   * A settings save that changed the approved sources, the similarity or the days kept: the stored history is linked again
+   * with them at once (relinkHistory, one db.updateValue step after the config write). Nothing when no history is stored.
+   */
+  async relinkHistory(was) {
+    if (!this.historyOn() || !this.db) return;
+    if (RELINK_KEYS.every((k) => JSON.stringify(was?.[k]) === JSON.stringify(this.cfg[k]))) return;
+    const cfg = this.cfg;
+    try {
+      await this.db.updateValue(HISTORY, (stored) => {
+        if (historyNewer(stored)) throw new Error(HISTORY_NEWER);
+        return stored === undefined || stored === null ? stored ?? undefined : relinkHistory(stored, cfg, Date.now() / 1000);
+      });
+    } catch (e) {
+      this.log(`The campaign history was not linked again with the new settings: ${e.message}`, "warn");
+    }
+  }
+
+  /** The stored history as this version reads it (cleanHistory), or an empty one marked `newer` when a newer version wrote it. */
+  async storedHistory() {
+    const stored = await this.db.getValue(HISTORY);
+    return historyNewer(stored) ? { ...emptyHistory(), newer: true } : cleanHistory(stored);
+  }
+
+  /** The stored history, linked with the current settings (in memory, when it was linked with others: another tab's save). */
+  async readHistory() {
+    const h = await this.storedHistory();
+    return h.entries.length && historyStale(h, this.cfg) ? relinkHistory(h, this.cfg, Date.now() / 1000) : h;
+  }
+
+  /**
+   * Label every session of campaign `id` (spec 3.15.5) in one updateDispositions step: members in the last run's anomalies
+   * get the entry rpc_setDisposition makes, those from earlier runs one from their history entry. An in-run id (R) needs no
+   * history; a history id (K, or a merged one) is refused while the history is off.
+   */
+  async rpc_setCampaignDisposition({ id, label, note } = {}) {
+    if (!DISPOSITION_LABELS.includes(label)) throw new Error(`Unknown disposition "${label}": use true_positive, false_positive, expected or unknown.`);
+    if (note !== undefined && note !== null && typeof note !== "string") throw new Error("A note must be text.");
+    if (typeof note === "string" && note.length > DISPOSITION_NOTE_MAX) throw new Error("A note can be at most 500 characters.");
+    if (typeof id !== "string" || !id) throw new Error("No campaign given.");
+    this.refuseFuture();
+    const run = this.run && !this.runLegacy() && !campaignAge(this.run) ? this.run : null;
+    let sids, fromHistory = new Map();
+    const inRun = run?.campaigns.campaigns.find((c) => c.id === id);
+    if (inRun) sids = inRun.sids;
+    else {
+      if (!this.historyOn()) throw new Error(`${id} is not a campaign of this run, and the campaign history is off (Settings → Campaigns).`);
+      const h = await this.readHistory();
+      const d = historyDetail(h, historyCampaigns(h), id);
+      if (!d) throw new Error(`${id} is not a campaign of this run or of the campaign history.`);
+      sids = d.sessions.map((x) => x.session_id);
+      fromHistory = new Map(h.entries.filter((e) => sids.includes(e.sid)).map((e) => [e.sid, e]));
+    }
+    const anomalies = new Map((run?.anomalies || []).map((a) => [a.session_id, a]));
+    const at = Date.now();
+    const d = await this.updateDispositions((m) => {
+      for (const sid of sids) {
+        const prev = Object.hasOwn(m, sid) ? m[sid] : null;
+        const a = anomalies.get(sid), e = fromHistory.get(sid);
+        if (a) {
+          const aa = a.analysis?.attack_assessment;
+          m[sid] = { label, note: note ?? prev?.note ?? "", at, entity: a.entity, start: a.start, level: aa?.level ?? null,
+                     exec_class: a.analysis?.execution?.class ?? null, patterns: [...new Set((aa?.patterns || []).map((p) => p.key))], types: [...(a.types || [])] };
+        } else if (e) {
+          m[sid] = { label, note: note ?? prev?.note ?? "", at, entity: e.entity, start: e.start, level: e.level, exec_class: null,
+                     patterns: [...e.patterns], types: [...e.types] };
+        }
+      }
+    });
+    return { id, label, sessions: sids.filter((sid) => Object.hasOwn(d, sid)).length };
   }
 
   /**
@@ -1896,6 +2226,8 @@ export class EngineHost {
     this.threatCache = null;
     this.patternCache = null;
     this.log(`Detection: ${report.sessions} sessions, ${report.anomalies.length} anomalies${learned ? `, ${learned} clean sessions learned` : ""}`);
+    // the campaign history (spec 3.15): after the run is stored; a failed write keeps the run
+    await this.writeHistory(run);
     return { summary: this.runSummary(), run: this.run };
   }
 
@@ -2222,17 +2554,47 @@ export class EngineHost {
   }
 
   /**
-   * The Campaigns tab (spec 2.4), scope "run" ("This run": run.campaigns; "days", the history, is not kept by this version
-   * and answers as off). {scope, age (campaignAge), rows (campaignRows, the cluster-only ones included: This run lists them
-   * with their badge), cluster_only (how many), approved_left_out, flagged (the run's flagged sessions), similar_skipped
-   * (the entries with a vector when the similarity links were skipped, else 0) and similar_max (the cap), timeline
-   * (campaignTimeline), detail (campaignDetail of `id`, or null), history: {on: false}, at}.
+   * The Campaigns tab (spec 2.4). Scope "run" ("This run": run.campaigns) or "days" (the campaign history, read here, never
+   * at init). {scope, history: {on, days, first, last, sessions, approved, missing (why the history does not hold the last
+   * analysis, or null), error}, age (campaignAge; "days" also without a run), rows (in the default order; across days the
+   * cluster-only groups only with showClusterOnly), cluster_only (how many), approved_left_out, flagged, similar_skipped and
+   * similar_max (This run), timeline, detail (of `id`; across days a merged id gives the campaign it joined), at}. With
+   * summary, only {scope, history, at}: the Settings page's Clear campaign history… asks for the numbers, which are the
+   * stored history's also while the history is off (it still deletes it). history.newer: a newer version
+   * wrote the stored history (it is neither read nor changed).
    */
-  async rpc_campaigns({ scope = "run", id = null } = {}) {
-    const run = this.run;
-    if (!run) throw new Error("run a detection first");
+  async rpc_campaigns({ scope = "run", id = null, showClusterOnly = false, summary = false } = {}) {
     if (scope !== "run" && scope !== "days") throw new Error(`unknown campaigns scope ${scope}`);
-    const base = { scope: "run", history: { on: false }, at: run.at, flagged: (run.anomalies || []).filter(isFlagged).length };
+    const run = this.run;
+    const on = this.historyOn();
+    const h = on ? await this.readHistory() : summary ? await this.storedHistory() : null;
+    const history = { on, ...(h ? historyHead(h) : {}), ...(h?.newer ? { newer: true } : {}), missing: null, error: this.historyError?.message ?? null };
+    const meta = run ? historyRunMeta(run, this.cfg, this.baselineInfo) : null;
+    if (on && h && !h.newer && run) {
+      const age = campaignAge(run);
+      if (age) history.missing = age === "before_050" ? "it was made before 0.5.0 (re-score it to add it)" : "it was made by an older version";
+      else if (this.historyError && this.historyError.run === meta.key) history.missing = `saving it failed (${this.historyError.message})`;
+      else if (!h.runs.some((r) => r.key === meta.key)) {
+        history.missing = "it was analysed while the history was off, or the history was cleared or has aged it out since";
+      }
+    }
+    if (summary) return { scope, history, at: run?.at ?? null };
+    if (scope === "days") {
+      if (!on) return { scope, history, age: null, rows: [], cluster_only: 0, approved_left_out: 0, flagged: 0, timeline: null, detail: null, at: run?.at ?? null };
+      await this.readDispositions();
+      const camps = historyCampaigns(h);
+      const intelOn = run ? intelOnFor(run) : false;
+      const all = historyRows(h, camps, { runKey: meta?.key ?? null, intelOn, dispositions: this.dispositions });
+      const rows = showClusterOnly ? all : all.filter((r) => !r.cluster_only);
+      const runSids = new Set((run?.anomalies || []).map((a) => a.session_id));
+      return {
+        scope, history, age: null, rows, cluster_only: all.filter((r) => r.cluster_only).length, approved_left_out: history.approved,
+        flagged: h.entries.length, timeline: historyTimeline(h, camps, rows),
+        detail: typeof id === "string" ? historyDetail(h, camps, id, { runSids, intelOn, dispositions: this.dispositions }) : null, at: run?.at ?? null,
+      };
+    }
+    if (!run) throw new Error("run a detection first");
+    const base = { scope: "run", history, at: run.at, flagged: (run.anomalies || []).filter(isFlagged).length };
     const age = campaignAge(run);
     if (age) return { ...base, age, rows: [], cluster_only: 0, approved_left_out: 0, timeline: null, detail: null };
     await this.readDispositions(); // those saved in another tab too
@@ -2523,6 +2885,13 @@ export class EngineHost {
   }
 
   async rpc_clear({ what = "all" }) {
+    if (what === "campaigns") {
+      // Clear campaign history… (Settings, Campaigns): the history only; the run, its campaigns and the baseline stay
+      await this.db.delValue(HISTORY);
+      this.historyError = null;
+      this.log("Campaign history cleared");
+      return this.rpc_status();
+    }
     if (what === "run") {
       await this.db.drop("live");
       this.live = new SparseVectorStore({ name: "live" });

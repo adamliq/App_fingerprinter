@@ -1,0 +1,1970 @@
+{
+ "about": "P14 (spec 4.8): link_history / linkHistory over runs, with the outputs worked out by hand. An entry is written short: ip = entity, t = start; end = t + 600, day = the UTC day of t, types [OUTLIER], cluster null, level possible, score 50, patterns/dsts/top/intel [] and approved false unless given; vec only when given. A run's key is source_key|from|to|sha256(sorted filter, or '')[:12] (e3b0c44298fc for no filter, cc25ef496f6c for 10.0.0.1/32); at = 1. gen makes n entries {prefix}{i, width digits} from one ip, starting at t0 + i * step, except the first same_first, which all start at t0. Each step's expected lists only what it checks: k (every entry held, with its K id), approved, sim, campaigns, next, runs (keys in order), seen, days (the UTC data days held: history_days), count/absent/present.",
+ "cases": [
+  {
+   "name": "four_runs_replace_a_b",
+   "why": "four runs of one source: L2 across days, L3 with members of two runs, a re-score (a) and re-analysis (b), a filtered re-analysis that replaces only its selection",
+   "config": {},
+   "steps": [
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794009600,
+      "to": 1794096000,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "a1",
+        "ip": "10.0.0.1",
+        "t": 1794013200,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "a2",
+        "ip": "10.0.0.2",
+        "t": 1794016800,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "a3",
+        "ip": "10.0.0.3",
+        "t": 1794020400,
+        "patterns": [
+         "horizontal_scanning"
+        ]
+       }
+      ],
+      "analysed": {
+       "10.0.0.1": [
+        "2026-11-07"
+       ],
+       "10.0.0.2": [
+        "2026-11-07"
+       ],
+       "10.0.0.3": [
+        "2026-11-07"
+       ],
+       "10.0.0.9": [
+        "2026-11-07"
+       ]
+      }
+     },
+     "now": 1794441600,
+     "why": "a1 and a2 share 185.220.101.47 (L2, two source IPs: K0001); a3 is one source in one run (no id); 10.0.0.9 has no entry so seen leaves it out",
+     "expected": {
+      "k": {
+       "a1": "K0001",
+       "a2": "K0001",
+       "a3": null
+      },
+      "next": 2,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-07",
+        "sources": 2,
+        "sessions": 2
+       }
+      ],
+      "runs": [
+       "cli|1794009600|1794096000|e3b0c44298fc"
+      ],
+      "seen": {
+       "cli": {
+        "10.0.0.1": [
+         "2026-11-07"
+        ],
+        "10.0.0.2": [
+         "2026-11-07"
+        ],
+        "10.0.0.3": [
+         "2026-11-07"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794096000,
+      "to": 1794182400,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "b1",
+        "ip": "10.0.0.5",
+        "t": 1794099600,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "b2",
+        "ip": "10.0.0.3",
+        "t": 1794103200,
+        "patterns": [
+         "horizontal_scanning"
+        ]
+       }
+      ],
+      "analysed": {
+       "10.0.0.5": [
+        "2026-11-08"
+       ],
+       "10.0.0.3": [
+        "2026-11-08"
+       ]
+      }
+     },
+     "now": 1794441600,
+     "why": "b1 joins K0001 across days by the address; a3 and b2 are the same source IP and pattern (L3) from two runs, so they qualify: new id K0002",
+     "expected": {
+      "k": {
+       "a1": "K0001",
+       "a2": "K0001",
+       "a3": "K0002",
+       "b1": "K0001",
+       "b2": "K0002"
+      },
+      "next": 3,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 3,
+        "sessions": 3
+       },
+       {
+        "id": "K0002",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 1,
+        "sessions": 2
+       }
+      ],
+      "runs": [
+       "cli|1794009600|1794096000|e3b0c44298fc",
+       "cli|1794096000|1794182400|e3b0c44298fc"
+      ],
+      "seen": {
+       "cli": {
+        "10.0.0.1": [
+         "2026-11-07"
+        ],
+        "10.0.0.2": [
+         "2026-11-07"
+        ],
+        "10.0.0.3": [
+         "2026-11-07",
+         "2026-11-08"
+        ],
+        "10.0.0.5": [
+         "2026-11-08"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794096000,
+      "to": 1794182400,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "b2",
+        "ip": "10.0.0.3",
+        "t": 1794103200,
+        "patterns": [
+         "horizontal_scanning"
+        ]
+       }
+      ],
+      "analysed": {
+       "10.0.0.5": [
+        "2026-11-08"
+       ],
+       "10.0.0.3": [
+        "2026-11-08"
+       ]
+      }
+     },
+     "now": 1794441600,
+     "why": "the same range again flags only b2: b2 is replaced by sid (a) and keeps K0002; b1, no longer flagged, goes by (b); the run row of the same key is replaced",
+     "expected": {
+      "k": {
+       "a1": "K0001",
+       "a2": "K0001",
+       "a3": "K0002",
+       "b2": "K0002"
+      },
+      "next": 3,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-07",
+        "sources": 2,
+        "sessions": 2
+       },
+       {
+        "id": "K0002",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 1,
+        "sessions": 2
+       }
+      ],
+      "runs": [
+       "cli|1794009600|1794096000|e3b0c44298fc",
+       "cli|1794096000|1794182400|e3b0c44298fc"
+      ],
+      "seen": {
+       "cli": {
+        "10.0.0.1": [
+         "2026-11-07"
+        ],
+        "10.0.0.2": [
+         "2026-11-07"
+        ],
+        "10.0.0.3": [
+         "2026-11-07",
+         "2026-11-08"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794009600,
+      "to": 1794182400,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "filter": [
+       "10.0.0.1/32"
+      ],
+      "entries": [
+       {
+        "sid": "c1",
+        "ip": "10.0.0.1",
+        "t": 1794013260,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       }
+      ],
+      "analysed": {
+       "10.0.0.1": [
+        "2026-11-07",
+        "2026-11-08"
+       ]
+      }
+     },
+     "now": 1794441600,
+     "why": "a run filtered to 10.0.0.1/32 over both days replaces only that source IP's entry (a1 by c1); a2, a3 and b2 lie in the range but outside the selection and stay; c1 joins a2's K0001",
+     "expected": {
+      "k": {
+       "c1": "K0001",
+       "a2": "K0001",
+       "a3": "K0002",
+       "b2": "K0002"
+      },
+      "next": 3,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-07",
+        "sources": 2,
+        "sessions": 2
+       },
+       {
+        "id": "K0002",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 1,
+        "sessions": 2
+       }
+      ],
+      "runs": [
+       "cli|1794009600|1794096000|e3b0c44298fc",
+       "cli|1794009600|1794182400|cc25ef496f6c",
+       "cli|1794096000|1794182400|e3b0c44298fc"
+      ],
+      "seen": {
+       "cli": {
+        "10.0.0.1": [
+         "2026-11-07",
+         "2026-11-08"
+        ],
+        "10.0.0.2": [
+         "2026-11-07"
+        ],
+        "10.0.0.3": [
+         "2026-11-07",
+         "2026-11-08"
+        ]
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "retention_now_inside",
+   "why": "now inside the data: newest = the newest end of an entry or run row (D3 + 600); an entry ending exactly 30 days before it stays, one ending a second earlier goes",
+   "config": {},
+   "steps": [
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1791504000,
+      "to": 1791676800,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "r1",
+        "ip": "10.0.0.1",
+        "t": 1791590400,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "r2",
+        "ip": "10.0.0.2",
+        "t": 1791590399,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       }
+      ]
+     },
+     "now": 1791763200,
+     "why": "two source IPs share the address: K0001",
+     "expected": {
+      "k": {
+       "r1": "K0001",
+       "r2": "K0001"
+      },
+      "next": 2,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-10-09",
+        "last_day": "2026-10-10",
+        "sources": 2,
+        "sessions": 2
+       }
+      ]
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794182400,
+      "to": 1794183000,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "r3",
+        "ip": "10.0.0.3",
+        "t": 1794182400,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       }
+      ]
+     },
+     "now": 1794186000,
+     "why": "newest = min(max(D3 + 600, the run rows' ends), now + 86400) = D3 + 600 (this run ends with its last session, as the CLI records it), cutoff 1791591000: r1 ends on it (kept), r2 a second before (dropped); r1 and r3 keep K0001",
+     "expected": {
+      "k": {
+       "r1": "K0001",
+       "r3": "K0001"
+      },
+      "next": 2,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-10-10",
+        "last_day": "2026-11-09",
+        "sources": 2,
+        "sessions": 2
+       }
+      ],
+      "runs": [
+       "cli|1791504000|1791676800|e3b0c44298fc",
+       "cli|1794182400|1794183000|e3b0c44298fc"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "retention_data_far_past",
+   "why": "logs from a year ago analysed today: retention counts in data time, so nothing ages out by the wall clock",
+   "config": {},
+   "steps": [
+    {
+     "run": {
+      "source_key": "files",
+      "from": 1762473600,
+      "to": 1762560000,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "p1",
+        "ip": "10.0.0.1",
+        "t": 1762477200,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "p2",
+        "ip": "10.0.0.2",
+        "t": 1762480800,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       }
+      ]
+     },
+     "now": 1798329600,
+     "why": "newest = min(P0 + 7800, now + 86400) = P0 + 7800: both entries are within 30 days of it and stay (the wall clock alone would drop both)",
+     "expected": {
+      "k": {
+       "p1": "K0001",
+       "p2": "K0001"
+      },
+      "next": 2,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2025-11-07",
+        "last_day": "2025-11-07",
+        "sources": 2,
+        "sessions": 2
+       }
+      ],
+      "runs": [
+       "files|1762473600|1762560000|e3b0c44298fc"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "retention_now_far_before_data",
+   "why": "one far-future timestamp from a bad log: newest is bounded by now + 86400, so it cannot age everything out",
+   "config": {},
+   "steps": [
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794009600,
+      "to": 1951776000,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "f1",
+        "ip": "10.0.0.1",
+        "t": 1794013200,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "f2",
+        "ip": "10.0.0.2",
+        "t": 1794016800,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "f3",
+        "ip": "10.0.0.3",
+        "t": 1951689600,
+        "dsts": [
+         "91.243.44.130"
+        ]
+       }
+      ]
+     },
+     "now": 1794096000,
+     "why": "newest = min(f3's end in 2031, now + 86400) = D3; cutoff D3 - 30 days keeps all three; f1 and f2 are K0001, f3 is alone",
+     "expected": {
+      "k": {
+       "f1": "K0001",
+       "f2": "K0001",
+       "f3": null
+      },
+      "next": 2,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-07",
+        "sources": 2,
+        "sessions": 2
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "cap_10000",
+   "why": "above 10,000 entries the oldest by (end, sid) go (the cap measured in WP5: Python's link_history took over 2 s at 20,000)",
+   "config": {},
+   "steps": [
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794009600,
+      "to": 1794096000,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "gen": {
+       "n": 10001,
+       "prefix": "g",
+       "width": 5,
+       "ip": "10.0.0.1",
+       "t0": 1794009600,
+       "step": 1,
+       "same_first": 2
+      }
+     },
+     "now": 1794441600,
+     "why": "10,001 entries, g00000 and g00001 start (and end) at the same second: the one with the smaller sid (g00000) goes; none links (one source, no pattern, no address)",
+     "expected": {
+      "count": 10000,
+      "absent": [
+       "g00000"
+      ],
+      "present": [
+       "g00001",
+       "g00002",
+       "g10000"
+      ],
+      "next": 1,
+      "campaigns": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "sim_cache_and_settings_relink",
+   "why": "pairs at cos >= 0.90 are kept in the newer entry (same source key and basis, a shared pattern); L4 uses them at campaign_similarity; a relink with other settings needs no recomputation",
+   "config": {},
+   "steps": [
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794009600,
+      "to": 1794096000,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "v1",
+        "ip": "10.0.0.1",
+        "t": 1794009700,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "v2",
+        "ip": "10.0.0.2",
+        "t": 1794009800,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          24
+         ],
+         [
+          1,
+          7
+         ]
+        ]
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "cos(v1, v2) = 24/25 = 0.96 >= 0.95: kept in v2 (the newer) and linked (L4): K0001",
+     "expected": {
+      "k": {
+       "v1": "K0001",
+       "v2": "K0001"
+      },
+      "next": 2,
+      "sim": {
+       "v1": [],
+       "v2": [
+        [
+         "v1",
+         0.96
+        ]
+       ]
+      },
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-07",
+        "sources": 2,
+        "sessions": 2
+       }
+      ]
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794096000,
+      "to": 1794182400,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "v3",
+        "ip": "10.0.0.3",
+        "t": 1794096100,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          12
+         ],
+         [
+          1,
+          5
+         ]
+        ]
+       },
+       {
+        "sid": "v4",
+        "ip": "10.0.0.4",
+        "t": 1794096200,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          1,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "v5",
+        "ip": "10.0.0.5",
+        "t": 1794096300,
+        "patterns": [
+         "exfiltration"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "v8",
+        "ip": "10.0.0.8",
+        "t": 1794096500,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          3
+         ],
+         [
+          2,
+          1
+         ]
+        ]
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "v3: v2 323/325 = 0.993846, v1 12/13 = 0.923077 (highest first); v4 is below 0.90 with all; v5 shares no pattern (cos 1 with v1 not kept); v8: v1 3/sqrt(10) = 0.948683, v2 72/(25 sqrt(10)) = 0.910736, v3 0.875708 dropped; at 0.95 v3 joins K0001 through v2, v8 links nothing",
+     "expected": {
+      "k": {
+       "v1": "K0001",
+       "v2": "K0001",
+       "v3": "K0001",
+       "v4": null,
+       "v5": null,
+       "v8": null
+      },
+      "next": 2,
+      "sim": {
+       "v3": [
+        [
+         "v2",
+         0.993846
+        ],
+        [
+         "v1",
+         0.923077
+        ]
+       ],
+       "v4": [],
+       "v5": [],
+       "v8": [
+        [
+         "v1",
+         0.948683
+        ],
+        [
+         "v2",
+         0.910736
+        ]
+       ]
+      },
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 3,
+        "sessions": 3
+       }
+      ]
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794182400,
+      "to": 1794182550,
+      "basis": "b2|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "v6",
+        "ip": "10.0.0.6",
+        "t": 1794182500,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "another basis (baseline rebuilt): no pair with v1 although cos is 1",
+     "expected": {
+      "k": {
+       "v1": "K0001",
+       "v2": "K0001",
+       "v3": "K0001",
+       "v4": null,
+       "v5": null,
+       "v6": null,
+       "v8": null
+      },
+      "next": 2,
+      "sim": {
+       "v6": []
+      }
+     }
+    },
+    {
+     "run": {
+      "source_key": "splunk:raw:0123456789ab",
+      "from": 1794182550,
+      "to": 1794183200,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "v7",
+        "ip": "10.0.0.7",
+        "t": 1794182600,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "another source key: no pair with v1 although basis and pattern are the same",
+     "expected": {
+      "k": {
+       "v1": "K0001",
+       "v2": "K0001",
+       "v3": "K0001",
+       "v4": null,
+       "v5": null,
+       "v6": null,
+       "v7": null,
+       "v8": null
+      },
+      "next": 2,
+      "sim": {
+       "v7": []
+      }
+     }
+    },
+    {
+     "relink": true,
+     "config": {
+      "campaign_similarity": 0.94
+     },
+     "now": 1794441600,
+     "why": "at 0.94 the kept pair v8-v1 (0.948683) links: v8 joins K0001 without any cosine computed again",
+     "expected": {
+      "k": {
+       "v1": "K0001",
+       "v2": "K0001",
+       "v3": "K0001",
+       "v4": null,
+       "v5": null,
+       "v6": null,
+       "v7": null,
+       "v8": "K0001"
+      },
+      "next": 2,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 4,
+        "sessions": 4
+       }
+      ]
+     }
+    },
+    {
+     "relink": true,
+     "config": {
+      "campaign_similarity": 0
+     },
+     "now": 1794441600,
+     "why": "0 turns L4 off: every group was linked only by L4, so none qualifies and K0001 is gone (no group owns it any more)",
+     "expected": {
+      "k": {
+       "v1": null,
+       "v2": null,
+       "v3": null,
+       "v4": null,
+       "v5": null,
+       "v6": null,
+       "v7": null,
+       "v8": null
+      },
+      "next": 2,
+      "campaigns": []
+     }
+    },
+    {
+     "relink": true,
+     "config": {
+      "campaign_similarity": 0.95
+     },
+     "now": 1794441600,
+     "why": "back at 0.95 the group of v1, v2, v3 returns with a new id (its members no longer hold one); ids are never reused",
+     "expected": {
+      "k": {
+       "v1": "K0002",
+       "v2": "K0002",
+       "v3": "K0002",
+       "v4": null,
+       "v5": null,
+       "v6": null,
+       "v7": null,
+       "v8": null
+      },
+      "next": 3,
+      "campaigns": [
+       {
+        "id": "K0002",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 3,
+        "sessions": 3
+       }
+      ]
+     }
+    },
+    {
+     "relink": true,
+     "config": {
+      "campaign_history_days": 1
+     },
+     "now": 1794441600,
+     "why": "1 day of history: newest end D3 + 800 (v7, and step 4's run row, which ends with it), cutoff D2 + 800: v1, v2 and v3 go (v4 ends on the cutoff and stays); v8's pairs lose their partners; K0002 is gone",
+     "expected": {
+      "k": {
+       "v4": null,
+       "v5": null,
+       "v6": null,
+       "v7": null,
+       "v8": null
+      },
+      "next": 3,
+      "sim": {
+       "v8": []
+      },
+      "campaigns": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "sim_top8",
+   "why": "at most 8 pairs per entry: highest cosine first, then sid",
+   "config": {},
+   "steps": [
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794009600,
+      "to": 1794096000,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "u01",
+        "ip": "10.0.1.1",
+        "t": 1794009700,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "u02",
+        "ip": "10.0.1.2",
+        "t": 1794009800,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "u03",
+        "ip": "10.0.1.3",
+        "t": 1794009900,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "u04",
+        "ip": "10.0.1.4",
+        "t": 1794010000,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "u05",
+        "ip": "10.0.1.5",
+        "t": 1794010100,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "u06",
+        "ip": "10.0.1.6",
+        "t": 1794010200,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "u07",
+        "ip": "10.0.1.7",
+        "t": 1794010300,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "u08",
+        "ip": "10.0.1.8",
+        "t": 1794010400,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       },
+       {
+        "sid": "u09",
+        "ip": "10.0.1.9",
+        "t": 1794010500,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "u09 has 8 earlier partners, all at 1: it keeps all 8; nine source IPs linked by L4: K0001",
+     "expected": {
+      "sim": {
+       "u02": [
+        [
+         "u01",
+         1
+        ]
+       ],
+       "u09": [
+        [
+         "u01",
+         1
+        ],
+        [
+         "u02",
+         1
+        ],
+        [
+         "u03",
+         1
+        ],
+        [
+         "u04",
+         1
+        ],
+        [
+         "u05",
+         1
+        ],
+        [
+         "u06",
+         1
+        ],
+        [
+         "u07",
+         1
+        ],
+        [
+         "u08",
+         1
+        ]
+       ]
+      },
+      "next": 2,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-07",
+        "sources": 9,
+        "sessions": 9
+       }
+      ]
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794096000,
+      "to": 1794182400,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "u10",
+        "ip": "10.0.1.10",
+        "t": 1794096100,
+        "patterns": [
+         "command_and_control"
+        ],
+        "vec": [
+         [
+          0,
+          1
+         ]
+        ]
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "u10 matches nine at 1: it keeps the first 8 by sid (u01-u08), u09 left out",
+     "expected": {
+      "sim": {
+       "u10": [
+        [
+         "u01",
+         1
+        ],
+        [
+         "u02",
+         1
+        ],
+        [
+         "u03",
+         1
+        ],
+        [
+         "u04",
+         1
+        ],
+        [
+         "u05",
+         1
+        ],
+        [
+         "u06",
+         1
+        ],
+        [
+         "u07",
+         1
+        ],
+        [
+         "u08",
+         1
+        ]
+       ]
+      },
+      "next": 2,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 10,
+        "sessions": 10
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "ids_by_number",
+   "why": "ids compare by number (K9999 < K10000): a merge keeps K9999; new ids continue at next with at least 4 digits",
+   "config": {},
+   "stored": {
+    "next": 10001,
+    "entries": [
+     {
+      "sid": "h1",
+      "ip": "10.0.0.1",
+      "t": 1794009700,
+      "dsts": [
+       "185.220.101.47"
+      ],
+      "k": "K9999",
+      "source_key": "cli",
+      "run": "cli|1794009600|1794096000|e3b0c44298fc",
+      "basis": "b1|2|aaaaaaaaaaaa"
+     },
+     {
+      "sid": "h2",
+      "ip": "10.0.0.2",
+      "t": 1794009800,
+      "dsts": [
+       "185.220.101.47"
+      ],
+      "k": "K9999",
+      "source_key": "cli",
+      "run": "cli|1794009600|1794096000|e3b0c44298fc",
+      "basis": "b1|2|aaaaaaaaaaaa"
+     },
+     {
+      "sid": "h3",
+      "ip": "10.0.0.3",
+      "t": 1794009900,
+      "dsts": [
+       "91.243.44.130"
+      ],
+      "k": "K10000",
+      "source_key": "cli",
+      "run": "cli|1794009600|1794096000|e3b0c44298fc",
+      "basis": "b1|2|aaaaaaaaaaaa"
+     },
+     {
+      "sid": "h4",
+      "ip": "10.0.0.4",
+      "t": 1794010000,
+      "dsts": [
+       "91.243.44.130"
+      ],
+      "k": "K10000",
+      "source_key": "cli",
+      "run": "cli|1794009600|1794096000|e3b0c44298fc",
+      "basis": "b1|2|aaaaaaaaaaaa"
+     }
+    ],
+    "campaigns": [
+     {
+      "id": "K9999",
+      "first_day": "2026-11-07",
+      "last_day": "2026-11-07",
+      "sources": 2,
+      "sessions": 2
+     },
+     {
+      "id": "K10000",
+      "first_day": "2026-11-07",
+      "last_day": "2026-11-07",
+      "sources": 2,
+      "sessions": 2
+     }
+    ],
+    "runs": [
+     {
+      "key": "cli|1794009600|1794096000|e3b0c44298fc",
+      "source_key": "cli",
+      "from": 1794009600,
+      "to": 1794096000,
+      "at": 1,
+      "sources_analysed": 4,
+      "source_filter": null,
+      "approved_left_out": 0,
+      "basis": "b1|2|aaaaaaaaaaaa"
+     }
+    ],
+    "seen": {}
+   },
+   "steps": [
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794096000,
+      "to": 1794182400,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "n1",
+        "ip": "10.0.0.5",
+        "t": 1794096100,
+        "dsts": [
+         "185.220.101.47",
+         "91.243.44.130"
+        ]
+       },
+       {
+        "sid": "n2",
+        "ip": "10.0.0.6",
+        "t": 1794096200,
+        "dsts": [
+         "45.153.160.2"
+        ]
+       },
+       {
+        "sid": "n3",
+        "ip": "10.0.0.7",
+        "t": 1794096300,
+        "dsts": [
+         "45.153.160.2"
+        ]
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "n1 joins both groups: owned {K9999, K10000} by number keeps K9999 and K10000 becomes a stub; n2 and n3 get K10001 (next 10001)",
+     "expected": {
+      "k": {
+       "h1": "K9999",
+       "h2": "K9999",
+       "h3": "K9999",
+       "h4": "K9999",
+       "n1": "K9999",
+       "n2": "K10001",
+       "n3": "K10001"
+      },
+      "next": 10002,
+      "campaigns": [
+       {
+        "id": "K9999",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 5,
+        "sessions": 5
+       },
+       {
+        "id": "K10000",
+        "merged_into": "K9999"
+       },
+       {
+        "id": "K10001",
+        "first_day": "2026-11-08",
+        "last_day": "2026-11-08",
+        "sources": 2,
+        "sessions": 2
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "split_and_merge_stubs",
+   "why": "a split keeps the id for the earliest part and gives the other a new one; a merge keeps the smaller id and stubs the other; a stub whose target is gone is dropped",
+   "config": {},
+   "steps": [
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794009600,
+      "to": 1794096000,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "s1",
+        "ip": "10.0.0.1",
+        "t": 1794009700,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "s2",
+        "ip": "10.0.0.2",
+        "t": 1794009800,
+        "dsts": [
+         "185.220.101.47",
+         "91.243.44.130"
+        ]
+       },
+       {
+        "sid": "s3",
+        "ip": "10.0.0.3",
+        "t": 1794009900,
+        "dsts": [
+         "91.243.44.130"
+        ]
+       },
+       {
+        "sid": "s4",
+        "ip": "10.0.0.4",
+        "t": 1794010000,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "s5",
+        "ip": "10.0.0.5",
+        "t": 1794010100,
+        "dsts": [
+         "91.243.44.130"
+        ]
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "s2 holds both addresses: one group of five, K0001",
+     "expected": {
+      "k": {
+       "s1": "K0001",
+       "s2": "K0001",
+       "s3": "K0001",
+       "s4": "K0001",
+       "s5": "K0001"
+      },
+      "next": 2
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794009600,
+      "to": 1794096000,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "filter": [
+       "10.0.0.2/32"
+      ],
+      "entries": []
+     },
+     "now": 1794441600,
+     "why": "re-analysed for 10.0.0.2 only, s2 is no longer flagged and goes (b): {s1, s4} (earliest) keep K0001, {s3, s5} get K0002",
+     "expected": {
+      "k": {
+       "s1": "K0001",
+       "s3": "K0002",
+       "s4": "K0001",
+       "s5": "K0002"
+      },
+      "next": 3,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-07",
+        "sources": 2,
+        "sessions": 2
+       },
+       {
+        "id": "K0002",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-07",
+        "sources": 2,
+        "sessions": 2
+       }
+      ]
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794096000,
+      "to": 1794182400,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "m1",
+        "ip": "10.0.0.6",
+        "t": 1794096100,
+        "dsts": [
+         "185.220.101.47",
+         "91.243.44.130"
+        ]
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "m1 joins both again: K0001 (smaller) stays, K0002 becomes a stub to it",
+     "expected": {
+      "k": {
+       "s1": "K0001",
+       "s3": "K0001",
+       "s4": "K0001",
+       "s5": "K0001",
+       "m1": "K0001"
+      },
+      "next": 3,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 5,
+        "sessions": 5
+       },
+       {
+        "id": "K0002",
+        "merged_into": "K0001"
+       }
+      ]
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794268800,
+      "to": 1794355200,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "z1",
+        "ip": "10.0.0.9",
+        "t": 1794268900
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "an unrelated entry two days later changes nothing in 30 days",
+     "expected": {
+      "k": {
+       "s1": "K0001",
+       "s3": "K0001",
+       "s4": "K0001",
+       "s5": "K0001",
+       "m1": "K0001",
+       "z1": null
+      },
+      "next": 3,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-08",
+        "sources": 5,
+        "sessions": 5
+       },
+       {
+        "id": "K0002",
+        "merged_into": "K0001"
+       }
+      ]
+     }
+    },
+    {
+     "relink": true,
+     "config": {
+      "campaign_history_days": 1
+     },
+     "now": 1794441600,
+     "why": "1 day: only z1 is left; K0001 has no members, so the stub K0002 (target gone) is dropped too",
+     "expected": {
+      "k": {
+       "z1": null
+      },
+      "next": 3,
+      "campaigns": [],
+      "runs": [
+       "cli|1794268800|1794355200|e3b0c44298fc"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "approved_relink",
+   "why": "approved is recomputed from the current list on each entry's own day: approving a member hides it, an expiry before the day does not count, removing approvals brings them back",
+   "config": {},
+   "steps": [
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1794009600,
+      "to": 1794096000,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "a",
+        "ip": "10.0.0.1",
+        "t": 1794009700,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "b",
+        "ip": "10.0.0.2",
+        "t": 1794009800,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "c",
+        "ip": "10.0.0.3",
+        "t": 1794009900,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "three source IPs share the address: K0001",
+     "expected": {
+      "k": {
+       "a": "K0001",
+       "b": "K0001",
+       "c": "K0001"
+      },
+      "next": 2,
+      "approved": {
+       "a": false,
+       "b": false,
+       "c": false
+      }
+     }
+    },
+    {
+     "relink": true,
+     "config": {
+      "approved_sources": [
+       {
+        "cidr": "10.0.0.2",
+        "purpose": "scanner",
+        "owner": "it",
+        "expires": ""
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "10.0.0.2 approved: b is left out (k null, still stored); a and c keep K0001",
+     "expected": {
+      "k": {
+       "a": "K0001",
+       "b": null,
+       "c": "K0001"
+      },
+      "approved": {
+       "a": false,
+       "b": true,
+       "c": false
+      },
+      "next": 2,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-07",
+        "sources": 2,
+        "sessions": 2
+       }
+      ]
+     }
+    },
+    {
+     "relink": true,
+     "config": {
+      "approved_sources": [
+       {
+        "cidr": "10.0.0.2",
+        "purpose": "scanner",
+        "owner": "it",
+        "expires": ""
+       },
+       {
+        "cidr": "10.0.0.3",
+        "purpose": "scanner",
+        "owner": "it",
+        "expires": "2026-11-06"
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "10.0.0.3's approval expired the day before c's day: c still links",
+     "expected": {
+      "k": {
+       "a": "K0001",
+       "b": null,
+       "c": "K0001"
+      },
+      "approved": {
+       "b": true,
+       "c": false
+      },
+      "next": 2
+     }
+    },
+    {
+     "relink": true,
+     "config": {
+      "approved_sources": [
+       {
+        "cidr": "10.0.0.2",
+        "purpose": "scanner",
+        "owner": "it",
+        "expires": ""
+       },
+       {
+        "cidr": "10.0.0.3",
+        "purpose": "scanner",
+        "owner": "it",
+        "expires": "2026-11-07"
+       }
+      ]
+     },
+     "now": 1794441600,
+     "why": "an approval through c's day counts: only a is left, one source in one run, so K0001 is gone",
+     "expected": {
+      "k": {
+       "a": null,
+       "b": null,
+       "c": null
+      },
+      "approved": {
+       "b": true,
+       "c": true
+      },
+      "next": 2,
+      "campaigns": []
+     }
+    },
+    {
+     "relink": true,
+     "config": {
+      "approved_sources": []
+     },
+     "now": 1794441600,
+     "why": "approvals removed: the three link again, with a new id (none of them holds one)",
+     "expected": {
+      "k": {
+       "a": "K0002",
+       "b": "K0002",
+       "c": "K0002"
+      },
+      "approved": {
+       "a": false,
+       "b": false,
+       "c": false
+      },
+      "next": 3,
+      "campaigns": [
+       {
+        "id": "K0002",
+        "first_day": "2026-11-07",
+        "last_day": "2026-11-07",
+        "sources": 3,
+        "sessions": 3
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "retention_quiet_runs",
+   "why": "a quiet fleet: analyses without flagged sessions are data time too, so what is held (entries, run rows, days) ages with the newest analysis, not only with the newest flagged session",
+   "config": {},
+   "steps": [
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1790812800,
+      "to": 1790899200,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [
+       {
+        "sid": "q1",
+        "ip": "10.0.0.1",
+        "t": 1790816400,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       },
+       {
+        "sid": "q2",
+        "ip": "10.0.0.2",
+        "t": 1790820000,
+        "dsts": [
+         "185.220.101.47"
+        ]
+       }
+      ],
+      "analysed": {
+       "10.0.0.1": [
+        "2026-10-01"
+       ],
+       "10.0.0.2": [
+        "2026-10-01"
+       ]
+      }
+     },
+     "now": 1790985600,
+     "why": "D0 = 2026-10-01: q1 and q2 share 185.220.101.47 (K0001); one run row, one day held",
+     "expected": {
+      "k": {
+       "q1": "K0001",
+       "q2": "K0001"
+      },
+      "next": 2,
+      "campaigns": [
+       {
+        "id": "K0001",
+        "first_day": "2026-10-01",
+        "last_day": "2026-10-01",
+        "sources": 2,
+        "sessions": 2
+       }
+      ],
+      "runs": [
+       "cli|1790812800|1790899200|e3b0c44298fc"
+      ],
+      "seen": {
+       "cli": {
+        "10.0.0.1": [
+         "2026-10-01"
+        ],
+        "10.0.0.2": [
+         "2026-10-01"
+        ]
+       }
+      },
+      "days": [
+       "2026-10-01"
+      ]
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1790899200,
+      "to": 1793491200,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [],
+      "analysed": {}
+     },
+     "now": 1793494800,
+     "why": "30 days analysed, nothing flagged: newest = min(max(q2's end D0 + 7800, the run rows' ends D0 + 86400 and D0 + 31 days), now + 86400) = D0 + 31 days, cutoff D0 + 86400: q1 and q2 end before it and go, K0001 with them (next stays 2); the first run row ends on the cutoff and stays; 31 days held",
+     "expected": {
+      "k": {},
+      "count": 0,
+      "next": 2,
+      "campaigns": [],
+      "runs": [
+       "cli|1790812800|1790899200|e3b0c44298fc",
+       "cli|1790899200|1793491200|e3b0c44298fc"
+      ],
+      "seen": {},
+      "days": [
+       "2026-10-01",
+       "2026-10-02",
+       "2026-10-03",
+       "2026-10-04",
+       "2026-10-05",
+       "2026-10-06",
+       "2026-10-07",
+       "2026-10-08",
+       "2026-10-09",
+       "2026-10-10",
+       "2026-10-11",
+       "2026-10-12",
+       "2026-10-13",
+       "2026-10-14",
+       "2026-10-15",
+       "2026-10-16",
+       "2026-10-17",
+       "2026-10-18",
+       "2026-10-19",
+       "2026-10-20",
+       "2026-10-21",
+       "2026-10-22",
+       "2026-10-23",
+       "2026-10-24",
+       "2026-10-25",
+       "2026-10-26",
+       "2026-10-27",
+       "2026-10-28",
+       "2026-10-29",
+       "2026-10-30",
+       "2026-10-31"
+      ]
+     }
+    },
+    {
+     "run": {
+      "source_key": "cli",
+      "from": 1793491200,
+      "to": 1793577600,
+      "basis": "b1|2|aaaaaaaaaaaa",
+      "entries": [],
+      "analysed": {}
+     },
+     "now": 1793581200,
+     "why": "one more quiet day: newest D0 + 32 days, cutoff D0 + 2 days: the first run row (ends D0 + 86400) goes; still 31 days held (2026-10-02 to 2026-11-01)",
+     "expected": {
+      "k": {},
+      "count": 0,
+      "next": 2,
+      "campaigns": [],
+      "runs": [
+       "cli|1790899200|1793491200|e3b0c44298fc",
+       "cli|1793491200|1793577600|e3b0c44298fc"
+      ],
+      "days": [
+       "2026-10-02",
+       "2026-10-03",
+       "2026-10-04",
+       "2026-10-05",
+       "2026-10-06",
+       "2026-10-07",
+       "2026-10-08",
+       "2026-10-09",
+       "2026-10-10",
+       "2026-10-11",
+       "2026-10-12",
+       "2026-10-13",
+       "2026-10-14",
+       "2026-10-15",
+       "2026-10-16",
+       "2026-10-17",
+       "2026-10-18",
+       "2026-10-19",
+       "2026-10-20",
+       "2026-10-21",
+       "2026-10-22",
+       "2026-10-23",
+       "2026-10-24",
+       "2026-10-25",
+       "2026-10-26",
+       "2026-10-27",
+       "2026-10-28",
+       "2026-10-29",
+       "2026-10-30",
+       "2026-10-31",
+       "2026-11-01"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

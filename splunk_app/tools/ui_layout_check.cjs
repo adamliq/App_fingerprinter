@@ -41,7 +41,11 @@
 //      panel and charts by the rules of 2 and 5, at the same three widths and themes;
 //   7. the Campaigns tab, This run (0.5.0, measured before Threat IPs): the list (nine columns), the first campaign's detail
 //      with its member sessions and addresses, each table by the rules of 2, and both timelines (the run's, the campaign's
-//      source IPs) with every text drawn inside the chart and no two texts over the plot overlapping.
+//      source IPs) with every text drawn inside the chart and no two texts over the plot overlapping;
+//   8. the Campaigns tab, Across days (0.5.0, WP5): the seeded 30-day campaign history (test/fixtures/history_30d.json,
+//      written into the page's storage as value:campaign_history once the demo is analysed): the list (its 40 campaigns,
+//      nine columns), the timeline over its 30 UTC days with the baseline rebuild of 2026-11-16 marked under its day, and
+//      the first campaign's detail (its member sessions and addresses, its source IPs over the days), by the rules of 7.
 // Exits 0 when every case passes, 1 when one fails, 2 when it cannot run.
 //
 // usage: node tools/ui_layout_check.cjs [pages folder] [--json result.json] [--shots folder] [--scale 2]
@@ -116,12 +120,17 @@ async function histograms(page, truth) {
         if (m) b.applyTransform(m);
         return Number(b.height.toFixed(2));
       };
+      // A re-render of the page (a toast, a worker reply) can reset the chart and hide its tooltip between showTip and the
+      // read; that gives no box at all (null). Read up to three times when there is no box; a box with the wrong text fails.
       const tip = async (i) => {
-        c.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: i });
-        await new Promise((res) => setTimeout(res, 80));
-        const box = [...c.getDom().querySelectorAll("div")].find((d) => /similarity/.test(d.innerText || "") && getComputedStyle(d).position === "absolute" && d.offsetParent !== null);
-        const text = box ? box.innerText.replace(/\s+/g, " ").trim() : null;
-        c.dispatchAction({ type: "hideTip" });
+        let text = null;
+        for (let attempt = 0; attempt < 3 && text === null; attempt++) {
+          c.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: i });
+          await new Promise((res) => setTimeout(res, 80 + attempt * 120));
+          const box = [...c.getDom().querySelectorAll("div")].find((d) => /similarity/.test(d.innerText || "") && getComputedStyle(d).position === "absolute" && d.offsetParent !== null);
+          text = box ? box.innerText.replace(/\s+/g, " ").trim() : null;
+          c.dispatchAction({ type: "hideTip" });
+        }
         return text;
       };
       const bins = hist.counts.map((count, i) => ({ i, lo: Number((hist.lo + i * w).toFixed(3)), hi: Number((hist.lo + (i + 1) * w).toFixed(3)), count, drawn_px: drawn(i) }));
@@ -357,6 +366,28 @@ const CAMPAIGN_TABLES = [["Campaigns list", "campaigns_list", '.fp-table-wrap:ha
   ["Campaign sessions", "campaigns_sessions", '.fp-table-wrap:has(> table[aria-label^="Sessions of R"])'],
   ["Campaign addresses", "campaigns_addresses", '.fp-table-wrap:has(> table[aria-label^="Addresses of R"])']];
 const CAMPAIGN_CHARTS = /^(Campaigns over time|Source IPs of R\d+ over time)/;
+// Across days (WP5): the same parts, of the seeded history's campaigns (K ids)
+const DAYS_TABLES = [["Campaigns across days", "campaigns_days_list", '.fp-table-wrap:has(> table[aria-label="Campaigns across days"])'],
+  ["Campaign across days sessions", "campaigns_days_sessions", '.fp-table-wrap:has(> table[aria-label^="Sessions of K"])'],
+  ["Campaign across days addresses", "campaigns_days_addresses", '.fp-table-wrap:has(> table[aria-label^="Addresses of K"])']];
+const DAYS_CHARTS = /^(Campaigns over time|Source IPs of K\d+ over time)/;
+const HISTORY_FIXTURE = path.join(__dirname, "..", "test", "fixtures", "history_30d.json");
+const HISTORY_CAMPAIGNS = 40, HISTORY_REBUILT = "2026-11-16";
+
+/** The seeded campaign history written into the page's storage (the database that holds its run); returns its name. */
+const seedHistory = (page, history) => page.evaluate(async (h) => {
+  const names = (await indexedDB.databases()).map((d) => d.name).filter((n) => n?.startsWith("fortiprint"));
+  for (const name of names) {
+    const db = await new Promise((res, rej) => { const q = indexedDB.open(name); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    if (!db.objectStoreNames.contains("kv")) { db.close(); continue; }
+    const run = await new Promise((res, rej) => { const q = db.transaction("kv").objectStore("kv").get("value:run"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    if (!run) { db.close(); continue; }
+    await new Promise((res, rej) => { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(h, "value:campaign_history"); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+    db.close();
+    return name;
+  }
+  return null;
+}, history);
 
 /** Chromium's number spin buttons: the width a number field gives up to them (the narrowest field that shows a value whole, less the value's width). */
 const spinWidth = (page) => page.evaluate((fallback) => {
@@ -541,6 +572,21 @@ function judge(m) {
       if (c.overlaps.length) f.push(`${at}: "${c.label}" draws texts over each other: ${c.overlaps.slice(0, 3).join("; ")}`);
     }
   }
+  // Campaigns, Across days (WP5): the seeded history's 40 campaigns, nine columns, the detail, the rebuild marked, both timelines
+  const cd = m.campaigns_days;
+  if (cd) {
+    const at = `Campaigns (Across days) at ${m.width} px`;
+    if (cd.rows !== HISTORY_CAMPAIGNS) f.push(`${at}: ${cd.rows} campaigns listed, not the seeded history's ${HISTORY_CAMPAIGNS}`);
+    if (cd.columns.length !== 9) f.push(`${at}: ${cd.columns.length} columns, not 9 (${cd.columns.join(", ")})`);
+    if (!cd.detail) f.push(`${at}: the detail of ${cd.pick} is not shown`);
+    if (cd.days !== 30) f.push(`${at}: the timeline has ${cd.days} days, not 30`);
+    if (!cd.rebuilt) f.push(`${at}: the timeline does not mark the baseline rebuild of ${HISTORY_REBUILT}`);
+    if ((m.campaign_days_charts || []).length < 2) f.push(`${at}: ${(m.campaign_days_charts || []).length} of 2 timelines shown`);
+    for (const c of m.campaign_days_charts || []) {
+      if (c.cut.length) f.push(`${at}: "${c.label}" (${c.width} px) cuts text at its edge: ${c.cut.slice(0, 3).join("; ")}`);
+      if (c.overlaps.length) f.push(`${at}: "${c.label}" draws texts over each other: ${c.overlaps.slice(0, 3).join("; ")}`);
+    }
+  }
   for (const s of m.settings || []) {
     if (s.placeholder_cut) f.push(`Settings at ${m.width} px (${s.source}): placeholder "${s.placeholder}" of "${s.label}" is cut (${s.placeholder_px} px of text in ${s.inner} px)`);
     if (s.value_cut) f.push(`Settings at ${m.width} px (${s.source}): value "${s.value}" of "${s.label}" is cut (${s.value_px} px of text in ${s.inner} px)`);
@@ -689,7 +735,7 @@ async function prepare(page, files) {
 }
 
 /** One window width: every measurement, with the theme as it is. */
-async function measureAll(page, width, { shots = null, tag = "" } = {}) {
+async function measureAll(page, width, { shots = null, tag = "", seeded = false } = {}) {
   const m = { width, theme: await page.evaluate(() => document.querySelector(".fp-root").getAttribute("data-theme")) };
   const truth = await stored(page);
   m.thresholdKey = truth.run?.thresholds ? `OUTLIER threshold ${truth.run.thresholds.outlier}` : null;
@@ -741,8 +787,11 @@ async function measureAll(page, width, { shots = null, tag = "" } = {}) {
     m.tables.push({ name: PATTERN_TABLES[1][0], key: PATTERN_TABLES[1][1], table: await tableAt(page, PATTERN_TABLES[1][2]) });
   }
   await shot("patterns", { fullPage: true });
-  // Campaigns, This run (0.5.0, WP4): the list, the timeline, then the first campaign's detail (its lanes and tables)
+  // Campaigns, This run (0.5.0, WP4): the list, the timeline, then the first campaign's detail (its lanes and tables); the
+  // tab opens Across days while the campaign history is kept (WP5): This run is chosen first
   await tab(page, "Campaigns");
+  await page.waitForSelector('.fp-main .fp-seg button:text-is("This run")', { timeout: 60000 });
+  await page.click('.fp-main .fp-seg button:text-is("This run")');
   await page.waitForSelector('table[aria-label="Campaigns in this run"] tbody tr[data-row-key]', { timeout: 60000 });
   await settle(page, ".fp-main canvas");
   const firstCampaign = page.locator('table[aria-label="Campaigns in this run"] tbody tr[data-row-key]').first();
@@ -757,6 +806,30 @@ async function measureAll(page, width, { shots = null, tag = "" } = {}) {
   for (const [name, key, selector] of CAMPAIGN_TABLES) m.tables.push({ name, key, table: await tableAt(page, selector) });
   m.campaign_charts = await chartTexts(page, CAMPAIGN_CHARTS);
   await shot("campaigns", { fullPage: true });
+  // Campaigns, Across days (0.5.0, WP5): the seeded 30-day history (seedHistory): the list, the timeline, the first detail
+  if (seeded) {
+    await page.click('.fp-main .fp-seg button:text-is("Across days")');
+    await page.waitForSelector('table[aria-label="Campaigns across days"] tbody tr[data-row-key]', { timeout: 60000 });
+    await settle(page, ".fp-main canvas");
+    const firstDays = page.locator('table[aria-label="Campaigns across days"] tbody tr[data-row-key]').first();
+    const kid = await firstDays.getAttribute("data-row-key");
+    await firstDays.click();
+    await page.waitForFunction((id) => [...document.querySelectorAll(".fp-main h2")].some((h) => h.textContent === `Campaign ${id}`)
+      && !!document.querySelector(`table[aria-label="Sessions of ${id}"]`), kid, { timeout: 60000 });
+    await settle(page, ".fp-main canvas");
+    m.campaigns_days = await page.evaluate(({ id, rebuilt }) => {
+      const tl = (window.__fpCharts || []).find((c) => !c.isDisposed() && c.getDom().isConnected && (c.getDom().getAttribute("aria-label") || "").startsWith("Campaigns over time"));
+      const xs = tl ? tl.getOption().xAxis[0].data : [];
+      return { pick: id, rows: document.querySelectorAll('table[aria-label="Campaigns across days"] tbody tr[data-row-key]').length,
+        columns: [...document.querySelectorAll('table[aria-label="Campaigns across days"] thead th')].map((th) => th.innerText.replace(/[▲▼]/g, "").trim()),
+        detail: [...document.querySelectorAll(".fp-main h2")].some((h) => h.textContent === `Campaign ${id}`),
+        days: xs.length, rebuilt: xs.some((x) => String(x) === `${rebuilt}\nbaseline rebuilt`),
+        header: document.querySelector('.fp-main [role="status"]')?.textContent || "" };
+    }, { id: kid, rebuilt: HISTORY_REBUILT });
+    for (const [name, key, selector] of DAYS_TABLES) m.tables.push({ name, key, table: await tableAt(page, selector) });
+    m.campaign_days_charts = await chartTexts(page, DAYS_CHARTS);
+    await shot("campaigns-days", { fullPage: true });
+  }
   // Threat IPs (0.5.0): Show All, the first source IP's panel, then the first listed or rare address's hits
   await tab(page, "Threat IPs");
   await page.waitForSelector(".fp-threat-tiles .fp-tile", { timeout: 60000 });
@@ -920,9 +993,11 @@ async function main() {
   try {
     const { ctx, page, prepare: steps } = await newPage(files);
     out.prepare = steps;
+    // the seeded campaign history (Across days, WP5), written once the demo is analysed
+    out.history_seeded = await seedHistory(page, JSON.parse(fs.readFileSync(HISTORY_FIXTURE, "utf8")));
     for (const [width, theme] of CASES) {
       await setCase(page, width, theme);
-      out.cases.push(await measureAll(page, width, { shots: SHOTS, tag: `${theme}-${width}-` }));
+      out.cases.push(await measureAll(page, width, { shots: SHOTS, tag: `${theme}-${width}-`, seeded: !!out.history_seeded }));
     }
     await ctx.close();
     // the External scope (WP3c), on the inbound demo
@@ -940,7 +1015,7 @@ async function main() {
     server.close();
   }
   out.page_errors = errors;
-  out.pass = !out.error && !errors.length && out.cases.length === 3 && out.cases.every((c) => c.pass)
+  out.pass = !out.error && !errors.length && !!out.history_seeded && out.cases.length === 3 && out.cases.every((c) => c.pass && c.campaigns_days)
     && out.external_cases.length === 3 && out.external_cases.every((c) => c.pass);
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(out, null, 1));
   for (const c of out.cases) {
@@ -948,7 +1023,8 @@ async function main() {
     const more = [...(c.tables || []).map((x) => `${x.name} ${x.table?.scrollWidth}/${x.table?.clientWidth} px${x.table?.hint?.shown ? " (hint)" : ""}`),
       ...(c.threat_tiles?.present ? [`Threat IPs tiles ${c.threat_tiles.per_row.join("+")} in ${c.threat_tiles.rows} row(s), panel ${c.threat_panel?.width ?? "-"} px`] : []),
       ...(c.threat_charts ? [`Threat IPs charts ${c.threat_charts.map((x) => `${x.width} px ${x.cut.length} cut ${x.overlaps.length} overlapping`).join(" / ")}`] : []),
-      ...(c.campaigns ? [`Campaigns ${c.campaigns.rows} listed, ${c.campaigns.columns.length} columns, timelines ${(c.campaign_charts || []).map((x) => `${x.width} px ${x.cut.length} cut ${x.overlaps.length} overlapping`).join(" / ")}`] : [])].join(", ");
+      ...(c.campaigns ? [`Campaigns ${c.campaigns.rows} listed, ${c.campaigns.columns.length} columns, timelines ${(c.campaign_charts || []).map((x) => `${x.width} px ${x.cut.length} cut ${x.overlaps.length} overlapping`).join(" / ")}`] : []),
+      ...(c.campaigns_days ? [`Across days ${c.campaigns_days.rows} listed over ${c.campaigns_days.days} days${c.campaigns_days.rebuilt ? " (rebuild marked)" : ""}, timelines ${(c.campaign_days_charts || []).map((x) => `${x.width} px ${x.cut.length} cut ${x.overlaps.length} overlapping`).join(" / ")}`] : [])].join(", ");
     console.log(`${c.pass ? "pass" : "FAIL"}  ${c.theme} ${c.width} px  shortest bars ${h}  table ${c.table?.scrollWidth}/${c.table?.clientWidth} px${c.table?.hint?.shown ? " (hint)" : ""}  ${more}  `
       + `fields cut ${c.settings.filter((s) => s.placeholder_cut || s.value_cut).length}/${c.settings.length}  graph label overlaps ${c.graph?.overlapping_pairs?.length ?? "-"} (all source IPs ${c.graph_all?.overlapping_pairs?.length ?? "-"}), text under nodes ${c.graph?.text_under_nodes?.length ?? "-"}/${c.graph_all?.text_under_nodes?.length ?? "-"}`);
     for (const f of c.failures) console.log(`      ${f}`);
@@ -963,11 +1039,12 @@ async function main() {
   }
   if (out.error) console.log(`      could not check: ${out.error.split("\n")[0]}`);
   if (errors.length) console.log(`      page errors: ${errors.join("; ")}`);
-  console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies, Patterns, Campaigns and Threat IPs tables, Campaigns timelines, Threat IPs tiles, panel and chart texts, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases; `
+  if (!out.history_seeded) console.log("      the campaign history could not be seeded (no database holding the run)");
+  console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies, Patterns, Campaigns (This run, Across days) and Threat IPs tables, Campaigns timelines, Threat IPs tiles, panel and chart texts, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases; `
     + `Threat IPs External scope ${out.external_cases.filter((c) => c.pass).length} of 3 cases (fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
   process.exit(out.error ? 2 : out.pass ? 0 : 1);
 }
 
-module.exports = { patchBundle, stored, histograms, timeline, tableAt, anomaliesTable, PATTERN_TABLES, CAMPAIGN_TABLES, CAMPAIGN_CHARTS, THREAT_TABLES, THREAT_CHARTS, threatTiles, panelBox, chartTexts, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions,
+module.exports = { patchBundle, stored, seedHistory, DAYS_TABLES, DAYS_CHARTS, histograms, timeline, tableAt, anomaliesTable, PATTERN_TABLES, CAMPAIGN_TABLES, CAMPAIGN_CHARTS, THREAT_TABLES, THREAT_CHARTS, threatTiles, panelBox, chartTexts, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions,
   EXTERNAL_COLUMNS, externalScope, measureExternal, inboundSessions, HIST, MIN_BAR };
 if (require.main === module) main();

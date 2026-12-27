@@ -2,6 +2,7 @@
 `export` and `baseline` never record sessions under settings they were not cut with, and
 `detect --learn` never mixes differently cut sessions into a baseline (as the browser worker)."""
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -394,3 +395,203 @@ def test_session_params_are_cleaned_as_in_the_browser():
     py = [cli.clean_session_params(c) for c in cases] + [cli.clean_session_params({"session_cap": float("inf")}),
                                                          cli.clean_session_params({"idle_gap": float("nan"), "window": float("inf")})]
     assert json.loads(js.stdout) == py
+
+
+# ------------------------------------------------------------------ campaign history (spec 3.15, 2.12)
+def _history(d: Path) -> dict:
+    return json.loads((d / "campaigns.json").read_text())
+
+
+def test_detect_without_history_leaves_the_state_unchanged(demo6, state_dir, capsys):
+    """Without --history, detect writes nothing to the state directory, also when a history is there already."""
+    before = snapshot(state_dir)
+    code, out, _ = run(capsys, "detect", demo6.live_log, "--state", state_dir)
+    assert code == 2 and "Campaign history" not in out
+    assert snapshot(state_dir) == before
+    code, out, _ = run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")
+    assert code == 2 and set(snapshot(state_dir)) == set(before) | {"campaigns.json", "campaigns.lock"}
+    with_history = snapshot(state_dir)
+    code, _, _ = run(capsys, "detect", demo6.live_log, "--state", state_dir)
+    assert code == 2 and snapshot(state_dir) == with_history
+
+
+def test_detect_history_writes_links_and_prints(demo6, state_dir, capsys):
+    code, out, err = run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")
+    assert code == 2 and err == ""
+    h = _history(state_dir)
+    assert h["v"] == 1 and h["next"] == 2 and [c["id"] for c in h["campaigns"]] == ["K0001"]
+    (row,) = h["runs"]
+    assert row["source_key"] == "cli" and row["key"].startswith("cli|") and row["key"].endswith("|e3b0c44298fc")
+    # a state saved before 0.5.0 has no baseline id: its entries' basis is "unknown", so they get no similarity pairs
+    assert all(e["basis"].startswith("unknown|2|") and e["sim"] == [] for e in h["entries"])
+    assert {e["sid"] for e in h["entries"] if e["k"] == "K0001"} == {
+        f"10.10.1.{n}@{s}" for n, s in [(40, "20261206T030000Z"), (41, "20261206T030007Z"), (42, "20261206T030014Z"),
+                                       (43, "20261206T030021Z")]}
+    head = f"--- Campaign history ({state_dir / 'campaigns.json'}, 1 data day) ---"
+    assert f"\n{head}\n  K0001  4 source IPs over 1 day (2026-12-06): shared 45.77.12.9; same CLUSTER\n" in out
+    assert out.index("--- Campaigns in this run ---") < out.index(head)
+    assert not list(state_dir.glob("campaigns.*.tmp"))  # written through a temporary file, moved over
+
+
+def test_rescoring_the_same_run_twice_changes_only_runs_at(demo6, state_dir, capsys):
+    """Re-scoring the same sessions again replaces them (by sid, and by range: step 1 (a)-(c)): the history is the same
+    except runs[].at."""
+    assert run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")[0] == 2
+    first = _history(state_dir)
+    assert run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")[0] == 2
+    second = _history(state_dir)
+    assert len(second["runs"]) == 1 and second["runs"][0]["at"] >= first["runs"][0]["at"]
+    for h in (first, second):
+        h["runs"][0]["at"] = 0
+    assert second == first
+
+
+def test_second_process_exits_1_while_the_history_lock_is_held(demo6, state_dir, capsys):
+    """Another process holds STATE/campaigns.lock: detect --history says so and exits 1 before it writes anything."""
+    import fcntl
+    with open(state_dir / "campaigns.lock", "a+b") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        before = snapshot(state_dir)
+        code, out, err = run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")
+        assert (code, err) == (1, "error: campaign history is being updated by another fortiprint process\n")
+        assert "Found " not in out and snapshot(state_dir) == before
+        # a second fortiprint process, as the user would start it
+        p = subprocess.run([shutil.which("python3") or "python3", "-m", "fortiprint", "detect", str(demo6.live_log),
+                            "--state", str(state_dir), "--history"], cwd=ROOT, capture_output=True, text=True)
+        assert p.returncode == 1 and p.stderr.strip().endswith(cli.HISTORY_BUSY)
+        assert snapshot(state_dir) == before
+    # released: the next run writes
+    assert run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")[0] == 2
+    assert (state_dir / "campaigns.json").exists()
+
+
+def test_a_history_written_by_a_newer_version_is_left_as_it_is(demo6, state_dir, capsys):
+    """campaigns.json written by a later version (v 2): detect --history says so and does not write over it (the run is
+    reported as usual); `fortiprint campaigns` refuses it (review WP5-R4: it was replaced by a version 1 history)."""
+    newer = json.dumps({"v": 2, "note": "a later format", "entries": [{"sid": "x@1", "anything": True}]}).encode()
+    (state_dir / "campaigns.json").write_bytes(newer)
+    code, out, err = run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")
+    assert code == 2 and "Found " in out and "Campaign history" not in out
+    assert err == f"warning: {cli.HISTORY_NEWER} ({state_dir / 'campaigns.json'})\n"
+    assert (state_dir / "campaigns.json").read_bytes() == newer
+    assert not list(state_dir.glob("campaigns.json.*"))
+    code, _, err = run(capsys, "campaigns", "--state", state_dir)
+    assert (code, err) == (1, f"error: the campaign history in {state_dir / 'campaigns.json'} was written by a newer FortiPrint "
+                              "version: this version cannot read it\n")
+
+
+@pytest.mark.parametrize("bad", [b'{"v": 1, "entries": [', b"[1, 2, 3]", b'{"entries": []}'], ids=["truncated", "a list", "no v"])
+def test_an_unreadable_history_is_moved_aside_before_a_new_one_is_started(demo6, state_dir, capsys, bad):
+    """An unreadable campaigns.json (cut short, or JSON that is not a history) is kept as campaigns.json.unreadable-<UTC
+    time> before detect --history starts a new one; `fortiprint campaigns` names it and changes nothing."""
+    (state_dir / "campaigns.json").write_bytes(bad)
+    code, _, err = run(capsys, "campaigns", "--state", state_dir)
+    assert code == 1 and err.startswith(f"error: the campaign history in {state_dir / 'campaigns.json'} could not be read (")
+    assert (state_dir / "campaigns.json").read_bytes() == bad
+    code, _, err = run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")
+    (kept,) = state_dir.glob("campaigns.json.unreadable-*")
+    assert code == 2 and kept.read_bytes() == bad
+    assert re.fullmatch(r"campaigns\.json\.unreadable-\d{8}T\d{6}Z", kept.name)
+    assert err.startswith(f"warning: the campaign history in {state_dir / 'campaigns.json'} could not be read (")
+    assert err.endswith(f"); it was kept as {kept.name} and a new one is started\n")
+    h = _history(state_dir)
+    assert h["v"] == 1 and [c["id"] for c in h["campaigns"]] == ["K0001"]
+
+
+def test_history_help_names_what_it_writes(capsys):
+    """detect --help: without --history no campaign history is written (detect --learn still writes the baseline state)."""
+    code, out, _ = run(capsys, "detect", "--help")
+    text = " ".join(out.split())
+    assert code == 0 and "without it, detect writes no campaign history (campaigns.json, campaigns.lock)" in text
+    assert "leaves the state directory unchanged" not in text
+
+
+def test_baseline_id_written_by_baseline_kept_by_tune_and_learn(demo6, tmp_path, capsys):
+    st = tmp_path / "st"
+    assert run(capsys, "baseline", demo6.base_log, "--state", st)[0] == 0
+    bid = json.loads((st / "config.json").read_text())["baseline_id"]
+    assert isinstance(bid, str) and bid.isdigit()
+    assert State.load(st).baseline_id == bid
+    assert run(capsys, "tune", "--state", st, "--apply")[0] == 0
+    assert run(capsys, "detect", demo6.live_log, "--state", st, "--learn", "--history")[0] == 2
+    assert json.loads((st / "config.json").read_text())["baseline_id"] == bid
+    assert {e["basis"].split("|")[0] for e in _history(st)["entries"]} == {bid}
+    assert run(capsys, "baseline", demo6.base_log, "--state", st)[0] == 0
+    assert json.loads((st / "config.json").read_text())["baseline_id"] != bid  # a rebuild: a new id
+
+
+def test_campaigns_command(demo6, state_dir, capsys):
+    code, out, _ = run(capsys, "campaigns", "--state", state_dir)
+    assert (code, out) == (0, f"No campaign history in {state_dir}: run fortiprint detect LOGS --state {state_dir} --history\n")
+    assert run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")[0] == 2
+    code, out, _ = run(capsys, "campaigns", "--state", state_dir)
+    assert code == 0 and out == (
+        f"--- Campaign history ({state_dir / 'campaigns.json'}, 1 data day) ---\n"
+        "  K0001  4 source IPs over 1 day (2026-12-06): shared 45.77.12.9; same CLUSTER\n"
+        "6 flagged sessions held; 0 approved sessions left out; 1 campaign.\n")
+    code, out, _ = run(capsys, "campaigns", "--state", state_dir, "--id", "K0001")
+    assert code == 0 and out.startswith(
+        "K0001: 4 flagged sessions from 4 source IPs over 1 day (2026-12-06 → 2026-12-06 UTC).\n"
+        "  linked by: shared 45.77.12.9; same CLUSTER\n  sessions:\n    2026-12-06 03:00  10.10.1.40  ")
+    assert "  why linked:\n    same CLUSTER C1: 10.10.1.40@20261206T030000Z and 10.10.1.41@20261206T030007Z\n" in out
+    code, out, _ = run(capsys, "campaigns", "--state", state_dir, "--json")
+    j = json.loads(out)
+    assert code == 0 and [c["id"] for c in j["campaigns"]] == ["K0001"] and j["sessions"] == 6 and j["days"] == ["2026-12-06"]
+    code, _, err = run(capsys, "campaigns", "--state", state_dir, "--id", "K0009")
+    assert (code, err) == (1, "error: no campaign K0009 in the history\n")
+
+
+def test_campaigns_command_relinks_with_changed_settings_without_writing(demo6, state_dir, capsys):
+    """Approving member sources in the state's config: `campaigns` relinks (it says so) and leaves the file as it was. Three
+    of the four approved: the fourth, a CLUSTER member, still forms a campaign of one source (step 6); all four: none."""
+    assert run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")[0] == 2
+    meta = json.loads((state_dir / "config.json").read_text())
+    ok = {"purpose": "scanner", "owner": "it", "expires": ""}
+    for n, camp in ((3, "  K0001  1 source IP over 1 day (2026-12-06): same CLUSTER\n"), (4, "")):
+        meta["config"]["approved_sources"] = [{"cidr": f"10.10.1.{40 + i}", **ok} for i in range(n)]
+        (state_dir / "config.json").write_text(json.dumps(meta))
+        before = snapshot(state_dir)
+        code, out, _ = run(capsys, "campaigns", "--state", state_dir)
+        assert code == 0 and out.startswith("relinked with the current settings\n--- Campaign history")
+        assert out.endswith(f"---\n{camp}6 flagged sessions held; {n} approved sessions left out; "
+                            f"{1 if camp else 0} campaign{'' if camp else 's'}.\n")
+        assert snapshot(state_dir) == before
+    # the next detect --history relinks and writes: the approved sessions stay stored, left out of every campaign
+    assert run(capsys, "detect", demo6.live_log, "--state", state_dir, "--history")[0] == 2
+    h = _history(state_dir)
+    assert h["campaigns"] == [] and sum(e["approved"] for e in h["entries"]) == 4 and len(h["entries"]) == 6
+
+
+def test_display_only_with_a_history_of_0_or_3_earlier_runs(demo6, state_dir, tmp_path, capsys):
+    """4.7 with the history: detect's report (every anomaly's analysis, annotations, order and in-run campaign) is the same
+    without --history, with a history that held nothing, and with one holding 3 earlier runs whose sessions link to this
+    run's (the same source IPs and the shared address of the demo's campaign)."""
+    from fortiprint.campaigns import link_history, run_key, utc_day
+
+    def report(*extra):
+        out = tmp_path / f"report{len(list(tmp_path.glob('report*.json')))}.json"
+        assert run(capsys, "detect", demo6.live_log, "--state", state_dir, "--report", out, *extra)[0] == 2
+        return json.loads(out.read_text())
+
+    plain = report()
+    empty = report("--history")  # 0 earlier runs: the history held nothing
+    assert len(_history(state_dir)["runs"]) == 1
+    h = None
+    t0 = 1796266800  # 2026-12-03 03:00 UTC
+    for d in range(3):
+        t = t0 + d * 86400
+        entries = [{"sid": f"10.10.1.{40 + i}@earlier{d}", "entity": f"10.10.1.{40 + i}", "start": t + 7 * i, "end": t + 600,
+                    "day": utc_day(t), "types": ["OUTLIER"], "cluster": None, "level": "possible", "score": 50,
+                    "patterns": [], "dsts": ["45.77.12.9"], "top": [], "intel": [], "approved": False} for i in range(4)]
+        meta = {"key": run_key("cli", t, t + 3600), "source_key": "cli", "from": t, "to": t + 3600, "at": 1, "basis": "unknown|2|x",
+                "source_filter": None, "sources_analysed": 4, "analysed": {}}
+        h = link_history(h, entries, meta, demo6.state.cfg, t + 3600)
+    (state_dir / "campaigns.json").write_text(json.dumps(h))
+    three = report("--history")
+    held = _history(state_dir)
+    assert len(held["runs"]) == 4
+    assert {e["k"] for e in held["entries"] if e["entity"] == "10.10.1.40"} == {"K0001"}  # the earlier runs link to this one
+    for r in (empty, three):
+        assert [a["session_id"] for a in r["anomalies"]] == [a["session_id"] for a in plain["anomalies"]]
+        assert r["anomalies"] == plain["anomalies"]
+        assert r["campaigns"] == plain["campaigns"]

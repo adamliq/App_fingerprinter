@@ -16,7 +16,11 @@
 //      the background clipped to an empty content box) has no such pixels, though its box and styles look right; the
 //      rendered tests (test/forms.test.mjs, test/_css.mjs) read the style sheet's rules and cannot see paint;
 //   4. reads the tab's accessible name (Chromium's): "Settings (unsaved changes)" (an aria-label or aria-hidden that takes
-//      the words away fails here and in the rendered test).
+//      the words away fails here and in the rendered test);
+//   5. (0.5.0, WP5) Campaigns → Approve a source…: the page reloaded (nothing edited: no dot), the seeded campaign history
+//      (test/fixtures/history_30d.json) written into its storage, Campaigns (Across days) opened, the first campaign's
+//      detail, Approve a source…: Settings is shown with the Approved sources field focused and the line "{ip}, , " at its
+//      end; then Overview: the dot and the name as in 3 and 4 (the line is an edit not saved).
 // Exits 0 when every case passes, 1 when one fails, 2 when it cannot run.
 //
 // usage: node tools/ui_dot_check.cjs [pages folder] [--json result.json] [--shots folder]
@@ -40,6 +44,8 @@ const PAGES = path.resolve(argv[0] || path.join(__dirname, "..", "fortiprint", "
 const THEMES = ["light", "dark"], WIDTHS = [1480, 760];
 const TOLERANCE = 60, MIN_ACCENT = 20, MIN_BOX = 4;
 const NAME_UNSAVED = "Settings (unsaved changes)";
+const HISTORY_FIXTURE = path.join(__dirname, "..", "test", "fixtures", "history_30d.json");
+const DB_NAME = "fortiprint:ui-check"; // the page's database (main.jsx: fortiprint:{user})
 
 const INDEX = '<!doctype html><html><head><meta charset="utf-8"><title>FortiPrint UI check</title></head><body>'
   + '<script src="/pages/fortiprint.js"></script></body></html>';
@@ -135,6 +141,77 @@ async function check(browser, base, theme, width) {
     r.tab_text = t.text;
     if (t.theme !== theme) fail(`the page shows the ${t.theme} theme`);
     // 3. the dot as drawn
+    await dotDrawn(ctx, page, t, width, r, fail, id, "settings_tab");
+    // 4. the tab's name
+    r.name = await settingsName(page);
+    if (r.name !== `- tab "${NAME_UNSAVED}"`) fail(`the tab is named ${r.name}, not "${NAME_UNSAVED}"`);
+    // 5. Campaigns → Approve a source… (WP5)
+    r.approve = await approveSource(ctx, page, width, id);
+    for (const f of r.approve.failures) fail(`Approve a source…: ${f}`);
+    r.page_errors = errors;
+    if (errors.length) fail(`page errors: ${errors.join("; ")}`);
+  } catch (e) {
+    fail(`could not check: ${e.message}`);
+  } finally {
+    await ctx.close();
+  }
+  r.pass = !r.failures.length;
+  return r;
+}
+
+/** Campaigns → Approve a source… (check 5): its own record {line, focused, before, dot, pixels, name, failures}. */
+async function approveSource(ctx, page, width, id) {
+  const a = { failures: [] };
+  const fail = (why) => a.failures.push(why);
+  // a reload: the unsaved edit of checks 2-4 is gone (drafts live in the page)
+  await page.reload();
+  await page.waitForSelector(".fp-tab", { timeout: 60000 });
+  await page.waitForFunction((n) => indexedDB.databases().then((d) => d.some((x) => x.name === n)), DB_NAME, { timeout: 60000 });
+  a.seeded = await page.evaluate(async ({ name, h }) => {
+    const db = await new Promise((res, rej) => { const q = indexedDB.open(name); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    if (!db.objectStoreNames.contains("kv")) { db.close(); return false; }
+    await new Promise((res, rej) => { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(h, "value:campaign_history"); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+    db.close();
+    return true;
+  }, { name: DB_NAME, h: JSON.parse(fs.readFileSync(HISTORY_FIXTURE, "utf8")) });
+  if (!a.seeded) { fail("the campaign history could not be written into the page's storage"); return a; }
+  await page.click('.fp-tab:has-text("Overview")');
+  await page.waitForTimeout(300);
+  a.before = !!(await readTab(page)).dot;
+  if (a.before) fail("a dot before Approve a source…");
+  await page.click('.fp-tab:has-text("Campaigns")');
+  await page.waitForSelector('table[aria-label="Campaigns across days"] tbody tr[data-row-key]', { timeout: 60000 });
+  const row = page.locator('table[aria-label="Campaigns across days"] tbody tr[data-row-key]').first();
+  const kid = await row.getAttribute("data-row-key");
+  await row.click();
+  await page.waitForFunction((k) => [...document.querySelectorAll(".fp-main h2")].some((h) => h.textContent === `Campaign ${k}`), kid, { timeout: 60000 });
+  const ip = await page.evaluate(() => document.querySelector('.fp-main select[aria-label="Source IP to approve"]')?.value
+    || document.querySelector('.fp-main table[aria-label^="Sessions of K"] tbody tr td:nth-child(2)')?.textContent.trim());
+  a.campaign = kid;
+  a.ip = ip;
+  await page.click('.fp-main button:has-text("Approve a source…")');
+  await page.waitForFunction(() => document.querySelector(".fp-tab[aria-selected=true]")?.textContent.startsWith("Settings"), null, { timeout: 30000 });
+  await page.waitForSelector("#fp-set-approved_sources", { timeout: 30000 });
+  await page.waitForTimeout(300);
+  const f = await page.evaluate(() => ({ value: document.querySelector("#fp-set-approved_sources").value, focused: document.activeElement?.id || null }));
+  a.line = f.value.split("\n").at(-1);
+  a.focused = f.focused;
+  if (a.line !== `${ip}, , `) fail(`the field's last line is ${JSON.stringify(a.line)}, not "${ip}, , "`);
+  if (a.focused !== "fp-set-approved_sources") fail(`the focus is on ${a.focused}, not the Approved sources field`);
+  await page.click('.fp-tab:has-text("Overview")');
+  await page.waitForTimeout(400);
+  const t = await readTab(page);
+  const r = {};
+  await dotDrawn(ctx, page, t, width, r, fail, id, "approve_settings_tab");
+  a.dot = r.dot;
+  a.pixels = r.pixels;
+  a.name = await settingsName(page);
+  if (a.name !== `- tab "${NAME_UNSAVED}"`) fail(`the tab is named ${a.name}, not "${NAME_UNSAVED}"`);
+  return a;
+}
+
+/** Check 3 on the tab read as `t`: the dot's box, place, centre and pixels, into r (dot, pixels); a screenshot with --shots. */
+async function dotDrawn(ctx, page, t, width, r, fail, id, shotName) {
     r.dot = t.dot;
     if (!t.dot) fail("no dot");
     else {
@@ -160,21 +237,9 @@ async function check(browser, base, theme, width) {
       if (SHOTS) {
         const tb = await page.evaluate(() => { const b = [...document.querySelectorAll(".fp-tab")].find((x) => x.textContent.startsWith("Settings")).getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; });
         fs.mkdirSync(SHOTS, { recursive: true });
-        await page.screenshot({ path: path.join(SHOTS, `settings_tab_${id}.png`), clip: { x: Math.max(0, tb.x - 8), y: Math.max(0, tb.y - 4), width: tb.width + 16, height: tb.height + 8 } });
+        await page.screenshot({ path: path.join(SHOTS, `${shotName}_${id}.png`), clip: { x: Math.max(0, tb.x - 8), y: Math.max(0, tb.y - 4), width: tb.width + 16, height: tb.height + 8 } });
       }
     }
-    // 4. the tab's name
-    r.name = await settingsName(page);
-    if (r.name !== `- tab "${NAME_UNSAVED}"`) fail(`the tab is named ${r.name}, not "${NAME_UNSAVED}"`);
-    r.page_errors = errors;
-    if (errors.length) fail(`page errors: ${errors.join("; ")}`);
-  } catch (e) {
-    fail(`could not check: ${e.message}`);
-  } finally {
-    await ctx.close();
-  }
-  r.pass = !r.failures.length;
-  return r;
 }
 
 (async () => {
@@ -196,9 +261,10 @@ async function check(browser, base, theme, width) {
   const out = { pages: PAGES, fortiprint_js_sha256: sha, pass: results.every((r) => r.pass), results };
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(out, null, 1));
   for (const r of results) {
-    console.log(`${r.pass ? "pass" : "FAIL"}  ${r.id.padEnd(10)} dot ${r.pixels ? `${r.pixels.accent}/${r.pixels.box} accent px` : "-"}  ${r.name || ""}`);
+    console.log(`${r.pass ? "pass" : "FAIL"}  ${r.id.padEnd(10)} dot ${r.pixels ? `${r.pixels.accent}/${r.pixels.box} accent px` : "-"}  ${r.name || ""}  `
+      + `Approve a source… (${r.approve?.campaign ?? "-"}, line ${JSON.stringify(r.approve?.line ?? null)}): dot ${r.approve?.pixels ? `${r.approve.pixels.accent}/${r.approve.pixels.box} accent px` : "-"}  ${r.approve?.name || ""}`);
     for (const f of r.failures) console.log(`      ${f}`);
   }
-  console.log(`${out.pass ? "pass" : "FAIL"}: the Settings tab's dot and name, ${results.filter((r) => r.pass).length} of ${results.length} cases (fortiprint.js ${sha.slice(0, 8)})`);
+  console.log(`${out.pass ? "pass" : "FAIL"}: the Settings tab's dot and name, after a typed edit and after Campaigns → Approve a source…, ${results.filter((r) => r.pass).length} of ${results.length} cases (fortiprint.js ${sha.slice(0, 8)})`);
   process.exit(out.pass ? 0 : 1);
 })();

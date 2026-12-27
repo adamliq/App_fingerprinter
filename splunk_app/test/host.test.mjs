@@ -5,12 +5,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { EngineHost, parseCsvRows, runWarningsOf, destinationRows, destinationFilter, percentileStats, featurePercentiles } from "../src/worker/host.js";
+import { EngineHost, parseCsvRows, runWarningsOf, destinationRows, destinationFilter, percentileStats, featurePercentiles, historyDetail, historyTimeline,
+  historyRows, HISTORY_NEWER } from "../src/worker/host.js";
 import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, buildPairEventsSpl, validateSource, dataModelParts, dmFilterWarnings, parseHosts, hostPushdown, hostPushdownNote } from "../src/splunk/spl.js";
 import { SplunkClient } from "../src/splunk/rest.js";
 import { EdgeRowAssembler } from "../src/splunk/rows.js";
 import { makeConfig, appliedThresholds } from "../src/engine/config.js";
-import { sessionize, serviceOf, ProfileStore, edgeSequence, aggregate, fingerprintAgg, annotateAnomaly, heuristicAnalysis } from "../src/engine/index.js";
+import { sessionize, serviceOf, ProfileStore, edgeSequence, aggregate, fingerprintAgg, annotateAnomaly, heuristicAnalysis, utcDay, linkHistory, runKey,
+  historyCampaigns } from "../src/engine/index.js";
 import { VectorDB } from "../src/vdb/db.js";
 import { SparseVectorStore } from "../src/vdb/sparse.js";
 import { encodeBundle, decodeBundle, cleanBaselineInfo, cleanTune, cleanDispositions, mergeDispositions, PERCENTILE_FEATURES } from "../src/worker/formats.js";
@@ -3886,4 +3888,183 @@ test("buildPairEventsSpl (Threat IPs' Events in Search for a contact): the event
     "| datamodel Network_Traffic All_Traffic strict_fields=false search\n"
     + "| search ((All_Traffic.src=\"10.0.0.5\" All_Traffic.dest=\"203.0.113.9\") OR (All_Traffic.src=\"203.0.113.9\" All_Traffic.dest=\"10.0.0.5\")) `fortiprint_dm_filter`\n"
     + "| table _time All_Traffic.src All_Traffic.dest All_Traffic.dest_port All_Traffic.transport All_Traffic.action All_Traffic.bytes_out All_Traffic.bytes_in All_Traffic.session_id All_Traffic.dvc index sourcetype");
+});
+
+// ---------------------------------------------------------------- WP5: the campaign history (spec 3.15)
+const HISTORY_KEY = "campaign_history";
+// a copy of the run `days` days later, its sessions renamed with `tag`: another analysis of the same source IPs
+const shiftedRun = (run, days, tag) => {
+  const d = days * 86400, r = structuredClone(run);
+  for (const x of r.results) { x.start += d; if (typeof x.end === "number") x.end += d; x.session_id = `${x.session_id}#${tag}`; }
+  for (const a of r.anomalies) { a.start += d; if (typeof a.end === "number") a.end += d; a.session_id = `${a.session_id}#${tag}`; }
+  for (const e of r.campaigns.entries) { e.sid = `${e.sid}#${tag}`; e.start += d; e.end += d; e.day = utcDay(e.start); }
+  for (const c of r.campaigns.campaigns) c.sids = c.sids.map((s) => `${s}#${tag}`);
+  return r;
+};
+const sidsOf = (run) => run.campaigns.entries.map((e) => e.sid);
+
+test("campaign history: detect writes the run's flagged sessions; two tabs writing at once lose none; each run is held once", async () => {
+  const backend = new CopyingBackend();
+  const openDb = async () => new VectorDB(backend);
+  const { host: A, run } = await demoRun("hist-two", openDb);
+  const h0 = await A.db.getValue(HISTORY_KEY);
+  assert.deepEqual([h0.entries.length, h0.runs.length, h0.runs[0].source_key], [6, 1, "files"]);
+  assert.deepEqual(h0.entries.filter((e) => e.k === "K0001").map((e) => e.entity).sort(), ["10.10.1.40", "10.10.1.41", "10.10.1.42", "10.10.1.43"]);
+  // a second tab of the same browser (the same IndexedDB): both write a run at once
+  const B = new EngineHost(() => {}, { openDb });
+  await B.call("init", { dbName: "hist-two" });
+  const r1 = shiftedRun(run, 1, "a"), r2 = shiftedRun(run, 2, "b");
+  await Promise.all([A.writeHistory(r1), B.writeHistory(r2)]);
+  const h = await B.db.getValue(HISTORY_KEY);
+  assert.equal(h.runs.length, 3);
+  assert.deepEqual(h.entries.map((e) => e.sid).sort(), [...sidsOf(run), ...sidsOf(r1), ...sidsOf(r2)].sort());
+  // the CLUSTER hosts of the three days are one campaign across days (the same source IPs and the shared address)
+  assert.deepEqual(new Set(h.entries.filter((e) => e.entity === "10.10.1.40").map((e) => e.k)), new Set(["K0001"]));
+  const d = await B.call("campaigns", { scope: "days", id: "K0001" });
+  assert.deepEqual([d.history.on, d.history.days, d.history.sessions, d.detail.sessions_n, d.detail.days.length], [true, 3, 18, 12, 3]);
+  // the same run written again (re-scored, a minute later): replaced, not added; the history is equal but for its runs[].at
+  await A.writeHistory({ ...r1, at: r1.at + 60 });
+  const again = await A.db.getValue(HISTORY_KEY);
+  assert.deepEqual([again.entries.length, again.runs.length], [18, 3]);
+  const noAt = (x) => ({ ...x, runs: x.runs.map((r) => ({ ...r, at: 0 })) });
+  assert.deepEqual(noAt(again), noAt(h));
+  assert.deepEqual(again.runs.filter((r, i) => r.at !== h.runs[i].at).map((r) => r.at), [r1.at + 60]);
+});
+
+class FailingHistoryBackend extends CopyingBackend {
+  update(store, key, fn, also) {
+    if (key === `value:${HISTORY_KEY}`) return Promise.reject(new Error("QuotaExceededError: the storage quota is used up"));
+    return super.update(store, key, fn, also);
+  }
+}
+
+test("campaign history: a failed write keeps the run, logs a warning, and the Campaigns header names the reason", async () => {
+  const { host, run, logs } = await demoRun("hist-fail", async () => new VectorDB(new FailingHistoryBackend()));
+  assert.ok(run.anomalies.length > 0 && run.campaigns.campaigns.length === 1);
+  assert.equal(host.run.at, run.at);
+  assert.equal((await host.call("status")).settings.campaignHistory, true); // on by default
+  assert.ok(logs.some((l) => l.level === "warn" && l.message === "The campaign history was not saved: QuotaExceededError: the storage quota is used up. The run is kept."));
+  const d = await host.call("campaigns", { scope: "run" });
+  assert.equal(d.rows.length, 1); // the run's campaigns are there
+  assert.deepEqual([d.history.error, d.history.missing], ["QuotaExceededError: the storage quota is used up",
+    "saving it failed (QuotaExceededError: the storage quota is used up)"]);
+});
+
+test("campaign history: a settings save that approves a member source relinks the stored history at once; Mark campaign labels earlier runs' members too; Clear deletes it; off writes nothing", async () => {
+  const backend = new CopyingBackend();
+  const { host, run, logs } = await demoRun("hist-approve", async () => new VectorDB(backend));
+  // an earlier analysis of the same source IPs, a day before
+  const earlier = shiftedRun(run, -1, "e");
+  await host.writeHistory(earlier);
+  let h = await host.db.getValue(HISTORY_KEY);
+  assert.equal(h.entries.filter((e) => e.k === "K0001").length, 8);
+  // approve 10.10.1.41: the stored history is linked again in the same save (not only when read)
+  await host.call("setConfig", { cfg: { approved_sources: [{ cidr: "10.10.1.41/32", purpose: "backup server", owner: "IT", expires: "" }] } });
+  h = await host.db.getValue(HISTORY_KEY);
+  const of41 = h.entries.filter((e) => e.entity === "10.10.1.41");
+  assert.deepEqual(of41.map((e) => [e.approved, e.k]), [[true, null], [true, null]]);
+  assert.equal(h.entries.filter((e) => e.k === "K0001").length, 6);
+  const d = await host.call("campaigns", { scope: "days", id: "K0001" });
+  assert.ok(!d.detail.sources.includes("10.10.1.41"));
+  assert.equal(d.history.approved, 2);
+  // Mark campaign as expected: every member, the earlier run's too (their entries come from the history)
+  const m = await host.call("setCampaignDisposition", { id: "K0001", label: "expected", note: "lab test" });
+  assert.deepEqual([m.id, m.sessions], ["K0001", 6]);
+  const disp = (await host.call("dispositions")).entries;
+  const old = h.entries.find((e) => e.k === "K0001" && e.sid.endsWith("#e"));
+  assert.deepEqual({ ...disp[old.sid], at: 0 }, { label: "expected", note: "lab test", at: 0, entity: old.entity, start: old.start, level: old.level,
+    exec_class: null, patterns: old.patterns, types: old.types });
+  const cur = run.anomalies.find((a) => a.entity === "10.10.1.40");
+  assert.deepEqual([disp[cur.session_id].label, disp[cur.session_id].exec_class], ["expected", cur.analysis.execution.class]);
+  assert.equal(Object.keys(disp).length, 6);
+  // an in-run campaign (R1) is marked from the run: its members of this run
+  assert.equal((await host.call("setCampaignDisposition", { id: "R1", label: "false_positive" })).sessions, 4);
+  await assert.rejects(host.call("setCampaignDisposition", { id: "K0042", label: "expected" }), /K0042 is not a campaign of this run or of the campaign history/);
+  // Clear: the history goes, the run stays
+  await host.call("clear", { what: "campaigns" });
+  assert.equal(await host.db.getValue(HISTORY_KEY), undefined);
+  assert.ok(logs.some((l) => l.message === "Campaign history cleared"));
+  assert.ok(host.run && host.run.at === run.at);
+  const after = await host.call("campaigns", { scope: "days" });
+  assert.deepEqual([after.history.on, after.flagged, after.rows.length], [true, 0, 0]);
+  // off: a detection writes nothing, and a history id cannot be marked
+  await host.call("setConfig", { settings: { campaignHistory: false } });
+  await host.call("detect", {});
+  assert.equal(await host.db.getValue(HISTORY_KEY), undefined);
+  assert.deepEqual((await host.call("campaigns", { scope: "run" })).history, { on: false, missing: null, error: null });
+  await assert.rejects(host.call("setCampaignDisposition", { id: "K0001", label: "expected" }), /the campaign history is off/);
+});
+
+// ---------------------------------------------------------------- WP5 fix round (review WP5-R1, R3, R4)
+test("campaign history timeline: a day before a source IP's first flagged session that a run of its source key analysed reads \"unrecorded\", not \"none\"; a filtered run that left it out, a day only another source key's run covered, or a later day without its sessions read \"none\"", () => {
+  // seen keeps a source IP's analysed days only from the run that gave it its first entry: on an earlier day it may have been
+  // analysed (clean) - the review's probe: 10.20.0.26 analysed but clean on 11-08, flagged on 11-09
+  const cfg = makeConfig({}), D = 1794009600, DAY = 86400; // 2026-11-07
+  const entry = (sid, ip, t) => ({ sid, entity: ip, start: t, end: t + 600, day: utcDay(t), types: ["OUTLIER"], cluster: null, level: "possible", score: 50,
+    patterns: [], dsts: ["91.243.44.130"], top: [], intel: [], approved: false });
+  const run = (sk, day, analysed, filter = null) => ({ key: runKey(sk, D + day * DAY, D + (day + 1) * DAY, filter), source_key: sk, from: D + day * DAY,
+    to: D + (day + 1) * DAY, at: 1, basis: "b|2|x", source_filter: filter, sources_analysed: Object.keys(analysed).length, analysed });
+  const A = "10.20.0.19", B = "10.20.0.26";
+  let h = null;
+  // 11-07: a run filtered to A (B is not analysed); A flagged
+  h = linkHistory(h, [entry("a", A, D + 3600)], run("files", 0, { [A]: ["2026-11-07"] }, [`${A}/32`]), cfg, D + 9 * DAY);
+  // 11-08: every source IP; A and B analysed, both clean (B has no entry yet: its day is not kept)
+  h = linkHistory(h, [], run("files", 1, { [A]: ["2026-11-08"], [B]: ["2026-11-08"] }), cfg, D + 9 * DAY);
+  // 11-09: both flagged, with the address A's first session had too: one campaign across days
+  h = linkHistory(h, [entry("b", A, D + 2 * DAY + 3600), entry("c", B, D + 2 * DAY + 7200)], run("files", 2, { [A]: ["2026-11-09"], [B]: ["2026-11-09"] }), cfg, D + 9 * DAY);
+  // 11-10: only another source key's run; 11-11: A analysed, B had no session
+  h = linkHistory(h, [], run("splunk:raw:abcdefabcdef", 3, { "10.99.0.1": ["2026-11-10"] }), cfg, D + 9 * DAY);
+  h = linkHistory(h, [], run("files", 4, { [A]: ["2026-11-11"] }), cfg, D + 9 * DAY);
+  assert.deepEqual(h.seen.files, { [A]: ["2026-11-07", "2026-11-08", "2026-11-09", "2026-11-11"], [B]: ["2026-11-09"] });
+  const camps = historyCampaigns(h);
+  assert.deepEqual(camps.map((c) => [c.id, c.sids]), [["K0001", ["a", "b", "c"]]]);
+  const d = historyDetail(h, camps, "K0001");
+  const lane = (ip) => d.lanes.find((l) => l.ip === ip).cells.map((c) => [utcDay(c.t), c.state, c.n]);
+  assert.deepEqual(lane(B), [["2026-11-07", "none", null], ["2026-11-08", "unrecorded", null], ["2026-11-09", "flagged", 1],
+    ["2026-11-10", "none", null], ["2026-11-11", "none", null]]);
+  assert.deepEqual(lane(A), [["2026-11-07", "flagged", 1], ["2026-11-08", "analysed", 0], ["2026-11-09", "flagged", 1],
+    ["2026-11-10", "none", null], ["2026-11-11", "analysed", 0]]);
+  // the campaign's lane: analysed wins over not recorded (one of its source IPs had analysed sessions)
+  const tl = historyTimeline(h, camps, historyRows(h, camps));
+  assert.deepEqual(tl.lanes[0].cells.map((c) => c.state), ["flagged", "analysed", "flagged", "none", "analysed"]);
+  // the review's two-day case: B analysed but clean on day 1, flagged on day 2 with A
+  let h2 = linkHistory(null, [entry("x", A, D + 3600)], run("files", 0, { [A]: ["2026-11-07"], [B]: ["2026-11-07"] }), cfg, D + 9 * DAY);
+  h2 = linkHistory(h2, [entry("y", A, D + DAY + 3600), entry("z", B, D + DAY + 7200)], run("files", 1, { [A]: ["2026-11-08"], [B]: ["2026-11-08"] }), cfg, D + 9 * DAY);
+  const d2 = historyDetail(h2, historyCampaigns(h2), "K0001");
+  assert.deepEqual(d2.lanes.find((l) => l.ip === B).cells.map((c) => [utcDay(c.t), c.state, c.n]), [["2026-11-07", "unrecorded", null], ["2026-11-08", "flagged", 1]]);
+});
+
+test("campaign history off: the Clear question's numbers are the stored history's (Settings → Clear campaign history… still deletes it); on and off give the same days and sessions", async () => {
+  const { host } = await demoRun("hist-off-summary", async () => new VectorDB(new CopyingBackend()));
+  const on = (await host.call("campaigns", { scope: "days", summary: true })).history;
+  assert.ok(on.on && on.days >= 1 && on.sessions === 6, JSON.stringify(on));
+  await host.call("setConfig", { settings: { campaignHistory: false } });
+  const off = (await host.call("campaigns", { scope: "days", summary: true })).history;
+  assert.deepEqual(off, { on: false, days: on.days, first: on.first, last: on.last, sessions: 6, approved: 0, missing: null, error: null });
+  assert.equal((await host.db.getValue("campaign_history")).entries.length, 6);
+  // the page's other calls while off read no history
+  assert.deepEqual((await host.call("campaigns", { scope: "run" })).history, { on: false, missing: null, error: null });
+});
+
+test("campaign history written by a newer version (v 2): a detection, a settings save and the Campaigns tab leave it as it is and say so; Clear deletes it", async () => {
+  const { host, run, logs } = await demoRun("hist-newer", async () => new VectorDB(new CopyingBackend()));
+  const newer = { v: 2, note: "a later format", next: 9, entries: [{ sid: "x@1", anything: true }], campaigns: [], runs: [] };
+  await host.db.setValue("campaign_history", structuredClone(newer));
+  // re-score: the run is kept, the stored history is not written over
+  await host.call("detect", {});
+  assert.deepEqual(await host.db.getValue("campaign_history"), newer);
+  assert.ok(host.run && host.run.anomalies.length === run.anomalies.length);
+  assert.ok(logs.some((l) => l.level === "warn" && l.message === `The campaign history was not saved: ${HISTORY_NEWER}. The run is kept.`));
+  // a save that would relink it: nothing written either
+  await host.call("setConfig", { cfg: { campaign_similarity: 0.97 } });
+  assert.deepEqual(await host.db.getValue("campaign_history"), newer);
+  assert.ok(logs.some((l) => l.level === "warn" && l.message === `The campaign history was not linked again with the new settings: ${HISTORY_NEWER}`));
+  // the tab: marked newer, no "does not hold the last analysis" guess, nothing listed
+  const d = await host.call("campaigns", { scope: "days" });
+  assert.deepEqual([d.history.on, d.history.newer, d.history.missing, d.flagged, d.rows.length], [true, true, null, 0, 0]);
+  assert.equal((await host.call("campaigns", { scope: "days", summary: true })).history.newer, true);
+  await host.call("setConfig", { settings: { campaignHistory: false } });
+  assert.equal((await host.call("campaigns", { scope: "days", summary: true })).history.newer, true); // Settings' Clear question
+  await host.call("clear", { what: "campaigns" });
+  assert.equal(await host.db.getValue("campaign_history"), undefined);
 });

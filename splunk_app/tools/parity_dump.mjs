@@ -26,10 +26,14 @@
 // With --campaigns, runs runCampaigns on each case of a campaigns vector file (tests/fixtures/campaigns: config, pop,
 // aggs, anomalies, vectors, and similar_max when the case sets the similarity cap) and writes per case {campaigns,
 // anomaly_campaigns}: run.campaigns and each anomaly's campaign field (null for none).
+//        node tools/parity_dump.mjs --history <p14_history.json> <out.json>
+// With --history, runs every step of each case of the campaign history vectors (tests/fixtures/campaigns/p14_history.json,
+// its "about" says how an entry is written short) through linkHistory or relinkHistory and writes, per case, the history
+// after each step.
 import { readFileSync, writeFileSync } from "node:fs";
 import { ProfileStore, fingerprintAgg, HashingEmbedder, makeConfig, sessionize, aggregate, parseText, NetClassifier,
          edgeTable, edgeSequence, annotateAnomaly, heuristicAnalysis, SYSTEM_PROMPT, CONTEXT, IMPACT_SENTENCE,
-         AI_SENTENCE, validateKeys, cidrEntry, internalNet, buildBaseline, detect, tune, runCampaigns } from "../src/engine/index.js";
+         AI_SENTENCE, validateKeys, cidrEntry, internalNet, buildBaseline, detect, tune, runCampaigns, linkHistory, relinkHistory, runKey, utcDay } from "../src/engine/index.js";
 import { SparseVectorStore } from "../src/vdb/sparse.js";
 
 if (process.argv[2] === "--cap") {
@@ -89,6 +93,40 @@ if (process.argv[2] === "--patterns") {
   const { run } = await host.call("detect", { learn: false });
   const exported = JSON.parse((await host.call("exportRun", { format: "json" })).text);
   writeFileSync(outPath, JSON.stringify({ run, pattern_matches: exported.pattern_matches }));
+  process.exit(0);
+}
+
+if (process.argv[2] === "--history") {
+  const [casesPath, outPath] = process.argv.slice(3);
+  const entry = (s) => {
+    const e = { sid: s.sid, entity: s.ip, start: s.t, end: s.t + (s.dur ?? 600), day: utcDay(s.t), types: s.types ?? ["OUTLIER"],
+      cluster: s.cluster ?? null, level: s.level ?? "possible", score: s.score ?? 50, patterns: s.patterns ?? [], dsts: s.dsts ?? [],
+      top: [], intel: [], approved: false };
+    if (s.vec) e.vec = s.vec;
+    if ("k" in s) Object.assign(e, { source_key: s.source_key, run: s.run, basis: s.basis, k: s.k, sim: s.sim ?? [] });
+    return e;
+  };
+  const runEntries = (run) => (run.gen
+    ? Array.from({ length: run.gen.n }, (_, i) => entry({ sid: `${run.gen.prefix}${String(i).padStart(run.gen.width, "0")}`, ip: run.gen.ip,
+      t: run.gen.t0 + (i < run.gen.same_first ? 0 : i * run.gen.step) }))
+    : run.entries.map(entry));
+  const out = JSON.parse(readFileSync(casesPath, "utf8")).cases.map((c) => {
+    let h = c.stored ? { v: 1, cfg_used: null, ...c.stored, entries: c.stored.entries.map(entry) } : null;
+    const over = { ...c.config };
+    return c.steps.map((step) => {
+      Object.assign(over, step.config || {});
+      const cfg = makeConfig(over);
+      if (step.relink) h = relinkHistory(h, cfg, step.now);
+      else {
+        const r = step.run, es = runEntries(r);
+        h = linkHistory(h, es, { key: runKey(r.source_key, r.from, r.to, r.filter ?? null), source_key: r.source_key, from: r.from,
+          to: r.to, at: 1, basis: r.basis, source_filter: r.filter ?? null, sources_analysed: new Set(es.map((e) => e.entity)).size,
+          analysed: r.analysed ?? {} }, cfg, step.now);
+      }
+      return h;
+    });
+  });
+  writeFileSync(outPath, JSON.stringify(out));
   process.exit(0);
 }
 

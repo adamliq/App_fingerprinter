@@ -13,13 +13,14 @@ import {
   makeConfig, validateKeys, parseText, sessionize, aggregate, NetClassifier, HashingEmbedder, buildBaseline, fingerprintAgg,
   edgeSequence, serviceOf, annotateAnomaly, heuristicAnalysis, buildPrompt, ProfileStore,
   runCampaigns, cosine6, storedVec, linkedBy, routineOnly, popularitySnapshot, campaignPhrase, linkWords, linkEntries,
-  CAMPAIGN_SIMILAR_MAX,
+  CAMPAIGN_SIMILAR_MAX, linkHistory, relinkHistory, runKey, utcDay, historyCampaigns, sha256Hex, canonicalJson, cleanHistory, historyDays,
 } from "../src/engine/index.js";
 import { SparseVectorStore } from "../src/vdb/sparse.js";
-import { EngineHost, parseCsvRows, campaignTimeline, campaignRows, campaignBuckets, campaignAge, campaignDetail, RUN_CSV_COLUMNS } from "../src/worker/host.js";
+import { EngineHost, parseCsvRows, campaignTimeline, campaignRows, campaignBuckets, campaignAge, campaignDetail, RUN_CSV_COLUMNS, historyRows, historyTimeline,
+  historyRunMeta, looksScheduled } from "../src/worker/host.js";
 import { QUICK_CALLS } from "../src/ui/busy.js";
 import { demoDir } from "./_demo.mjs";
-import { newPage, loadUi, settle, click, find, findAll, byText, closePages } from "./_dom.mjs";
+import { newPage, loadUi, settle, click, toggle, choose, find, findAll, byText, closePages } from "./_dom.mjs";
 import { startWatchdog } from "./_watchdog.mjs";
 
 startWatchdog({ file: "test/campaigns.test.mjs", stop: () => closePages({ now: true }), cleanup: () => closePages() });
@@ -63,6 +64,102 @@ for (const c of P13.cases) {
     assert.equal(out.v, 1);
   });
 }
+
+// ------------------------------------------------------------------ P14: campaign history (the same file and checks as test_campaigns.py)
+const P14 = JSON.parse(readFileSync(new URL("../../tests/fixtures/campaigns/p14_history.json", import.meta.url), "utf8"));
+const cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+function p14Entry(s) {
+  const e = { sid: s.sid, entity: s.ip, start: s.t, end: s.t + (s.dur ?? 600), day: utcDay(s.t), types: s.types ?? ["OUTLIER"],
+    cluster: s.cluster ?? null, level: s.level ?? "possible", score: s.score ?? 50, patterns: s.patterns ?? [], dsts: s.dsts ?? [],
+    top: [], intel: [], approved: false };
+  if (s.vec) e.vec = s.vec;
+  if ("k" in s) Object.assign(e, { source_key: s.source_key, run: s.run, basis: s.basis, k: s.k, sim: s.sim ?? [] });
+  return e;
+}
+const p14RunEntries = (run) => (run.gen
+  ? Array.from({ length: run.gen.n }, (_, i) => p14Entry({ sid: `${run.gen.prefix}${String(i).padStart(run.gen.width, "0")}`, ip: run.gen.ip,
+    t: run.gen.t0 + (i < run.gen.same_first ? 0 : i * run.gen.step) }))
+  : run.entries.map(p14Entry));
+/** Each step of a P14 case with the history after it; every call leaves its inputs unchanged. */
+function* p14Steps(c) {
+  let h = c.stored ? { v: 1, cfg_used: null, ...c.stored, entries: c.stored.entries.map(p14Entry) } : null;
+  const over = { ...c.config };
+  for (const step of c.steps) {
+    Object.assign(over, step.config || {});
+    const cfg = makeConfig(over);
+    const before = structuredClone(h);
+    let out;
+    if (step.relink) out = relinkHistory(h, cfg, step.now);
+    else {
+      const r = step.run, es = p14RunEntries(r), given = structuredClone(es);
+      out = linkHistory(h, es, { key: runKey(r.source_key, r.from, r.to, r.filter ?? null), source_key: r.source_key, from: r.from, to: r.to,
+        at: 1, basis: r.basis, source_filter: r.filter ?? null, sources_analysed: new Set(es.map((e) => e.entity)).size,
+        analysed: r.analysed ?? {} }, cfg, step.now);
+      assert.deepEqual(es, given);
+    }
+    assert.deepEqual(h, before); // pure
+    h = out;
+    yield [step, h];
+  }
+}
+for (const c of P14.cases) {
+  test(`P14 ${c.name}: ${c.why}`, () => {
+    let i = 0;
+    for (const [step, h] of p14Steps(c)) {
+      const why = `${c.name} step ${++i}: ${step.why}`, exp = step.expected;
+      const bySid = new Map(h.entries.map((e) => [e.sid, e]));
+      if (exp.k) assert.deepEqual(Object.fromEntries(h.entries.map((e) => [e.sid, e.k])), exp.k, why);
+      for (const [sid, v] of Object.entries(exp.approved || {})) assert.equal(bySid.get(sid).approved, v, why);
+      for (const [sid, v] of Object.entries(exp.sim || {})) assert.deepEqual(bySid.get(sid).sim, v, why);
+      for (const f of ["campaigns", "next", "seen"]) if (f in exp) assert.deepEqual(h[f], exp[f], `${why} (${f})`);
+      if (exp.runs) assert.deepEqual(h.runs.map((r) => r.key), exp.runs, why);
+      if (exp.days) assert.deepEqual(historyDays(h), exp.days, why);
+      if ("count" in exp) assert.equal(h.entries.length, exp.count, why);
+      for (const sid of exp.absent || []) assert.ok(!bySid.has(sid), why);
+      for (const sid of exp.present || []) assert.ok(bySid.has(sid), why);
+      // always: (start, sid) order; the live campaigns are exactly the K ids the entries hold
+      assert.deepEqual(h.entries.map((e) => e.sid), [...h.entries].sort((x, y) => x.start - y.start || cmp(x.sid, y.sid)).map((e) => e.sid));
+      const held = {};
+      for (const e of h.entries) if (e.k) (held[e.k] ||= []).push(e.sid);
+      const live = h.campaigns.filter((x) => !("merged_into" in x));
+      assert.deepEqual(Object.fromEntries(live.map((x) => [x.id, x.sessions])), Object.fromEntries(Object.entries(held).map(([k, v]) => [k, v.length])), why);
+      assert.deepEqual(Object.fromEntries(historyCampaigns(h).map((x) => [x.id, x.sids])), held, why);
+      assert.ok(h.campaigns.every((x) => !("merged_into" in x) || x.merged_into in held), why);
+    }
+  });
+}
+
+test("history of a quiet fleet: 40 daily analyses without a flagged session keep at most 31 run rows and 31 days (the newest); a first day's flagged sessions go once 30 later days are analysed", () => {
+  // review WP5-R2: the run rows, the days held and the timeline's columns used to grow to the 400-run cap while no newer
+  // flagged session came (test_history_of_a_quiet_fleet_ages_with_its_analyses in test_campaigns.py)
+  const cfg = makeConfig({}), d0 = 1790812800, day = 86400;
+  const first = [1, 2].map((i) => ({ sid: `q${i}`, entity: `10.0.0.${i}`, start: d0 + 3600 * i, end: d0 + 3600 * i + 600, day: "2026-10-01",
+    types: ["OUTLIER"], cluster: null, level: "possible", score: 50, patterns: [], dsts: ["185.220.101.47"], top: [], intel: [], approved: false }));
+  for (const withEntries of [false, true]) {
+    let h = null;
+    for (let k = 0; k < 40; k++) {
+      const from = d0 + k * day, to = d0 + (k + 1) * day;
+      h = linkHistory(h, withEntries && k === 0 ? first : [], { key: runKey("cli", from, to), source_key: "cli", from, to, at: 1, basis: "b|2|x",
+        source_filter: null, sources_analysed: 2, analysed: {} }, cfg, to + 3600);
+      if (withEntries && k === 29) assert.deepEqual(h.entries.map((e) => e.k), ["K0001", "K0001"]);
+      if (withEntries && k === 30) assert.deepEqual([h.entries, h.campaigns, h.next], [[], [], 2]); // cutoff d0 + 1 day
+    }
+    const days = historyDays(h);
+    assert.deepEqual([h.runs.length, days.length, days[0], days.at(-1)], [31, 31, "2026-10-10", "2026-11-09"], String(withEntries));
+    assert.deepEqual([h.entries, h.seen], [[], {}]);
+  }
+});
+
+test("sha256Hex (synchronous, for plain-HTTP Splunk Web) and canonicalJson: known digests, UTF-8, block edges", () => {
+  assert.equal(sha256Hex(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  assert.equal(sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  assert.equal(sha256Hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+  assert.equal(sha256Hex("a".repeat(1000)).slice(0, 16), "41edece42d63e8d9");
+  assert.equal(sha256Hex("äöü€😀").slice(0, 16), "e1581654f779d836"); // UTF-8 bytes, as Python's hashlib
+  assert.equal(sha256Hex("a".repeat(55)).slice(0, 12), "9f4390f8d30c"); // 55 and 56 bytes: the length word in one block or the next
+  assert.equal(sha256Hex("a".repeat(56)).slice(0, 12), "b35439a4ac6f");
+  assert.equal(canonicalJson({ b: [1.0, 0.95, 1e-7, "x\"\n"], a: null, c: true, 10: 1, 9: 2 }), '{"10":1,"9":2,"a":null,"b":[1,0.95,1e-7,"x\\"\\n"],"c":true}');
+});
 
 test("P13 cos: the cosine of two stored vectors, rounded to 6 decimals, in both orders", () => {
   for (const c of P13.cos) {
@@ -155,7 +252,9 @@ test("demo: the CLUSTER hosts 10.10.1.40-43 form one campaign R1 (CLUSTER C1 and
 test("campaigns RPC (This run): the list's row, the timeline's three cell states and the detail; dispositions dim a campaign", LIMIT, async () => {
   const { host, run } = demo;
   const d = await host.call("campaigns", { scope: "run", id: "R1" });
-  assert.deepEqual([d.scope, d.history.on, d.age, d.flagged, d.cluster_only, d.approved_left_out], ["run", false, null, 6, 0, 0]);
+  assert.deepEqual([d.scope, d.age, d.flagged, d.cluster_only, d.approved_left_out], ["run", null, 6, 0, 0]);
+  // the history is kept by default: the demo's run is in it (1 UTC data day, its 6 flagged sessions)
+  assert.deepEqual(d.history, { on: true, days: 1, first: "2026-12-10", last: "2026-12-10", sessions: 6, approved: 0, missing: null, error: null });
   assert.deepEqual([d.similar_skipped, d.similar_max], [0, 2000]); // the similarity links ran (the demo has 6 flagged sessions)
   const [row] = d.rows;
   assert.deepEqual([row.id, row.max_level, row.sources, row.sessions, row.days, row.linked_by, row.intel, row.dimmed, row.cluster_only, row.routine_only],
@@ -270,6 +369,29 @@ test("display only: a campaign changes no analysis and no prompt (each member an
   }
 });
 
+test("display only with the history: the anomalies (analysis, annotations, order, in-run campaign) are the same with the history off, holding 0 earlier runs, or holding 3 that link to this run", LIMIT, async () => {
+  const { host, run: first } = await demoHost("campaigns-display-history"); // the history held nothing before it
+  assert.equal((await host.db.getValue("campaign_history")).runs.length, 1);
+  // 3 earlier analyses of the same source IPs (1, 2 and 3 days before): their sessions link to this run's
+  for (const days of [3, 2, 1]) {
+    const r = structuredClone(first);
+    for (const e of r.campaigns.entries) { e.sid = `${e.sid}#${days}`; e.start -= days * 86400; e.end -= days * 86400; e.day = utcDay(e.start); }
+    for (const x of r.results) { x.start -= days * 86400; x.end -= days * 86400; } // (the run's range: its sessions' first start to last end)
+    await host.writeHistory(r);
+  }
+  const { run: three } = await host.call("detect", {});
+  const held = await host.db.getValue("campaign_history");
+  assert.equal(held.runs.length, 4);
+  assert.deepEqual(new Set(held.entries.filter((e) => e.entity === "10.10.1.40").map((e) => e.k)), new Set(["K0001"]));
+  await host.call("setConfig", { settings: { campaignHistory: false } });
+  const { run: off } = await host.call("detect", {});
+  for (const r of [three, off]) {
+    assert.deepEqual(r.anomalies.map((a) => a.session_id), first.anomalies.map((a) => a.session_id));
+    assert.deepEqual(r.anomalies, first.anomalies);
+    assert.deepEqual(r.campaigns, first.campaigns);
+  }
+});
+
 const APPROVED = { cidr: "10.10.1.30/32", purpose: "vulnerability scanner", owner: "SecOps", expires: "2027-06-30" };
 const ROLE = { cidr: "10.10.1.0/24", role: "workstation" };
 const MINOR = { severity: "minor", text: "Flows came from accelerated summaries (tstats): ip-conn counts as allowed, UTM blocks "
@@ -331,6 +453,42 @@ test("campaignTimelineOption: each cell's state shows in its label and its hatch
     assert.deepEqual(option.series.map((s) => s.name), ["flagged", "analysed, none in this campaign", "no analysed session"]);
     assert.deepEqual(option.series.map((s) => s.name), [chartUi.CELL_WORDS.flagged, chartUi.CELL_WORDS.analysed, chartUi.CELL_WORDS.none]);
     assert.ok(c.renderToSVGString().includes("<pattern"), "the hatching is drawn");
+  } finally { c.dispose(); }
+});
+
+test("withUnrecorded (across days): a \"not recorded\" cell is a fourth series, \"?\" on no fill with a dashed outline (not hatched), named in the legend and the tooltip; no such cell, no change", LIMIT, async () => {
+  newPage();
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => "#808080" });
+  const ui = await loadUi({ "./charts.jsx": ["campaignTimelineOption", "themeVars"], "./views/campaigns.jsx": ["withUnrecorded", "UNRECORDED_WORDS"] });
+  echarts.setPlatformAPI({ measureText: (text) => ({ width: String(text).length * 7 }) });
+  const t = ui.themeVars();
+  const lanes = [{ label: "K0001", cells: [{ t: 0, state: "unrecorded", n: null }, { t: 86400, state: "flagged", n: 2 }, { t: 172800, state: "none", n: null }] },
+                 { label: "K0002", cells: [{ t: 0, state: "analysed", n: 0 }, { t: 86400, state: "unrecorded", n: null }, { t: 172800, state: "flagged", n: 1 }] }];
+  const base = ui.campaignTimelineOption({ t, unit: 86400, buckets: [0, 86400, 172800], lanes });
+  const plain = lanes.map((l) => ({ ...l, cells: l.cells.map((c) => (c.state === "unrecorded" ? { ...c, state: "none" } : c)) }));
+  const noneOnly = ui.campaignTimelineOption({ t, unit: 86400, buckets: [0, 86400, 172800], lanes: plain });
+  assert.equal(ui.withUnrecorded(noneOnly, plain, t), noneOnly);
+  const option = ui.withUnrecorded(base, lanes, t);
+  assert.deepEqual(option.series.map((x) => x.name), ["flagged", "analysed, none in this campaign", "no analysed session", "not recorded"]);
+  assert.deepEqual(option.visualMap.seriesIndex, [0, 1, 2, 3]);
+  const c = echarts.init(null, null, { renderer: "svg", ssr: true, width: 600, height: 200 });
+  try {
+    c.setOption(option);
+    const cells = [];
+    for (let k = 0; k < 4; k++) {
+      const data = c.getModel().getSeriesByIndex(k).getData();
+      for (let i = 0; i < data.count(); i++) {
+        const el = data.getItemGraphicEl(i);
+        cells.push({ x: data.get("x", i), y: data.get("y", i), label: el.getTextContent()?.style?.text, hatched: !!el.style.decal, dashed: Array.isArray(el.style.lineDash) || el.style.lineDash === "dashed" });
+      }
+    }
+    cells.sort((p, q) => p.y - q.y || p.x - q.x);
+    assert.deepEqual(cells.map((x) => [x.label, x.hatched, x.dashed]), [["?", false, true], ["2", false, false], ["–", true, false],
+      ["0", false, false], ["?", false, true], ["1", false, false]]);
+    // the tooltip: the lane, the day and the words of the state
+    const tip = option.tooltip.formatter({ value: [0, 0, 0], data: { state: "unrecorded" } });
+    assert.ok(tip.startsWith("K0001<br/>") && tip.endsWith(ui.UNRECORDED_WORDS), tip);
+    assert.ok(option.tooltip.formatter({ value: [2, 0, 0], data: { state: "none" } }).endsWith("no analysed session"));
   } finally { c.dispose(); }
 });
 
@@ -399,16 +557,27 @@ async function appPage(host, hash) {
   };
 }
 
+/** The Campaigns tab's This run (the history is on by default, so it opens Across days). */
+async function thisRun(page) {
+  await click(byText(page.root, "button", "This run"));
+  await settle(12);
+}
+
 test("page: the Campaigns tab lists R1 in 9 columns, draws the timeline's three states, and opens the detail card; Open in Anomalies narrows the table to its members", LIMIT, async () => {
   const page = await appPage(demo.host, "campaigns");
   try {
     assert.equal(page.selected(), "Campaigns");
     const tabs = findAll(page.root, (el) => el.getAttribute("role") === "tab").map((el) => el.textContent.replace(/\d+$/, ""));
     assert.deepEqual(tabs.slice(0, 5), ["Overview", "Anomalies", "Patterns", "Campaigns", "Threat IPs"]);
+    // the history is on by default, so the tab opens Across days: the demo's campaign there is K0001
+    assert.ok(card(page.root, "Campaigns: across days"), "Across days first");
+    assert.deepEqual(bodyRows(tableIn(page.root, "Campaigns across days")).map((r) => r.getAttribute("data-row-key")), ["K0001"]);
+    await thisRun(page);
     const head = card(page.root, "Campaigns: this run");
     assert.ok(head, "the header card");
     assert.ok(find(head, (el) => el.getAttribute("role") === "status" && el.textContent
-      === "Campaign history: off · 6 flagged sessions in this run · 0 approved sessions left out · 1 campaign."), "the header line");
+      === "Campaign history: on · 1 day held (2026-12-10 – 2026-12-10, UTC data days) · 6 flagged sessions · 0 approved sessions left out."), "the header line");
+    assert.ok(find(head, (el) => el.localName === "p" && el.textContent === "6 flagged sessions in this run · 0 approved sessions left out · 1 campaign."), "the run's line");
     const list = tableIn(page.root, "Campaigns in this run");
     assert.deepEqual(findAll(list, (el) => el.localName === "th").map((th) => th.textContent),
       ["Campaign", "Max level", "Source IPs", "Sessions", "Days", "Patterns", "Linked by", "Intel", "Reviewed"]);
@@ -457,6 +626,7 @@ test("page: a campaign of 40 source IPs shows 30 lanes and \"and 10 more source 
     campaigns: { ...saved.campaigns, similar_skipped: 2345, entries: [...saved.campaigns.entries, ...big.entries], campaigns: [...saved.campaigns.campaigns, R] } };
   const page = await appPage(host, "campaigns");
   try {
+    await thisRun(page);
     const head = card(page.root, "Campaigns: this run");
     assert.ok(find(head, (el) => el.localName === "p" && el.textContent === "Similar-session links were not looked for: 2,345 flagged sessions with a pattern, "
       + "more than 2,000. The campaigns rest on CLUSTER, shared addresses and the same source IP and pattern."), "the skipped note");
@@ -525,4 +695,235 @@ test("Overview tile: only campaigns that are not cluster-only are counted (the c
   assert.deepEqual(ui.campaignTile(run([camp("R1", false), camp("R2", true), camp("R3", false)])), { value: "2", note: "+1 cluster only" });
   assert.deepEqual(ui.campaignTile(run([])), { value: "0", note: "in this run" });
   assert.equal(ui.campaignTile(run(null)).value, "–");
+});
+
+// ------------------------------------------------------------------ across days (spec 2.4, 3.15; WP5)
+// the seeded history (test/fixtures/history_30d.json): 30 daily runs from files (2026-11-01 to 11-30), 40 campaigns across
+// days and 4 cluster-only groups, a baseline rebuilt on 2026-11-16; campaigns 10.40.{0,10,20,30}.1 are one source IP at
+// 02:00-02:10 UTC on 5 days
+const H30 = JSON.parse(readFileSync(new URL("./fixtures/history_30d.json", import.meta.url), "utf8"));
+const SCHEDULED = ["10.40.0.1", "10.40.10.1", "10.40.20.1", "10.40.30.1"];
+
+test("across days: the seeded 30-day history's rows (40 campaigns, 4 cluster-only), \"looks scheduled\", \"new in this run\", and the timeline's days and rebuild", LIMIT, () => {
+  const h = cleanHistory(H30);
+  const camps = historyCampaigns(h);
+  const rows = historyRows(h, camps, { runKey: h.runs.at(-1).key });
+  assert.deepEqual([rows.filter((r) => !r.cluster_only).length, rows.filter((r) => r.cluster_only).length], [40, 4]);
+  assert.deepEqual(rows.filter((r) => r.scheduled).map((r) => r.sources.join()).sort(), SCHEDULED);
+  assert.ok(rows.filter((r) => r.scheduled).every((r) => r.days.length === 5 && r.sessions === 5 && r.linked_by.length === 1 && r.linked_by[0].startsWith("shared 203.0.")));
+  // a run of a day later with two source IPs never seen, sharing an address: its campaign is new in this run; the others not
+  const t = Date.parse("2026-12-01T05:00:00Z") / 1000;
+  const fresh = ["10.43.0.1", "10.43.0.2"].map((ip, i) => ({ sid: `${ip}@x`, entity: ip, start: t + i, end: t + 600, day: "2026-12-01", types: ["OUTLIER"],
+    cluster: null, level: "likely", score: 70, patterns: [], dsts: ["198.51.100.77"], top: [], intel: [], approved: false }));
+  const key = runKey("files", t, t + 3600);
+  const h2 = linkHistory(h, fresh, { key, source_key: "files", from: t, to: t + 3600, at: 1, basis: "1794800000000|2|0123456789ab", source_filter: null,
+    sources_analysed: 2, analysed: {} }, makeConfig(), t + 3600);
+  const rows2 = historyRows(h2, historyCampaigns(h2), { runKey: key });
+  assert.deepEqual(rows2.filter((r) => r.new_in_run).map((r) => r.sources), [["10.43.0.1", "10.43.0.2"]]);
+  assert.equal(rows.filter((r) => r.new_in_run).length, 0);
+  // the timeline: a bucket per UTC day held, the rebuild day, the first 30 campaigns of the list
+  const tl = historyTimeline(h, camps, rows.filter((r) => !r.cluster_only));
+  assert.deepEqual([tl.unit, tl.buckets.length, utcDay(tl.buckets[0]), utcDay(tl.buckets.at(-1)), tl.rebuilt, tl.lanes.length, tl.more],
+    [86400, 30, "2026-11-01", "2026-11-30", ["2026-11-16"], 30, 10]);
+  // looksScheduled: within an hour, also across midnight; 2 days or 2 source IPs are not enough
+  const m = (ip, day, hm) => ({ entity: ip, day, start: Date.parse(`${day}T${hm}:00Z`) / 1000 });
+  assert.equal(looksScheduled([m("a", "2026-11-01", "23:50"), m("a", "2026-11-02", "00:20"), m("a", "2026-11-03", "23:40")]), true);
+  assert.equal(looksScheduled([m("a", "2026-11-01", "02:00"), m("a", "2026-11-02", "03:01"), m("a", "2026-11-03", "02:30")]), false);
+  assert.equal(looksScheduled([m("a", "2026-11-01", "02:00"), m("a", "2026-11-02", "02:00")]), false);
+  assert.equal(looksScheduled([m("a", "2026-11-01", "02:00"), m("b", "2026-11-02", "02:00"), m("a", "2026-11-03", "02:00")]), false);
+});
+
+test("page: Across days with the seeded 30-day history and no run: the header, 40 campaigns, Show cluster-only groups (4), the rebuild in the Table view, a scheduled campaign's detail", LIMIT, async () => {
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "campaigns-h30-page" });
+  await host.db.setValue("campaign_history", structuredClone(H30));
+  const page = await appPage(host, "campaigns");
+  try {
+    const head = card(page.root, "Campaigns: across days");
+    assert.ok(head, "Across days without a run");
+    assert.ok(find(head, (el) => el.getAttribute("role") === "status" && el.textContent
+      === "Campaign history: on · 30 days held (2026-11-01 – 2026-11-30, UTC data days) · 647 flagged sessions · 0 approved sessions left out."));
+    assert.equal(byText(page.root, "button", "Across days").getAttribute("aria-pressed"), "true");
+    assert.equal(byText(page.root, "button", "This run").getAttribute("aria-pressed"), "false");
+    // no run: This run cannot be chosen (it would leave a page without the switch), and says why (review WP5-R5)
+    const thisRunButton = byText(page.root, "button", "This run");
+    assert.deepEqual([thisRunButton.disabled, thisRunButton.getAttribute("title")], [true, "No detection run yet: load data and Analyse on Data & baseline."]);
+    assert.equal(bodyRows(tableIn(page.root, "Campaigns across days")).length, 40);
+    const box = find(page.root, (el) => el.localName === "input" && el.parentNode?.textContent.includes("Show cluster-only groups (4)"));
+    assert.equal(box.checked, false);
+    await toggle(box);
+    await settle(12);
+    assert.equal(bodyRows(tableIn(page.root, "Campaigns across days")).length, 44);
+    // the timeline over days: 30 lanes of the list, the rebuild marked in the Table view and named below it
+    const chart = globalThis.fpCharts.filter((c) => c.label?.startsWith("Campaigns over time: 30 lanes over 30 days")).at(-1);
+    assert.deepEqual([chart.option.unit, chart.option.buckets.length, chart.option.lanes.length], [86400, 30, 30]);
+    // a day before a source IP's first flagged session that a run analysed is "not recorded" (?), never "–" (review WP5-R1):
+    // every day of this history was analysed for all source IPs, so no cell of its lanes is "–"
+    const states = {};
+    for (const l of chart.option.lanes) for (const c of l.cells) states[c.state] = (states[c.state] || 0) + 1;
+    assert.deepEqual(states, { flagged: 123, analysed: 384, unrecorded: 393 });
+    assert.ok(chart.label.includes("analysed with none in this campaign (0), not recorded (?) or – (no analysed session)"), chart.label);
+    assert.ok(find(head, (el) => el.localName === "p" && el.textContent.includes("–, hatched: no session of its source IPs was analysed. "
+      + "?, dashed: not recorded (analysed days are kept only from a source IP's first flagged session on). Click a lane")));
+    assert.ok(find(head, (el) => el.localName === "p" && el.textContent.startsWith("Baseline rebuilt: 2026-11-16. Similarity links do not cross a rebuild")));
+    await click(byText(head, "button", "Table view"));
+    await settle(8);
+    const days = bodyRows(tableIn(page.root, "Campaigns over time (table)")).map((r) => findAll(r, (el) => el.localName === "td")[0].textContent);
+    assert.equal(days.length, 30);
+    const unrecorded = findAll(tableIn(page.root, "Campaigns over time (table)"), (el) => el.localName === "span" && el.textContent === "?");
+    assert.equal(unrecorded.length, 393);
+    assert.ok(unrecorded.every((el) => el.getAttribute("title") === "not recorded: the history keeps a source IP's analysed days only from its first flagged session on"));
+    assert.deepEqual(days.filter((d) => d.includes("rebuilt")), ["2026-11-16 (baseline rebuilt)"]);
+    // a scheduled campaign: its badge, and its detail's line
+    const tr = bodyRows(tableIn(page.root, "Campaigns across days")).find((r) => findAll(r, (el) => el.localName === "td")[2].textContent === "1"
+      && r.textContent.includes("looks scheduled"));
+    assert.ok(tr, "a row badged looks scheduled");
+    await click(tr);
+    await settle(12);
+    const det = card(page.root, `Campaign ${tr.getAttribute("data-row-key")}`);
+    assert.ok(det, "the detail");
+    assert.ok(find(det, (el) => el.localName === "dd" && el.textContent.startsWith("One source IP on 3 or more days, every session starting within 30 minutes")));
+    // no run: every member is from an earlier run, and Open in Anomalies says why it cannot
+    const rowsOf = bodyRows(tableIn(det, `Sessions of ${tr.getAttribute("data-row-key")}`));
+    assert.ok(rowsOf.length === 5 && rowsOf.every((r) => r.textContent.includes("earlier run")));
+    const open = byText(det, "button", "Open in Anomalies");
+    assert.deepEqual([open.disabled, open.getAttribute("title")], [true, "None of its sessions is from the last analysis."]);
+  } finally { page.close(); }
+});
+
+test("page: no run, and another tab turns the campaign history on while the Campaigns tab is open: Across days is shown with its switch, never a page without it (This run stays disabled)", LIMIT, async () => {
+  // review WP5-R5: without a run, This run was an empty card without the switch; the tab opened with the history off starts
+  // on This run, so the history turned on elsewhere must not leave it there
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "campaigns-no-run-switch" });
+  await host.db.setValue("campaign_history", structuredClone(H30));
+  await host.call("setConfig", { settings: { campaignHistory: false } });
+  const page = await appPage(host, "campaigns");
+  try {
+    assert.ok(!card(page.root, "Campaigns: across days"));
+    await host.call("setConfig", { settings: { campaignHistory: true } });
+    host.emit({ type: "status", patch: { settings: (await host.call("status")).settings } });
+    await settle(16);
+    const head = card(page.root, "Campaigns: across days");
+    assert.ok(head, "Across days, with the switch");
+    assert.equal(byText(head, "button", "Across days").getAttribute("aria-pressed"), "true");
+    assert.equal(byText(head, "button", "This run").disabled, true);
+    assert.equal(bodyRows(tableIn(page.root, "Campaigns across days")).length, 40);
+  } finally { page.close(); }
+});
+
+test("page: Clear campaign history… in Settings asks with the stored history's days and sessions while the history is off; a history a newer version wrote is named in the Campaigns header, and Clear asks without numbers", LIMIT, async () => {
+  const { host } = await demoHost("campaigns-clear-off");
+  const held = (await host.call("campaigns", { scope: "days", summary: true })).history;
+  assert.ok(held.days >= 1 && held.sessions === 6);
+  await host.call("setConfig", { settings: { campaignHistory: false } });
+  const asked = [];
+  globalThis.confirm = (q) => { asked.push(q); return false; };
+  let page = await appPage(host, "settings");
+  try {
+    await click(byText(page.root, "button", "Clear campaign history…"));
+    await settle(8);
+    assert.deepEqual(asked, [`Delete the campaign history kept in this browser (${held.days} day${held.days === 1 ? "" : "s"}, 6 sessions)?`]);
+    assert.equal((await host.db.getValue("campaign_history")).entries.length, 6);
+  } finally { page.close(); }
+  const newer = { v: 2, note: "a later format", entries: [] };
+  await host.db.setValue("campaign_history", structuredClone(newer));
+  await host.call("setConfig", { settings: { campaignHistory: true } });
+  page = await appPage(host, "campaigns");
+  try {
+    assert.ok(find(page.root, (el) => el.getAttribute("role") === "status" && el.textContent === "Campaign history: on · written by a newer FortiPrint version, "
+      + "so it is not read or changed here (Clear campaign history… starts a new one)."));
+    assert.ok(!find(page.root, (el) => el.localName === "p" && el.textContent.startsWith("No flagged sessions are kept yet")));
+    asked.length = 0;
+    await click(byText(page.root, "button", "Clear campaign history…"));
+    await settle(8);
+    assert.deepEqual(asked, ["Delete the campaign history kept in this browser? A newer FortiPrint version wrote it, so its days and sessions cannot be counted here."]);
+    assert.deepEqual(await host.db.getValue("campaign_history"), newer);
+  } finally { page.close(); }
+  // no run: the header still says so (not "No detection run yet" alone)
+  await host.call("clear", { what: "run" });
+  page = await appPage(host, "campaigns");
+  try {
+    assert.ok(find(page.root, (el) => el.getAttribute("role") === "status" && el.textContent.startsWith("Campaign history: on · written by a newer FortiPrint version")));
+  } finally { page.close(); globalThis.confirm = undefined; }
+});
+
+test("page: Across days on the demo with an earlier run: earlier sessions do not open; Mark campaign as expected… asks first and labels all; Approve a source… fills Settings and marks its tab; Clear asks first; a failed write is named", LIMIT, async () => {
+  const { host, run } = await demoHost("campaigns-days-page");
+  const r = structuredClone(run);
+  for (const e of r.campaigns.entries) { e.sid = `${e.sid}#e`; e.start -= 86400; e.end -= 86400; e.day = utcDay(e.start); }
+  for (const x of r.results) { x.start -= 86400; x.end -= 86400; }
+  await host.writeHistory(r);
+  const asked = [];
+  let answer = false;
+  globalThis.confirm = (q) => { asked.push(q); return answer; };
+  const page = await appPage(host, "campaigns");
+  try {
+    const head = card(page.root, "Campaigns: across days");
+    assert.ok(find(head, (el) => el.getAttribute("role") === "status" && el.textContent
+      === "Campaign history: on · 2 days held (2026-12-09 – 2026-12-10, UTC data days) · 12 flagged sessions · 0 approved sessions left out."));
+    const list = tableIn(page.root, "Campaigns across days");
+    assert.deepEqual(bodyRows(list).map((x) => x.getAttribute("data-row-key")).sort(), ["K0001", "K0002", "K0003"]);
+    await click(bodyRows(list).find((x) => x.getAttribute("data-row-key") === "K0001"));
+    await settle(12);
+    const det = card(page.root, "Campaign K0001");
+    const sessions = bodyRows(tableIn(det, "Sessions of K0001"));
+    assert.equal(sessions.length, 8);
+    const earlier = sessions.filter((x) => x.textContent.includes("earlier run"));
+    assert.equal(earlier.length, 4);
+    assert.ok(find(det, (el) => el.localName === "p" && el.textContent.startsWith("Sessions of earlier runs read \"earlier run\"")));
+    // Why linked: each line names its two sessions' UTC days (the same source IPs link on both days)
+    const why = findAll(det, (el) => el.localName === "li").map((el) => el.textContent);
+    assert.ok(why.some((t) => /^shared 45\.77\.12\.9: 10\.10\.1\.4\d \(2026-12-09\) and 10\.10\.1\.4\d \(2026-12-10\)$/.test(t)), why.join(" | "));
+    assert.ok(why.some((t) => /^same CLUSTER C1 of one run: 10\.10\.1\.40 \(2026-12-10\) and 10\.10\.1\.4\d \(2026-12-10\)$/.test(t)), why.join(" | "));
+    await click(earlier[0]);
+    await settle(8);
+    assert.equal(page.selected(), "Campaigns", "an earlier run's session does not open");
+    // Mark campaign as expected…: asked first; no: nothing labelled
+    await click(byText(det, "button", "Mark campaign as expected…"));
+    await settle(8);
+    assert.deepEqual(asked, ["Label all 8 sessions of K0001 as expected?"]);
+    assert.deepEqual(Object.keys((await host.call("dispositions")).entries), []);
+    answer = true;
+    await click(byText(card(page.root, "Campaign K0001"), "button", "Mark campaign as expected…"));
+    await settle(12);
+    const disp = (await host.call("dispositions")).entries;
+    assert.equal(Object.keys(disp).length, 8);
+    assert.ok(Object.keys(disp).filter((sid) => sid.endsWith("#e")).length === 4 && Object.values(disp).every((d) => d.label === "expected"));
+    // reviewed: dimmed, and the list's Reviewed column says so
+    assert.ok(find(tableIn(page.root, "Campaigns across days"), (el) => el.localName === "td" && el.textContent.startsWith("8 expected")));
+    // Approve a source…: the chosen source IP added to Approved sources (unsaved), Settings shown at the field
+    const det2 = card(page.root, "Campaign K0001");
+    const pick = find(det2, (el) => el.localName === "select" && el.getAttribute("aria-label") === "Source IP to approve");
+    await choose(pick, "10.10.1.42");
+    await click(byText(det2, "button", "Approve a source…"));
+    await settle(12);
+    assert.ok(page.selected().startsWith("Settings"));
+    const field = page.document.getElementById("fp-set-approved_sources");
+    assert.ok(field.value.endsWith("10.10.1.42, , "), JSON.stringify(field.value));
+    assert.equal(page.document.activeElement, field);
+    await page.open("Overview");
+    assert.ok(find(find(page.root, (el) => el.getAttribute("role") === "tab" && el.textContent.startsWith("Settings")), (el) => el.getAttribute("class") === "fp-tabdot"),
+      "the Settings tab is marked: the line is an unsaved edit");
+    await page.open("Campaigns");
+    // a failed write of the last run: named in the header
+    host.historyError = { message: "QuotaExceededError: full", run: historyRunMeta(host.run, host.cfg, host.baselineInfo).key };
+    await click(byText(page.root, "button", "This run"));
+    await settle(12);
+    assert.ok(find(page.root, (el) => el.localName === "p" && el.textContent === "The history does not hold the last analysis: saving it failed (QuotaExceededError: full)."));
+    host.historyError = null;
+    // Clear campaign history…: asked first, with the days and sessions held
+    answer = false;
+    asked.length = 0;
+    await click(byText(page.root, "button", "Clear campaign history…"));
+    await settle(8);
+    assert.deepEqual(asked, ["Delete the campaign history kept in this browser (2 days, 12 sessions)?"]);
+    assert.ok(await host.db.getValue("campaign_history"));
+    answer = true;
+    await click(byText(page.root, "button", "Clear campaign history…"));
+    await settle(12);
+    assert.equal(await host.db.getValue("campaign_history"), undefined);
+    assert.ok(find(page.root, (el) => el.getAttribute("role") === "status" && el.textContent === "Campaign history: on · nothing held yet."));
+    assert.ok(find(page.root, (el) => el.localName === "p" && el.textContent.startsWith("The history does not hold the last analysis: it was analysed while the history was off, or the history was cleared")));
+  } finally { page.close(); globalThis.confirm = undefined; }
 });

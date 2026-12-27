@@ -38,6 +38,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   // campaigns (display only; spec 3.14): two flagged sessions with a shared pattern link when their vectors' cosine
   // (6 decimals) is at least this; 0 = off
   campaign_similarity: 0.95,
+  // campaign history (spec 3.15): flagged sessions kept this many UTC data days (counted from the newest one held)
+  campaign_history_days: 30,
 });
 
 export function makeConfig(overrides = {}) {
@@ -61,6 +63,7 @@ const RULES = {
   broad_hosts: [2, Infinity, true], broad_services: [2, Infinity, true], min_timing_intervals: [2, Infinity, true],
   outlier_threshold: [-1, 1], cluster_threshold: [-1, 1], cluster_min_hosts: [2, Infinity, true],
   cluster_max_nn: [-1, 1],
+  campaign_history_days: [1, 365, true],
 };
 
 /**

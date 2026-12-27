@@ -36,6 +36,9 @@ class State:
     # "in-order": baseline sessions were fingerprinted against the history before them
     # (fingerprint_in_order). States saved before that change lack it and score differently.
     fingerprints: str | None = None
+    # which baseline build this is (cmd_baseline writes a new one; learning and tuning keep it): part of a campaign history
+    # entry's basis (spec 3.15.4). States saved before 0.5.0 have none ("unknown": no similarity links for their entries).
+    baseline_id: str | None = None
 
     @property
     def embedder(self) -> Embedder:
@@ -45,9 +48,11 @@ class State:
 
     def save(self, d: Path) -> None:
         d.mkdir(parents=True, exist_ok=True)
-        (d / "config.json").write_text(json.dumps(
-            {"format_version": FORMAT_VERSION, "config": self.cfg.to_dict(), "embedder": self.embedder_name,
-             "fingerprints": self.fingerprints}, indent=2))
+        meta = {"format_version": FORMAT_VERSION, "config": self.cfg.to_dict(), "embedder": self.embedder_name,
+                "fingerprints": self.fingerprints}
+        if self.baseline_id is not None:
+            meta["baseline_id"] = self.baseline_id
+        (d / "config.json").write_text(json.dumps(meta, indent=2))
         self.profiles.save(d / "profiles.json")
         self.store.save(d)
 
@@ -65,7 +70,8 @@ class State:
                 f"Rebuild it: fortiprint baseline LOGS --state {d}")
         return cls(Config.from_dict(meta["config"]), meta["embedder"],
                    ProfileStore.load(d / "profiles.json"), NumpyStore.load(d),
-                   fingerprints=meta.get("fingerprints"))
+                   fingerprints=meta.get("fingerprints"),
+                   baseline_id=meta["baseline_id"] if isinstance(meta.get("baseline_id"), str) else None)
 
 
 def _meta(fp: Fingerprint) -> dict:

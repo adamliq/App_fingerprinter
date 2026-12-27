@@ -11,8 +11,9 @@ import pytest
 from fortiprint.aggregate import Edge, SessionAgg
 from fortiprint.analyst import analyse_all, annotate_anomaly, build_prompt, heuristic_analysis
 from fortiprint.baseline import ProfileStore
-from fortiprint.campaigns import (CAMPAIGN_SIMILAR_MAX, campaign_lines, cos, link_entries, linked_by, popularity_snapshot,
-                                  routine_only, run_campaigns, similar_skipped_text, sparse_vec)
+from fortiprint.campaigns import (CAMPAIGN_SIMILAR_MAX, campaign_lines, cos, history_campaigns, history_days, link_entries,
+                                  link_history, linked_by, popularity_snapshot, relink_history, routine_only, run_campaigns,
+                                  run_key, similar_skipped_text, sparse_vec, utc_day)
 from fortiprint.config import Config
 from fortiprint.engine import detect
 from analyst_cases import MINOR, case_cfg, probe_case
@@ -233,3 +234,149 @@ def test_p13_through_parity_dump(tmp_path):
         report, out = _run(case)
         assert j["campaigns"] == out, case["name"]
         assert j["anomaly_campaigns"] == {a["session_id"]: a.get("campaign") for a in report["anomalies"]}
+
+
+# ------------------------------------------------------------------ campaign history (3.15): P14
+P14 = json.loads((Path(__file__).parent / "fixtures" / "campaigns" / "p14_history.json").read_text())
+
+
+def p14_entry(s: dict) -> dict:
+    """An entry written short in p14_history.json (its "about" says how) as link_history takes it."""
+    e = {"sid": s["sid"], "entity": s["ip"], "start": s["t"], "end": s["t"] + s.get("dur", 600), "day": utc_day(s["t"]),
+         "types": s.get("types", ["OUTLIER"]), "cluster": s.get("cluster"), "level": s.get("level", "possible"),
+         "score": s.get("score", 50), "patterns": s.get("patterns", []), "dsts": s.get("dsts", []), "top": [], "intel": [],
+         "approved": False}
+    if "vec" in s:
+        e["vec"] = s["vec"]
+    if "k" in s:  # a stored entry
+        e.update(source_key=s["source_key"], run=s["run"], basis=s["basis"], k=s["k"], sim=s.get("sim", []))
+    return e
+
+
+def p14_run_entries(run: dict) -> list[dict]:
+    if "gen" in run:
+        g = run["gen"]
+        return [p14_entry({"sid": f"{g['prefix']}{i:0{g['width']}d}", "ip": g["ip"],
+                           "t": g["t0"] + (0 if i < g["same_first"] else i * g["step"])}) for i in range(g["n"])]
+    return [p14_entry(s) for s in run["entries"]]
+
+
+def p14_steps(case: dict):
+    """Each step of a P14 case and the history after it (settings a step gives stay for the later steps); every call must
+    leave its inputs unchanged."""
+    h = None
+    if "stored" in case:
+        h = {"v": 1, "cfg_used": None, **case["stored"], "entries": [p14_entry(e) for e in case["stored"]["entries"]]}
+    over = dict(case["config"])
+    for step in case["steps"]:
+        over.update(step.get("config", {}))
+        cfg = Config(**over)
+        before = copy.deepcopy(h)
+        if step.get("relink"):
+            out = relink_history(h, cfg, step["now"])
+        else:
+            run = step["run"]
+            entries = p14_run_entries(run)
+            meta = {"key": run_key(run["source_key"], run["from"], run["to"], run.get("filter")),
+                    "source_key": run["source_key"], "from": run["from"], "to": run["to"], "at": 1, "basis": run["basis"],
+                    "source_filter": run.get("filter"), "sources_analysed": len({e["entity"] for e in entries}),
+                    "analysed": run.get("analysed", {})}
+            given = copy.deepcopy(entries)
+            out = link_history(h, entries, meta, cfg, step["now"])
+            assert entries == given
+        assert h == before  # pure
+        h = out
+        yield step, h
+
+
+def p14_check(step: dict, h: dict, label: str):
+    exp = step["expected"]
+    why = f"{label}: {step['why']}"
+    by_sid = {e["sid"]: e for e in h["entries"]}
+    if "k" in exp:
+        assert {e["sid"]: e["k"] for e in h["entries"]} == exp["k"], why
+    for sid, v in exp.get("approved", {}).items():
+        assert by_sid[sid]["approved"] is v, why
+    for sid, v in exp.get("sim", {}).items():
+        assert by_sid[sid]["sim"] == v, why
+    for f in ("campaigns", "next", "seen"):
+        if f in exp:
+            assert h[f] == exp[f], f"{why} ({f})"
+    if "runs" in exp:
+        assert [r["key"] for r in h["runs"]] == exp["runs"], why
+    if "days" in exp:
+        assert history_days(h) == exp["days"], why
+    if "count" in exp:
+        assert len(h["entries"]) == exp["count"], why
+    assert not set(exp.get("absent", [])) & set(by_sid) and set(exp.get("present", [])) <= set(by_sid), why
+    # always: entries in (start, sid) order; the live campaigns are exactly the K ids the entries hold
+    assert [e["sid"] for e in h["entries"]] == [e["sid"] for e in sorted(h["entries"], key=lambda e: (e["start"], e["sid"]))]
+    held = {}
+    for e in h["entries"]:
+        if e["k"]:
+            held.setdefault(e["k"], []).append(e["sid"])
+    live = [c for c in h["campaigns"] if "merged_into" not in c]
+    assert {c["id"]: c["sessions"] for c in live} == {k: len(v) for k, v in held.items()}, why
+    assert {c["id"]: c["sids"] for c in history_campaigns(h)} == held, why
+    assert all(c["merged_into"] in held for c in h["campaigns"] if "merged_into" in c), why
+
+
+@pytest.mark.parametrize("case", P14["cases"], ids=lambda c: c["name"])
+def test_p14_history(case):
+    for i, (step, h) in enumerate(p14_steps(case)):
+        p14_check(step, h, f"{case['name']} step {i + 1}")
+        json.dumps(h, allow_nan=False)  # plain JSON
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_p14_through_parity_dump(tmp_path):
+    """parity_dump.mjs --history runs every P14 step through linkHistory / relinkHistory: the same history, byte for byte
+    after json.dumps(sort_keys=True), as link_history / relink_history (sim cosines, run rows and seen included)."""
+    subprocess.run([NODE, str(ROOT / "splunk_app/tools/parity_dump.mjs"), "--history",
+                    str(Path(__file__).parent / "fixtures" / "campaigns" / "p14_history.json"), str(tmp_path / "o.json")],
+                   check=True, cwd=ROOT / "splunk_app")
+    js = json.loads((tmp_path / "o.json").read_text())
+    for case, j in zip(P14["cases"], js):
+        py = [h for _, h in p14_steps(case)]
+        assert len(py) == len(j)
+        for i, (a, b) in enumerate(zip(py, j)):
+            assert _as_js(a) == json.dumps(b, sort_keys=True), f"{case['name']} step {i + 1}"
+
+
+def test_history_of_a_quiet_fleet_ages_with_its_analyses():
+    """40 daily analyses without a flagged session (30 days kept): at most 31 run rows and 31 days held, the newest ones; a
+    flagged session of the first day goes once 30 later days are analysed (review WP5-R2: the run rows, the days held and the
+    timeline's columns used to grow to the 400-run cap while no newer flagged session came)."""
+    cfg, d0, day = Config(), 1790812800, 86400
+    first = [{"sid": f"q{i}", "entity": f"10.0.0.{i}", "start": d0 + 3600 * i, "end": d0 + 3600 * i + 600,
+              "day": "2026-10-01", "types": ["OUTLIER"], "cluster": None, "level": "possible", "score": 50, "patterns": [],
+              "dsts": ["185.220.101.47"], "top": [], "intel": [], "approved": False} for i in (1, 2)]
+    for with_entries in (False, True):
+        h = None
+        for k in range(40):
+            frm, to = d0 + k * day, d0 + (k + 1) * day
+            es = first if with_entries and k == 0 else []
+            meta = {"key": run_key("cli", frm, to), "source_key": "cli", "from": frm, "to": to, "at": 1, "basis": "b|2|x",
+                    "source_filter": None, "sources_analysed": 2, "analysed": {}}
+            h = link_history(h, es, meta, cfg, to + 3600)
+            if with_entries and k == 30:  # newest d0 + 31 days, cutoff d0 + 1 day: the first day's sessions have aged out
+                assert h["entries"] == [] and h["campaigns"] == [] and h["next"] == 2
+            if with_entries and k == 29:
+                assert [e["k"] for e in h["entries"]] == ["K0001", "K0001"]
+        days = history_days(h)
+        assert len(h["runs"]) == 31 and len(days) == 31, (with_entries, len(h["runs"]), len(days))
+        assert (days[0], days[-1]) == ("2026-10-10", "2026-11-09")
+        assert h["entries"] == [] and h["seen"] == {}
+
+
+def _as_js(v) -> str:
+    """json.dumps(sort_keys=True) of v as JavaScript writes its numbers: a whole float (a cosine of 1.0) as an integer."""
+    def norm(x):
+        if isinstance(x, float) and x.is_integer():
+            return int(x)
+        if isinstance(x, list):
+            return [norm(y) for y in x]
+        if isinstance(x, dict):
+            return {k: norm(y) for k, y in x.items()}
+        return x
+    return json.dumps(norm(v), sort_keys=True)

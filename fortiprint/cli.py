@@ -3,7 +3,8 @@
   fortiprint synth     --out DIR [--inbound]          generate demo FortiGate logs
   fortiprint baseline  LOG... --state DIR             learn normal behaviour
   fortiprint tune      --state DIR [--apply]          suggest thresholds from the baseline
-  fortiprint detect    LOG... --state DIR             hunt outliers + clusters, triage them
+  fortiprint detect    LOG... --state DIR [--history] hunt outliers + clusters, triage them
+  fortiprint campaigns --state DIR [--id K0003]       the campaign history detect --history keeps
   fortiprint show      LOG... --state DIR [--src IP]  print fingerprints (debugging)
   fortiprint graph     LOG... --out FILE.cypher       export sessions as Neo4j Cypher
   fortiprint export    LOG... --out FILE.json         export session edge-aggregates (Splunk app format)
@@ -15,15 +16,21 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
+import tempfile
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NoReturn
 
 from .analyst import AI_SENTENCE, IMPACT_SENTENCE, PATTERNS, analyse_all, pattern_matches, plural
-from .campaigns import campaign_clause, campaign_lines, popularity_snapshot, run_campaigns
+from .campaigns import (analysed_days, basis_of, campaign_clause, campaign_lines, clean_history, history_campaigns,
+                        history_days, history_line, history_linked_by, history_newer, history_stale, link_history,
+                        link_words, popularity_snapshot, relink_history, routine_only, run_campaigns, run_key)
 from .catalogue import catalogue, markdown as catalogue_markdown, routine_patterns
 from .config import Config, js_text
 from .aggregate import SessionAgg
@@ -300,6 +307,8 @@ def cmd_baseline(a):
     print(f"Sessionized baseline: {len(aggs)} sessions from "
           f"{len({s.entity for s in aggs})} source IPs")
     state = build_baseline(aggs, cfg, a.embedder)
+    # a new baseline build: campaign history entries of another build are not compared by similarity (spec 3.15.4)
+    state.baseline_id = str(int(time.time() * 1000))
     state.save(Path(a.state))
     print(f"Baseline stored in {a.state} ({len(state.store)} vectors, embedder={a.embedder})")
     if len(state.store) >= 10:
@@ -377,6 +386,9 @@ def cmd_detect(a):
     errs = [e for e in cfg.validate() if e.split(" ", 1)[0] in given]
     if errs:
         _fail("; ".join(errs))
+    # the campaign history's lock, held from before anything is written until the history is (exit 1 when another
+    # fortiprint process holds it)
+    lock = _history_lock(Path(a.state)) if a.history else None
     run_warnings: list[dict] = []
     cuts: list[Cut] = []
     agg_cuts: list[dict] = []
@@ -409,6 +421,9 @@ def cmd_detect(a):
     camps = campaign_lines(report["campaigns"])
     if camps:
         print("\n--- Campaigns in this run ---\n" + "\n".join(camps))
+    if lock is not None:
+        with lock:
+            _update_history(Path(a.state), report, aggs, state)
     if a.report:
         Path(a.report).write_text(json.dumps(report, indent=2, default=str))
         print(f"\nFull report: {a.report}")
@@ -450,6 +465,213 @@ def _campaign_line(x: dict) -> list[str]:
         return []
     n = c["sources"]
     return [f"    campaign: {c['id']} ({n} source IP{'' if n == 1 else 's'}; {campaign_clause(c['reason'])})"]
+
+
+# ------------------------------------------------------------------ campaign history (spec 3.15)
+HISTORY_FILE = "campaigns.json"
+HISTORY_BUSY = "campaign history is being updated by another fortiprint process"
+HISTORY_NEWER = "campaign history written by a newer FortiPrint version; not changed"
+
+
+class _HistoryLock:
+    """STATE/campaigns.lock held exclusively (fcntl.flock, msvcrt.locking on Windows), without waiting: taken when made,
+    released when its `with` block ends. Another fortiprint process that holds it makes this one exit 1."""
+
+    def __init__(self, d: Path):
+        d.mkdir(parents=True, exist_ok=True)
+        self.f = open(d / "campaigns.lock", "a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.f.close()
+            _fail(HISTORY_BUSY)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
+        finally:
+            self.f.close()
+        return False
+
+
+def _history_lock(d: Path) -> _HistoryLock:
+    return _HistoryLock(d)
+
+
+def _read_history(path: Path) -> tuple[dict | None, str]:
+    """The stored history (None when there is none) and why it could not be read ("" when it could). A history a newer
+    version wrote (history_newer) is returned as it is: the callers leave it unchanged."""
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, ""
+    except (OSError, ValueError) as e:
+        return None, str(e)
+    if not history_newer(stored) and not (isinstance(stored, dict) and stored.get("v") == 1):
+        return None, "not a campaign history"
+    return stored, ""
+
+
+def _keep_unreadable(path: Path) -> Path | None:
+    """An unreadable history moved aside as campaigns.json.unreadable-<UTC time> (never written over); None when it could
+    not be moved."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    keep = path.with_name(f"{path.name}.unreadable-{stamp}")
+    n = 1
+    while keep.exists():
+        n += 1
+        keep = path.with_name(f"{path.name}.unreadable-{stamp}-{n}")
+    try:
+        os.replace(path, keep)
+    except OSError:
+        return None
+    return keep
+
+
+def _write_history(path: Path, h: dict) -> None:
+    """Written to a temporary file in the same directory and moved over the old one (os.replace): a reader never sees
+    half a file."""
+    fd, tmp = tempfile.mkstemp(prefix="campaigns.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(h, f, separators=(",", ":"), allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _history_head(d: Path, h: dict) -> str:
+    n = len(history_days(h))
+    return f"--- Campaign history ({d / HISTORY_FILE}, {n} data day{'' if n == 1 else 's'}) ---"
+
+
+def _update_history(d: Path, report: dict, aggs: list[SessionAgg], state: State) -> None:
+    """detect --history: the run's flagged sessions into STATE/campaigns.json (link_history), then the history's
+    campaigns that hold a session of this run. A history that cannot be read is moved aside (campaigns.json.unreadable-
+    <UTC time>) and started again; one a newer version wrote is left as it is; one that cannot be written leaves the run
+    as it is (a warning says each)."""
+    path = d / HISTORY_FILE
+    stored, why = _read_history(path)
+    if history_newer(stored):
+        print(f"warning: {HISTORY_NEWER} ({path})", file=sys.stderr)
+        return
+    if why:
+        keep = _keep_unreadable(path)
+        if keep is None:
+            print(f"warning: the campaign history in {path} could not be read ({why}) nor moved aside; not changed",
+                  file=sys.stderr)
+            return
+        print(f"warning: the campaign history in {path} could not be read ({why}); it was kept as {keep.name} and a new "
+              "one is started", file=sys.stderr)
+    out = report["campaigns"]
+    frm = min((x.start for x in aggs), default=0)
+    to = max((x.end for x in aggs), default=0)
+    now = time.time()
+    meta = {"key": run_key("cli", frm, to), "source_key": "cli", "from": frm, "to": to, "at": round(now * 1000),
+            "basis": basis_of(state.baseline_id, state.cfg), "source_filter": None,
+            "sources_analysed": len({x.entity for x in aggs}),
+            "analysed": analysed_days([(x.entity, x.start, x.end) for x in aggs])}
+    h = link_history(stored, out["entries"], meta, state.cfg, now)
+    try:
+        _write_history(path, h)
+    except OSError as e:
+        print(f"warning: the campaign history was not written to {path}: {e}", file=sys.stderr)
+        return
+    mine = {e["sid"] for e in out["entries"]}
+    lines = [history_line(c) for c in history_campaigns(h) if not c["cluster_only"] and mine & set(c["sids"])]
+    if lines:
+        print("\n" + _history_head(d, h) + "\n" + "\n".join(lines))
+
+
+def cmd_campaigns(a):
+    """fortiprint campaigns --state DIR [--id K0003] [--json]: the campaign history detect --history keeps, linked with
+    the state's current settings (relinked when they changed since: it says so, and writes nothing)."""
+    d = Path(a.state)
+    try:
+        cfg = Config.from_dict(json.loads((d / "config.json").read_text())["config"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        _fail(f"{d} holds no fortiprint state ({e})")
+    path = d / HISTORY_FILE
+    stored, why = _read_history(path)
+    if why:
+        _fail(f"the campaign history in {path} could not be read ({why})")
+    if history_newer(stored):
+        _fail(f"the campaign history in {path} was written by a newer FortiPrint version: this version cannot read it")
+    if stored is None:
+        print(f"No campaign history in {d}: run fortiprint detect LOGS --state {d} --history")
+        return 0
+    h = clean_history(stored)
+    if history_stale(h, cfg):
+        h = relink_history(h, cfg, time.time())
+        print("relinked with the current settings", file=sys.stderr if a.json else sys.stdout)
+    camps = history_campaigns(h)
+    if a.id:
+        return _campaign_detail(h, camps, a.id.strip().upper(), a.json)
+    if a.json:
+        print(json.dumps({"file": str(path), "days": history_days(h), "sessions": len(h["entries"]),
+                          "approved_left_out": sum(1 for e in h["entries"] if e["approved"]),
+                          "campaigns": camps, "merged": [c for c in h["campaigns"] if "merged_into" in c]}, indent=2))
+        return 0
+    print(_history_head(d, h))
+    for c in camps:
+        print(history_line(c))
+    n, ap = len(h["entries"]), sum(1 for e in h["entries"] if e["approved"])
+    print(f"{n} flagged session{'' if n == 1 else 's'} held; {ap} approved session{'' if ap == 1 else 's'} left out; "
+          f"{len(camps)} campaign{'' if len(camps) == 1 else 's'}.")
+    return 0
+
+
+def _campaign_detail(h: dict, camps: list[dict], cid: str, as_json: bool) -> int:
+    """One campaign of the history (a merged id resolves to the campaign it joined): its sessions and why they link."""
+    merged = {c["id"]: c["merged_into"] for c in h["campaigns"] if "merged_into" in c}
+    asked = cid
+    for _ in range(len(merged) + 1):
+        if cid not in merged:
+            break
+        cid = merged[cid]
+    c = next((x for x in camps if x["id"] == cid), None)
+    if c is None:
+        _fail(f"no campaign {asked} in the history")
+    by_sid = {e["sid"]: e for e in h["entries"]}
+    members = [by_sid[s] for s in c["sids"]]
+    if as_json:
+        print(json.dumps({**c, "asked": asked, "sessions": [{k: v for k, v in e.items() if k != "vec"} for e in members]},
+                         indent=2))
+        return 0
+    if asked != cid:
+        print(f"{asked} was merged into {cid}.")
+    n, k, dd = len(members), len(c["sources"]), len(c["days"])
+    print(f"{cid}: {n} flagged session{'' if n == 1 else 's'} from {k} source IP{'' if k == 1 else 's'} over {dd} "
+          f"day{'' if dd == 1 else 's'} ({c['days'][0]} → {c['days'][-1]} UTC).")
+    print(f"  linked by: {'; '.join(history_linked_by(c)) or 'same CLUSTER'}"
+          + (" (one source, routine pattern)" if routine_only(c) else "") + (" (cluster only)" if c["cluster_only"] else ""))
+    print("  sessions:")
+    for e in members:
+        t = datetime.fromtimestamp(e["start"], tz=timezone.utc).strftime("%H:%M")
+        print(f"    {e['day']} {t}  {e['entity']}  {e['level'] or '–'}  {'+'.join(e['types'])}  "
+              f"{', '.join(e['patterns']) or 'no pattern'}  {e['sid']}")
+    print("  why linked:")
+    for l in c["links"]:
+        print(f"    {link_words(l)}: {l['a']} and {l['b']}")
+    return 0
 
 
 # ------------------------------------------------------------------ patterns
@@ -625,7 +847,17 @@ def main(argv=None) -> int:
     s.add_argument("--cap-outlier-threshold", type=float,
                    help="OUTLIER threshold for cap-boundary sessions, those that start less than the idle gap after a "
                         "multiple of the session cap (UTC); default: the state's, else --outlier-threshold")
+    s.add_argument("--history", action="store_true",
+                   help="keep the flagged sessions in DIR/campaigns.json and link them into campaigns across days "
+                        "(fortiprint campaigns lists them); without it, detect writes no campaign history "
+                        "(campaigns.json, campaigns.lock)")
     s.set_defaults(func=cmd_detect)
+
+    s = sub.add_parser("campaigns", help="the campaign history kept by detect --history")
+    s.add_argument("--state", required=True)
+    s.add_argument("--id", help="one campaign (K0003): its sessions and why they link")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_campaigns)
 
     s = sub.add_parser("show", help="print session fingerprints")
     s.add_argument("logs", nargs="+")

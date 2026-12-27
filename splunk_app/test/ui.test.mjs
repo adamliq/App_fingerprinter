@@ -23,7 +23,7 @@ import {
 import { SHOW as WORKER_SHOW, SCOPES as WORKER_SCOPES } from "../src/worker/threats.js";
 import { PATTERNS } from "../src/engine/analyst.js";
 import { GROUPS, FIELD_LABEL, checkSettingsForm, refusedText, engineRefusal, labelled, changedOnly, settingsFields, pickSource, FORM_LABEL,
-  shownValue, savedElsewhereNote, UNSAVED_SETTINGS } from "../src/ui/settingsform.js";
+  shownValue, savedElsewhereNote, UNSAVED_SETTINGS, CAMPAIGN_FIELDS } from "../src/ui/settingsform.js";
 import { sameValue, draftOf, editDraft, followStored, savedElsewhere, takeStored, dataFields, DATA_SAME } from "../src/ui/drafts.js";
 import { CAP_TUNE_MIN } from "../src/engine/detect.js";
 import { PERCENTILE_FEATURES } from "../src/worker/formats.js";
@@ -1220,7 +1220,7 @@ test("Settings form: unsaved edits survive a late refresh and another tab's save
   const fields0 = settingsFields(cfg0, SETTINGS0);
   // every field the form shows, by its key (the data source card's, the lists' as text)
   assert.deepEqual(Object.keys(fields0).sort(), [...GROUPS.flatMap(([, , f]) => f.map(([k]) => k)), "internal_nets", "sliceEvents", "baseSearch",
-    "source", "dataModel", "dmFilter", "dmSummariesOnly", "approved_sources", "asset_roles"].sort());
+    "source", "dataModel", "dmFilter", "dmSummariesOnly", "approved_sources", "asset_roles", ...CAMPAIGN_FIELDS.map(([k]) => k)].sort());
   assert.equal(fields0.internal_nets, "10.0.0.0/8\n192.168.0.0/16");
   assert.deepEqual(pickSource(SETTINGS0), { source: "raw", dataModel: "Network_Traffic.All_Traffic", dmFilter: "`fortiprint_dm_filter`", dmSummariesOnly: false });
   for (const k of Object.keys(fields0)) assert.ok(FORM_LABEL[k], k);

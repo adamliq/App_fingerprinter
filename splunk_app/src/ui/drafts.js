@@ -69,6 +69,18 @@ export function takeStored(d, keys) {
   return { ...d, values, edited };
 }
 
+/**
+ * appendLine (spec 3.15.5): line `text` added at the end of list field `field` of the Settings draft `d` (the draft kept
+ * while another view is shown; null: none, so one is made from the stored fields `stored`), as if typed: the field is then
+ * edited and the Settings tab shows its unsaved dot. The caller opens Settings with the field focused (Campaigns → Approve
+ * a source…). Returns the new draft; nothing is saved.
+ */
+export function appendLine(d, stored, field, text, same) {
+  const base = d ? followStored(d, stored, same) : draftOf(stored);
+  const cur = String(base.values[field] ?? "").replace(/\s+$/, "");
+  return editDraft(base, field, cur ? `${cur}\n${text}` : text, same);
+}
+
 // ---- the Data tab's fields ----
 
 /** The Data tab's fields from the engine's settings: the time ranges, the source IP lists as typed (comma-separated), learn. */

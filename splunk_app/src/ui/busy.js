@@ -10,8 +10,9 @@
 /** The engine's quick calls, which it answers whatever else runs (src/worker/host.js call; test/forms.test.mjs checks both agree). */
 export const QUICK_CALLS = new Set(["status", "sessionDetail", "neighbours", "query", "vdbStats", "getSpl", "prompt", "destinations", "dispositions", "setDisposition",
   "threatSummary", "threatSources", "threatSource", "threatAddresses", "threatAddress", "threatExport",
-  // the Patterns tab's library, drill-down and catalogue; the Campaigns tab's list, timeline and detail
-  "patterns", "campaigns"]);
+  // the Patterns tab's library, drill-down and catalogue; the Campaigns tab's list, timeline and detail, and its Mark campaign
+  // as … (one dispositions write, as setDisposition)
+  "patterns", "campaigns", "setCampaignDisposition"]);
 
 // each long operation as a sentence names it
 const OP_NOUN = {

@@ -4,7 +4,7 @@ import { Card } from "../components.jsx";
 import { dmFilterWarnings, DEFAULT_DATA_MODEL } from "../../splunk/spl.js";
 import { p99Help, optionsWith, CAP_OUTLIER_OFF } from "../triage.js";
 import { GROUPS, checkSettingsForm, refusedText, engineRefusal, settingsFields, savedElsewhereNote, SAVED_ELSEWHERE_ID, SETTINGS_SAME,
-  settingsToSave, pendingFields, sourceErrors } from "../settingsform.js";
+  settingsToSave, pendingFields, sourceErrors, CAMPAIGN_FIELDS, formCfg, clearHistoryQuestion } from "../settingsform.js";
 import { savedElsewhere } from "../drafts.js";
 import { useDraft } from "../usedraft.js";
 
@@ -19,7 +19,7 @@ const SOURCES = [
 ];
 
 export function SettingsView() {
-  const { engine, env, status, setStatus, refresh, refuseBusy, toast, drafts } = useContext(Ctx);
+  const { engine, env, status, setStatus, refresh, refuseBusy, toast, drafts, focus, setFocus } = useContext(Ctx);
   // The fields, filled from the stored config and settings (settingsform.js settingsFields): a field not edited follows them
   // (a refresh, another tab's save the engine took over); an edited one keeps what was typed until Save or Reset to
   // defaults (drafts.js), also while another view is shown: the draft is kept in drafts.current.settings (app.jsx unmounts
@@ -31,7 +31,7 @@ export function SettingsView() {
   // kept at each render, not in an effect: a tab chosen right after a keystroke unmounts the view before its effects run
   drafts.current.settings = draft;
   const v = draft.values;
-  const cfg = Object.fromEntries(GROUPS.flatMap(([, , fields]) => fields.map(([k]) => [k, v[k]])));
+  const cfg = formCfg(v);
   const nets = v.internal_nets, baseSearch = v.baseSearch, sliceEvents = v.sliceEvents;
   // as typed (a data model field emptied stays empty while it is edited; a save fills the default in)
   const src = { source: v.source, dataModel: v.dataModel, dmFilter: v.dmFilter, dmSummariesOnly: v.dmSummariesOnly };
@@ -51,6 +51,28 @@ export function SettingsView() {
     const keep = Object.keys(refused).filter((k) => marks[k]);
     if (keep.length < Object.keys(refused).length) setRefused(Object.fromEntries(keep.map((k) => [k, true])));
   }, [live]);
+  // a field another view asked to open (Campaigns → Approve a source…: the line it added is at the end): focused once, with
+  // the caret after the text
+  useEffect(() => {
+    const k = focus?.settingsField;
+    if (!k) return;
+    setFocus((f) => ({ ...f, settingsField: null }));
+    const el = document.getElementById(`fp-set-${k}`);
+    if (!el) return;
+    el.focus();
+    try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* not a text field */ }
+    el.scrollIntoView?.({ block: "center" });
+  }, [focus?.settingsField]);
+  // Clear campaign history…: the numbers for its question are read when it is pressed
+  const clearHistory = async () => {
+    if (refuseBusy()) return;
+    let h = {};
+    try { h = (await engine.call("campaigns", { scope: "days", summary: true })).history || {}; } catch (e) { toast(e.message, "error"); return; }
+    if (!confirm(clearHistoryQuestion(h))) return;
+    try { await engine.call("clear", { what: "campaigns" }); } catch (e) { toast(e.message, "error"); return; }
+    await refresh();
+    toast("Campaign history cleared");
+  };
   // A field is a div holding a label element (for=) with the label alone, so the input's name is the label: the note and the help
   // beside it are its description (aria-describedby), never part of the name. The refusal itself is announced once, by the
   // toast (role=alert); the note has no live role, so editing a refused field (its note follows the value) announces nothing.
@@ -62,6 +84,33 @@ export function SettingsView() {
   };
   // the note beside a marked field (a function, not a component: a component made here would be a new one each render)
   const markNote = (k) => (marks[k] ? <span id={`fp-set-${k}-err`} class="fp-small fp-errtext">{marks[k].note}</span> : null);
+  // one field of a card, GROUPS' or the Campaigns card's (settingsform.js), also a function: its value is the form's (cfg holds
+  // the config fields; a setting, as Keep a campaign history, is read from the form's values)
+  const fieldBox = ([k, label, text, type, o]) => {
+    // a setting for sessions cut with a session cap: without the cap chosen above (saved or not) it stays editable,
+    // since a stored run or a file cut with the cap still uses it, and its help says so
+    const capOff = !!o.needsCap && Number(cfg.session_cap) === 0;
+    const help = text + p99Help(status.tune, k) + (capOff ? CAP_OUTLIER_OFF : "");
+    const helpText = <span id={`fp-set-${k}-help`} class="fp-small" style={{ color: "var(--text-tertiary)" }}>{help}</span>;
+    return type === "checkbox" ? (
+      <div class="fp-field" key={k} title={help}>
+        <label class="fp-check"><input type="checkbox" checked={!!(o.setting ? v[k] : cfg[k])} onChange={(e) => edit(k, e.target.checked)} {...field(k)} /> {label}</label>
+        {helpText}
+      </div>
+    ) : (
+      <div class="fp-field" key={k} title={help}>
+        <label for={`fp-set-${k}`}>{label}</label>
+        {type === "select" ? (
+          <select value={cfg[k]} onChange={(e) => edit(k, e.target.value)} {...field(k)}>{optionsWith(o.options, cfg[k]).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        ) : type === "optional" ? (
+          <input type="number" class="fp-hinted" min={o.min} max={o.max} step={o.step || 1} value={cfg[k] ?? ""} placeholder="same as OUTLIER"
+                 onInput={(e) => edit(k, e.target.value)} {...field(k)} />
+        ) : <input type="number" min={o.min} max={o.max} step={o.step || 1} value={cfg[k]} onInput={(e) => edit(k, e.target.value)} {...field(k)} />}
+        {markNote(k)}
+        {helpText}
+      </div>
+    );
+  };
 
   const save = async () => {
     // settingsform.js settingsToSave: the form's checks, and only the values changed on this page (another tab's save since
@@ -147,32 +196,7 @@ export function SettingsView() {
       </Card>
       {GROUPS.map(([title, sub, fields]) => (
         <Card key={title} title={title} sub={sub}>
-          <div class="fp-grid cols-3">
-            {fields.map(([k, label, text, type, o]) => {
-              // a setting for sessions cut with a session cap: without the cap chosen above (saved or not) it stays editable,
-              // since a stored run or a file cut with the cap still uses it, and its help says so
-              const capOff = !!o.needsCap && Number(cfg.session_cap) === 0;
-              const help = text + p99Help(status.tune, k) + (capOff ? CAP_OUTLIER_OFF : "");
-              const helpText = <span id={`fp-set-${k}-help`} class="fp-small" style={{ color: "var(--text-tertiary)" }}>{help}</span>;
-              return type === "checkbox" ? (
-                <div class="fp-field" key={k} title={help}>
-                  <label class="fp-check"><input type="checkbox" checked={!!cfg[k]} onChange={(e) => edit(k, e.target.checked)} {...field(k)} /> {label}</label>
-                  {helpText}
-                </div>
-              ) : (
-              <div class="fp-field" key={k} title={help}>
-                <label for={`fp-set-${k}`}>{label}</label>
-                {type === "select" ? (
-                  <select value={cfg[k]} onChange={(e) => edit(k, e.target.value)} {...field(k)}>{optionsWith(o.options, cfg[k]).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-                ) : type === "optional" ? (
-                  <input type="number" class="fp-hinted" min={o.min} max={o.max} step={o.step || 1} value={cfg[k] ?? ""} placeholder="same as OUTLIER"
-                         onInput={(e) => edit(k, e.target.value)} {...field(k)} />
-                ) : <input type="number" min={o.min} max={o.max} step={o.step || 1} value={cfg[k]} onInput={(e) => edit(k, e.target.value)} {...field(k)} />}
-                {markNote(k)}
-                {helpText}
-              </div>
-            ); })}
-          </div>
+          <div class="fp-grid cols-3">{fields.map(fieldBox)}</div>
         </Card>
       ))}
       <Card title="Approved sources and asset roles" sub="Annotations only: they never change signals or scores, and take effect on the next run or re-score.">
@@ -190,6 +214,13 @@ export function SettingsView() {
             {markNote("asset_roles")}
             <span id="fp-set-asset_roles-help" class="fp-small" style={{ color: "var(--text-tertiary)" }}>One entry per line: CIDR, role, e.g. <span class="fp-mono">10.30.0.0/16, server</span>. The most specific range wins.</span>
           </div>
+        </div>
+      </Card>
+      <Card title="Campaigns" sub="Campaigns link flagged sessions within a run and, with the history kept, across days. Display only: they change no assessment.">
+        <div class="fp-grid cols-3">{CAMPAIGN_FIELDS.map(fieldBox)}</div>
+        <div class="fp-row" style={{ marginTop: "10px" }}>
+          <button class="fp-btn" type="button" onClick={clearHistory}>Clear campaign history…</button>
+          <span class="fp-small" style={{ color: "var(--text-tertiary)" }}>Saving a change of the days, the similarity or the approved sources links the kept history again at once.</span>
         </div>
       </Card>
       {elsewhere.length > 0 && <div class="fp-row" style={{ alignItems: "flex-start" }}>

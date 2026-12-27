@@ -6,6 +6,7 @@ import { internalNet } from "../engine/net.js";
 import { BLOCKED_HELP, SESSION_CAP_HELP, SESSION_CAP_OPTIONS, RARE_PEER_HELP, AUTH_REPEAT_HELP, CAP_OUTLIER_HELP, capName } from "./triage.js";
 import { sameNumber, followStored } from "./drafts.js";
 import { validateSource, DEFAULT_DATA_MODEL } from "../splunk/spl.js";
+import { fmtNum } from "./format.js";
 
 // [key, label, help, type, {min, max, step}]; type "optional" is a number that may be left empty (null)
 export const GROUPS = [
@@ -44,6 +45,27 @@ export const GROUPS = [
   ]],
 ];
 
+// The Campaigns card (spec 2.11): [key, label, help, type, {min, max, step, setting}]; setting: an engine setting, not a config key
+export const CAMPAIGN_FIELDS = [
+  ["campaignHistory", "Keep a campaign history in this browser", "Flagged sessions of each analysis are kept for linking across days "
+    + "(no aggregates, no edges). Not carried in baseline bundles.", "checkbox", { setting: true }],
+  ["campaign_history_days", "Days of history", "Counted in data time: back from the newest data analysed, not today's date.", "number", { min: 1, max: 365, step: 1 }],
+  ["campaign_similarity", "Link similar sessions", "Two flagged sessions that share a pattern, on the same baseline, are linked when their "
+    + "cosine similarity is at least this. Exact links (same CLUSTER, shared address, same source IP and pattern) do not depend on it.",
+  "number", { min: 0, max: 1, step: 0.01 }],
+];
+/**
+ * Clear campaign history…'s question (Settings and the Campaigns tab), from the campaigns RPC's history numbers (the stored
+ * history's, also while the history is off: it deletes them all the same); a history a newer version wrote cannot be counted.
+ */
+export function clearHistoryQuestion(h) {
+  if (h?.newer) return "Delete the campaign history kept in this browser? A newer FortiPrint version wrote it, so its days and sessions cannot be counted here.";
+  const d = h?.days || 0, n = h?.sessions || 0;
+  return `Delete the campaign history kept in this browser (${fmtNum(d)} day${d === 1 ? "" : "s"}, ${fmtNum(n)} session${n === 1 ? "" : "s"})?`;
+}
+/** The Campaigns card's config keys (numbers), as the form's detection fields are read and saved. */
+export const CAMPAIGN_CFG_KEYS = CAMPAIGN_FIELDS.filter(([, , , , o]) => !o.setting).map(([k]) => k);
+
 /** Every field the form shows, by key, with the label it shows (the Data source card's and the lists' fields included). */
 export const FIELD_LABEL = Object.freeze({
   sliceEvents: "Events per Splunk search job",
@@ -51,7 +73,12 @@ export const FIELD_LABEL = Object.freeze({
   ...Object.fromEntries(GROUPS.flatMap(([, , fields]) => fields.map(([k, label]) => [k, label]))),
   approved_sources: "Approved sources",
   asset_roles: "Asset roles",
+  ...Object.fromEntries(CAMPAIGN_FIELDS.map(([k, label]) => [k, label])),
 });
+
+/** The config fields of the form's values ({key: value}): the detection fields' and the Campaigns card's numbers. */
+export const formCfg = (values) => Object.fromEntries([...GROUPS.flatMap(([, , fields]) => fields.map(([k]) => k)), ...CAMPAIGN_CFG_KEYS]
+  .map((k) => [k, values[k]]));
 const ORDER = Object.keys(FIELD_LABEL);
 const blank = (v) => String(v ?? "").trim() === "";
 
@@ -85,9 +112,11 @@ function problem(key, text) {
 export function checkSettingsForm({ cfg = {}, nets = "", sliceEvents, approved = "", roles = "" }, base = {}) {
   const problems = [];
   const out = {};
-  for (const [, , fields] of GROUPS) {
+  for (const [, , fields] of [...GROUPS, [null, null, CAMPAIGN_FIELDS.filter(([, , , , o]) => !o.setting)]]) {
     for (const [k, label, , type, o] of fields) {
       const v = cfg[k];
+      // (a form given only some fields, a test's: the others keep the stored values)
+      if (v === undefined && CAMPAIGN_CFG_KEYS.includes(k)) { out[k] = base[k]; continue; }
       if (type === "optional") out[k] = blank(v) ? null : Number(v);
       else if (type === "number" || o?.numeric) {
         if (blank(v)) { problems.push(problem(k, `${label} must be filled in`)); out[k] = base[k]; } else out[k] = Number(v);
@@ -197,7 +226,7 @@ export function sourceErrors(x, only = null) {
  * summaries only (shown for tstats alone) under data model events.
  */
 export function settingsToSave(values, st) {
-  const cfg = Object.fromEntries(GROUPS.flatMap(([, , fields]) => fields.map(([k]) => [k, values[k]])));
+  const cfg = formCfg(values);
   const checked = checkSettingsForm({ cfg, nets: values.internal_nets, sliceEvents: values.sliceEvents, approved: values.approved_sources,
     roles: values.asset_roles }, st.cfg);
   const raw = values.source === "raw", stored = pickSource(st.settings);
@@ -209,6 +238,8 @@ export function settingsToSave(values, st) {
     settings: changedOnly({
       baseSearch: raw ? String(values.baseSearch ?? "").trim() || "`fortiprint_traffic`" : st.settings.baseSearch, sliceEvents: checked.slice,
       source: values.source, dataModel: dm.dataModel, dmFilter: dm.dmFilter, dmSummariesOnly: !!dm.dmSummariesOnly,
+      // Keep a campaign history: on unless turned off (a stored record from before 0.5.0 has no such key, and reads as on)
+      ...((values.campaignHistory !== false) === (st.settings.campaignHistory !== false) ? {} : { campaignHistory: values.campaignHistory !== false }),
     }, st.settings),
   };
 }
@@ -240,7 +271,8 @@ export function settingsFields(cfg, settings) {
   const f = {};
   for (const [, , fields] of GROUPS) for (const [k] of fields) f[k] = cfg[k];
   return { ...f, internal_nets: (cfg.internal_nets || []).join("\n"), sliceEvents: settings.sliceEvents, baseSearch: settings.baseSearch,
-           ...pickSource(settings), approved_sources: formatApprovedSources(cfg.approved_sources), asset_roles: formatAssetRoles(cfg.asset_roles) };
+           ...pickSource(settings), approved_sources: formatApprovedSources(cfg.approved_sources), asset_roles: formatAssetRoles(cfg.asset_roles),
+           campaignHistory: settings.campaignHistory !== false, campaign_history_days: cfg.campaign_history_days, campaign_similarity: cfg.campaign_similarity };
 }
 
 /**
@@ -249,7 +281,7 @@ export function settingsFields(cfg, settings) {
  */
 export const SETTINGS_SAME = Object.freeze(Object.fromEntries([
   ...GROUPS.flatMap(([, , fields]) => fields.filter(([, , , type, o]) => type === "number" || type === "optional" || o?.numeric).map(([k]) => k)),
-  "sliceEvents",
+  "sliceEvents", ...CAMPAIGN_CFG_KEYS,
 ].map((k) => [k, sameNumber])));
 
 /** The labels of every field of the form, the data source card's included. */
