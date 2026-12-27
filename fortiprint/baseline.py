@@ -61,6 +61,11 @@ class ProfileStore:
             return 0
         return len(srcs) - (1 if exclude in srcs else 0)
 
+    def popularity_map(self, addresses) -> dict[str, int]:
+        """{address: peer_popularity(address)} with no exclude: the baseline popularity snapshot a run takes before
+        detection (campaigns, spec 3.14; popularityMap in profiles.js)."""
+        return {d: len(self.peer_sources.get(d, ())) for d in addresses}
+
     def has_peer(self, dst: str) -> bool:
         """Did any baseline source have permitted traffic to dst?"""
         return dst in self.peer_sources

@@ -4,12 +4,24 @@ import { Card, Tile, Empty, DataTable, Seg, TypeBadges } from "../components.jsx
 import { Chart, timelineOption, histogramOption, rankedBarsOption, heatmapOption } from "../charts.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtWhen, fmtDur } from "../format.js";
 import { LEGACY_RUN_BANNER, isLegacyRun, runMarkPhrase, analystValidation, ratePct, outlierTileNote, runCapThreshold, timelineThresholdKeys, sigLabel } from "../triage.js";
+import { reasonText, runAge } from "../triage.js";
 
 const CLUSTER_SUB = "Near-identical sessions from different source IPs: consistent with automation, sanctioned or not (deployment, "
   + "backup, monitoring, or a worm or bot); the operator cannot be determined from firewall logs.";
 const VALIDATION_SUB = "Your dispositions for this run's anomalies, stored in this browser. Confirmed rate = true positives ÷ (true "
   + "positives + false positives + expected). Still unknown = (unknown + not reviewed) ÷ anomalies. Expected marks activity that was "
   + "correctly assessed but is authorised, such as an approved scanner.";
+
+/**
+ * The Campaigns tile (spec 2.7, WP4): the run's campaigns that are not cluster-only (a cluster-only one is the CLUSTER
+ * groups tile's group again), the cluster-only ones in the note; "–" and the reason for a run made before 0.5.0.
+ */
+export function campaignTile(run) {
+  const list = Array.isArray(run?.campaigns?.campaigns) ? run.campaigns.campaigns : null;
+  if (!list) return { value: "–", note: reasonText(runAge(run) || "before_050") };
+  const clusterOnly = list.filter((c) => c?.cluster_only === true).length;
+  return { value: fmtNum(list.length - clusterOnly), note: clusterOnly ? `+${fmtNum(clusterOnly)} cluster only` : "in this run" };
+}
 
 /** One "Analyst validation" table: first column {name}, then the disposition counts and the two rates. */
 function ValidationTable({ name, rows }) {
@@ -111,6 +123,7 @@ export function OverviewView() {
         <Tile label="OUTLIER" value={fmtNum(s.outliers)} note={outlierTileNote(run)} />
         <Tile label="CLUSTER groups" value={fmtNum(s.clusters)} note={`≥ ${status.cfg.cluster_min_hosts} source IPs at ≥ ${s.thresholds.cluster}`} />
         <Tile label="Source IPs affected" value={fmtNum(s.hosts)} note={`of ${fmtNum(derived.hosts.length)} active`} />
+        <Tile label="Campaigns" {...campaignTile(run)} title="Flagged sessions of this run linked into campaigns: open the Campaigns tab" onClick={() => setTab("campaigns")} />
         <Tile label="Baseline" value={fmtNum(status.baseline.sessions)} note={`${fmtNum(status.baseline.hosts)} source IP profiles${s.learned ? ` · +${s.learned} learned` : ""}`} />
       </div>
 

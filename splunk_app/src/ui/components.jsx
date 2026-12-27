@@ -7,6 +7,7 @@ import {
   textOf, numberOf, labelIn, panelDoc, neighbourView, triageView, legacyTriageView,
   listedView, NOT_FLAGGED_SESSION,
 } from "./triage.js";
+import { campaignPhrase } from "../engine/campaigns.js";
 
 export { LEVEL, EXEC_SHORT, QUALITY, BLOCKED_HELP };
 
@@ -542,7 +543,12 @@ export function ListedPatterns({ listed, doc }) {
   );
 }
 
-export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, onShowSource = null, cfg, legacy = false, dispositions = null, actions = null, future = null }) {
+/** The session panel's Campaign line (spec 2.6, WP4): "Part of R2: 4 source IPs share 185.220.101.47"; null without one. */
+export function campaignLine(c) {
+  return c && typeof c.id === "string" && c.id ? `Part of ${c.id}: ${campaignPhrase(c)}` : null;
+}
+
+export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, onShowSource = null, onShowCampaign = null, cfg, legacy = false, dispositions = null, actions = null, future = null }) {
   if (!detail) return <Empty title="Select a session">Pick a row to see its fingerprint, key signals and nearest baseline sessions.</Empty>;
   const { doc, anomaly, neighbours, spl, collection, clusterEvidence } = detail;
   const raw = anomaly?.analysis || doc?.analysis;
@@ -556,6 +562,7 @@ export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, 
   const cell = (v, f = (x) => x) => (numberOf(v) === null ? "–" : f(v));
   // a cap-boundary session of the run: which OUTLIER threshold it was compared with
   const capLine = capBoundaryLine(doc, detail.thresholds);
+  const campLine = old ? null : campaignLine(anomaly?.campaign);
   return (
     <div>
       <div class="fp-card-head">
@@ -577,6 +584,8 @@ export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, 
           {capLine && <div class="fp-small fp-muted">{capLine}</div>}</dd></>}
         {doc.nn_score !== undefined && <><dt>NN similarity</dt><dd>{fmtScore(doc.nn_score)} (own history {fmtScore(doc.own_history_score)})</dd></>}
         {anomaly?.cluster && <><dt>Cluster</dt><dd>{clusterLine(anomaly.cluster, clusterEvidence)}</dd></>}
+        {campLine && <><dt>Campaign</dt><dd>{onShowCampaign
+          ? <button type="button" class="fp-link" onClick={() => onShowCampaign(anomaly.campaign.id)}>{campLine}</button> : campLine}</dd></>}
       </dl>
       {a && (isLegacyAnalysis(a) ? <LegacyTriage a={a} /> : <Triage a={a} />)}
       {!anomaly && collection === "live" && <ListedPatterns listed={detail.listed} doc={doc} />}

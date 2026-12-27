@@ -321,3 +321,59 @@ export function sourceActivityOption({ activity, firstFlagged = null, firstListe
     ],
   };
 }
+
+// ---- Campaigns (spec 2.4; WP4): the timeline ----
+/**
+ * The words of a timeline cell's state (the tooltip, the Table view, the aria label). A lane counts its campaign's
+ * sessions only: "analysed" means its source IPs had analysed sessions in the bucket, none of them in this campaign (one
+ * may be flagged and in no campaign, or in another one).
+ */
+export const CELL_WORDS = { flagged: "flagged", analysed: "analysed, none in this campaign", none: "no analysed session" };
+/**
+ * The ink of a flagged cell's count on its fill (--serious, the same in both themes): dark in both themes (the light
+ * theme's text colour, the dark theme's surface), as white on it is 2.46:1, under WCAG AA's 4.5:1 for 11 px text.
+ */
+export const flaggedInk = (t) => (t.dark ? t.surface : t.text);
+/** The hatching of a "–" cell (no session of the lane's source IPs analysed in the bucket). */
+export const NONE_DECAL = { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [2, 3], rotation: -Math.PI / 4 };
+/**
+ * The campaigns' timeline (ECharts option): x = the run's time buckets (hours, or UTC days for a longer run), y = the lanes
+ * (campaigns, or a campaign's source IPs) as given, a cell per bucket and lane in one of three states that differ by more
+ * than colour: flagged (filled, its count as label in dark ink, flaggedInk), analysed, none in this campaign (outlined, no
+ * fill, label "0") and "–" (no analysed session of the lane's source IPs: a dash label and a hatched decal). A series per
+ * state, so the legend names them. lanes: [{label, cells: [{t, state, n}]}]; buckets: bucket starts (seconds); unit: their
+ * length; t: themeVars().
+ */
+export function campaignTimelineOption({ lanes, buckets, unit, t }) {
+  const xs = buckets.map((b) => utcLabel(b * 1000, unit));
+  const ys = lanes.map((l) => l.label);
+  const data = { flagged: [], analysed: [], none: [] };
+  lanes.forEach((l, y) => l.cells.forEach((c, x) => data[c.state]?.push({ value: [x, y, c.n ?? 0], state: c.state })));
+  const cell = (name, state, itemStyle, label) => ({
+    name, type: "heatmap", data: data[state], itemStyle, label: { show: true, fontSize: 11, ...label },
+    emphasis: { itemStyle: { borderColor: t.text, borderWidth: 2 } },
+  });
+  return {
+    animation: false,
+    legend: { top: 0, textStyle: { color: t.text2, fontSize: 11 }, itemWidth: 14, itemHeight: 10 },
+    grid: { left: 8, right: 16, top: 30, bottom: 8, containLabel: true },
+    tooltip: { ...tooltipBase(t), trigger: "item", formatter: (p) => {
+      const [x, y, n] = p.value;
+      const st = p.data?.state;
+      return `${esc(ys[y])}<br/><span style="color:${t.text2}">${esc(xs[x])} UTC</span><br/>${st === "flagged" ? `<b>${esc(n)}</b> flagged session${n === 1 ? "" : "s"}` : esc(CELL_WORDS[st] || "")}`;
+    } },
+    xAxis: { type: "category", data: xs, ...axisCommon(t), axisLabel: { color: t.text2, fontSize: 11, rotate: xs.length > 12 ? 30 : 0 }, splitArea: { show: false } },
+    yAxis: { type: "category", data: ys, inverse: true, ...axisCommon(t), axisLabel: { color: t.text2, fontSize: 11 } },
+    // a heatmap is drawn with a visualMap (ECharts asks for one outside production builds): a hidden one that maps every
+    // cell to full opacity, so each state keeps its own style
+    visualMap: { show: false, type: "continuous", min: 0, max: 1, dimension: 2, seriesIndex: [0, 1, 2], inRange: { opacity: 1 }, outOfRange: { opacity: 1 } },
+    series: [
+      cell(CELL_WORDS.flagged, "flagged", { color: t.serious, borderColor: t.surface, borderWidth: 2, borderRadius: 3 },
+           { color: flaggedInk(t), fontWeight: "bold", formatter: (p) => String(p.value[2]) }),
+      cell(CELL_WORDS.analysed, "analysed", { color: t.surface, borderColor: t.text2, borderWidth: 1, borderRadius: 3 },
+           { color: t.text2, formatter: () => "0" }),
+      cell(CELL_WORDS.none, "none", { color: t.surface, borderColor: t.grid, borderWidth: 1, borderRadius: 3, decal: { ...NONE_DECAL, color: t.grid } },
+           { color: t.text2, formatter: () => "–" }),
+    ],
+  };
+}

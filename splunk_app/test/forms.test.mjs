@@ -531,7 +531,7 @@ test("page: an unsaved Settings edit is kept while another tab of the page is sh
   // named by their labels)
   assert.equal(accessibleName(page.tab("Settings")), "Settings (unsaved changes)");
   assert.deepEqual(findAll(page.root, (el) => el.getAttribute("role") === "tab").map(accessibleName),
-    ["Overview", "Anomalies", "Patterns", "Threat IPs", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings (unsaved changes)"]);
+    ["Overview", "Anomalies", "Patterns", "Campaigns", "Threat IPs", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings (unsaved changes)"]);
   await page.open("Settings");
   assert.deepEqual([minFlows().value, cluster().value], ["7", "0.96"]);
   assert.ok(!marked(), "no mark on the tab shown");
@@ -659,9 +659,9 @@ test("page: Analyse goes to Overview only from Data & baseline, from every other
   // every tab of the page, as its tab bar lists them: one opened while detection runs is kept when it ends (its view shown,
   // not Overview's); from Data & baseline itself, Analyse goes on to Overview
   const labels = findAll(page.root, (el) => el.getAttribute("role") === "tab").map((el) => el.textContent.replace(/\d+$/, "").replace(" (unsaved changes)", ""));
-  assert.deepEqual(labels, ["Overview", "Anomalies", "Patterns", "Threat IPs", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings"]);
+  assert.deepEqual(labels, ["Overview", "Anomalies", "Patterns", "Campaigns", "Threat IPs", "Destinations", "Network graph", "Embedding map", "Vector DB", "Data & baseline", "Settings"]);
   // what each tab shows (app.jsx; the chart views are placeholders here)
-  const VIEW = { Overview: "overview", Patterns: "patterns", "Threat IPs": "threats", Destinations: "destinations", "Network graph": "graph", "Embedding map": "map", "Vector DB": "vdb" };
+  const VIEW = { Overview: "overview", Patterns: "patterns", Campaigns: "campaigns", "Threat IPs": "threats", Destinations: "destinations", "Network graph": "graph", "Embedding map": "map", "Vector DB": "vdb" };
   const shows = (label) => (VIEW[label] ? !!find(page.root, (el) => el.getAttribute("data-view") === VIEW[label])
     : label === "Anomalies" ? !!find(page.root, (el) => el.localName === "h2" && el.textContent === "Anomalies (3)")
     : label === "Settings" ? !!page.field("fp-set-min_flows") : !!page.button("Analyse"));
@@ -4038,6 +4038,11 @@ test("Threat IPs scope (user answer 4): Internal / External / All, All by defaul
   assert.deepEqual(cells.slice(5, 9), ["7 / 3", "0", "2", "2"]);
   assert.equal(cells[10], "outside the baseline's scope");
   assert.ok(cells[2].includes("external"));
+  // Seen: first and last date-time, each one unbreakable line (WP3c-R1: beside the panel the table is drawn at its
+  // narrowest, and a date-time broken at every space made each row five lines tall; npm run check:layout measures it)
+  const seenParts = findAll(cellsOf(srcRow(page, "198.51.100.7"))[9], (el) => el.localName === "span" && hasClass(el, "fp-block"));
+  assert.deepEqual(seenParts.map((el) => [hasClass(el, "fp-nw"), /^(to )?\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ$/.test(el.textContent)]), [[true, true], [true, true]]);
+  assert.ok(seenParts[1].textContent.startsWith("to "));
   // the inbound columns are sorted by the worker too, each in the order of its figures (desc, then asc; a tie keeps the
   // default order: 198.51.100.7 first, 10 analysed flows to QSRC's 6). 198.51.100.7: 7 permitted, 0 after a block, 2
   // internal targets, 2 services, first seen on the first day; QSRC: 6, 0, 1, 1, the second day

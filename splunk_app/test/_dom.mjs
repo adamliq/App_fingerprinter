@@ -307,12 +307,12 @@ export async function choose(el, value) {
 // are; views: [...] keeps those named as they are
 // too (with charts: "stub"; the Network graph's sigma.js renderer then throws as without WebGL2, so the view shows its
 // layout's counts and its "needs WebGL2" box)
-const STUB_VIEWS = { overview: "OverviewView", patterns: "PatternsView", threats: "ThreatsView", destinations: "DestinationsView", graph: "GraphView",
+const STUB_VIEWS = { overview: "OverviewView", patterns: "PatternsView", campaigns: "CampaignsView", threats: "ThreatsView", destinations: "DestinationsView", graph: "GraphView",
                      map: "MapView", vdb: "VectorDbView" };
 const viewStubs = (real = []) => ({
   name: "fortiprint-test-view-stubs",
   setup(b) {
-    b.onResolve({ filter: /^\.\/views\/(overview|patterns|threats|destinations|graph|map|vdb)\.jsx$/ }, (a) => {
+    b.onResolve({ filter: /^\.\/views\/(overview|patterns|campaigns|threats|destinations|graph|map|vdb)\.jsx$/ }, (a) => {
       const view = a.path.match(/views\/(\w+)\.jsx$/)[1];
       return a.importer.endsWith("app.jsx") && !real.includes(view) ? { path: view, namespace: "fp-stub" } : undefined;
     });

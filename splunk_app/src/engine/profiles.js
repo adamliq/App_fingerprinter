@@ -46,6 +46,16 @@ export class ProfileStore {
     return s.size - (s.has(exclude) ? 1 : 0);
   }
 
+  /**
+   * {address: peerPopularity(address)} with no exclude: the baseline popularity snapshot a run takes before detection
+   * (campaigns, spec 3.14; popularity_map in baseline.py).
+   */
+  popularityMap(addresses) {
+    const out = {};
+    for (const d of addresses) out[d] = this.peerSources.get(d)?.size || 0;
+    return out;
+  }
+
   /** Did any baseline source have permitted traffic to dst? */
   hasPeer(dst) { return this.peerSources.has(dst); }
 

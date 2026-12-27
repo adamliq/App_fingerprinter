@@ -4,6 +4,7 @@ import { fmtNum, fmtWhen } from "./format.js";
 import { OverviewView } from "./views/overview.jsx";
 import { AnomaliesView } from "./views/anomalies.jsx";
 import { PatternsView } from "./views/patterns.jsx";
+import { CampaignsView } from "./views/campaigns.jsx";
 import { ThreatsView } from "./views/threats.jsx";
 import { DestinationsView } from "./views/destinations.jsx";
 import { GraphView } from "./views/graph.jsx";
@@ -18,7 +19,8 @@ import { busyError, FINISHING, lateCancelText, QUICK_CALLS } from "./busy.js";
 export const Ctx = createContext(null);
 
 const TABS = [
-  ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["threats", "Threat IPs"], ["destinations", "Destinations"], ["graph", "Network graph"], ["map", "Embedding map"],
+  ["overview", "Overview"], ["anomalies", "Anomalies"], ["patterns", "Patterns"], ["campaigns", "Campaigns"], ["threats", "Threat IPs"], ["destinations", "Destinations"],
+  ["graph", "Network graph"], ["map", "Embedding map"],
   ["vdb", "Vector DB"], ["data", "Data & baseline"], ["settings", "Settings"],
 ];
 
@@ -67,8 +69,9 @@ export function App({ engine, env }) {
   const setTheme = useCallback((t) => { document.querySelector(".fp-root")?.setAttribute("data-theme", t); setThemeState(t); }, []);
   // what a view opens with, set by another view's navigation (ctx show* functions); the target view reads its field once and
   // clears it: session (Anomalies' panel), graphEntity (the Network graph: a source IP, or {entities, more, from} for a list),
-  // anomaliesFilter (Anomalies: {pattern} chip), pattern (Patterns' drill-down), source (Threat IPs' panel), threatsFilter
-  // (Threat IPs: {pattern} chip), campaign (Campaigns), destFilter (Destinations' filter text)
+  // anomaliesFilter (Anomalies: {pattern} or {campaign} chip), pattern (Patterns' drill-down), source (Threat IPs' panel),
+  // threatsFilter (Threat IPs: {pattern} or {campaign} chip), campaign (Campaigns: the campaign shown), destFilter
+  // (Destinations' filter text)
   const [focus, setFocus] = useState({ session: null, graphEntity: null, anomaliesFilter: null, pattern: null, source: null, threatsFilter: null,
                                        campaign: null, destFilter: null });
   const logs = useRef([]);
@@ -215,7 +218,7 @@ export function App({ engine, env }) {
   const nav = useMemo(() => ({
     showPattern: go("patterns", "pattern"), showSource: go("threats", "source"), showCampaign: go("campaigns", "campaign"),
     showDestinations: go("destinations", "destFilter"),
-    // Anomalies with a chip ({pattern: key}), Threat IPs with a chip ({pattern: key})
+    // Anomalies with a chip ({pattern: key} or {campaign: id}), Threat IPs with a chip ({pattern: key} or {campaign: id})
     showAnomalies: go("anomalies", "anomaliesFilter"), showThreats: go("threats", "threatsFilter"),
   }), []);
 
@@ -268,6 +271,7 @@ export function App({ engine, env }) {
             {tab === "overview" && <OverviewView />}
             {tab === "anomalies" && <AnomaliesView />}
             {tab === "patterns" && <PatternsView />}
+            {tab === "campaigns" && <CampaignsView />}
             {tab === "threats" && <ThreatsView />}
             {tab === "destinations" && <DestinationsView />}
             {tab === "graph" && <GraphView />}

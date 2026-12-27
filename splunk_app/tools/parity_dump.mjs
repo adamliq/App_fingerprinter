@@ -22,10 +22,14 @@
 // buildBaseline, tune with apply when asked, loadFiles, detect without learning) and writes {run, pattern_matches}: the
 // run (anomalies, results with their pattern keys, run.patterns) and the JSON run export's pattern_matches (its unflagged
 // sessions with a pattern in the Python report's shape, with the approval recorded at detection).
+//        node tools/parity_dump.mjs --campaigns <cases.json> <out.json>
+// With --campaigns, runs runCampaigns on each case of a campaigns vector file (tests/fixtures/campaigns: config, pop,
+// aggs, anomalies, vectors, and similar_max when the case sets the similarity cap) and writes per case {campaigns,
+// anomaly_campaigns}: run.campaigns and each anomaly's campaign field (null for none).
 import { readFileSync, writeFileSync } from "node:fs";
 import { ProfileStore, fingerprintAgg, HashingEmbedder, makeConfig, sessionize, aggregate, parseText, NetClassifier,
          edgeTable, edgeSequence, annotateAnomaly, heuristicAnalysis, SYSTEM_PROMPT, CONTEXT, IMPACT_SENTENCE,
-         AI_SENTENCE, validateKeys, cidrEntry, internalNet, buildBaseline, detect, tune } from "../src/engine/index.js";
+         AI_SENTENCE, validateKeys, cidrEntry, internalNet, buildBaseline, detect, tune, runCampaigns } from "../src/engine/index.js";
 import { SparseVectorStore } from "../src/vdb/sparse.js";
 
 if (process.argv[2] === "--cap") {
@@ -85,6 +89,17 @@ if (process.argv[2] === "--patterns") {
   const { run } = await host.call("detect", { learn: false });
   const exported = JSON.parse((await host.call("exportRun", { format: "json" })).text);
   writeFileSync(outPath, JSON.stringify({ run, pattern_matches: exported.pattern_matches }));
+  process.exit(0);
+}
+
+if (process.argv[2] === "--campaigns") {
+  const [casesPath, outPath] = process.argv.slice(3);
+  const { cases } = JSON.parse(readFileSync(casesPath, "utf8"));
+  writeFileSync(outPath, JSON.stringify(cases.map((c) => {
+    const anomalies = structuredClone(c.anomalies);
+    const campaigns = runCampaigns(anomalies, c.aggs, makeConfig(c.config), c.pop, structuredClone(c.vectors), { similarMax: c.similar_max });
+    return { campaigns, anomaly_campaigns: Object.fromEntries(anomalies.map((a) => [a.session_id, a.campaign ?? null])) };
+  })));
   process.exit(0);
 }
 

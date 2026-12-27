@@ -1092,7 +1092,7 @@ test("the worker run keeps results[].patterns, run.patterns and run.app_version;
   const row = run.patterns.rows.find((r) => r.key === "management_service_access");
   assert.deepEqual([row.flagged, row.not_flagged, row.not_flagged_approved, run.patterns.not_flagged_sessions], [0, 1, 1, 1]);
   const csv = parseCsvRows((await host.call("exportRun", { format: "csv" })).text);
-  assert.equal(RUN_CSV_COLUMNS.at(-1), "patterns_not_flagged");
+  assert.deepEqual(RUN_CSV_COLUMNS.slice(-2), ["patterns_not_flagged", "campaign"]);
   assert.deepEqual([csv[0].patterns, csv[0].patterns_not_flagged], ["", "new management-service access"]);
   const json = JSON.parse((await host.call("exportRun", { format: "json" })).text);
   assert.deepEqual(json.pattern_matches, [{ session_id: live.session_id, entity: "10.30.0.1", start: live.start, end: live.end,

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Synthetic FortiGate traffic at enterprise scale, for stress tests.
 //
-//   node stress/gen.mjs --day 2026-11-02 --hosts 2000 --events 5000000 --out day.log.gz [--attacks --truth truth.json]
+//   node stress/gen.mjs --day 2026-11-02 --hosts 2000 --events 5000000 --out day.log.gz [--attacks --truth truth.json] [--inbound]
 //
 // One UTC day of forward-traffic logs (key=value, like `fortiprint synth`):
 //  * workstations (75%): logon burst, office hours, optional lunch break (a new
@@ -20,16 +20,27 @@
 //   cluster  - four workstations at 03:00 running the same WinRM/SMB automation + C2 beacon
 //   admin    - workstation arriving at 14:00 straight into SSH/RDP/SQL admin work
 //   exfil    - workstation that logs on normally, then uploads ~2 GB to a new external host
+//
+// --inbound (opt-in, off by default: without it the output is byte for byte what it was) adds inbound traffic from
+// external source IPs, analysed only with Settings -> Sources "all". Its lines come after all others, from a random stream
+// of their own, so every other line is as without it. Without --attacks: the four clients of the published web service
+// (10.0.2.10:443), each in the morning (p 0.9) and the afternoon (p 0.7). With --attacks, instead of those: the inbound
+// scenarios (ground truth in --truth, "inbound"), and no other external source:
+//   (a) inbound_scan       - two new scanners sweeping admin ports over 150 and 100 internal hosts, almost all denied
+//   (b) inbound_bruteforce - RDP denied at the SSH bastion 10.0.5.22, then an SSH burst: denied, then permitted
+//   (c) inbound_returning  - two of the four clients come back (the other two do not, that day)
+//   (d) inbound_new_in_known_net - a new client in the /24 of a client of the other days
+// The same addresses as `fortiprint synth --inbound`; none is on the built-in threat-intel list.
 import { createWriteStream } from "node:fs";
 import { createGzip } from "node:zlib";
 import { parseArgs } from "node:util";
 
 const { values: o } = parseArgs({ options: {
   day: { type: "string" }, hosts: { type: "string", default: "2000" }, events: { type: "string", default: "5000000" },
-  seed: { type: "string", default: "fortiprint" }, attacks: { type: "boolean", default: false },
+  seed: { type: "string", default: "fortiprint" }, attacks: { type: "boolean", default: false }, inbound: { type: "boolean", default: false },
   out: { type: "string" }, truth: { type: "string" }, noise: { type: "string", default: "0.05" },
 } });
-if (!o.day || !o.out) { console.error("usage: gen.mjs --day YYYY-MM-DD --out file.log[.gz] [--hosts N] [--events N] [--attacks]"); process.exit(2); }
+if (!o.day || !o.out) { console.error("usage: gen.mjs --day YYYY-MM-DD --out file.log[.gz] [--hosts N] [--events N] [--attacks] [--inbound]"); process.exit(2); }
 const H = Number(o.hosts), E = Number(o.events), NOISE = Number(o.noise);
 const DAY0 = Date.parse(`${o.day}T00:00:00Z`) / 1000;
 const DAY = 86400;
@@ -113,30 +124,32 @@ async function flush(force = false) {
   buf = [];
   if (!ok) await new Promise((res) => sink.once("drain", res));
 }
-function line(ts, logid, src, dst, port, proto, action, sent, rcvd, dur, r) {
+// inbound: from the internet (wan1) to an internal host, through the inbound policy (--inbound)
+function line(ts, logid, src, dst, port, proto, action, sent, rcvd, dur, r, inbound = false) {
   const sod = Math.floor(ts - DAY0);
   const time = `${pad(Math.floor(sod / 3600))}:${pad(Math.floor(sod / 60) % 60)}:${pad(sod % 60)}`;
   const ext = !dst.startsWith("10.");
   const svc = SVC[`${port}/${proto}`] || `${proto === 17 ? "udp" : "tcp"}/${port}`;
+  const [srcintf, role, policy] = inbound ? ["wan1", "wan", 20] : ["port2", "lan", ext ? 1 : 5];
   buf.push(`date=${DATE} time=${time} eventtime=${Math.round(ts * 1e6)}000 tz="+0000" logid="${logid}" type="traffic" subtype="forward" level="notice" vd="root" `
-    + `srcip=${src} srcport=${r.int(49152, 65535)} srcintf="port2" srcintfrole="lan" dstip=${dst} dstport=${port} dstintf="${ext ? "wan1" : "port3"}" `
-    + `sessionid=${++sessid} proto=${proto} action="${action}" policyid=${ext ? 1 : 5} policytype="policy" service="${svc}" duration=${dur} `
+    + `srcip=${src} srcport=${r.int(49152, 65535)} srcintf="${srcintf}" srcintfrole="${role}" dstip=${dst} dstport=${port} dstintf="${ext ? "wan1" : "port3"}" `
+    + `sessionid=${++sessid} proto=${proto} action="${action}" policyid=${policy} policytype="policy" service="${svc}" duration=${dur} `
     + `sentbyte=${sent} rcvdbyte=${rcvd} sentpkt=${Math.max(1, Math.floor(sent / 500))} rcvdpkt=${Math.floor(rcvd / 1200)}`);
   lines++;
 }
 /** One flow (plus, sometimes, the statistics / start logs FortiOS writes for it). */
-function flow(r, ts, src, dst, port, proto = 6, { action, sent, rcvd, dur } = {}) {
+function flow(r, ts, src, dst, port, proto = 6, { action, sent, rcvd, dur, inbound = false } = {}) {
   if (ts < DAY0 || ts >= DAY0 + DAY) return;
   action ??= r() < 0.012 ? "deny" : proto === 17 && r() < 0.3 ? "accept" : "close";
   const blocked = action === "deny" || action === "timeout";
   sent ??= blocked ? 60 : r.int(200, 6000);
   rcvd ??= blocked ? 0 : r.int(300, 80000);
   dur ??= blocked ? 0 : r.int(0, 40);
-  line(ts, "0000000013", src, dst, port, proto, action, sent, rcvd, dur, r);
+  line(ts, "0000000013", src, dst, port, proto, action, sent, rcvd, dur, r, inbound);
   flows++;
   if (!blocked && r() < NOISE) {
-    if (r() < 0.6) line(Math.min(ts + 120, DAY0 + DAY - 0.001), "0000000020", src, dst, port, proto, "accept", Math.floor(sent / 2), Math.floor(rcvd / 2), 120, r);
-    else line(ts, "0000000013", src, dst, port, proto, "start", 0, 0, 0, r);
+    if (r() < 0.6) line(Math.min(ts + 120, DAY0 + DAY - 0.001), "0000000020", src, dst, port, proto, "accept", Math.floor(sent / 2), Math.floor(rcvd / 2), 120, r, inbound);
+    else line(ts, "0000000013", src, dst, port, proto, "start", 0, 0, 0, r, inbound);
   }
 }
 
@@ -252,6 +265,85 @@ function attacks() {
   return { skip: new Set([...of("admin"), ...of("exfil")]), quiet: new Set([...of("lateral"), ...of("cluster")]) };
 }
 
+// ---------------------------------------------------------------- inbound (opt-in: --inbound)
+const WEB = ["10.0.2.10", 443];      // published to the internet (an app server)
+const BASTION = "10.0.5.22";         // its SSH (22/tcp) is published too; nothing else is reachable from outside
+const INBOUND_CLIENTS = ["81.2.69.142", "81.2.69.160", "89.160.20.112", "89.160.20.128"];
+const INBOUND_RETURNING = ["81.2.69.142", "89.160.20.112"];          // (c)
+const INBOUND_KNOWN_NET = "81.2.69.192";                            // (d) new, in the /24 of a client of the other days
+const INBOUND_SCANNERS = ["175.16.199.37", "202.196.224.18"];        // (a) new
+const INBOUND_BRUTE = "216.160.83.61";                              // (b) new
+/** What one inbound scenario wrote: flows, denied and permitted flows (noise lines are not flows), internal hosts, services. */
+function tally() {
+  const t = { flows: 0, denied: 0, permitted: 0, targets: new Set(), services: new Set() };
+  t.add = (r, ts, src, dst, port, opt = {}) => {
+    if (ts < DAY0 || ts >= DAY0 + DAY) return;
+    flow(r, ts, src, dst, port, 6, { action: "close", ...opt, inbound: true });
+    t.flows++;
+    if (opt.action === "deny") t.denied++; else t.permitted++;
+    t.targets.add(dst); t.services.add(`${port}/tcp`);
+  };
+  t.truth = () => ({ flows: t.flows, denied: t.denied, permitted: t.permitted, targets: t.targets.size,
+                     services: [...t.services].sort((x, y) => parseInt(x, 10) - parseInt(y, 10)) });
+  return t;
+}
+/** An external client of the published web service: a few page loads, every flow permitted. */
+function webClient(r, src, t0, tl) {
+  let ts = t0;
+  for (let k = r.int(8, 16); k > 0; k--) { tl.add(r, ts, src, WEB[0], WEB[1], { sent: r.int(400, 3000), rcvd: r.int(2000, 90000), dur: r.int(0, 20) }); ts += r.uni(2, 40); }
+}
+function inboundScan(r, src, t0, targets, ports, gap) {
+  const t = tally();
+  let ts = t0;
+  for (const d of targets) for (const port of ports) {
+    if (d === BASTION && port === 22) t.add(r, ts, src, d, port, { sent: r.int(60, 200), rcvd: r.int(40, 400), dur: 0 });
+    else t.add(r, ts, src, d, port, { action: "deny" });
+    ts += r.uni(...gap);
+  }
+  return t.truth();
+}
+/** The day's inbound lines (after every other line); with --attacks the scenarios, returned for the truth. */
+function inbound() {
+  const r = rng(`${o.seed}:inbound:${o.day}`);
+  const h = (x) => DAY0 + x * 3600;
+  if (!o.attacks) { // each client in the morning (most days) and the afternoon (many days)
+    const any = tally(), came = [];
+    for (const src of INBOUND_CLIENTS) {
+      const was = any.flows;
+      if (r() < 0.9) webClient(r, src, h(r.uni(9, 11)), any);
+      if (r() < 0.7) webClient(r, src, h(r.uni(14, 17)), any);
+      if (any.flows > was) came.push(src);
+    }
+    return { clients: came, scenarios: [] };
+  }
+  const scenarios = [];
+  const at = (x) => `${pad(Math.floor(x))}:${pad(Math.round((x % 1) * 60))}`;
+  const internal = hosts.filter((x) => x.role !== "iot").map((x) => x.ip);
+  const sweep = [...r.sample(internal, 149), BASTION];
+  scenarios.push({ name: "inbound_scan", kind: "a", hosts: [INBOUND_SCANNERS[0]], at: at(1.2), baseline_class: "new",
+                   ...inboundScan(r, INBOUND_SCANNERS[0], h(1.2), sweep, [22, 3389], [0.02, 0.1]) });
+  const sweep2 = r.sample(hosts.filter((x) => x.role === "ws").map((x) => x.ip), 100);
+  scenarios.push({ name: "inbound_scan", kind: "a", hosts: [INBOUND_SCANNERS[1]], at: at(1 + 40 / 60), baseline_class: "new",
+                   ...inboundScan(r, INBOUND_SCANNERS[1], h(1 + 40 / 60), sweep2, [445, 5985], [0.5, 2]) });
+  { // (b) RDP (not published) denied 6 times, then SSH: denied 24 times, then permitted 10 times
+    const t = tally();
+    let ts = h(4 + 20 / 60);
+    for (let k = 0; k < 6; k++) { t.add(r, ts, INBOUND_BRUTE, BASTION, 3389, { action: "deny" }); ts += r.uni(2, 5); }
+    for (let k = 0; k < 34; k++) {
+      t.add(r, ts, INBOUND_BRUTE, BASTION, 22, k < 24 ? { action: "deny" } : { sent: r.int(2000, 4000), rcvd: r.int(2000, 5000), dur: r.int(3, 20) });
+      ts += r.uni(1, 4);
+    }
+    scenarios.push({ name: "inbound_bruteforce", kind: "b", hosts: [INBOUND_BRUTE], at: at(4 + 20 / 60), baseline_class: "new", ...t.truth(),
+                     permitted_after_block: { flows: 10, services: ["22/tcp"] } });
+  }
+  { const t = tally(); INBOUND_RETURNING.forEach((src, i) => webClient(r, src, h(9 + (10 + 25 * i) / 60), t));
+    scenarios.push({ name: "inbound_returning", kind: "c", hosts: INBOUND_RETURNING.slice(), at: at(9 + 10 / 60), baseline_class: "returning", ...t.truth() }); }
+  { const t = tally(); webClient(r, INBOUND_KNOWN_NET, h(10 + 5 / 60), t);
+    scenarios.push({ name: "inbound_new_in_known_net", kind: "d", hosts: [INBOUND_KNOWN_NET], at: at(10 + 5 / 60),
+                     known_net: `${INBOUND_KNOWN_NET.split(".").slice(0, 3).join(".")}.0/24`, baseline_class: "new_in_known_net", ...t.truth() }); }
+  return { clients: INBOUND_CLIENTS.slice(), scenarios };
+}
+
 // ---------------------------------------------------------------- main
 const t0 = Date.now();
 const profiles = hosts.map(profile);
@@ -267,8 +359,18 @@ for (let i = 0; i < hosts.length; i++) {
   else iot(h, p, r);
   await flush();
 }
+if (o.inbound) {
+  const before = lines;
+  const { clients, scenarios } = inbound();
+  truth.inbound = {
+    note: "external source IPs: analysed only with Sources all; baseline_class is each scenario's class against a baseline built with Sources all (one built with Sources internal: outside the baseline's scope)",
+    published: [{ host: WEB[0], service: `${WEB[1]}/tcp` }, { host: BASTION, service: "22/tcp" }],
+    clients: o.attacks ? INBOUND_RETURNING.slice() : clients, baseline_clients: INBOUND_CLIENTS.slice(), scenarios, lines: lines - before,
+  };
+}
 await flush(true);
 await new Promise((res) => { sink.end(); file.on("finish", res); });
 truth.lines = lines; truth.flows = flows;
 if (o.truth) (await import("node:fs")).writeFileSync(o.truth, JSON.stringify(truth, null, 1));
-console.error(`${o.day}: ${flows} flows, ${lines} lines (${H} hosts: ${nWs} workstations, ${nSrv} servers, ${nIot} IoT) in ${((Date.now() - t0) / 1000).toFixed(1)} s${o.attacks ? `; attacks on ${truth.attacks.map((a) => a.hosts.join("+")).join(", ")}` : ""}`);
+console.error(`${o.day}: ${flows} flows, ${lines} lines (${H} hosts: ${nWs} workstations, ${nSrv} servers, ${nIot} IoT) in ${((Date.now() - t0) / 1000).toFixed(1)} s${o.attacks ? `; attacks on ${truth.attacks.map((a) => a.hosts.join("+")).join(", ")}` : ""}`
+  + (o.inbound ? `; inbound (Sources all): ${truth.inbound.lines} lines from ${[...new Set([...truth.inbound.clients, ...truth.inbound.scenarios.flatMap((x) => x.hosts)])].join(", ")}` : ""));

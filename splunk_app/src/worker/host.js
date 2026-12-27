@@ -11,6 +11,7 @@ import {
   makeConfig, sanitizeConfigWithNotes, validateConfig, appliedThresholds, ProfileStore, fingerprintInOrder, fingerprintAgg, HashingEmbedder, detect, tune, analyseAll,
   parseText, sessionize, aggregate, NetClassifier, edgeTable, edgeSequence, buildPrompt, annotateAnomaly, FORMAT_VERSION, formatOf, pyRound, parseIP,
   cidrEntry, APP_VERSION, PATTERNS, notFlaggedMatches, patternMatches, LEVEL_RANK, CATALOGUE,
+  runCampaigns, popularitySnapshot, linkedBy, routineOnly, addrCompare, utcDay, linkWords, isFlagged, CAMPAIGN_SIMILAR_MAX,
 } from "../engine/index.js";
 import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
@@ -613,25 +614,28 @@ const PERCENTILES_MAX_DOCS = 20000;
 const PYTHON_PERCENTILES_NOTE = "Not available for imported Python baselines: their documents hold no measures. Build the baseline here to see them.";
 
 // The run export's CSV columns (one row per analysed session; the triage columns only for anomalies). patterns: the triage
-// pattern names of an anomaly; patterns_not_flagged: the pattern names of an unflagged session (listed, not assessed).
+// pattern names of an anomaly; patterns_not_flagged: the pattern names of an unflagged session (listed, not assessed);
+// campaign: the id of the anomaly's campaign in this run (R1, ...).
 export const RUN_CSV_COLUMNS = ["session_id", "entity", "start", "end", "types", "nn_score", "own_history_score", "cluster", "level", "score",
   "attack_label", "patterns", "execution", "execution_reasons", "evidence_quality", "impact", "ai_involvement", "disposition",
-  "disposition_note", "signals", "patterns_not_flagged"];
+  "disposition_note", "signals", "patterns_not_flagged", "campaign"];
 
 /**
  * The CSV columns of `run`'s export: RUN_CSV_COLUMNS, without patterns_not_flagged for a run that has no pattern data
  * (made before 0.5.0, no run.patterns), as the JSON export leaves its pattern_matches out: an empty cell in that column
- * always means "no pattern", never "not computed" (re-score the run to compute them).
+ * always means "no pattern", never "not computed" (re-score the run to compute them). Likewise without campaign for a run
+ * that has no campaigns (run.campaigns).
  */
 export function runCsvColumns(run) {
-  return run?.patterns ? RUN_CSV_COLUMNS : RUN_CSV_COLUMNS.filter((c) => c !== "patterns_not_flagged");
+  return RUN_CSV_COLUMNS.filter((c) => (c !== "patterns_not_flagged" || run?.patterns) && (c !== "campaign" || run?.campaigns));
 }
 
 /**
- * One CSV row of the run export: the result `r`, the triage `a` of its anomaly (null for normal sessions) and its
- * disposition `d`. A triage from an older version fills only attack_label, with its verdict.
+ * One CSV row of the run export: the result `r`, the triage `a` of its anomaly (null for normal sessions), its
+ * disposition `d` and the id of its campaign in the run (`camp`, null for none). A triage from an older version fills
+ * only attack_label, with its verdict.
  */
-function runCsvRow(r, a, d) {
+function runCsvRow(r, a, d, camp = null) {
   const five = a?.attack_assessment ? a : null;
   const aa = five?.attack_assessment, ex = five?.execution;
   return {
@@ -643,6 +647,182 @@ function runCsvRow(r, a, d) {
     evidence_quality: five?.evidence_quality?.rating, impact: five?.impact, ai_involvement: five?.ai_involvement,
     disposition: d?.label, disposition_note: d?.note, signals: r.signals,
     patterns_not_flagged: !r.types?.length && r.patterns?.length ? r.patterns.map((k) => PATTERNS[k]?.[0] ?? k) : null,
+    campaign: camp,
+  };
+}
+
+// ------------------------------------------------------------------ campaigns in a run (spec 2.4, 3.14)
+const CAMPAIGN_LANES = 30; // the timeline's lanes: the first campaigns of the list order; a campaign's detail: its source IPs
+const DISPO_ORDER = ["true_positive", "false_positive", "expected", "unknown"];
+const levelRank = (x) => (Object.hasOwn(LEVEL_RANK, x) ? LEVEL_RANK[x] : -1);
+const idNumber = (id) => Number(String(id).replace(/^[A-Z]+/, "")) || 0;
+
+/**
+ * Which version made a run, for the Campaigns tab: "before_040" (an older format), "before_050" (no run.campaigns: made
+ * before 0.5.0; re-score it), else null.
+ */
+export function campaignAge(run) {
+  if (formatOf(run) < FORMAT_VERSION) return "before_040";
+  return run?.campaigns && Array.isArray(run.campaigns.campaigns) ? null : "before_050";
+}
+
+/**
+ * The Campaigns tab's list of a run ("This run"; spec 2.4), in the default order: max level, source IPs, last day (each
+ * descending), id (numeric); campaigns whose every session is reviewed as expected or false positive are dimmed and last.
+ * Each row: {id, max_level, max_score, sources (addresses), sessions, days, first_day, last_day, patterns, linked_by
+ * (words), intel {keys, reason}, reviewed {true_positive, false_positive, expected, unknown, not_reviewed}, dimmed,
+ * cluster_only, routine_only}. `dispositions`: {session_id: {label}}.
+ */
+export function campaignRows(run, dispositions = {}) {
+  const intelOn = intelOnFor(run);
+  const rows = (run?.campaigns?.campaigns || []).map((c) => {
+    const reviewed = { true_positive: 0, false_positive: 0, expected: 0, unknown: 0, not_reviewed: 0 };
+    for (const sid of c.sids) {
+      const label = Object.hasOwn(dispositions, sid) ? dispositions[sid]?.label : null;
+      if (DISPO_ORDER.includes(label)) reviewed[label]++; else reviewed.not_reviewed++;
+    }
+    return {
+      id: c.id, max_level: c.max_level, max_score: c.max_score, sources: [...c.sources], sessions: c.sids.length,
+      days: [...c.days], first_day: c.days[0] ?? null, last_day: c.days.at(-1) ?? null, first: c.first, last: c.last,
+      patterns: [...c.patterns], linked_by: linkedBy(c),
+      intel: intelOn ? { keys: [...c.intel], reason: null } : { keys: [], reason: "off" },
+      reviewed, dimmed: c.sids.length > 0 && reviewed.expected + reviewed.false_positive === c.sids.length,
+      cluster_only: c.cluster_only === true, routine_only: routineOnly(c),
+    };
+  });
+  return rows.sort(campaignOrder);
+}
+
+/** The default order of campaign rows (campaignRows). */
+export function campaignOrder(a, b) {
+  return (a.dimmed - b.dimmed) || levelRank(b.max_level) - levelRank(a.max_level) || b.sources.length - a.sources.length
+    || (a.last_day < b.last_day ? 1 : a.last_day > b.last_day ? -1 : 0) || idNumber(a.id) - idNumber(b.id);
+}
+
+/**
+ * The time buckets of a run's timeline: the run's window [first session start, last session end] in hours when it lies on
+ * at most two UTC days (as the Threat IPs series, spec 3.12), else in UTC days. {unit, buckets: [bucket start, ...]}.
+ */
+export function campaignBuckets(run) {
+  let from = Infinity, to = -Infinity;
+  for (const r of run?.results || []) {
+    if (typeof r.start === "number") from = Math.min(from, r.start);
+    const end = typeof r.end === "number" ? r.end : r.start;
+    if (typeof end === "number") to = Math.max(to, end);
+  }
+  if (!Number.isFinite(from)) return { unit: 3600, buckets: [] };
+  const unit = Math.floor(to / 86400) - Math.floor(from / 86400) <= 1 ? 3600 : 86400;
+  const buckets = [];
+  for (let b = Math.floor(from / unit); b <= Math.floor(to / unit); b++) buckets.push(b * unit);
+  return { unit, buckets };
+}
+
+/** The sessions of the run per source IP: [[start, end], ...]. */
+function sessionsBySource(run) {
+  const out = new Map();
+  for (const r of run?.results || []) {
+    if (typeof r.entity !== "string" || typeof r.start !== "number") continue;
+    if (!out.has(r.entity)) out.set(r.entity, []);
+    out.get(r.entity).push([r.start, typeof r.end === "number" ? r.end : r.start]);
+  }
+  return out;
+}
+
+/**
+ * One timeline lane: per bucket a cell {t, state, n}. state "flagged" (n of the given flagged sessions, the campaign's
+ * members, touch it), "analysed" (a session of the source IPs touches it, none of the campaign's: n 0; it may be a flagged
+ * session that is in no campaign or in another one) or "none" (no analysed session of those source IPs touches it: shown
+ * "–"). A session touches a bucket when [start, end] meets [t, t + unit).
+ */
+function laneCells(buckets, unit, flagged, sources, bySource) {
+  const touches = ([s, e], t) => s < t + unit && e >= t;
+  return buckets.map((t) => {
+    const n = flagged.filter((x) => touches(x, t)).length;
+    if (n) return { t, state: "flagged", n };
+    const seen = sources.some((ip) => (bySource.get(ip) || []).some((x) => touches(x, t)));
+    return { t, state: seen ? "analysed" : "none", n: seen ? 0 : null };
+  });
+}
+
+/**
+ * The run's timeline (spec 2.4, "This run"): lanes for the first 30 campaigns of `rows` (the list order), cells by
+ * laneCells. {unit, buckets, lanes: [{id, cells}], more (campaigns beyond the lanes)}.
+ */
+export function campaignTimeline(run, rows) {
+  const { unit, buckets } = campaignBuckets(run);
+  const bySource = sessionsBySource(run);
+  const byId = new Map((run?.campaigns?.campaigns || []).map((c) => [c.id, c]));
+  const entryBySid = new Map((run?.campaigns?.entries || []).map((e) => [e.sid, e]));
+  const lanes = rows.slice(0, CAMPAIGN_LANES).map((row) => {
+    const c = byId.get(row.id);
+    const flagged = c.sids.map((sid) => entryBySid.get(sid)).filter(Boolean).map((e) => [e.start, e.end]);
+    return { id: row.id, cells: laneCells(buckets, unit, flagged, c.sources, bySource) };
+  });
+  return { unit, buckets, lanes, more: Math.max(0, rows.length - CAMPAIGN_LANES) };
+}
+
+/** a.b.c of an IPv4 address (its /24), else null. */
+const slash24 = (ip) => (parseIP(ip)?.v === 4 ? ip.trim().split(".").slice(0, 3).join(".") : null);
+
+/**
+ * A campaign's detail card (spec 2.4): its sentence's numbers, member lanes (one per source IP, laneCells: at most 30, as
+ * the run's timeline, the source IPs with the most member sessions first, then by address; lanes_more counts the others,
+ * whose sessions the member sessions still list), member sessions, addresses (every indicative address of its members,
+ * with the source IPs whose sessions hold it, shared ones first, and "same /24 as" notes: shown, never a link), why linked
+ * (each link with its two sessions' source IPs, in words), concurrency (the most source IPs with a member session in one
+ * hour) and the run's approved sessions left out.
+ */
+export function campaignDetail(run, id, dispositions = {}) {
+  const c = (run?.campaigns?.campaigns || []).find((x) => x.id === id);
+  if (!c) return null;
+  const entryBySid = new Map((run.campaigns.entries || []).map((e) => [e.sid, e]));
+  const members = c.sids.map((sid) => entryBySid.get(sid)).filter(Boolean);
+  const { unit, buckets } = campaignBuckets(run);
+  const bySource = sessionsBySource(run);
+  const ofSource = new Map(c.sources.map((ip) => [ip, []]));
+  for (const m of members) ofSource.get(m.entity)?.push([m.start, m.end]);
+  const laneIps = [...c.sources].sort((x, y) => ofSource.get(y).length - ofSource.get(x).length || addrCompare(x, y)).slice(0, CAMPAIGN_LANES);
+  const lanes = laneIps.map((ip) => ({ ip, cells: laneCells(buckets, unit, ofSource.get(ip), [ip], bySource) }));
+  const sessions = members.map((m) => ({
+    session_id: m.sid, day: m.day, entity: m.entity, start: m.start, end: m.end, level: m.level, score: m.score,
+    patterns: [...m.patterns], types: [...m.types], cluster: m.cluster,
+    disposition: Object.hasOwn(dispositions, m.sid) ? dispositions[m.sid]?.label ?? null : null,
+  }));
+  const holders = new Map();
+  for (const m of members) {
+    for (const d of m.dsts) {
+      if (!holders.has(d)) holders.set(d, new Set());
+      holders.get(d).add(m.entity);
+    }
+  }
+  const shared = new Set(c.dsts);
+  const addrs = [...holders.keys()].sort((x, y) => (shared.has(y) - shared.has(x)) || holders.get(y).size - holders.get(x).size || addrCompare(x, y));
+  const addresses = addrs.map((d) => {
+    const net = slash24(d);
+    return { address: d, shared: shared.has(d), sources: [...holders.get(d)].sort(addrCompare),
+             same24: net ? addrs.filter((o) => o !== d && slash24(o) === net) : [] };
+  });
+  const entityOf = (sid) => entryBySid.get(sid)?.entity ?? sid.split("@")[0];
+  const links = c.links.map((l) => ({ ...l, a_entity: entityOf(l.a), b_entity: entityOf(l.b), words: linkWords(l) }));
+  // concurrency: the hour with the most source IPs that have a member session in it
+  const perHour = new Map();
+  for (const m of members) {
+    for (let h = Math.floor(m.start / 3600); h <= Math.floor(m.end / 3600); h++) {
+      if (!perHour.has(h)) perHour.set(h, new Set());
+      perHour.get(h).add(m.entity);
+    }
+  }
+  let concurrency = null;
+  for (const [h, set] of [...perHour].sort((x, y) => x[0] - y[0])) {
+    if (!concurrency || set.size > concurrency.sources) concurrency = { sources: set.size, hour: h * 3600 };
+  }
+  return {
+    id: c.id, sessions_n: members.length, sources: [...c.sources], days: [...c.days], first: c.first, last: c.last,
+    first_day: c.days[0] ?? null, last_day: c.days.at(-1) ?? null, max_level: c.max_level, max_score: c.max_score,
+    patterns: [...c.patterns], linked_by: linkedBy(c), cluster_only: c.cluster_only === true, routine_only: routineOnly(c),
+    intel: intelOnFor(run) ? { keys: [...c.intel], reason: null } : { keys: [], reason: "off" },
+    unit, buckets, lanes, lanes_more: c.sources.length - lanes.length, sessions, addresses, links, concurrency,
+    approved_left_out: run.campaigns.approved_left_out || 0,
   };
 }
 
@@ -678,7 +858,7 @@ export class EngineHost {
   /** Dispatch an RPC call; one long operation at a time. */
   async call(method, args = {}) {
     const quick = new Set(["status", "sessionDetail", "neighbours", "query", "vdbStats", "getSpl", "prompt", "destinations", "dispositions", "setDisposition",
-      "threatSummary", "threatSources", "threatSource", "threatAddresses", "threatAddress", "threatExport", "patterns"]);
+      "threatSummary", "threatSources", "threatSource", "threatAddresses", "threatAddress", "threatExport", "patterns", "campaigns"]);
     if (typeof this[`rpc_${method}`] !== "function") throw new Error(`unknown method ${method}`);
     if (!quick.has(method)) {
       if (this.busy) throw new Error(`busy with ${this.busy}`);
@@ -1619,6 +1799,8 @@ export class EngineHost {
     }
     for (const w of warnings) this.log(w, "warn");
     const runWarnings = runWarningsOf(source, warnings);
+    // campaigns (spec 3.14): the baseline popularity of the run's external destinations, taken before detection
+    const pop = popularitySnapshot(this.profiles, aggs);
     const report = await detect(aggs, {
       cfg: this.cfg, profiles: this.profiles, embedder: this.embedder, store: this.baseline, cut: aggCuts,
       onProgress: (d, n, phase) => this.progress("detect", d, n, phase), signal: this.signal,
@@ -1634,6 +1816,10 @@ export class EngineHost {
     // those of detection whatever the baseline or Settings become
     const sourceBaseline = sourceBaselineOf(aggs.map((a) => a.entity), this.profiles);
     const sourceBaselineParams = { sources: this.baselineInfo?.session_params?.sources === "all" ? "all" : "internal", min_history: this.cfg.min_history };
+    // campaigns in this run (display only: after the analyses, which never read them): each member anomaly gets campaign
+    const flaggedVectors = {};
+    for (const r of report.results) if (isFlagged(r)) flaggedVectors[r.session_id] = report.vectors[r.vectorIndex];
+    const campaigns = runCampaigns(report.anomalies, aggs, this.cfg, pop, flaggedVectors);
 
     let learned = 0;
     if (learn && paramDiffs.length) {
@@ -1691,6 +1877,7 @@ export class EngineHost {
       // per pattern: anomalies and unflagged sessions with it (results[].patterns holds each session's keys)
       patterns: report.patterns,
       source_baseline: sourceBaseline, source_baseline_params: sourceBaselineParams,
+      campaigns,
     };
     // live collection: every analysed session, for neighbour search and the
     // embedding map; saved together with the run (the last run wins across tabs)
@@ -2034,6 +2221,31 @@ export class EngineHost {
     return { key, rows, total: list.length, offset: from, limit: n, hidden, sources, age: st.index.age, at: st.at };
   }
 
+  /**
+   * The Campaigns tab (spec 2.4), scope "run" ("This run": run.campaigns; "days", the history, is not kept by this version
+   * and answers as off). {scope, age (campaignAge), rows (campaignRows, the cluster-only ones included: This run lists them
+   * with their badge), cluster_only (how many), approved_left_out, flagged (the run's flagged sessions), similar_skipped
+   * (the entries with a vector when the similarity links were skipped, else 0) and similar_max (the cap), timeline
+   * (campaignTimeline), detail (campaignDetail of `id`, or null), history: {on: false}, at}.
+   */
+  async rpc_campaigns({ scope = "run", id = null } = {}) {
+    const run = this.run;
+    if (!run) throw new Error("run a detection first");
+    if (scope !== "run" && scope !== "days") throw new Error(`unknown campaigns scope ${scope}`);
+    const base = { scope: "run", history: { on: false }, at: run.at, flagged: (run.anomalies || []).filter(isFlagged).length };
+    const age = campaignAge(run);
+    if (age) return { ...base, age, rows: [], cluster_only: 0, approved_left_out: 0, timeline: null, detail: null };
+    await this.readDispositions(); // those saved in another tab too
+    const dispositions = this.runLegacy() ? {} : this.dispositions;
+    const rows = campaignRows(run, dispositions);
+    return {
+      ...base, age: null, rows, cluster_only: rows.filter((r) => r.cluster_only).length,
+      approved_left_out: run.campaigns.approved_left_out || 0, similar_skipped: run.campaigns.similar_skipped || 0,
+      similar_max: CAMPAIGN_SIMILAR_MAX, timeline: campaignTimeline(run, rows),
+      detail: typeof id === "string" ? campaignDetail(run, id, dispositions) : null,
+    };
+  }
+
   // ------------------------------------------------------------------ vector DB queries
   collectionOf(sessionId) {
     if (this.live.rowOf(sessionId) !== undefined) return ["live", this.live];
@@ -2293,10 +2505,11 @@ export class EngineHost {
         return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
       };
       const analysisOf = new Map(this.run.anomalies.map((a) => [a.session_id, a.analysis]));
+      const campaignOf = new Map(this.run.anomalies.filter((a) => typeof a.campaign?.id === "string").map((a) => [a.session_id, a.campaign.id]));
       const columns = runCsvColumns(this.run);
       const lines = [columns.join(",")];
       for (const r of this.run.results) {
-        const row = runCsvRow(r, analysisOf.get(r.session_id) || null, dispositionOf(r.session_id));
+        const row = runCsvRow(r, analysisOf.get(r.session_id) || null, dispositionOf(r.session_id), campaignOf.get(r.session_id) ?? null);
         lines.push(columns.map((c) => esc(row[c])).join(","));
       }
       return { text: lines.join("\n"), mime: "text/csv" };

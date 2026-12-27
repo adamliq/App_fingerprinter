@@ -7,6 +7,7 @@ import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, Empty, DataTable, Seg, Tile, Level, Score, TypeBadges, useSplitPanel, BLOCKED_HELP } from "../components.jsx";
 import { Chart, threatActivityOption, sourceActivityOption } from "../charts.jsx";
+import { campaignPhrase } from "../../engine/campaigns.js";
 import { fmtNum, fmtTime, fmtBytes, fmtDur, download } from "../format.js";
 import {
   threatsLimits, THREAT_SHOW, THREAT_SCOPES, THREATS_EMPTY, ADDRESSES_SUB, AI_UNKNOWN, SOURCES_INTERNAL_NOTE, SOURCES_MIXED_NOTE,
@@ -148,8 +149,9 @@ function SourceTags({ r }) {
 }
 
 function sourceColumns({ external, age }) {
+  // (External: eleven columns beside the panel at 1600 px, so a long level such as "Unknown: insufficient evidence" wraps)
   const level = { key: "level", label: "Level", render: (r) => (r.contact_only ? <span class="fp-muted">no analysed session</span>
-    : r.anomalies > 0 ? (r.level ? <span class="fp-nw"><Level level={r.level} /></span> : <Dash title={threatReasonText(age || "before_040")} />) : <NotFlagged />) };
+    : r.anomalies > 0 ? (r.level ? <span class={external ? undefined : "fp-nw"}><Level level={r.level} /></span> : <Dash title={threatReasonText(age || "before_040")} />) : <NotFlagged />) };
   const score = { key: "score", label: "Score", num: true, render: (r) => (r.anomalies > 0 && Number.isFinite(r.score) ? <Score score={r.score} /> : "") };
   const ip = { key: "ip", label: "Source IP", render: (r) => <span><span class="fp-mono">{r.ip}</span><SourceTags r={r} /></span> };
   // a contact-only row has no analysed session: no pattern match and no flagged session (words: "–" is for what was not
@@ -179,8 +181,10 @@ function sourceColumns({ external, age }) {
       render: (r) => none(r, (x) => fmtNum(x.permitted_after_block?.flows ?? 0)) },
     { key: "targets", label: "Internal targets", num: true, render: (r) => none(r, (x) => fmtNum(x.peers_int)) },
     { key: "services", label: "Services", num: true, render: (r) => none(r, (x) => fmtNum(x.services)) },
-    { key: "seen", label: "Seen (UTC)", render: (r) => (Number.isFinite(r.first) ? <span><span class="fp-block"><DateTime t={r.first} /></span>
-      <span class="fp-block fp-muted">to <DateTime t={r.last} /></span></span> : <span class="fp-muted">no analysed session</span>) },
+    // each date-time on one line (fp-nw): the table is drawn at its narrowest beside the panel, where a date-time broken at
+    // every space made each row five lines tall
+    { key: "seen", label: "Seen (UTC)", render: (r) => (Number.isFinite(r.first) ? <span><span class="fp-block fp-nw"><DateTime t={r.first} /></span>
+      <span class="fp-block fp-muted fp-nw">to <DateTime t={r.last} /></span></span> : <span class="fp-muted">no analysed session</span>) },
     baseline];
 }
 
@@ -247,8 +251,14 @@ function ActivityPanel({ d }) {
   );
 }
 
+/** A campaign id's line in the panel (spec 2.6, WP4): "R2: 4 source IPs share 185.220.101.47", from the run's members. */
+export function campaignLineOf(run, id) {
+  const a = (run?.anomalies || []).find((x) => x?.campaign?.id === id);
+  return a ? `${id}: ${campaignPhrase(a.campaign)}` : id;
+}
+
 function ThreatPanel({ d, age, intelTile }) {
-  const { env, status, openSession, showGraph, showDestinations, showCampaign } = useContext(Ctx);
+  const { env, run, status, openSession, showGraph, showDestinations, showCampaign } = useContext(Ctx);
   const r = d.row, contactOnly = r.contact_only;
   const ls = r.anomalies > 0 && (r.level === "likely" || r.level === "suspected");
   const pab = r.permitted_after_block;
@@ -304,8 +314,8 @@ function ThreatPanel({ d, age, intelTile }) {
           {unrecordedNotFlagged(r) && <div class="fp-small"><NotFlagged>not flagged:</NotFlagged> – <span class="fp-muted">({threatReasonText(age || "before_050")})</span></div>}
           {!flaggedPatterns.length && !nf?.length && !unrecordedNotFlagged(r) && <span class="fp-muted">none</span>}</dd>
         {r.campaigns?.length > 0 && <><dt>Campaign</dt><dd>{r.campaigns.map((id) => (showCampaign
-          ? <button key={id} type="button" class="fp-link fp-mono" style={{ marginRight: "8px" }} onClick={() => showCampaign(id)}>{id}</button>
-          : <span key={id} class="fp-mono" style={{ marginRight: "8px" }}>{id}</span>))}</dd></>}
+          ? <div key={id}><button type="button" class="fp-link" onClick={() => showCampaign(id)}>{campaignLineOf(run, id)}</button></div>
+          : <div key={id}>{campaignLineOf(run, id)}</div>))}</dd></>}
         {!contactOnly && <><dt>Peers</dt><dd>{fmtNum(r.peers_int)} internal / {fmtNum(r.peers_ext)} external; fan-out: max burst {fmtNum(r.burst_max)}, at most
           {" "}{pl(r.dsts_on_one_service, "destination")} on one service, {pl(r.services_on_one_dst, "service")} on one destination
           {d.top_destinations?.length > 0 && <div class="fp-small">Top destinations: {d.top_destinations.map((x) => `${x.dst} (${fmtNum(x.flows)}${x.blocked ? `, ${fmtNum(x.blocked)} blocked` : ""})`).join(", ")}</div>}
@@ -621,9 +631,12 @@ export function ThreatsView() {
               {nAll > 0 && <button class="fp-btn sm" type="button" onClick={() => setShow("all")}>Show all {fmtNum(nAll)}</button>}
             </div>
           ) : (
-            <DataTable rows={rows} rowKey={(r) => r.ip} columns={sourceColumns({ external, age })} selectedKey={selected} maxHeight={640}
-                       sort={sort} onSort={setSort} label="Source IPs" steadyWidth={`threats@${run.at}@${scope}`}
-                       onRowClick={(r) => setSelected(r.ip)} />
+            // the External scope's headers may wrap at spaces (fp-ext-cols): its eleven columns fit beside the panel at 1600 px
+            <div class={external ? "fp-ext-cols" : undefined}>
+              <DataTable rows={rows} rowKey={(r) => r.ip} columns={sourceColumns({ external, age })} selectedKey={selected} maxHeight={640}
+                         sort={sort} onSort={setSort} label="Source IPs" steadyWidth={`threats@${run.at}@${scope}`}
+                         onRowClick={(r) => setSelected(r.ip)} />
+            </div>
           )}
           <div class="fp-row" style={{ justifyContent: "space-between", marginTop: "8px" }}>
             <span class="fp-small fp-muted" role="status">{!shown ? "Loading…" : `showing ${fmtNum(rows.length)} of ${fmtNum(total)}`}</span>

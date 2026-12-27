@@ -35,6 +35,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   cluster_min_hosts: 3, cluster_require_signals: true, cluster_max_nn: 0.98,
   // annotations (never change signals or scores): [{cidr, purpose, owner, expires}], [{cidr, role}]
   approved_sources: Object.freeze([]), asset_roles: Object.freeze([]),
+  // campaigns (display only; spec 3.14): two flagged sessions with a shared pattern link when their vectors' cosine
+  // (6 decimals) is at least this; 0 = off
+  campaign_similarity: 0.95,
 });
 
 export function makeConfig(overrides = {}) {
@@ -80,6 +83,11 @@ export function keyProblems(cfg) {
   const co = cfg.cap_outlier_threshold;
   if (co !== null && (typeof co !== "number" || !Number.isFinite(co) || co < -1 || co > 1)) {
     errs.push({ key: "cap_outlier_threshold", text: `cap_outlier_threshold must be empty or a number between -1 and 1 (got ${co})` });
+  }
+  // 0 (off) or a cosine from 0.90 to 1
+  const cs = cfg.campaign_similarity;
+  if (typeof cs !== "number" || !Number.isFinite(cs) || !(cs === 0 || (cs >= 0.9 && cs <= 1))) {
+    errs.push({ key: "campaign_similarity", text: `campaign_similarity must be 0 (off) or a number between 0.9 and 1 (got ${cs})` });
   }
   for (const k of Object.keys(LIST_RULES)) errs.push(...listProblems(k, cfg[k]).map((text) => ({ key: k, text })));
   return errs;

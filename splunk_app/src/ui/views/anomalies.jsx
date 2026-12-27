@@ -24,7 +24,7 @@ const DateTime = ({ text }) => {
 };
 
 export function AnomaliesView() {
-  const { engine, env, run, status, dispositions, refreshDispositions, runOp, refuseBusy, focus, setFocus, toast, showGraph, showSource, setTab } = useContext(Ctx);
+  const { engine, env, run, status, dispositions, refreshDispositions, runOp, refuseBusy, focus, setFocus, toast, showGraph, showSource, showCampaign, setTab } = useContext(Ctx);
   const [scope, setScope] = useState("anomalies");
   const [type, setType] = useState("all");
   const [q, setQ] = useState("");
@@ -38,6 +38,8 @@ export function AnomaliesView() {
   const [reload, setReload] = useState(0); // the session was added to or removed from the baseline
   // a pattern chip (from Patterns: "Show in Anomalies"): only sessions with the pattern, flagged or not
   const [pattern, setPattern] = useState(null);
+  // a campaign chip (from Campaigns: "Open in Anomalies"; spec 2.5): only the campaign's member sessions of this run
+  const [campaign, setCampaign] = useState(null);
   const selected = focus.session;
   // Escape in the table or the panel closes the panel and gives the focus back to the row
   const split = useSplitPanel(selected, () => setFocus((f) => ({ ...f, session: null })));
@@ -47,6 +49,7 @@ export function AnomaliesView() {
     const chip = focus.anomaliesFilter;
     if (!chip) return;
     if (typeof chip.pattern === "string") { setPattern(chip.pattern); setScope("all"); }
+    if (typeof chip.campaign === "string") { setCampaign(chip.campaign); setScope("anomalies"); }
     setFocus((f) => ({ ...f, anomaliesFilter: null }));
   }, [focus.anomaliesFilter]);
   // a session of the run that is not an anomaly, opened here (from the Patterns drill-down, the Overview, the graph): every
@@ -70,6 +73,8 @@ export function AnomaliesView() {
     return () => { alive = false; };
   }, [selected, run?.at, reload]);
 
+  // the campaign chip's member sessions (run.campaigns; a run made before 0.5.0 has none: the chip shows no rows)
+  const campaignMembers = useMemo(() => new Set(campaign ? (run?.campaigns?.campaigns || []).find((c) => c.id === campaign)?.sids || [] : []), [run, campaign]);
   const rows = useMemo(() => {
     if (!run) return [];
     const anomalyById = new Map(run.anomalies.map((a) => [a.session_id, a]));
@@ -77,12 +82,14 @@ export function AnomaliesView() {
     const needle = q.trim().toLowerCase();
     return base.filter((r) => (type === "all" || r.types.includes(type))
       && (!pattern || patternKeysOf(r).includes(pattern))
+      && (!campaign || campaignMembers.has(r.session_id))
       && ((r.analysis?.attack_assessment?.score ?? r.score ?? 0) >= minScore)
       && (level === "any" || assessmentOf(r)?.level === level)
       && (!needle || r.entity.toLowerCase().includes(needle) || r.session_id.toLowerCase().includes(needle)
           || (r.signals || []).some((sg) => (typeof sg === "string" ? sg : `${sg.kind} ${sg.text}`).toLowerCase().includes(needle))
-          || patternKeysOf(r).some((k) => k.includes(needle) || patternMeta(k).name.includes(needle))));
-  }, [run, scope, type, q, minScore, level, pattern]);
+          || patternKeysOf(r).some((k) => k.includes(needle) || patternMeta(k).name.includes(needle))
+          || (typeof r.campaign?.id === "string" && r.campaign.id.toLowerCase().includes(needle))));
+  }, [run, scope, type, q, minScore, level, pattern, campaign, campaignMembers]);
 
   if (!run) return <Empty title="No detection run yet">Analyse recent traffic on <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button>.</Empty>;
 
@@ -155,8 +162,10 @@ export function AnomaliesView() {
           <Seg value={scope} options={[["anomalies", "Anomalies"], ["all", "All sessions"]]} onChange={setScope} />
           {pattern && <span class="fp-chip">pattern {patternMeta(pattern).name}
             <button type="button" aria-label={`Remove the filter pattern ${patternMeta(pattern).name}`} title="Remove" onClick={() => setPattern(null)}>×</button></span>}
+          {campaign && <span class="fp-chip">campaign {campaign}
+            <button type="button" aria-label={`Remove the filter campaign ${campaign}`} title="Remove" onClick={() => setCampaign(null)}>×</button></span>}
           <Seg value={type} options={[["all", "Any type"], ["OUTLIER", "OUTLIER"], ["CLUSTER", "CLUSTER"]]} onChange={setType} />
-          <input class="fp-input" type="search" placeholder="Filter source IP, session, signal or pattern" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter" />
+          <input class="fp-input" type="search" placeholder="Filter source IP, session, signal, pattern or campaign" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter" />
           <select class="fp-input" value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Level">
             {LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
@@ -175,7 +184,7 @@ export function AnomaliesView() {
       {/* stuck below the 42 px tab bar; 112 = 52 + .fp-main's 60 px bottom padding, which the grid cannot pass */}
       <Card style={{ position: "sticky", top: "52px", maxHeight: "calc(100vh - 112px)", overflow: "auto" }} panel>
         {loading && !detail ? <div class="fp-muted">Loading…</div> : (
-          <SessionPanel detail={detail} env={env} toast={toast} engine={engine} onShowGraph={showGraph} onShowSource={showSource} cfg={status.cfg} legacy={legacy}
+          <SessionPanel detail={detail} env={env} toast={toast} engine={engine} onShowGraph={showGraph} onShowSource={showSource} onShowCampaign={showCampaign} cfg={status.cfg} legacy={legacy}
                         dispositions={dispositions} actions={actions} future={futureText(status)}
                         onOpen={(sid) => setFocus((f) => ({ ...f, session: sid }))} />
         )}

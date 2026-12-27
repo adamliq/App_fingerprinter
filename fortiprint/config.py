@@ -74,6 +74,10 @@ class Config:
     approved_sources: list[dict] = field(default_factory=list)  # [{cidr, purpose, owner, expires}]
     asset_roles: list[dict] = field(default_factory=list)       # [{cidr, role}]
 
+    # --- campaigns (display only; spec 3.14) -----------------------------------
+    # two flagged sessions with a shared pattern link when their vectors' cosine (6 decimals) is at least this; 0 = off
+    campaign_similarity: float = 0.95
+
     def to_dict(self) -> dict:
         return asdict(self)
 
@@ -95,6 +99,9 @@ class Config:
         co = self.cap_outlier_threshold  # empty (None) or a threshold like outlier_threshold
         if co is not None and not (_is_num(co) and -1 <= co <= 1):
             errs.append(f"cap_outlier_threshold must be empty or a number between -1 and 1 (got {js_text(co)})")
+        cs = self.campaign_similarity  # 0 (off) or a cosine from 0.90 to 1
+        if not (_is_num(cs) and (cs == 0 or 0.9 <= cs <= 1)):
+            errs.append(f"campaign_similarity must be 0 (off) or a number between 0.9 and 1 (got {js_text(cs)})")
         for k in _LIST_RULES:
             errs.extend(_list_problems(k, getattr(self, k)))
         cap, win = self.session_cap, self.window

@@ -30,7 +30,18 @@
 //      scroll), the source table (Show All) with the first source IP's panel open beside it, the panel's sessions and its
 //      box (nothing in it wider than the panel), and Listed and rare addresses with the first address's hits open, each
 //      table by the rules of 2; its charts (Source IPs over time, Flows over time, the panel's activity): every text drawn
-//      inside the chart's box, and no two texts over the plot (the legend, the axis names) overlapping.
+//      inside the chart's box, and no two texts over the plot (the legend, the axis names) overlapping; the panel scrolled
+//      back to its top before the screenshot, its heading (the source IP) inside its box;
+//   6. Threat IPs' External scope (0.5.0, the user's answer "full external rows"): in a second page (its own storage), the
+//      demo logs with the opt-in inbound scenario (`python3 -m fortiprint synth --inbound`, exported with --sources all, so
+//      the baseline and the live day hold external source IPs), the same build, tune and analyse; then scope External, Show
+//      All, the first external source IP's panel open: the inbound columns (Permitted / blocked, After a block, Internal
+//      targets, Services, Seen) all drawn with a value in every row, every row an external source IP and at most 3 lines of
+//      text tall (the table is drawn at its narrowest beside the panel), the panel's Inbound line, and the tiles, tables,
+//      panel and charts by the rules of 2 and 5, at the same three widths and themes;
+//   7. the Campaigns tab, This run (0.5.0, measured before Threat IPs): the list (nine columns), the first campaign's detail
+//      with its member sessions and addresses, each table by the rules of 2, and both timelines (the run's, the campaign's
+//      source IPs) with every text drawn inside the chart and no two texts over the plot overlapping.
 // Exits 0 when every case passes, 1 when one fails, 2 when it cannot run.
 //
 // usage: node tools/ui_layout_check.cjs [pages folder] [--json result.json] [--shots folder] [--scale 2]
@@ -229,7 +240,7 @@ const panelBox = (page, selector) => page.evaluate((selector) => {
  * the canvas edge, "likely or suspect", which no table or tile measure saw).
  */
 const THREAT_CHARTS = /^(Source IPs over time|Flows over time|Activity of )/;
-const chartTexts = (page) => page.evaluate((src) => {
+const chartTexts = (page, charts = THREAT_CHARTS) => page.evaluate((src) => {
   const re = new RegExp(src);
   return (window.__fpCharts || []).filter((c) => !c.isDisposed() && c.getDom().isConnected && re.test(c.getDom().getAttribute("aria-label") || "")).map((c) => {
     const w = c.getWidth(), h = c.getHeight();
@@ -248,18 +259,104 @@ const chartTexts = (page) => page.evaluate((src) => {
              cut: out.map((b) => `${b.text} at ${b.x}..${Math.round((b.x + b.w) * 10) / 10} x ${b.y}..${Math.round((b.y + b.h) * 10) / 10} px`), overlaps,
              top: top.map((b) => `${b.text} ${b.x},${b.y} ${b.w}x${b.h}`) };
   });
-}, THREAT_CHARTS.source);
+}, charts.source);
 /** The Threat IPs tab's tables (0.5.0): [name, key, selector, the panel beside it]. */
 const THREAT_TABLES = [["Threat IPs source table", "threats_sources", '.fp-table-wrap:has(> table[aria-label="Source IPs"])', "[data-split-panel]"],
   ["Threat IPs panel sessions", "threats_sessions", '.fp-table-wrap:has(> table[aria-label^="Sessions of"])', null],
   ["Listed and rare addresses", "threats_addresses", '.fp-table-wrap:has(> table[aria-label="Listed and rare addresses"])', null],
   ["Listed and rare addresses hits", "threats_hits", '.fp-table-wrap:has(> table[aria-label^="Hits of"])', null]];
 
+/** Threat IPs' External scope (0.5.0, WP3c): the columns that fit inbound traffic, which only that scope shows. */
+const EXTERNAL_COLUMNS = ["Permitted / blocked", "After a block", "Internal targets", "Services", "Seen (UTC)"];
+const SOURCE_TABLE = THREAT_TABLES[0][2];
+/**
+ * The source table in the External scope: the scope pressed, each inbound column's header (found, its width, in view)
+ * and whether every row has a value in it, the rows that are no external source IP, and the panel's Inbound line.
+ */
+const externalScope = (page) => page.evaluate(({ table, columns }) => {
+  const wrap = document.querySelector(table);
+  const pressed = document.querySelector('[aria-label="Source IPs counted"] button[aria-pressed="true"]')?.textContent || null;
+  if (!wrap) return { present: false, pressed };
+  const wb = wrap.getBoundingClientRect();
+  // a header's words, without its help mark ("?") and sort arrow
+  const heads = [...wrap.querySelectorAll("thead th")].map((th) => {
+    const c = th.cloneNode(true);
+    c.querySelectorAll(".fp-help").forEach((x) => x.remove());
+    return c.textContent.replace(/[\u25b2\u25bc]/g, "").replace(/\s+/g, " ").trim();
+  });
+  const rows = [...wrap.querySelectorAll("tbody tr[data-row-key]")];
+  const cols = columns.map((name) => {
+    const i = heads.indexOf(name);
+    if (i < 0) return { name, found: false };
+    const b = wrap.querySelectorAll("thead th")[i].getBoundingClientRect();
+    const empty = rows.filter((tr) => !(tr.children[i]?.innerText || "").trim()).map((tr) => tr.getAttribute("data-row-key"));
+    return { name, found: true, width: Math.round(b.width), in_view: b.left >= wb.left - 1 && b.right <= wb.right + 1, empty_rows: empty,
+             first: (rows[0]?.children[i]?.innerText || "").replace(/\s+/g, " ").trim() };
+  });
+  const notExternal = rows.filter((tr) => ![...tr.querySelectorAll(".fp-tag")].some((t) => t.textContent === "external")).map((tr) => tr.getAttribute("data-row-key"));
+  // each row's height in lines of text (fix round, WP3c-R1): per cell, the distinct line boxes of its text, the tallest cell
+  // giving the row's. The table is drawn at its narrowest beside the panel; a Seen date-time broken at every space made
+  // each row five lines tall, and six rows no longer fitted the table's 640 px.
+  const linesOf = (td) => {
+    const tops = [];
+    const walk = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (!n.textContent.trim()) continue;
+      const rg = document.createRange();
+      rg.selectNodeContents(n);
+      for (const b of rg.getClientRects()) if (b.width > 0 && b.height > 0) tops.push([b.top, b.height]);
+    }
+    tops.sort((a, b) => a[0] - b[0]);
+    let lines = 0, at = -Infinity;
+    for (const [top, h] of tops) if (top >= at + 0.6 * h) { lines++; at = top; }
+    return lines;
+  };
+  const rowLines = rows.map((tr) => {
+    const per = [...tr.children].map(linesOf);
+    const most = Math.max(0, ...per);
+    return { key: tr.getAttribute("data-row-key"), lines: most, height: Math.round(tr.getBoundingClientRect().height), tallest: heads[per.indexOf(most)] || null };
+  });
+  const panel = document.querySelector("[data-split-panel]");
+  const dts = panel ? [...panel.querySelectorAll("dt")] : [];
+  const inbound = dts.find((d) => d.textContent.trim() === "Inbound");
+  return { present: true, pressed, heads, rows: rows.length, columns: cols, not_external: notExternal, row_lines: rowLines,
+           panel: panel ? { title: panel.querySelector("h2")?.innerText.trim() || null, inbound: inbound ? inbound.nextElementSibling?.innerText.trim() || "" : null } : null };
+}, { table: SOURCE_TABLE, columns: EXTERNAL_COLUMNS });
+/** The External source table's rows: at most this many lines of text each (WP3c-R1). */
+const MAX_ROW_LINES = 3;
+
+/**
+ * The split layout's panel back at its top, and the page (fix round, WP3c-R4). The three cases share one page, and the
+ * panel is sticky with a scroll box of its own: a case's scroll to the panel's activity chart stayed for the next case,
+ * whose screenshot then began below the panel's heading and buttons.
+ */
+const panelToTop = (page) => page.evaluate(() => {
+  const p = document.querySelector("[data-split-panel]");
+  if (p) p.scrollTop = 0;
+  window.scrollTo(0, 0);
+});
+/** The panel's heading (the source IP) inside the panel's box, not scrolled away: measured just before a screenshot. */
+const panelHeading = (page) => page.evaluate(() => {
+  const p = document.querySelector("[data-split-panel]"), h = p?.querySelector("h2");
+  if (!p || !h) return { present: false };
+  const pb = p.getBoundingClientRect(), hb = h.getBoundingClientRect();
+  return { present: true, title: h.innerText.trim(), scroll_top: Math.round(p.scrollTop), in_view: hb.top >= pb.top - 1 && hb.bottom <= pb.bottom + 1 };
+});
+
 /** The Anomalies table (tableAt) with its session panel. */
 const anomaliesTable = (page) => tableAt(page, ".fp-grid.split > .fp-card:first-child", { panel: ".fp-grid.split > .fp-card:nth-child(2)" });
 /** The Patterns tab's tables: the library, and the drill-down of one pattern (0.5.0). */
 const PATTERN_TABLES = [["Pattern library", "patterns_library", '.fp-table-wrap:has(> table[aria-label="Pattern library"])'],
   ["Pattern drill-down", "patterns_drill", '.fp-table-wrap:has(> table[aria-label^="Sessions with"])']];
+
+/**
+ * The Campaigns tab, This run (0.5.0, WP4): its tables (the list, and the first campaign's member sessions and addresses)
+ * and its charts (the run's timeline and the campaign's source IPs over time), measured as the others.
+ */
+const CAMPAIGN_TABLES = [["Campaigns list", "campaigns_list", '.fp-table-wrap:has(> table[aria-label="Campaigns in this run"])'],
+  ["Campaign sessions", "campaigns_sessions", '.fp-table-wrap:has(> table[aria-label^="Sessions of R"])'],
+  ["Campaign addresses", "campaigns_addresses", '.fp-table-wrap:has(> table[aria-label^="Addresses of R"])']];
+const CAMPAIGN_CHARTS = /^(Campaigns over time|Source IPs of R\d+ over time)/;
 
 /** Chromium's number spin buttons: the width a number field gives up to them (the narrowest field that shows a value whole, less the value's width). */
 const spinWidth = (page) => page.evaluate((fallback) => {
@@ -393,6 +490,31 @@ function judge(m) {
       for (const t of tt.detail) if (t.cut.length) f.push(`Threat IPs at ${m.width} px: tile "${t.label}" cuts its text (${t.cut.join("; ")})`);
     }
   }
+  // Threat IPs' External scope (WP3c): every inbound column drawn, a value in each row, external rows only, the panel's line
+  const ex = m.external;
+  if (ex) {
+    const at = `Threat IPs External at ${m.width} px`;
+    if (!ex.present) f.push(`${at}: no source table`);
+    else {
+      if (ex.pressed !== "External") f.push(`${at}: the scope pressed is ${ex.pressed}, not External`);
+      if (!ex.rows) f.push(`${at}: no rows`);
+      for (const c of ex.columns) {
+        if (!c.found) f.push(`${at}: no column "${c.name}" (headers: ${ex.heads.join(", ")})`);
+        else {
+          if (!(c.width > 0)) f.push(`${at}: column "${c.name}" is not drawn`);
+          if (c.empty_rows.length) f.push(`${at}: column "${c.name}" is empty in ${c.empty_rows.length} row(s) (${c.empty_rows.slice(0, 3).join(", ")})`);
+        }
+      }
+      if (ex.not_external.length) f.push(`${at}: ${ex.not_external.length} row(s) without the external tag (${ex.not_external.slice(0, 3).join(", ")})`);
+      const tall = (ex.row_lines || []).filter((r) => r.lines > MAX_ROW_LINES);
+      if (tall.length) f.push(`${at}: ${tall.length} row(s) more than ${MAX_ROW_LINES} lines tall (${tall.slice(0, 3).map((r) => `${r.key} ${r.lines} lines, ${r.height} px, in ${r.tallest}`).join("; ")})`);
+      if (!ex.panel?.title) f.push(`${at}: no source IP panel open`);
+      else if (!ex.panel.inbound) f.push(`${at}: the panel of ${ex.panel.title} has no Inbound line`);
+    }
+  }
+  // the screenshot of a Threat IPs panel begins at its heading and buttons (WP3c-R4): measured just before the screenshot
+  const ph = m.threat_panel_top;
+  if (ph?.present && !ph.in_view) f.push(`Threat IPs${m.step === "external" ? " External" : ""} at ${m.width} px: the panel of ${ph.title} is scrolled ${ph.scroll_top} px past its heading in the screenshot`);
   const tp = m.threat_panel;
   if (tp) {
     if (!tp.present) f.push(`Threat IPs at ${m.width} px: no source IP panel`);
@@ -404,6 +526,19 @@ function judge(m) {
     for (const c of m.threat_charts) {
       if (c.cut.length) f.push(`Threat IPs at ${m.width} px: "${c.label}" (${c.width} px) cuts text at its edge: ${c.cut.slice(0, 3).join("; ")}`);
       if (c.overlaps.length) f.push(`Threat IPs at ${m.width} px: "${c.label}" draws texts over each other: ${c.overlaps.slice(0, 3).join("; ")}`);
+    }
+  }
+  // Campaigns, This run (WP4): the list's nine columns, a campaign's detail open, both timelines with every text inside
+  const cp = m.campaigns;
+  if (cp) {
+    const at = `Campaigns (This run) at ${m.width} px`;
+    if (!cp.rows) f.push(`${at}: no campaign listed`);
+    if (cp.columns.length !== 9) f.push(`${at}: ${cp.columns.length} columns, not 9 (${cp.columns.join(", ")})`);
+    if (!cp.detail) f.push(`${at}: the detail of ${cp.pick} is not shown`);
+    if ((m.campaign_charts || []).length < 2) f.push(`${at}: ${(m.campaign_charts || []).length} of 2 timelines shown`);
+    for (const c of m.campaign_charts || []) {
+      if (c.cut.length) f.push(`${at}: "${c.label}" (${c.width} px) cuts text at its edge: ${c.cut.slice(0, 3).join("; ")}`);
+      if (c.overlaps.length) f.push(`${at}: "${c.label}" draws texts over each other: ${c.overlaps.slice(0, 3).join("; ")}`);
     }
   }
   for (const s of m.settings || []) {
@@ -451,6 +586,31 @@ function demoSessions() {
   const tmp = fs.mkdtempSync(path.join(out, ".export-"));
   try {
     for (const k of ["baseline", "live"]) execFileSync("python3", ["-m", "fortiprint", "export", path.join(logs, `${k}.log`), "--out", path.join(tmp, `${k}.json`)], { cwd: repo, stdio: "ignore" });
+    for (const k of ["baseline", "live"]) fs.renameSync(path.join(tmp, `${k}.json`), files[k]); // live last: it marks the folder whole
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  return files;
+}
+
+/** The demo logs with the opt-in inbound scenario (fortiprint synth --inbound), exported with Sources "all". */
+function inboundSessions() {
+  const logs = process.env.FORTIPRINT_DEMO_INBOUND || path.join(os.tmpdir(), "fortiprint-demo-seed7-inbound");
+  const repo = path.resolve(__dirname, "..", "..");
+  const out = path.join(logs, "sessions-all");
+  const files = { baseline: path.join(out, "baseline.json"), live: path.join(out, "live.json") };
+  if (fs.existsSync(files.live)) return files;
+  fs.mkdirSync(logs, { recursive: true });
+  if (!fs.existsSync(path.join(logs, "truth.json"))) {
+    // as test/inbound.test.mjs: written in a folder of its own, then moved in (truth.json last: it marks the folder whole)
+    const tmp = fs.mkdtempSync(path.join(logs, ".synth-"));
+    try {
+      execFileSync("python3", ["-m", "fortiprint", "synth", "--inbound", "--out", tmp], { cwd: repo, stdio: "ignore" });
+      for (const f of ["baseline.log", "live.log", "truth.json"]) fs.renameSync(path.join(tmp, f), path.join(logs, f));
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+  fs.mkdirSync(out, { recursive: true });
+  const tmp = fs.mkdtempSync(path.join(out, ".export-"));
+  try {
+    for (const k of ["baseline", "live"]) execFileSync("python3", ["-m", "fortiprint", "export", path.join(logs, `${k}.log`), "--sources", "all", "--out", path.join(tmp, `${k}.json`)], { cwd: repo, stdio: "ignore" });
     for (const k of ["baseline", "live"]) fs.renameSync(path.join(tmp, `${k}.json`), files[k]); // live last: it marks the folder whole
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   return files;
@@ -581,6 +741,22 @@ async function measureAll(page, width, { shots = null, tag = "" } = {}) {
     m.tables.push({ name: PATTERN_TABLES[1][0], key: PATTERN_TABLES[1][1], table: await tableAt(page, PATTERN_TABLES[1][2]) });
   }
   await shot("patterns", { fullPage: true });
+  // Campaigns, This run (0.5.0, WP4): the list, the timeline, then the first campaign's detail (its lanes and tables)
+  await tab(page, "Campaigns");
+  await page.waitForSelector('table[aria-label="Campaigns in this run"] tbody tr[data-row-key]', { timeout: 60000 });
+  await settle(page, ".fp-main canvas");
+  const firstCampaign = page.locator('table[aria-label="Campaigns in this run"] tbody tr[data-row-key]').first();
+  const cid = await firstCampaign.getAttribute("data-row-key");
+  await firstCampaign.click();
+  await page.waitForFunction((id) => [...document.querySelectorAll(".fp-main h2")].some((h) => h.textContent === `Campaign ${id}`)
+    && !!document.querySelector(`table[aria-label="Sessions of ${id}"]`), cid, { timeout: 60000 });
+  await settle(page, ".fp-main canvas");
+  m.campaigns = await page.evaluate((id) => ({ pick: id, rows: document.querySelectorAll('table[aria-label="Campaigns in this run"] tbody tr[data-row-key]').length,
+    columns: [...document.querySelectorAll('table[aria-label="Campaigns in this run"] thead th')].map((th) => th.innerText.replace(/[▲▼]/g, "").trim()),
+    detail: [...document.querySelectorAll(".fp-main h2")].some((h) => h.textContent === `Campaign ${id}`) }), cid);
+  for (const [name, key, selector] of CAMPAIGN_TABLES) m.tables.push({ name, key, table: await tableAt(page, selector) });
+  m.campaign_charts = await chartTexts(page, CAMPAIGN_CHARTS);
+  await shot("campaigns", { fullPage: true });
   // Threat IPs (0.5.0): Show All, the first source IP's panel, then the first listed or rare address's hits
   await tab(page, "Threat IPs");
   await page.waitForSelector(".fp-threat-tiles .fp-tile", { timeout: 60000 });
@@ -610,6 +786,10 @@ async function measureAll(page, width, { shots = null, tag = "" } = {}) {
     if (key === "threats_hits" && !(await page.locator(selector).count())) continue; // (no address in the run)
     m.tables.push({ name, key, panel: !!panel, table: await tableAt(page, selector, { panel }) });
   }
+  // the screenshot shows the panel from its heading (WP3c-R4: the activity chart's scroll above had moved it)
+  await panelToTop(page);
+  await settle(page);
+  m.threat_panel_top = await panelHeading(page);
   await shot("threats", { fullPage: true });
   await tab(page, "Settings");
   await settle(page, "#fp-set-source");
@@ -650,6 +830,52 @@ async function measureAll(page, width, { shots = null, tag = "" } = {}) {
   return m;
 }
 
+/**
+ * One window width of the External step (WP3c), on a page prepared with the inbound demo: Threat IPs, scope External, Show
+ * All, the first source IP's panel; the tiles, the source table with the panel, the panel's sessions, its box and charts,
+ * and the inbound columns (externalScope).
+ */
+async function measureExternal(page, width, { shots = null, tag = "" } = {}) {
+  const m = { width, step: "external", theme: await page.evaluate(() => document.querySelector(".fp-root").getAttribute("data-theme")) };
+  await tab(page, "Threat IPs");
+  await page.waitForSelector('[aria-label="Source IPs counted"] button', { timeout: 60000 });
+  await page.click('[aria-label="Source IPs counted"] button:text-is("External")');
+  await page.selectOption('.fp-main select[aria-label="Show"]', "all");
+  // the External table drawn: any one of its inbound columns (which of them are there is for the judge to say)
+  await page.waitForFunction(({ table, cols }) => document.querySelector('[aria-label="Source IPs counted"] button[aria-pressed="true"]')?.textContent === "External"
+    && document.querySelector('.fp-threat-tiles button.fp-tile[aria-pressed="true"] .label')?.textContent === "Source IPs"
+    && [...document.querySelectorAll(`${table} thead th`)].some((th) => cols.some((c) => th.innerText.includes(c)))
+    && !!document.querySelector(`${table} tbody tr[data-row-key]`), { table: SOURCE_TABLE, cols: EXTERNAL_COLUMNS }, { timeout: 60000 });
+  await settle(page);
+  const first = page.locator(`${SOURCE_TABLE} tbody tr[data-row-key]`).first();
+  const ip = await first.getAttribute("data-row-key");
+  m.threats_pick = ip;
+  await first.click();
+  await page.waitForFunction((ip) => document.querySelector("[data-split-panel] h2")?.textContent === ip && !!document.querySelector('table[aria-label^="Sessions of"]'), ip, { timeout: 60000 });
+  // (the same source IP as in the case before: its panel kept that case's scroll to the activity chart)
+  await panelToTop(page);
+  await settle(page);
+  m.external = await externalScope(page);
+  m.threat_tiles = await threatTiles(page);
+  m.threat_panel = await panelBox(page, "[data-split-panel]");
+  m.tables = [];
+  for (const [name, key, selector, panel] of THREAT_TABLES.slice(0, 2)) m.tables.push({ name: `${name} (External)`, key: `${key}_external`, panel: !!panel, table: await tableAt(page, selector, { panel }) });
+  m.threat_panel_top = await panelHeading(page);
+  if (shots) {
+    fs.mkdirSync(shots, { recursive: true });
+    await page.mouse.move(1, 1);
+    await page.waitForFunction(() => !document.querySelector(".fp-toast"), null, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(shots, `${tag}threats-external.png`), fullPage: true });
+  }
+  await page.evaluate(() => document.querySelector('[data-split-panel] [aria-label^="Activity of "]')?.scrollIntoView({ block: "center" }));
+  await settle(page);
+  m.threat_charts = await chartTexts(page);
+  m.failures = judge(m);
+  m.pass = !m.failures.length;
+  return m;
+}
+
 async function main() {
   let chromium;
   try { ({ chromium } = require("playwright")); } catch {
@@ -664,13 +890,16 @@ async function main() {
     console.error(`ui_layout_check: no fortiprint.js in ${PAGES} (run npm run build first, or name a built pages folder)`);
     process.exit(2);
   }
-  let files, server;
-  try { files = demoSessions(); server = await serve(PAGES); } catch (e) { console.error(`ui_layout_check: cannot start: ${e.message}`); process.exit(2); }
+  let files, inbound, server;
+  try { files = demoSessions(); inbound = inboundSessions(); server = await serve(PAGES); } catch (e) { console.error(`ui_layout_check: cannot start: ${e.message}`); process.exit(2); }
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch();
-  const out = { pages: PAGES, fortiprint_js_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(PAGES, "fortiprint.js"))).digest("hex"), demo: files, cases: [] };
+  const out = { pages: PAGES, fortiprint_js_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(PAGES, "fortiprint.js"))).digest("hex"), demo: files,
+                inbound_demo: inbound, cases: [], external_cases: [] };
+  const CASES = [[1600, "light"], [1280, "light"], [1600, "dark"]];
   const errors = [];
-  try {
+  // a page with its own storage (a fresh database), prepared with `sessions`
+  const newPage = async (sessions) => {
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: SCALE, colorScheme: "light" });
     await ctx.addInitScript(() => {
       window.$C = { LOCALE: "en-US", USERNAME: "layout-check", APP: "fortiprint", MRSPARKLE_ROOT_PATH: "", MRSPARKLE_PORT_NUMBER: location.port };
@@ -680,16 +909,30 @@ async function main() {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(`${base}/#data`);
     await page.waitForSelector(".fp-tab", { timeout: 60000 });
-    out.prepare = await prepare(page, files);
-    for (const [width, theme] of [[1600, "light"], [1280, "light"], [1600, "dark"]]) {
-      await page.setViewportSize({ width, height: 1000 });
-      const now = await page.evaluate(() => document.querySelector(".fp-root").getAttribute("data-theme"));
-      if (now !== theme) await page.click('.fp-iconbtn[title="Toggle light/dark"]');
-      await page.waitForTimeout(500);
-      const m = await measureAll(page, width, { shots: SHOTS, tag: `${theme}-${width}-` });
-      out.cases.push(m);
+    return { ctx, page, prepare: await prepare(page, sessions) };
+  };
+  const setCase = async (page, width, theme) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const now = await page.evaluate(() => document.querySelector(".fp-root").getAttribute("data-theme"));
+    if (now !== theme) await page.click('.fp-iconbtn[title="Toggle light/dark"]');
+    await page.waitForTimeout(500);
+  };
+  try {
+    const { ctx, page, prepare: steps } = await newPage(files);
+    out.prepare = steps;
+    for (const [width, theme] of CASES) {
+      await setCase(page, width, theme);
+      out.cases.push(await measureAll(page, width, { shots: SHOTS, tag: `${theme}-${width}-` }));
     }
     await ctx.close();
+    // the External scope (WP3c), on the inbound demo
+    const ex = await newPage(inbound);
+    out.external_prepare = ex.prepare;
+    for (const [width, theme] of CASES) {
+      await setCase(ex.page, width, theme);
+      out.external_cases.push(await measureExternal(ex.page, width, { shots: SHOTS, tag: `${theme}-${width}-` }));
+    }
+    await ex.ctx.close();
   } catch (e) {
     out.error = String(e.stack || e).slice(0, 2000);
   } finally {
@@ -697,22 +940,34 @@ async function main() {
     server.close();
   }
   out.page_errors = errors;
-  out.pass = !out.error && !errors.length && out.cases.length === 3 && out.cases.every((c) => c.pass);
+  out.pass = !out.error && !errors.length && out.cases.length === 3 && out.cases.every((c) => c.pass)
+    && out.external_cases.length === 3 && out.external_cases.every((c) => c.pass);
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(out, null, 1));
   for (const c of out.cases) {
     const h = c.histograms.map((x) => `${x.min_nonempty_px ?? "-"} px`).join("/");
     const more = [...(c.tables || []).map((x) => `${x.name} ${x.table?.scrollWidth}/${x.table?.clientWidth} px${x.table?.hint?.shown ? " (hint)" : ""}`),
       ...(c.threat_tiles?.present ? [`Threat IPs tiles ${c.threat_tiles.per_row.join("+")} in ${c.threat_tiles.rows} row(s), panel ${c.threat_panel?.width ?? "-"} px`] : []),
-      ...(c.threat_charts ? [`Threat IPs charts ${c.threat_charts.map((x) => `${x.width} px ${x.cut.length} cut ${x.overlaps.length} overlapping`).join(" / ")}`] : [])].join(", ");
+      ...(c.threat_charts ? [`Threat IPs charts ${c.threat_charts.map((x) => `${x.width} px ${x.cut.length} cut ${x.overlaps.length} overlapping`).join(" / ")}`] : []),
+      ...(c.campaigns ? [`Campaigns ${c.campaigns.rows} listed, ${c.campaigns.columns.length} columns, timelines ${(c.campaign_charts || []).map((x) => `${x.width} px ${x.cut.length} cut ${x.overlaps.length} overlapping`).join(" / ")}`] : [])].join(", ");
     console.log(`${c.pass ? "pass" : "FAIL"}  ${c.theme} ${c.width} px  shortest bars ${h}  table ${c.table?.scrollWidth}/${c.table?.clientWidth} px${c.table?.hint?.shown ? " (hint)" : ""}  ${more}  `
       + `fields cut ${c.settings.filter((s) => s.placeholder_cut || s.value_cut).length}/${c.settings.length}  graph label overlaps ${c.graph?.overlapping_pairs?.length ?? "-"} (all source IPs ${c.graph_all?.overlapping_pairs?.length ?? "-"}), text under nodes ${c.graph?.text_under_nodes?.length ?? "-"}/${c.graph_all?.text_under_nodes?.length ?? "-"}`);
     for (const f of c.failures) console.log(`      ${f}`);
   }
+  for (const c of out.external_cases) {
+    const cols = (c.external?.columns || []).map((x) => `${x.name} ${x.found ? `${x.width} px` : "missing"}`).join(", ");
+    console.log(`${c.pass ? "pass" : "FAIL"}  ${c.theme} ${c.width} px  Threat IPs External: ${c.external?.rows ?? 0} external source IPs, panel ${c.external?.panel?.title ?? "-"} (${c.threat_panel?.width ?? "-"} px); `
+      + `${(c.tables || []).map((x) => `${x.name} ${x.table?.scrollWidth}/${x.table?.clientWidth} px${x.table?.hint?.shown ? " (hint)" : ""}`).join(", ")}; columns: ${cols}; `
+      + `rows at most ${Math.max(0, ...(c.external?.row_lines || []).map((r) => r.lines))} lines; `
+      + `tiles ${c.threat_tiles?.per_row?.join("+") ?? "-"}; charts ${(c.threat_charts || []).map((x) => `${x.width} px ${x.cut.length} cut ${x.overlaps.length} overlapping`).join(" / ")}`);
+    for (const f of c.failures) console.log(`      ${f}`);
+  }
   if (out.error) console.log(`      could not check: ${out.error.split("\n")[0]}`);
   if (errors.length) console.log(`      page errors: ${errors.join("; ")}`);
-  console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies, Patterns and Threat IPs tables, Threat IPs tiles, panel and chart texts, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases (fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
+  console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies, Patterns, Campaigns and Threat IPs tables, Campaigns timelines, Threat IPs tiles, panel and chart texts, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases; `
+    + `Threat IPs External scope ${out.external_cases.filter((c) => c.pass).length} of 3 cases (fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
   process.exit(out.error ? 2 : out.pass ? 0 : 1);
 }
 
-module.exports = { patchBundle, stored, histograms, timeline, tableAt, anomaliesTable, PATTERN_TABLES, THREAT_TABLES, THREAT_CHARTS, threatTiles, panelBox, chartTexts, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions, HIST, MIN_BAR };
+module.exports = { patchBundle, stored, histograms, timeline, tableAt, anomaliesTable, PATTERN_TABLES, CAMPAIGN_TABLES, CAMPAIGN_CHARTS, THREAT_TABLES, THREAT_CHARTS, threatTiles, panelBox, chartTexts, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions,
+  EXTERNAL_COLUMNS, externalScope, measureExternal, inboundSessions, HIST, MIN_BAR };
 if (require.main === module) main();

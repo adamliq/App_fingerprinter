@@ -121,7 +121,8 @@ def test_detect_report_carries_pattern_matches(name):
     if name == "demo":
         # every demo anomaly carries a pattern; no unflagged session has one
         assert (s["anomalies_without_pattern"], s["not_flagged_sessions"]) == (0, 0)
-        assert r["stdout"].split("\n\n--- Patterns", 1)[1].split("\n\nFull report:")[0] == (
+        # the Patterns section alone: the demo's campaign section (2.12) follows it
+        assert r["stdout"].split("\n\n--- Patterns", 1)[1].split("\n\nFull report:")[0].split("\n\n--- Campaigns")[0] == (
             " (a session counts under each of its patterns) ---\n"
             "  horizontal scanning (T1046, at most suspected): 1 flagged; 1 source IP\n"
             "  lateral movement (T1021, at most possible): 1 flagged; 1 source IP\n"

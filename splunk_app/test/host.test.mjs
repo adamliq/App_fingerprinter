@@ -2348,7 +2348,7 @@ test("run exports (§6.7, D8): the CSV's triage and disposition columns; JSON an
   const csv = (await host.call("exportRun", { format: "csv" })).text;
   const [head, ...lines] = csv.split("\n");
   assert.equal(head, "session_id,entity,start,end,types,nn_score,own_history_score,cluster,level,score,attack_label,patterns,execution,"
-    + "execution_reasons,evidence_quality,impact,ai_involvement,disposition,disposition_note,signals,patterns_not_flagged");
+    + "execution_reasons,evidence_quality,impact,ai_involvement,disposition,disposition_note,signals,patterns_not_flagged,campaign");
   assert.equal(lines.length, run.sessions);
   const rows = parseCsvRows(csv);
   const row = (sid) => rows.find((r) => r.session_id === sid);
@@ -2360,6 +2360,7 @@ test("run exports (§6.7, D8): the CSV's triage and disposition columns; JSON an
     execution: "Likely scripted automation", execution_reasons: a23.execution.reasons.join(" | "), evidence_quality: a23.evidence_quality.rating,
     impact: "Not established by firewall logs.", ai_involvement: "Unknown; no corroborating evidence.",
     disposition: "true_positive", disposition_note: "EDR: =cmd, \"quoted\"", signals: row(s23).signals, patterns_not_flagged: "",
+    campaign: "",
   });
   assert.ok(row(s23).patterns.startsWith("suspected horizontal scanning|"));
   assert.equal(row(s40).cluster, "C1");

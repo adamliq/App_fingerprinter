@@ -1,6 +1,6 @@
 """Command line interface.
 
-  fortiprint synth     --out DIR                      generate demo FortiGate logs
+  fortiprint synth     --out DIR [--inbound]          generate demo FortiGate logs
   fortiprint baseline  LOG... --state DIR             learn normal behaviour
   fortiprint tune      --state DIR [--apply]          suggest thresholds from the baseline
   fortiprint detect    LOG... --state DIR             hunt outliers + clusters, triage them
@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from .analyst import AI_SENTENCE, IMPACT_SENTENCE, PATTERNS, analyse_all, pattern_matches, plural
+from .campaigns import campaign_clause, campaign_lines, popularity_snapshot, run_campaigns
 from .catalogue import catalogue, markdown as catalogue_markdown, routine_patterns
 from .config import Config, js_text
 from .aggregate import SessionAgg
@@ -282,8 +283,14 @@ def _ts(t: float) -> str:
 
 def cmd_synth(a):
     from .synth import generate
-    b, l = generate(Path(a.out), seed=a.seed)
+    truth = Path(a.out) / "truth.json"
+    had_truth = truth.exists()
+    b, l = generate(Path(a.out), seed=a.seed, inbound=a.inbound)
     print(f"wrote {b} and {l}")
+    if had_truth and not truth.exists():
+        print(f"removed {truth}: the ground truth of an earlier --inbound run, which these logs no longer hold")
+    if a.inbound:
+        print(f"inbound traffic from external source IPs added (analyse it with --sources all); its ground truth: {truth}")
 
 
 def cmd_baseline(a):
@@ -380,9 +387,14 @@ def cmd_detect(a):
     print("--- Running Anomaly Detection and Classification ---")
     print(f"Searching for nearest neighbours for {len(aggs)} new sessions "
           f"against {len(state.store)} baseline sessions...")
+    # the baseline popularity of the run's external destinations, before detect: learning changes the profiles
+    pop = popularity_snapshot(state.profiles, aggs)
+    vectors: dict = {}
     # each session's own cut decides whether it is a cap-boundary session, whatever else is loaded with it
-    report = detect(aggs, state, learn=learn, cut=agg_cuts)
+    report = detect(aggs, state, learn=learn, cut=agg_cuts, vectors_out=vectors)
     report = analyse_all(report, a.analyst, a.model, cfg=cfg, run_warnings=run_warnings)
+    # campaigns in this run (display only: after the analyses, which never read them)
+    run_campaigns(report, aggs, cfg, pop, vectors)
     outl = [x for x in report["anomalies"] if "OUTLIER" in x["types"]]
     clus = [x for x in report["anomalies"] if "CLUSTER" in x["types"]]
     cap_text = (f"; cap-boundary sessions < {cfg.cap_outlier_threshold}"
@@ -394,6 +406,9 @@ def cmd_detect(a):
     patterns = _patterns_lines(report.get("patterns") or {})
     if patterns:
         print("\n" + "\n".join(patterns))
+    camps = campaign_lines(report["campaigns"])
+    if camps:
+        print("\n--- Campaigns in this run ---\n" + "\n".join(camps))
     if a.report:
         Path(a.report).write_text(json.dumps(report, indent=2, default=str))
         print(f"\nFull report: {a.report}")
@@ -423,8 +438,18 @@ def _anomaly_lines(x: dict) -> list[str]:
     return [f"[{tag}] {x['session_id']}  nn={x['nn_score']}{extra}",
             f"    attack: {aa['label']} (score {aa['score']}/10) | execution: {an['execution']['label']} | evidence: {quality}",
             f"    impact: {an['impact']} | AI involvement: {an['ai_involvement']}",
+            *_campaign_line(x),
             *(f"    - [{s['pillar']}] {s['text']}" for s in x["signals"][:4]),
             f"    > {body}"]
+
+
+def _campaign_line(x: dict) -> list[str]:
+    """'    campaign: R2 (4 source IPs; shares 185.220.101.47)' for a member of a campaign of this run."""
+    c = x.get("campaign")
+    if not c:
+        return []
+    n = c["sources"]
+    return [f"    campaign: {c['id']} ({n} source IP{'' if n == 1 else 's'}; {campaign_clause(c['reason'])})"]
 
 
 # ------------------------------------------------------------------ patterns
@@ -568,6 +593,10 @@ def main(argv=None) -> int:
     s = sub.add_parser("synth", help="generate synthetic FortiGate logs")
     s.add_argument("--out", default="sample_data")
     s.add_argument("--seed", type=int, default=7)
+    s.add_argument("--inbound", action="store_true",
+                   help="also write inbound traffic from external source IPs: clients of a published service on the baseline "
+                        "days; scans, a brute-force-like burst, returning and new clients on the live day (truth.json). "
+                        "Analysed only with --sources all. Off by default: the logs are then as without this option")
     s.set_defaults(func=cmd_synth)
 
     s = sub.add_parser("baseline", help="build baseline from historical logs")

@@ -16,6 +16,7 @@ from .fingerprint import Fingerprint, fingerprint_agg
 from .graph import edge_sequence, edge_table
 from .sessionize import Session
 from .analyst import PATTERN_SIGNAL_KINDS, approved_on_day, pattern_matches
+from .campaigns import sparse_vec
 from .version import FORMAT_VERSION, StateFormatError, __version__, format_number
 
 
@@ -148,11 +149,13 @@ def unflagged_pattern_matches(results: list[dict], cfg: Config) -> list[dict]:
     return listed
 
 
-def detect(aggs: list[SessionAgg], state: State, learn: bool = False, cut: dict | list[dict] | None = None) -> dict:
+def detect(aggs: list[SessionAgg], state: State, learn: bool = False, cut: dict | list[dict] | None = None,
+           vectors_out: dict | None = None) -> dict:
     """OUTLIER and CLUSTER hunt. `cut`: the session settings the sessions were cut with (session_cap and idle_gap;
     default the state's), or a list with each session's own in the order of aggs (inputs cut in different ways),
     which decide the cap-boundary sessions; a cap-boundary session is OUTLIER below cap_outlier_threshold when that
-    is set, else below outlier_threshold."""
+    is set, else below outlier_threshold. `vectors_out`: a dict that receives {session_id: [[index, value], ...]} of
+    every anomaly (its row of the embedding, index-sorted, values rounded to 6 decimals; for campaigns, spec 3.14)."""
     cfg = state.cfg
     cut = cut if cut is not None else {"session_cap": cfg.session_cap, "idle_gap": cfg.idle_gap}
     if isinstance(cut, list) and len(cut) != len(aggs):
@@ -252,6 +255,10 @@ def detect(aggs: list[SessionAgg], state: State, learn: bool = False, cut: dict 
         })
 
     listed = unflagged_pattern_matches(results, cfg)
+    if vectors_out is not None:
+        for i, r in enumerate(results):
+            if r["types"]:
+                vectors_out[r["fp"].session_id] = sparse_vec(V[i])
 
     if learn:
         # sessions already in the baseline (overlapping inputs) are not added again, as in the browser (host.js rpc_detect)
