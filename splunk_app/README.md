@@ -225,10 +225,13 @@ npm run build -- --dev       # unminified with inline source maps
 npm run package              # build, then dist/fortiprint-<version>.spl (reproducible: see Releasing below)
 npm run check                # heuristic AppInspect-style checks of dist/fortiprint-<version>.spl (app.conf's version)
 npm run check:ui             # the Settings tab's dot and name in headless Chromium, on the built page (needs Playwright)
+npm run check:layout         # histogram bars, the Anomalies table's width, Settings hints and chart and graph labels in headless Chromium at 1600 and 1280 px (needs Playwright)
 ```
 
 At 0.4.0, `npm test` runs 233 tests in 9 files and `python3 -m pytest -q` in the repository root
-runs 141; all pass. Some test comments and section headers name the internal review round or
+runs 141; all pass. At 0.4.1, `npm test` runs 255 tests in 10 files (the new
+`test/display.test.mjs` holds the histogram, timeline, label-placement and scroll-hint checks) and
+pytest still runs 141; all pass. Some test comments and section headers name the internal review round or
 audit item a test came from (for example "fix round 040d", "the 040h review's F3", "040g audit
 A3"); those reviews are not part of this repository, and each test's name and comments say what
 it checks.
@@ -340,6 +343,19 @@ Revisit HNSW only if baselines grow well beyond 200k sessions, or if vectors bec
 | vis-network, force-graph, D3 force, the ECharts graph series | Fine for small graphs, but slower or more DIY at the scale of a few thousand nodes. |
 | Splunk `NetworkGraph` / Splunkbase graph apps | Need SPL-shaped data. They cannot show vector-database neighbours. |
 | KeyLines, ReGraph, yFiles, Ogma | Commercial licences. |
+
+The always-shown labels (OUTLIER, CLUSTER and source IP nodes) are placed in the page, not in the worker's layout:
+`src/ui/graphlabels.js` gives each, most important first (OUTLIER and CLUSTER, then source IPs), the side of its node
+(sigma's `labelPosition`: right, left, below or above) that overlaps the fewest other labels, then covers the fewest
+nodes, stays inside the graph's box, and crosses the fewest edges, measured with sigma's own label boxes for the view
+as drawn, again once the camera keeps still for 200 ms. A label overlaps another only where every side does (8 pairs in
+the demo's *All source IPs* view, none in its default view). It tests each side only against the items in the 32 px grid
+cells under it and skips labels out of view; past `PLACE_BUDGET` (10^6 cell entries looked at: 30 to 60 ms in headless
+Chromium on the test machine, up to about 95 ms on a first run) the labels not yet reached, the least important, stay on
+the right. A label's text is in its node's layer (`labelDepth` "nodes", over the nodes drawn before it) and its
+background is a backdrop around the label alone (`backdropArea` "label"), which sigma draws in that layer before the
+nodes: it hides no node, and no node is drawn over the text. `npm run check:layout` measures both graph scopes in
+Chromium.
 
 ### Charts and embedding map: ECharts 6.1, own PCA and umap-js
 

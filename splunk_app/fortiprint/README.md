@@ -439,7 +439,7 @@ and gave the same sessions as one search.
 Install the new `.spl` over the old one (**Install app from file**, with **Upgrade app**
 ticked). Each version has a new `build` number in `app.conf`, so browsers fetch the new
 JavaScript. Baselines stored in browsers are kept; a version that needs a rebuild says so on
-the **Data & baseline** tab. 0.4.0 changes the fingerprint and the session rules: baselines,
+the **Data & baseline** tab. Upgrading from 0.4.0 to 0.4.1 needs no rebuild. 0.4.0 changes the fingerprint and the session rules: baselines,
 bundles and Python states from older versions are refused for detection with a message until
 you rebuild. A detection run made by an older version stays viewable until then; the rebuild
 removes it, so export it first (**Anomalies → Export CSV** or **Export JSON**) if you need it.
@@ -462,6 +462,41 @@ version, and the text of any error message. The minified files in `appserver/sta
 are built from `splunk_app/src` there with `npm run package`.
 
 ## Release notes
+
+* **0.4.1:** display fixes only. **No rebuild is needed:** baselines, tuning results, runs,
+  labels and settings stored by 0.4.0 load as they are, and the detection, the stored formats
+  and the Splunk search are unchanged.
+
+  * **Similarity histograms.** On *Overview* and *Vector DB*, a bin that holds one session now
+    draws a bar up to the 1 line; on 0.4.0's log scale it had no height. The scale is still a
+    log scale, its ticks are real counts, an empty bin draws nothing, and the tooltip reads
+    "1 session" (it read "1 sessions").
+  * **Anomalies table.** With a session open, the table takes the width it needs and the
+    session panel the rest (at least 420 px), so at 1600 px every column is in view; *Start
+    (UTC)* puts the time under the date. On a narrower window a line over the table says to
+    scroll sideways and names the columns out of view. The table keeps the widest width the
+    run's rows have given it, so filtering, setting a disposition or **Accept as normal**
+    does not move the session panel or the filter box; in the *Disposition* column the
+    *accepted* tag goes under the label when the column is too narrow for both.
+  * **Session panel.** In its *Connections* table, *Sent* and *Rcvd* now come right after
+    *Flows*, before *Allowed* and *Blocked*, so they stay in view in a narrow panel; the last
+    column, the number of intervals between a connection's flows, is named *Intervals* (it
+    was *n*).
+  * **Settings.** The *Cap-boundary OUTLIER threshold* field shows its whole hint, "same as
+    OUTLIER" (it was cut to "same as OUT").
+  * **Labels.** The *Sessions over time* chart names its threshold lines in a key under the
+    chart, not on the lines, where the label covered sessions. On the *Network graph*, each
+    OUTLIER, CLUSTER and source IP label takes the side of its node (right, left, below or
+    above) that covers the fewest other labels, then the fewest nodes and edges; OUTLIER and
+    CLUSTER labels choose first. Where every side is taken, as in a dense *All source IPs*
+    view, a label still overlaps another. Each label has a background drawn under the nodes,
+    so edges no longer run through its text and it hides no node, and its text is drawn over
+    the nodes, so no node covers it. The placement is done again each time the view keeps
+    still, for the labels in view only; on a very large graph (several hundred labels among
+    thousands of nodes and edges in view) it stops after a fixed amount of work (under 0.1 s
+    in the tests), and the labels it has not reached stay on the right.
+  * **Network graph Fit.** The *Fit* button zooms the graph back to show all of it. In 0.4.0
+    it did nothing (it raised an error in the browser console).
 
 * **0.4.0:** **Rebuild your baseline after upgrading,** then run **Auto-tune** and **Apply**.
   Older baselines, bundles and Python states are refused for detection with a message. An

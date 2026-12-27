@@ -10,8 +10,10 @@ import { themeVars, kindOf } from "../charts.jsx";
 import { fmtNum, fmtScore, fmtBytes } from "../format.js";
 import { sigLabel } from "../triage.js";
 import { waitingText } from "../busy.js";
+import { placeLabels, LABEL_SIDES } from "../graphlabels.js";
 
 const SHAPE = { normal: "circle", OUTLIER: "diamond", CLUSTER: "triangle" };
+const LABEL_PAD = 2; // px of a label's background around its text
 
 function toGraphology(data, t) {
   const g = new Graph({ type: "undirected", multi: false });
@@ -161,8 +163,20 @@ export function GraphView() {
             label: { attribute: "label" },
             labelColor: (a, st, gs) => (gs.hasHighlighted && !st.isHighlighted ? t.text2 : t.text),
             labelSize: 11,
+            // the side each always-shown label takes (placeOwnLabels below). A label's text is drawn over the nodes, in its
+            // node's layer, and its background under them: a backdrop around the label alone (backdropArea "label"), which
+            // sigma.js draws in the node's layer before that layer's nodes. So an edge under a label does not run through its
+            // text, no node is hidden by a label's background, and no node is drawn over a label's text. The node pointed at
+            // has its backdrop around it and its label; it and the nodes pinned with it are drawn over everything (topNodes).
+            labelPosition: { attribute: "labelPos", defaultValue: "right" },
+            labelDepth: (a, st) => (st.isHovered || st.isHighlighted ? "topNodes" : "nodes"),
             labelVisibility: (a, st, gs) => (st.isHovered || st.isHighlighted ? "visible" : gs.hasHighlighted ? "hidden" : a.forceLabel ? "visible" : "auto"),
-            backdropVisibility: (a, st) => (st.isHovered ? "visible" : "hidden"),
+            // a backdrop only for the labels shown: those always shown, and the node pointed at or pinned (sigma.js draws an
+            // "auto" label only on a node of 7 px or more, labelRenderedSizeThreshold, and the others are smaller: normal
+            // sessions 4 px, peers at most 6)
+            backdropVisibility: (a, st, gs) => (st.isHovered || st.isHighlighted || (a.forceLabel && !gs.hasHighlighted) ? "visible" : "hidden"),
+            backdropArea: (a, st) => (st.isHovered ? "both" : "label"),
+            backdropLabelPadding: LABEL_PAD,
             backdropColor: t.surface,
             visibility: (a, st) => (st.isHidden ? "hidden" : "visible"),
             depth: (a, st) => (st.isHovered || st.isHighlighted ? "topNodes" : "nodes"),
@@ -183,6 +197,41 @@ export function GraphView() {
     }
     setGlError(null);
     sigma.current = s;
+    // the always-shown labels' sides, for the view as drawn now: worked out again once the camera or the box has kept still
+    // for 200 ms (zooming changes the room between nodes; labels keep their size)
+    let placedFor = null, placeTimer = 0;
+    const viewKey = () => { const c = s.getCamera().getState(), d = s.getDimensions(); return [c.x, c.y, c.ratio, c.angle, d.width, d.height].join(); };
+    const placeOwnLabels = () => {
+      placeTimer = 0;
+      placedFor = viewKey();
+      // sigma.js's measure of a label's box (not public; without it, labels stay right), with the backdrop's padding around
+      // the text (it measures a labelBackground's: the same LABEL_PAD px on each side)
+      const measure = s.labelRenderer?.nodeLabelBox?.bind(s.labelRenderer);
+      if (!measure) return;
+      const box = (d, r) => measure({ ...d, labelBackgroundColor: t.surface, labelBackgroundPadding: LABEL_PAD }, r);
+      const pos = new Map(), nodes = [], labels = [];
+      g.forEachNode((k, a) => {
+        const d = s.getNodeDisplayData(k);
+        if (!d) return;
+        const p = s.framedGraphToViewport(d), r = s.scaleSize(d.size);
+        pos.set(k, p);
+        nodes.push({ key: k, x: p.x, y: p.y, r });
+        if (a.forceLabel && d.label) {
+          labels.push({ key: k, x: p.x, y: p.y, z: a.z, boxes: Object.fromEntries(LABEL_SIDES.map((side) => [side, box({ ...d, labelVisibility: "visible", labelPosition: side }, r)])) });
+        }
+      });
+      const edges = g.mapEdges((e, a, src, dst) => ({ x1: pos.get(src).x, y1: pos.get(src).y, x2: pos.get(dst).x, y2: pos.get(dst).y }));
+      const { width, height } = s.getDimensions();
+      // OUTLIER and CLUSTER sessions (z 4) first, then source IPs (z 3); a label out of sight keeps its side
+      const sides = placeLabels({ labels, nodes, edges, width, height });
+      for (const [k, side] of sides) if (g.getNodeAttribute(k, "labelPos") !== side) g.setNodeAttribute(k, "labelPos", side);
+    };
+    s.on("afterRender", () => {
+      if (viewKey() === placedFor) return;
+      clearTimeout(placeTimer);
+      placeTimer = setTimeout(placeOwnLabels, 200);
+    });
+    placeTimer = setTimeout(placeOwnLabels, 0); // the first frame was drawn before the listener was added
     const highlight = (node) => {
       s.setNodesState(g.nodes(), { isHighlighted: false });
       s.setEdgesState(g.edges(), { isHighlighted: false });
@@ -198,7 +247,7 @@ export function GraphView() {
     s.on("doubleClickNode", ({ node }) => { const d = g.getNodeAttribute(node, "data"); if (d.kind === "session") openSession(d.session_id); });
     s.on("clickStage", () => { selectedRef.current = null; setSelected(null); highlight(null); });
     highlightRef.current = highlight;
-    return () => { s.kill(); sigma.current = null; };
+    return () => { clearTimeout(placeTimer); s.kill(); sigma.current = null; };
   }, [data, theme]);
 
   const findNode = (text) => {
@@ -234,7 +283,7 @@ export function GraphView() {
           <input class="fp-input" type="search" placeholder="Find IP or session" value={search} onInput={(e) => setSearch(e.target.value)} aria-label="Find node" />
           <button class="fp-btn sm" type="submit">Find</button>
         </form>
-        <button class="fp-btn sm" type="button" onClick={() => sigma.current?.getCamera().animatedReset()}>Fit</button>
+        <button class="fp-btn sm" type="button" onClick={() => sigma.current?.getCamera().reset({ duration: 300 })}>Fit</button>
       </div>
       {data && layoutOp.waiting && <p class="fp-small fp-muted" role="status" style={{ margin: "0 0 8px" }}>{waitingText(layoutOp.waiting)}</p>}
       <div class="fp-graph" ref={container}>

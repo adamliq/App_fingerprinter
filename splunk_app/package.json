@@ -1,7 +1,7 @@
 {
   "name": "fortiprint-splunk-app",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "description": "Browser-side engine and UI for the fortiprint Splunk app",
   "scripts": {
@@ -9,7 +9,8 @@
     "build": "node build.mjs",
     "package": "node build.mjs && node package.mjs",
     "check": "node tools/check_package.mjs",
-    "check:ui": "node tools/ui_dot_check.cjs"
+    "check:ui": "node tools/ui_dot_check.cjs",
+    "check:layout": "node tools/ui_layout_check.cjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

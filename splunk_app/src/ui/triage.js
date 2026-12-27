@@ -30,6 +30,9 @@ export const BLOCKED_HELP = "Blocked flows ÷ all flows. Blocked means the firew
   + "reported separately (needs outcome classes, planned).";
 export const SCORE_HELP = "0–10 from attack-type signals only; 10 is the strongest firewall-only indication, not a confirmed compromise.";
 export const ALLOWED_HELP = "The firewall permitted these flows; that does not show a connection or logon succeeded.";
+/** The help on the Connections table's Intervals column (n_iv). */
+export const INTERVALS_HELP = "Gaps between this connection's flows (one fewer than its flows). Every (s) and CV need at least "
+  + "Settings → Minimum timing intervals of them.";
 export const AFTER_BLOCK_NOTE = "A blocked attempt may be invisible to the tool except as a timeout. A later change in traffic does not "
   + "demonstrate that the operator observed the firewall's logged decision; correlation is not proof of response-driven adaptation.";
 export const RECORD_RATE_NOTE = "One record per closed session or blocked attempt; not an attempt rate.";
@@ -519,6 +522,15 @@ export function runThresholdsText(run) {
   const capThr = runCapThreshold(run);
   const cap = capThr !== null ? `, cap-boundary sessions < ${capThr}` : "";
   return `OUTLIER < ${t.outlier}${cap}, CLUSTER ≥ ${t.cluster}`;
+}
+
+/** The Sessions over time chart's threshold lines as the key under the chart names them (charts.jsx draws the lines without a
+ *  label: one in the plot covered the sessions beside it): the OUTLIER threshold, and the cap-boundary one (dashed) when given. */
+export function timelineThresholdKeys(thresholds) {
+  if (!thresholds) return [];
+  const keys = [{ name: `OUTLIER threshold ${thresholds.outlier}`, value: thresholds.outlier, dashed: false }];
+  if (typeof thresholds.cap_outlier === "number") keys.push({ name: `cap-boundary threshold ${thresholds.cap_outlier}`, value: thresholds.cap_outlier, dashed: true });
+  return keys;
 }
 
 /** The Overview's OUTLIER tile note: the threshold, and the cap-boundary one when the run used it (as runThresholdsText). */

@@ -1,0 +1,560 @@
+#!/usr/bin/env node
+// npm run check:layout - what a real browser draws for four display problems seen in the 0.4.0 screenshots, measured on the
+// demo data at 1600 and 1280 px wide (and in the dark theme at 1600). A developer check, not part of npm test (which needs
+// node only): it needs Playwright and its Chromium (require("playwright"); install with
+// `npm i -g playwright && npx playwright install chromium` where they are missing), and python3 for the demo sessions.
+//
+// It builds nothing. It serves a built page folder (default: fortiprint/appserver/static/pages, what npm run build wrote)
+// on 127.0.0.1 as Splunk Web's page template loads it (window.$C set; nothing reaches Splunk: every other URL answers 404),
+// with two additions to fortiprint.js that hand the check the page's chart objects (window.__fpCharts) and its graph
+// renderer (window.__fpSigma), and nothing else changed. It loads the demo sessions (the seed-7 demo logs of
+// `python3 -m fortiprint synth`, exported with `python3 -m fortiprint export` and cached beside them) with the page's own
+// file inputs, builds the baseline, auto-tunes, applies, loads the live day and analyses, then measures:
+//   1. the similarity histograms (Overview, and the two on Vector DB): every bin that holds sessions has a drawn bar at least
+//      2 px tall, an empty bin draws nothing, and the tooltip of each one-session bin and of the tallest bin gives the real
+//      count (the counts are read from the page's stored run and tuning result, not from the chart);
+//   2. the Anomalies table with the top session open: at 1600 px every column is in its box (no sideways scrolling, no cell
+//      cut); at any width where the table is wider than its box, the scroll hint is shown, and where it is not, no hint;
+//   3. every Settings field (with each data source shown): its placeholder and its value fit inside the field (the text's
+//      width, measured with the field's own font, against the field's inner width less the number field's spin buttons and
+//      the select's arrow);
+//   4. the Sessions over time chart: no threshold label is drawn over a session mark, and the threshold key is shown; the
+//      Network graph's always-shown labels (OUTLIER, CLUSTER, source IPs), in both the "Anomalous source IPs" and the "All
+//      source IPs" scope: each has a background (an edge under it does not run through its text), none hides a node under
+//      that background, no node is drawn over a label's text, none is cut at the graph's edge; in the first scope no two
+//      overlap (in the second, 56 labels on the demo's 50 source IPs, overlaps are counted, not judged: not every label has
+//      a free side); the nodes and edges a label lies on are counted, not judged.
+// Exits 0 when every case passes, 1 when one fails, 2 when it cannot run.
+//
+// usage: node tools/ui_layout_check.cjs [pages folder] [--json result.json] [--shots folder] [--scale 2]
+// The measurement functions are exported for scripts that drive Splunk Web itself (require this file).
+"use strict";
+const http = require("http");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const crypto = require("crypto");
+const { execFileSync } = require("child_process");
+
+const HIST = [
+  { label: "Histogram of nearest-neighbour similarity", tab: "Overview", from: "run", key: "score_hist" },
+  { label: "Histogram of leave-one-out similarity", tab: "Vector DB", from: "tune", key: "loo_hist" },
+  { label: "Histogram of similarity across source IPs", tab: "Vector DB", from: "tune", key: "cross_hist" },
+];
+const TIMELINE = "Scatter of session similarity over time";
+const MIN_BAR = 2; // px: a bar this tall is seen at 1x
+const SPIN_FALLBACK = 15, ARROW = 24; // px: Chromium's number spin buttons (calibrated at run time) and a select's arrow
+
+/** fortiprint.js with the chart instances and the graph renderer handed to window (for the check only). */
+function patchBundle(text) {
+  let charts = 0, sigma = 0;
+  const out = text
+    .replace(/let (\w+)=(\w+)\((\w+)\.current,null,\{renderer:"canvas"\}\);/g, (m, v, f, r) => {
+      charts++;
+      return `let ${v}=${f}(${r}.current,null,{renderer:"canvas"});(window.__fpCharts||(window.__fpCharts=[])).push(${v});`;
+    })
+    .replace(/(\w+)=new (\w+)\((\w+),(\w+)\.current,\{primitives:/g, (m, v, c, g, r) => {
+      sigma++;
+      return `${v}=window.__fpSigma=new ${c}(${g},${r}.current,{primitives:`;
+    });
+  if (charts !== 1 || sigma !== 1) throw new Error(`ui_layout_check: cannot hand over the chart or graph objects (chart init found ${charts} times, graph renderer ${sigma} times)`);
+  return out;
+}
+
+// ---- measurements (each takes a Playwright page showing the FortiPrint page) ----
+
+/** The stored run and tuning result of the page's database (the truth the charts are drawn from). */
+const stored = (page) => page.evaluate(async () => {
+  const names = indexedDB.databases ? (await indexedDB.databases()).map((d) => d.name).filter((n) => n?.startsWith("fortiprint")) : [];
+  const out = { databases: names, run: null, tune: null };
+  for (const name of names) {
+    const db = await new Promise((res, rej) => { const q = indexedDB.open(name); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    if (!db.objectStoreNames.contains("kv")) { db.close(); continue; }
+    const get = (k) => new Promise((res, rej) => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    const run = await get("value:run"), tune = await get("value:tune");
+    db.close();
+    if (run || tune) { out.db = name; out.run = run ? { score_hist: run.score_hist, anomalies: run.anomalies.map((a) => [a.entity, a.nn_score]), thresholds: run.thresholds } : null; out.tune = tune ? { loo_hist: tune.loo_hist, cross_hist: tune.cross_hist } : null; break; }
+  }
+  return out;
+});
+
+/** The histograms shown now: each bin's stored count, the drawn bar's height, and the tooltip of the one-session and tallest bins. */
+async function histograms(page, truth) {
+  const shown = await page.evaluate((labels) => labels.filter((l) => (window.__fpCharts || []).some((c) => !c.isDisposed() && c.getDom().isConnected && c.getDom().getAttribute("aria-label") === l)), HIST.map((h) => h.label));
+  const out = [];
+  for (const h of HIST.filter((x) => shown.includes(x.label))) {
+    const hist = truth[h.from]?.[h.key];
+    const r = await page.evaluate(async ({ label, hist }) => {
+      const c = window.__fpCharts.find((x) => !x.isDisposed() && x.getDom().isConnected && x.getDom().getAttribute("aria-label") === label);
+      const series = c.getModel().getSeriesByIndex(0);
+      const data = series.getData();
+      const yAxis = c.getModel().getComponent("yAxis", 0);
+      const n = hist.counts.length, w = (hist.hi - hist.lo) / n;
+      const drawn = (i) => {
+        const el = data.getItemGraphicEl(i);
+        if (!el || el.invisible || el.ignore || !el.shape) return 0;
+        const b = el.getBoundingRect().clone();
+        const m = el.getComputedTransform();
+        if (m) b.applyTransform(m);
+        return Number(b.height.toFixed(2));
+      };
+      const tip = async (i) => {
+        c.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex: i });
+        await new Promise((res) => setTimeout(res, 80));
+        const box = [...c.getDom().querySelectorAll("div")].find((d) => /similarity/.test(d.innerText || "") && getComputedStyle(d).position === "absolute" && d.offsetParent !== null);
+        const text = box ? box.innerText.replace(/\s+/g, " ").trim() : null;
+        c.dispatchAction({ type: "hideTip" });
+        return text;
+      };
+      const bins = hist.counts.map((count, i) => ({ i, lo: Number((hist.lo + i * w).toFixed(3)), hi: Number((hist.lo + (i + 1) * w).toFixed(3)), count, drawn_px: drawn(i) }));
+      const max = Math.max(...hist.counts);
+      for (const b of bins) if (b.count === 1 || (b.count === max && max > 0)) b.tooltip = await tip(b.i);
+      return { label, y_axis: { type: yAxis.option.type, min: yAxis.option.min ?? null }, plot_height: c.getModel().getComponent("grid", 0).coordinateSystem.getRect().height, bins };
+    }, { label: h.label, hist });
+    const nonEmpty = r.bins.filter((b) => b.count > 0), empty = r.bins.filter((b) => !(b.count > 0));
+    r.nonempty_bins = nonEmpty.length;
+    r.one_session_bins = r.bins.filter((b) => b.count === 1).map(({ lo, hi, drawn_px, tooltip }) => ({ lo, hi, drawn_px, tooltip }));
+    r.min_nonempty_px = nonEmpty.length ? Math.min(...nonEmpty.map((b) => b.drawn_px)) : null;
+    r.invisible_nonempty = nonEmpty.filter((b) => b.drawn_px < MIN_BAR).map(({ lo, hi, count, drawn_px }) => ({ lo, hi, count, drawn_px }));
+    r.drawn_empty = empty.filter((b) => b.drawn_px > 0).map(({ lo, hi, drawn_px }) => ({ lo, hi, drawn_px }));
+    const tipOk = (b) => typeof b.tooltip === "string" && new RegExp(`^${b.count} session${b.count === 1 ? "" : "s"}\\b`).test(b.tooltip);
+    r.bad_tooltips = r.bins.filter((b) => "tooltip" in b && !tipOk(b)).map(({ lo, hi, count, tooltip }) => ({ lo, hi, count, tooltip }));
+    r.bins = r.bins.filter((b) => b.count > 0 || b.drawn_px > 0); // the empty bins that draw nothing are left out of the record
+    out.push(r);
+  }
+  return out;
+}
+
+/** The Sessions over time chart: each threshold label drawn in the chart against the session marks, and the threshold key. */
+const timeline = (page) => page.evaluate((label) => {
+  const c = (window.__fpCharts || []).find((x) => !x.isDisposed() && x.getDom().isConnected && x.getDom().getAttribute("aria-label") === label);
+  if (!c) return { present: false };
+  const grid = c.getModel().getComponent("grid", 0).coordinateSystem.getRect();
+  const rectOf = (el) => { const b = el.getBoundingRect().clone(); const m = el.getComputedTransform(); if (m) b.applyTransform(m); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+  const texts = c.getZr().storage.getDisplayList(true).filter((el) => (el.type === "text" || el.type === "tspan") && /threshold/i.test(el.style?.text || "") && !el.invisible && !el.ignore)
+    .map((el) => ({ text: el.style.text, box: rectOf(el) }));
+  const marks = [];
+  c.getModel().eachSeries((s, si) => {
+    const size = Number(s.get("symbolSize")) || 6;
+    const d = s.getData();
+    for (let i = 0; i < d.count(); i++) {
+      const v = s.option.data[i]?.value;
+      if (!v) continue;
+      const p = c.convertToPixel({ seriesIndex: si }, v);
+      marks.push({ series: s.name, entity: s.option.data[i].entity, x: p[0], y: p[1], r: size / 2 });
+    }
+  });
+  const hits = (b, m) => m.x + m.r > b.x && m.x - m.r < b.x + b.w && m.y + m.r > b.y && m.y - m.r < b.y + b.h;
+  const dist = (b, m) => Math.max(0, Math.hypot(Math.max(b.x - m.x, 0, m.x - (b.x + b.w)), Math.max(b.y - m.y, 0, m.y - (b.y + b.h))) - m.r);
+  const labels = texts.map((t) => ({ ...t, in_plot: t.box.x < grid.x + grid.width && t.box.x + t.box.w > grid.x && t.box.y < grid.y + grid.height && t.box.y + t.box.h > grid.y,
+    marks_covered: marks.filter((m) => hits(t.box, m)).length, nearest_mark_px: marks.length ? Number(Math.min(...marks.map((m) => dist(t.box, m))).toFixed(1)) : null }));
+  // the key outside the chart (0.4.1): a legend line naming the threshold, below the chart's box
+  const card = c.getDom().closest(".fp-card");
+  const keys = card ? [...card.querySelectorAll(".fp-legend .k")].map((k) => {
+    const b = k.getBoundingClientRect();
+    return { text: k.innerText.trim(), shown: b.width > 0 && b.height > 0 && getComputedStyle(k).visibility === "visible", below_chart: b.top >= c.getDom().getBoundingClientRect().bottom - 1 };
+  }) : [];
+  return { present: true, grid, marks: marks.length, labels, keys };
+}, TIMELINE);
+
+/** The Anomalies table: its box against its width, each column header in view or not, cut cells, and the scroll hint. */
+const anomaliesTable = (page) => page.evaluate(() => {
+  const card = document.querySelector(".fp-grid.split > .fp-card:first-child");
+  const wrap = card?.querySelector(".fp-table-wrap");
+  if (!wrap) return { present: false };
+  const wb = wrap.getBoundingClientRect();
+  const heads = [...wrap.querySelectorAll("thead th")].map((th) => {
+    const b = th.getBoundingClientRect();
+    return { text: th.innerText.replace(/[▲▼]/g, "").trim(), left: Math.round(b.left - wb.left), width: Math.round(b.width), in_view: b.left >= wb.left - 1 && b.right <= wb.right + 1, cut: th.scrollWidth > th.clientWidth + 1 };
+  });
+  const cells = [];
+  wrap.querySelectorAll("tbody tr").forEach((tr, ri) => tr.querySelectorAll("td").forEach((td, ci) => {
+    if (td.scrollWidth > td.clientWidth + 1) cells.push({ row: ri, column: heads[ci]?.text, scrollWidth: td.scrollWidth, clientWidth: td.clientWidth });
+  }));
+  const hint = card.querySelector(".fp-scroll-hint");
+  const hb = hint?.getBoundingClientRect();
+  const hintShown = !!hint && hb.width > 0 && hb.height > 0 && getComputedStyle(hint).visibility !== "hidden" && Number(getComputedStyle(hint).opacity) > 0.5;
+  const panel = document.querySelector(".fp-grid.split > .fp-card:nth-child(2)");
+  return { present: true, window_width: innerWidth, scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth, overflows: wrap.scrollWidth > wrap.clientWidth + 1,
+    out_of_view: heads.filter((h) => !h.in_view).map((h) => h.text), heads, cut_cells: cells, hint: hint ? { shown: hintShown, text: hint.innerText.trim() } : null,
+    panel: panel ? { width: Math.round(panel.getBoundingClientRect().width), title: panel.querySelector("h2")?.innerText.trim() || null } : null };
+});
+
+/** Chromium's number spin buttons: the width a number field gives up to them (the narrowest field that shows a value whole, less the value's width). */
+const spinWidth = (page) => page.evaluate((fallback) => {
+  const i = document.createElement("input");
+  i.type = "number";
+  i.value = "11111";
+  Object.assign(i.style, { boxSizing: "content-box", padding: "0", border: "0", font: "13px monospace", position: "absolute", left: "-9999px" });
+  document.body.appendChild(i);
+  const c = document.createElement("canvas").getContext("2d");
+  c.font = getComputedStyle(i).font;
+  const text = c.measureText(i.value).width;
+  const fits = (w) => { i.style.width = `${w}px`; return i.scrollWidth <= i.clientWidth; };
+  let lo = Math.ceil(text), hi = Math.ceil(text) + 80;
+  if (!fits(hi)) { i.remove(); return fallback; }
+  while (lo < hi) { const m = (lo + hi) >> 1; if (fits(m)) hi = m; else lo = m + 1; }
+  i.remove();
+  return Math.max(0, Math.round(lo - text));
+}, SPIN_FALLBACK);
+
+/** Every Settings field: its placeholder and value against its inner width (text measured with the field's own font). */
+const settingsFields = (page, spin) => page.evaluate(({ spin, arrow }) => {
+  const c = document.createElement("canvas").getContext("2d");
+  const widthOf = (el, text) => { const s = getComputedStyle(el); c.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`; return c.measureText(text).width; };
+  return [...document.querySelectorAll(".fp-main input, .fp-main select, .fp-main textarea")].filter((el) => el.type !== "checkbox" && el.type !== "file" && el.offsetParent !== null).map((el) => {
+    const s = getComputedStyle(el);
+    const field = el.closest(".fp-field");
+    const label = (field?.querySelector("label")?.innerText || field?.firstChild?.textContent || el.getAttribute("aria-label") || el.id || "").split("\n")[0].trim();
+    // the field's box less its borders and padding (Chromium's clientWidth of a text field already leaves out the padding)
+    const edges = ["borderLeftWidth", "borderRightWidth", "paddingLeft", "paddingRight"].reduce((m, k) => m + parseFloat(s[k]), 0);
+    const kind = el.localName === "select" ? "select" : el.localName === "textarea" ? "textarea" : el.type;
+    const inner = el.getBoundingClientRect().width - edges - (kind === "number" ? spin : 0) - (kind === "select" ? arrow : 0);
+    const value = kind === "select" ? el.options[el.selectedIndex]?.text ?? "" : el.value;
+    const longestLine = (t) => t.split("\n").reduce((m, l) => Math.max(m, widthOf(el, l)), 0);
+    const ph = el.getAttribute("placeholder") || "";
+    const r = { label, id: el.id || null, kind, width: Math.round(el.getBoundingClientRect().width), inner: Math.round(inner), placeholder: ph || null, value: kind === "textarea" ? null : value };
+    if (ph) { r.placeholder_px = Math.round(longestLine(ph)); r.placeholder_cut = kind !== "textarea" && r.placeholder_px > inner; }
+    if (kind !== "textarea" && value) { r.value_px = Math.round(widthOf(el, value)); r.value_cut = r.value_px > inner; }
+    return r;
+  });
+}, { spin, arrow: ARROW });
+
+/** The Network graph's always-shown labels (OUTLIER, CLUSTER, source IPs): their boxes, overlaps with each other, nodes and edges. */
+const graphLabels = (page) => page.evaluate(() => {
+  const s = window.__fpSigma;
+  if (!s) return { present: false };
+  const g = s.getGraph();
+  const nodes = new Map(g.nodes().map((k) => {
+    const d = s.getNodeDisplayData(k);
+    const p = s.framedGraphToViewport(d);
+    return [k, { k, d, x: p.x, y: p.y, r: s.scaleSize(d.size) }];
+  }));
+  const labels = [...nodes.values()].filter((n) => n.d.label && n.d.labelVisibility === "visible" && n.d.visibility !== "hidden").map((n) => {
+    // the label's background: a labelBackground (drawn in the label's layer, after that layer's nodes) or a backdrop around
+    // the label (drawn in the node's layer, before that layer's nodes); its box is the text's with the background's padding
+    const backdrop = n.d.backdropVisibility === "visible" && n.d.backdropArea !== "node" && n.d.backdropColor && n.d.backdropColor !== "transparent";
+    const pad = n.d.labelBackgroundColor ? null : backdrop ? Math.max(0, n.d.backdropLabelPadding >= 0 ? n.d.backdropLabelPadding : n.d.backdropPadding || 0) : 0;
+    const b = s.labelRenderer.nodeLabelBox(pad === null ? n.d : { ...n.d, labelBackgroundColor: pad ? "#000" : null, labelBackgroundPadding: pad }, n.r);
+    const tb = s.labelRenderer.nodeLabelBox({ ...n.d, labelBackgroundColor: null }, n.r); // the text alone
+    return { node: n.k, text: n.d.label, position: n.d.labelPosition || "right", depth: n.d.labelDepth || null, node_depth: n.d.depth || null,
+      background: n.d.labelBackgroundColor ? "labelBackground" : backdrop ? "backdrop" : null,
+      box: { x: n.x + b.minX, y: n.y + b.minY, w: b.maxX - b.minX, h: b.maxY - b.minY }, text_box: { x: n.x + tb.minX, y: n.y + tb.minY, w: tb.maxX - tb.minX, h: tb.maxY - tb.minY } };
+  });
+  const inter = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const pairs = [];
+  for (let i = 0; i < labels.length; i++) for (let j = i + 1; j < labels.length; j++) {
+    const a = inter(labels[i].box, labels[j].box);
+    if (a > 1) pairs.push({ a: labels[i].text, b: labels[j].text, area_px2: Math.round(a) });
+  }
+  const discHits = (b, n) => { const cx = Math.max(b.x, Math.min(n.x, b.x + b.w)), cy = Math.max(b.y, Math.min(n.y, b.y + b.h)); return Math.hypot(n.x - cx, n.y - cy) < n.r; };
+  const segHits = (b, x1, y1, x2, y2) => {
+    // Liang-Barsky clipping of the segment to the box
+    let t0 = 0, t1 = 1;
+    const dx = x2 - x1, dy = y2 - y1;
+    for (const [p, q] of [[-dx, x1 - b.x], [dx, b.x + b.w - x1], [-dy, y1 - b.y], [dy, b.y + b.h - y1]]) {
+      if (p === 0) { if (q < 0) return false; continue; }
+      const t = q / p;
+      if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
+    }
+    return t1 - t0 > 1e-9;
+  };
+  const edges = g.edges().map((e) => [nodes.get(g.source(e)), nodes.get(g.target(e))]);
+  // sigma.js draws its layers in order (depthLayers); in a layer, backdrops, then the nodes, then label backgrounds, then
+  // labels' text. A labelBackground hides a node under it whose layer is not after the label's; a backdrop one whose layer is
+  // before its node's. A node whose layer is after the label's is drawn over the label's text.
+  const layers = s.depthLayers || ["edges", "topEdges", "nodes", "topNodes"];
+  const layer = (d) => layers.indexOf(d || "nodes");
+  for (const l of labels) {
+    const others = [...nodes.values()].filter((n) => n.k !== l.node);
+    const covered = others.filter((n) => discHits(l.box, n));
+    l.nodes_covered = covered.length;
+    l.nodes_hidden = l.background === "labelBackground" ? covered.filter((n) => layer(n.d.depth) <= layer(l.depth)).length
+      : l.background === "backdrop" ? covered.filter((n) => layer(n.d.depth) < layer(l.node_depth)).length : 0;
+    l.nodes_over_text = others.filter((n) => layer(n.d.depth) > layer(l.depth) && discHits(l.text_box, n)).map((n) => n.d.label || n.k);
+    l.edges_crossing = edges.filter(([a, b]) => segHits(l.box, a.x, a.y, b.x, b.y)).length;
+  }
+  const dims = s.getDimensions();
+  return { present: true, viewport: dims, nodes: nodes.size, edges: edges.length, labels: labels.length, overlapping_pairs: pairs, nodes_covered: labels.reduce((m, l) => m + l.nodes_covered, 0),
+    nodes_hidden: labels.reduce((m, l) => m + l.nodes_hidden, 0), text_under_nodes: labels.filter((l) => l.nodes_over_text.length).map((l) => l.text),
+    edges_crossing: labels.reduce((m, l) => m + l.edges_crossing, 0), with_background: labels.filter((l) => l.background).length,
+    outside_view: labels.filter((l) => l.box.x < 0 || l.box.y < 0 || l.box.x + l.box.w > dims.width || l.box.y + l.box.h > dims.height).map((l) => l.text), detail: labels };
+});
+
+// ---- pass rules ----
+function judge(m) {
+  const f = [];
+  for (const h of m.histograms || []) {
+    if (h.invisible_nonempty.length) f.push(`${h.label}: ${h.invisible_nonempty.length} bin(s) holding sessions drawn under ${MIN_BAR} px (${h.invisible_nonempty.map((b) => `${b.lo}-${b.hi}: ${b.count} session(s), ${b.drawn_px} px`).join("; ")})`);
+    if (h.drawn_empty.length) f.push(`${h.label}: ${h.drawn_empty.length} empty bin(s) drawn`);
+    if (h.bad_tooltips.length) f.push(`${h.label}: tooltip not the real count (${h.bad_tooltips.map((b) => `${b.count} -> ${JSON.stringify(b.tooltip)}`).join("; ")})`);
+  }
+  if (m.histograms_expected && (m.histograms || []).length < m.histograms_expected) f.push(`only ${(m.histograms || []).length} of ${m.histograms_expected} histograms shown`);
+  const t = m.table;
+  if (t) {
+    if (!t.present) f.push("no Anomalies table");
+    else {
+      if (m.width >= 1600 && t.overflows) f.push(`Anomalies table at ${m.width} px: ${t.scrollWidth} px wide in a ${t.clientWidth} px box; out of view: ${t.out_of_view.join(", ")}`);
+      if (t.cut_cells.length) f.push(`Anomalies table at ${m.width} px: ${t.cut_cells.length} cell(s) cut (${t.cut_cells.slice(0, 4).map((c) => c.column).join(", ")})`);
+      if (t.heads.some((h) => h.cut)) f.push(`Anomalies table at ${m.width} px: header(s) cut`);
+      if (t.overflows && !t.hint?.shown) f.push(`Anomalies table at ${m.width} px scrolls sideways (${t.scrollWidth} in ${t.clientWidth} px) and nothing says so`);
+      if (!t.overflows && t.hint?.shown) f.push(`Anomalies table at ${m.width} px fits, yet the scroll hint is shown`);
+      if (!t.panel?.title) f.push(`Anomalies at ${m.width} px: no session open`);
+    }
+  }
+  for (const s of m.settings || []) {
+    if (s.placeholder_cut) f.push(`Settings at ${m.width} px (${s.source}): placeholder "${s.placeholder}" of "${s.label}" is cut (${s.placeholder_px} px of text in ${s.inner} px)`);
+    if (s.value_cut) f.push(`Settings at ${m.width} px (${s.source}): value "${s.value}" of "${s.label}" is cut (${s.value_px} px of text in ${s.inner} px)`);
+  }
+  const tl = m.timeline;
+  if (tl) {
+    if (!tl.present) f.push("no Sessions over time chart");
+    else {
+      for (const l of tl.labels) if (l.marks_covered) f.push(`Sessions over time: label "${l.text}" covers ${l.marks_covered} session mark(s)`);
+      if (m.thresholdKey && !tl.labels.some((l) => l.text.includes(m.thresholdKey)) && !tl.keys.some((k) => k.shown && k.text.includes(m.thresholdKey))) f.push(`Sessions over time: no key or label shown names "${m.thresholdKey}"`);
+    }
+  }
+  for (const [g, scope, overlapsJudged] of [[m.graph, "Anomalous source IPs", true], [m.graph_all, "All source IPs", false]]) {
+    if (!g) continue;
+    const at = `Network graph (${scope})`;
+    if (!g.present) { f.push(`${at}: no graph renderer`); continue; }
+    if (overlapsJudged && g.overlapping_pairs.length) f.push(`${at}: ${g.overlapping_pairs.length} pair(s) of always-shown labels overlap (${g.overlapping_pairs.slice(0, 3).map((p) => `${p.a} / ${p.b}`).join("; ")})`);
+    if (g.nodes_hidden) f.push(`${at}: always-shown labels hide ${g.nodes_hidden} node(s) under their background (${g.detail.filter((l) => l.nodes_hidden).map((l) => l.text).slice(0, 4).join("; ")})`);
+    if (g.text_under_nodes.length) f.push(`${at}: nodes are drawn over the text of ${g.text_under_nodes.length} label(s) (${g.text_under_nodes.slice(0, 4).join("; ")})`);
+    if (g.with_background < g.labels) f.push(`${at}: ${g.labels - g.with_background} of ${g.labels} always-shown labels have no background (edges run through their text)`);
+    if (g.outside_view.length) f.push(`${at}: label(s) cut at the graph's edge (${g.outside_view.slice(0, 3).join("; ")})`);
+  }
+  return f;
+}
+
+// ---- the local run ----
+function demoSessions() {
+  const logs = process.env.FORTIPRINT_DEMO || path.join(os.tmpdir(), "fortiprint-demo-seed7");
+  const repo = path.resolve(__dirname, "..", "..");
+  const out = path.join(logs, "sessions");
+  const files = { baseline: path.join(out, "baseline.json"), live: path.join(out, "live.json") };
+  if (fs.existsSync(files.live)) return files;
+  fs.mkdirSync(logs, { recursive: true });
+  if (!fs.existsSync(path.join(logs, "live.log"))) {
+    // as test/_demo.mjs: written in a folder of its own, then moved in
+    const tmp = fs.mkdtempSync(path.join(logs, ".synth-"));
+    try {
+      execFileSync("python3", ["-m", "fortiprint", "synth", "--out", tmp], { cwd: repo, stdio: "ignore" });
+      for (const f of ["baseline.log", "live.log"]) fs.renameSync(path.join(tmp, f), path.join(logs, f));
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+  fs.mkdirSync(out, { recursive: true });
+  const tmp = fs.mkdtempSync(path.join(out, ".export-"));
+  try {
+    for (const k of ["baseline", "live"]) execFileSync("python3", ["-m", "fortiprint", "export", path.join(logs, `${k}.log`), "--out", path.join(tmp, `${k}.json`)], { cwd: repo, stdio: "ignore" });
+    for (const k of ["baseline", "live"]) fs.renameSync(path.join(tmp, `${k}.json`), files[k]); // live last: it marks the folder whole
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  return files;
+}
+
+const INDEX = '<!doctype html><html><head><meta charset="utf-8"><title>FortiPrint layout check</title></head><body>'
+  + '<script src="/pages/fortiprint.js"></script></body></html>';
+const TYPES = { ".js": "text/javascript", ".mjs": "text/javascript" };
+function serve(dir) {
+  const bundle = patchBundle(fs.readFileSync(path.join(dir, "fortiprint.js"), "utf8"));
+  const server = http.createServer((req, res) => {
+    const u = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (u === "/") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(INDEX); return; }
+    if (u === "/pages/fortiprint.js") { res.writeHead(200, { "content-type": "text/javascript" }); res.end(bundle); return; }
+    const file = path.join(dir, u.replace(/^\/pages\//, ""));
+    if (!u.startsWith("/pages/") || !file.startsWith(dir + path.sep)) { res.writeHead(404); res.end(); return; }
+    fs.readFile(file, (e, b) => {
+      if (e) { res.writeHead(404); res.end(); return; }
+      res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream" });
+      res.end(b);
+    });
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+const tab = async (page, name) => {
+  await page.click(`.fp-tab:has-text("${name}")`);
+  await page.waitForFunction((n) => document.querySelector(".fp-tab[aria-selected=true]")?.textContent.startsWith(n), name, { timeout: 30000 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+};
+/** Waits for a new toast (one not seen by an earlier wait) whose text matches, with no operation running; then marks every toast seen. */
+async function toastThen(page, re, timeout = 300000) {
+  const fresh = (src) => [...document.querySelectorAll(".fp-toast:not([data-lc-seen])")].find((t) => new RegExp(src).test(t.innerText));
+  await page.waitForFunction(`(${fresh})(${JSON.stringify(re.source)}) && !document.querySelector(".fp-progress")`, null, { timeout, polling: 250 });
+  return page.evaluate(`(() => { const t = (${fresh})(${JSON.stringify(re.source)}).innerText.trim(); document.querySelectorAll(".fp-toast").forEach((x) => x.setAttribute("data-lc-seen", "")); return t; })()`);
+}
+/** Waits until nothing moves: no operation, no toast-free busy text, the layout the same for three polls. */
+async function settle(page, need, timeout = 60000) {
+  const t0 = Date.now();
+  let last = null, stable = 0;
+  while (Date.now() - t0 < timeout) {
+    const k = await page.evaluate((need) => {
+      if (document.querySelector(".fp-progress")) return null;
+      if (/Loading…|Laying out…|Projecting…|Waiting for/.test(document.querySelector(".fp-main")?.innerText || "")) return null;
+      if (need && !document.querySelector(need)) return null;
+      return `${document.documentElement.scrollHeight}|${[...document.querySelectorAll("canvas")].map((c) => `${c.width}x${c.height}`).join(",")}|${document.querySelector(".fp-main").innerText.length}`;
+    }, need || null);
+    stable = k && k === last ? stable + 1 : 0;
+    last = k;
+    if (stable >= 3) return true;
+    await page.waitForTimeout(400);
+  }
+  return false;
+}
+
+/** Demo data into the page: baseline sessions, Build, Auto-tune, Apply, live sessions, Analyse. */
+async function prepare(page, files) {
+  const steps = {};
+  await page.evaluate(() => document.querySelectorAll(".fp-toast").forEach((x) => x.setAttribute("data-lc-seen", "")));
+  await tab(page, "Data & baseline");
+  const inputs = page.locator('.fp-main input[type="file"]');
+  await inputs.nth(0).setInputFiles(files.baseline);
+  steps.baseline = await toastThen(page, /Loaded [\d,]+ sessions/);
+  await page.click('.fp-main button:has-text("Build baseline")');
+  steps.build = await toastThen(page, /Baseline built/);
+  await page.click('.fp-main button:has-text("Auto-tune from baseline")');
+  await page.waitForSelector('.fp-main button.sm:text-is("Apply")', { timeout: 300000 });
+  await page.waitForFunction(() => !document.querySelector(".fp-progress"), null, { timeout: 300000 });
+  await page.click('.fp-main button.sm:text-is("Apply")');
+  steps.apply = await toastThen(page, /Thresholds applied/);
+  await inputs.nth(1).setInputFiles(files.live);
+  steps.live = await toastThen(page, /Loaded [\d,]+ sessions/);
+  await page.click('.fp-main button.primary:has-text("Analyse")');
+  steps.analyse = await toastThen(page, /anomalies in [\d,]+ sessions/);
+  return steps;
+}
+
+/** One window width: every measurement, with the theme as it is. */
+async function measureAll(page, width, { shots = null, tag = "" } = {}) {
+  const m = { width, theme: await page.evaluate(() => document.querySelector(".fp-root").getAttribute("data-theme")) };
+  const truth = await stored(page);
+  m.thresholdKey = truth.run?.thresholds ? `OUTLIER threshold ${truth.run.thresholds.outlier}` : null;
+  // a screenshot for a person: no pointer over the page, no tooltip left from the measurements, no toast (they last seconds)
+  const shot = async (name, opts = {}) => {
+    if (!shots) return;
+    fs.mkdirSync(shots, { recursive: true });
+    await page.mouse.move(1, 1);
+    await page.evaluate(() => (window.__fpCharts || []).forEach((c) => { if (!c.isDisposed()) c.dispatchAction({ type: "hideTip" }); }));
+    await page.waitForFunction(() => !document.querySelector(".fp-toast"), null, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(shots, `${tag}${name}.png`), ...opts });
+  };
+  await tab(page, "Overview");
+  await settle(page, ".fp-main canvas");
+  m.histograms = await histograms(page, truth);
+  m.timeline = await timeline(page);
+  await shot("overview");
+  await tab(page, "Vector DB");
+  await settle(page, ".fp-main canvas");
+  m.histograms.push(...await histograms(page, truth));
+  m.histograms_expected = HIST.length;
+  await shot("vdb", { fullPage: true });
+  await tab(page, "Anomalies");
+  await page.click('.fp-seg button:has-text("Anomalies")').catch(() => {});
+  await page.locator(".fp-grid.split > .fp-card:first-child .fp-table tbody tr").first().click();
+  await page.waitForFunction(() => /@/.test(document.querySelector(".fp-grid.split > .fp-card:nth-child(2) h2")?.textContent || ""), null, { timeout: 60000 });
+  await settle(page);
+  m.table = await anomaliesTable(page);
+  await shot("anomalies");
+  await tab(page, "Settings");
+  await settle(page, "#fp-set-source");
+  const spin = await spinWidth(page);
+  m.spin_px = spin;
+  m.settings = [];
+  const source = page.locator("#fp-set-source");
+  const was = await source.inputValue();
+  for (const v of await source.evaluate((s) => [...s.options].map((o) => o.value))) {
+    await source.selectOption(v);
+    await page.waitForTimeout(200);
+    m.settings.push(...(await settingsFields(page, spin)).map((x) => ({ ...x, source: v })));
+    if (v === was) await shot("settings", { fullPage: true });
+  }
+  await source.selectOption(was);
+  // each field once per data source it shows with: those shown with every source are kept once
+  const seen = new Set();
+  m.settings = m.settings.filter((x) => { const k = `${x.id || x.label}|${x.kind}|${x.placeholder}|${x.value}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  await tab(page, "Network graph");
+  // the default scope, then every source IP (the labels placed for the view, 200 ms after it keeps still)
+  for (const [scope, key, name] of [["Anomalous source IPs", "graph", "graph"], ["All source IPs", "graph_all", "graph-all"]]) {
+    // (a click lays the graph out again, the scope shown included: wait for the new renderer)
+    await page.waitForFunction(() => !!window.__fpSigma && !!document.querySelector(".fp-graph canvas"), null, { timeout: 120000 });
+    await page.evaluate(() => { window.__lcSigmaBefore = window.__fpSigma; });
+    await page.click(`.fp-seg button:text-is("${scope}")`);
+    await page.waitForFunction((sc) => window.__fpSigma && window.__fpSigma !== window.__lcSigmaBefore && !!document.querySelector(".fp-graph canvas")
+      && [...document.querySelectorAll(".fp-seg button")].some((b) => b.textContent === sc && b.getAttribute("aria-pressed") === "true")
+      && /source IPs · [\d,]+ sessions/.test(document.querySelector(".fp-main").innerText) && !/Laying out/.test(document.querySelector(".fp-main").innerText), scope, { timeout: 120000 });
+    await settle(page, ".fp-graph canvas");
+    await page.waitForTimeout(1500);
+    m[key] = await graphLabels(page);
+    m[key].scope = scope;
+    await shot(name);
+  }
+  await page.click('.fp-seg button:text-is("Anomalous source IPs")');
+  m.failures = judge(m);
+  m.pass = !m.failures.length;
+  return m;
+}
+
+async function main() {
+  let chromium;
+  try { ({ chromium } = require("playwright")); } catch {
+    console.error("ui_layout_check: Playwright is not installed (npm i -g playwright && npx playwright install chromium)");
+    process.exit(2);
+  }
+  const argv = process.argv.slice(2);
+  const option = (name) => { const i = argv.indexOf(name); return i < 0 ? null : argv.splice(i, 2)[1]; };
+  const JSON_OUT = option("--json"), SHOTS = option("--shots"), SCALE = Number(option("--scale") || 1);
+  const PAGES = path.resolve(argv[0] || path.join(__dirname, "..", "fortiprint", "appserver", "static", "pages"));
+  if (!fs.existsSync(path.join(PAGES, "fortiprint.js"))) {
+    console.error(`ui_layout_check: no fortiprint.js in ${PAGES} (run npm run build first, or name a built pages folder)`);
+    process.exit(2);
+  }
+  let files, server;
+  try { files = demoSessions(); server = await serve(PAGES); } catch (e) { console.error(`ui_layout_check: cannot start: ${e.message}`); process.exit(2); }
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch();
+  const out = { pages: PAGES, fortiprint_js_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(PAGES, "fortiprint.js"))).digest("hex"), demo: files, cases: [] };
+  const errors = [];
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: SCALE, colorScheme: "light" });
+    await ctx.addInitScript(() => {
+      window.$C = { LOCALE: "en-US", USERNAME: "layout-check", APP: "fortiprint", MRSPARKLE_ROOT_PATH: "", MRSPARKLE_PORT_NUMBER: location.port };
+      try { localStorage.setItem("fortiprint:theme", "light"); } catch { /* storage blocked */ }
+    });
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`${base}/#data`);
+    await page.waitForSelector(".fp-tab", { timeout: 60000 });
+    out.prepare = await prepare(page, files);
+    for (const [width, theme] of [[1600, "light"], [1280, "light"], [1600, "dark"]]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const now = await page.evaluate(() => document.querySelector(".fp-root").getAttribute("data-theme"));
+      if (now !== theme) await page.click('.fp-iconbtn[title="Toggle light/dark"]');
+      await page.waitForTimeout(500);
+      const m = await measureAll(page, width, { shots: SHOTS, tag: `${theme}-${width}-` });
+      out.cases.push(m);
+    }
+    await ctx.close();
+  } catch (e) {
+    out.error = String(e.stack || e).slice(0, 2000);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  out.page_errors = errors;
+  out.pass = !out.error && !errors.length && out.cases.length === 3 && out.cases.every((c) => c.pass);
+  if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(out, null, 1));
+  for (const c of out.cases) {
+    const h = c.histograms.map((x) => `${x.min_nonempty_px ?? "-"} px`).join("/");
+    console.log(`${c.pass ? "pass" : "FAIL"}  ${c.theme} ${c.width} px  shortest bars ${h}  table ${c.table?.scrollWidth}/${c.table?.clientWidth} px${c.table?.hint?.shown ? " (hint)" : ""}  `
+      + `fields cut ${c.settings.filter((s) => s.placeholder_cut || s.value_cut).length}/${c.settings.length}  graph label overlaps ${c.graph?.overlapping_pairs?.length ?? "-"} (all source IPs ${c.graph_all?.overlapping_pairs?.length ?? "-"}), text under nodes ${c.graph?.text_under_nodes?.length ?? "-"}/${c.graph_all?.text_under_nodes?.length ?? "-"}`);
+    for (const f of c.failures) console.log(`      ${f}`);
+  }
+  if (out.error) console.log(`      could not check: ${out.error.split("\n")[0]}`);
+  if (errors.length) console.log(`      page errors: ${errors.join("; ")}`);
+  console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies table, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases (fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
+  process.exit(out.error ? 2 : out.pass ? 0 : 1);
+}
+
+module.exports = { patchBundle, stored, histograms, timeline, anomaliesTable, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions, HIST, MIN_BAR };
+if (require.main === module) main();

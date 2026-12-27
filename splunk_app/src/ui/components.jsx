@@ -1,8 +1,8 @@
 import { Fragment } from "preact";
-import { useState, useMemo, useEffect, useRef } from "preact/hooks";
+import { useState, useMemo, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { fmtNum, fmtScore, fmtTime, fmtWhen, fmtBytes, fmtDur, copyText } from "./format.js";
 import {
-  LEVEL, EXEC_SHORT, QUALITY, BLOCKED_HELP, SCORE_HELP, ALLOWED_HELP, isLegacyAnalysis, sessionMeasures, timingCells,
+  LEVEL, EXEC_SHORT, QUALITY, BLOCKED_HELP, SCORE_HELP, ALLOWED_HELP, INTERVALS_HELP, isLegacyAnalysis, sessionMeasures, timingCells,
   DISPOSITION_OPTIONS, DISPOSITION_LABEL, NOTE_PLACEHOLDER, ACCEPT_HELP, UNDO_ACCEPT_TOAST, NO_SIGNALS, textsOf, analysisOf, capBoundaryLine,
   textOf, numberOf, labelIn, panelDoc, neighbourView, triageView, legacyTriageView,
 } from "./triage.js";
@@ -75,9 +75,81 @@ export function Score({ score }) {
 /** A label with a "?" marker whose title explains it (the blocked definition, D3). */
 export const Help = ({ children, title }) => <span title={title}>{children} <span class="fp-help" aria-hidden="true">?</span></span>;
 
-/** Sortable table. columns: [{key, label, num, nowrap, title, render(row), sort(row)}]; num and nowrap cells keep to one line. */
-export function DataTable({ columns, rows, onRowClick, selectedKey, rowKey = (r) => r.session_id, maxHeight = 520, initialSort }) {
+/** The columns whose header is not wholly inside the table's visible box ({ left, right }), and the side each is on. */
+export function columnsOutOfView(box, heads) {
+  const out = [];
+  for (const h of heads) {
+    if (h.left < box.left - 1) out.push({ label: h.label, side: "left" });
+    else if (h.right > box.right + 1) out.push({ label: h.label, side: "right" });
+  }
+  return out;
+}
+/** The line over a table wider than its box: which way to scroll, and the columns out of view. */
+export function scrollHintText(hidden) {
+  if (!hidden.length) return "";
+  const sides = new Set(hidden.map((h) => h.side));
+  const arrow = sides.size > 1 ? "↔" : sides.has("left") ? "←" : "→";
+  return `${arrow} Scroll sideways for ${hidden.length === 1 ? "1 more column" : `${hidden.length} more columns`}: ${hidden.map((h) => h.label).join(", ")}`;
+}
+
+// steadyWidth tables: the widest natural width each has had, by key (the last few keys kept)
+const steadyWidths = new Map();
+const STEADY_KEYS = 8;
+/** The table's natural width: as wide as it is with every column at its narrowest (its min-content), whatever box it is in. */
+function naturalWidth(table) {
+  const { width, minWidth } = table.style;
+  table.style.width = "min-content";
+  table.style.minWidth = "0px";
+  const px = Math.ceil(table.getBoundingClientRect().width);
+  table.style.width = width;
+  table.style.minWidth = minWidth;
+  return px;
+}
+
+/**
+ * Sortable table. columns: [{key, label, num, nowrap, title, render(row), sort(row)}]; num and nowrap cells keep to one line.
+ * A table wider than its box scrolls sideways and says so in a line over it (scrollHintText): a scroll bar alone is not
+ * always drawn (overlay scroll bars), and a column cut at the edge looks like the last one.
+ * steadyWidth (a key, for example a run's): the table keeps the widest natural width it has had for that key, also across
+ * a remount, so rows that a filter hides or shows do not change its width, nor a layout sized to it (Anomalies).
+ */
+export function DataTable({ columns, rows, onRowClick, selectedKey, rowKey = (r) => r.session_id, maxHeight = 520, initialSort, steadyWidth = null }) {
   const [sort, setSort] = useState(initialSort || null);
+  const wrapRef = useRef(null), tableRef = useRef(null), headRefs = useRef([]), colsRef = useRef(columns), steadyRef = useRef(steadyWidth);
+  colsRef.current = columns;
+  steadyRef.current = steadyWidth;
+  const [hidden, setHidden] = useState([]);
+  const [minWidth, setMinWidth] = useState(() => (steadyWidth !== null && steadyWidths.get(steadyWidth)) || 0);
+  // the widest natural width for the key: measured after each new set of rows and each change of the table's size
+  const keepWidest = () => {
+    const key = steadyRef.current, table = tableRef.current;
+    if (key === null || !table || typeof table.getBoundingClientRect !== "function") return;
+    const px = Math.max(steadyWidths.get(key) || 0, naturalWidth(table));
+    steadyWidths.delete(key);
+    steadyWidths.set(key, px);
+    while (steadyWidths.size > STEADY_KEYS) steadyWidths.delete(steadyWidths.keys().next().value);
+    setMinWidth(px);
+  };
+  useLayoutEffect(keepWidest, [rows, steadyWidth]);
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap || typeof ResizeObserver === "undefined") return undefined; // (the node tests' DOM lays nothing out)
+    const measure = () => {
+      const left = wrap.getBoundingClientRect().left + wrap.clientLeft;
+      const heads = colsRef.current.map((c, i) => {
+        const r = headRefs.current[i]?.getBoundingClientRect();
+        return r ? { label: typeof c.label === "string" ? c.label : c.key, left: r.left, right: r.right } : null;
+      }).filter(Boolean);
+      const next = wrap.scrollWidth > wrap.clientWidth + 1 ? columnsOutOfView({ left, right: left + wrap.clientWidth }, heads) : [];
+      setHidden((old) => (scrollHintText(old) === scrollHintText(next) ? old : next));
+    };
+    const ro = new ResizeObserver(() => { keepWidest(); measure(); });
+    ro.observe(wrap);
+    if (wrap.firstChild) ro.observe(wrap.firstChild);
+    wrap.addEventListener("scroll", measure, { passive: true });
+    measure();
+    return () => { ro.disconnect(); wrap.removeEventListener("scroll", measure); };
+  }, []);
   const sorted = useMemo(() => {
     if (!sort) return rows;
     const col = columns.find((c) => c.key === sort.key);
@@ -89,10 +161,12 @@ export function DataTable({ columns, rows, onRowClick, selectedKey, rowKey = (r)
     });
   }, [rows, sort, columns]);
   return (
-    <div class="fp-table-wrap" style={{ maxHeight: `${maxHeight}px` }}>
-      <table class="fp-table">
-        <thead><tr>{columns.map((c) => (
-          <th key={c.key} class={c.num ? "num" : ""} style={{ cursor: "pointer" }} aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+    <>
+    {hidden.length > 0 && <p class="fp-scroll-hint">{scrollHintText(hidden)}</p>}
+    <div class="fp-table-wrap" ref={wrapRef} style={{ maxHeight: `${maxHeight}px` }}>
+      <table class="fp-table" ref={tableRef} style={steadyWidth !== null && minWidth ? { minWidth: `${minWidth}px` } : undefined}>
+        <thead><tr>{columns.map((c, i) => (
+          <th key={c.key} ref={(el) => { headRefs.current[i] = el; }} class={c.num ? "num" : ""} style={{ cursor: "pointer" }} aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
               onClick={() => setSort((s) => ({ key: c.key, dir: s?.key === c.key && s.dir === "desc" ? "asc" : "desc" }))}>
             {c.title ? <Help title={c.title}>{c.label}</Help> : c.label}{sort?.key === c.key ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
           </th>))}</tr></thead>
@@ -108,6 +182,7 @@ export function DataTable({ columns, rows, onRowClick, selectedKey, rowKey = (r)
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 
@@ -409,15 +484,16 @@ export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, 
           { key: "service", label: "Service", nowrap: true },
           { key: "internal", label: "Scope", render: (r) => (r.internal ? "internal" : "external") },
           { key: "flows", label: "Flows", num: true, render: (r) => cell(r.flows) },
-          { key: "allowed", label: "Allowed", num: true, title: ALLOWED_HELP, render: (r) => cell(r.allowed) },
-          { key: "blocked", label: "Blocked", num: true, title: BLOCKED_HELP, render: (r) => cell(r.blocked) },
+          // bytes before the permitted and blocked counts: a narrow panel scrolls sideways for the columns after the first few
           { key: "sent", label: "Sent", num: true, render: (r) => fmtBytes(r.sent) },
           { key: "rcvd", label: "Rcvd", num: true, render: (r) => fmtBytes(r.rcvd) },
+          { key: "allowed", label: "Allowed", num: true, title: ALLOWED_HELP, render: (r) => cell(r.allowed) },
+          { key: "blocked", label: "Blocked", num: true, title: BLOCKED_HELP, render: (r) => cell(r.blocked) },
           { key: "offset_s", label: "+s first", num: true, render: (r) => cell(r.offset_s, (v) => fmtNum(v, 1)) },
           { key: "last_s", label: "+s last", num: true, render: (r) => cell(r.last_s, (v) => fmtNum(v, 1)) },
           { key: "every_s", label: "Every (s)", num: true, render: (r) => { const t = timingCells(r, minIv); return <span title={t.everyTitle}>{t.every}</span>; } },
           { key: "cv", label: "CV", num: true, render: (r) => { const t = timingCells(r, minIv); return <span title={t.cvTitle}>{t.cv}</span>; } },
-          { key: "n_iv", label: "n", num: true, render: (r) => cell(r.n_iv) },
+          { key: "n_iv", label: "Intervals", num: true, title: INTERVALS_HELP, render: (r) => cell(r.n_iv) },
         ]} />
         {edgeNote && <div class="fp-small fp-muted">{edgeNote}</div>}
       </>}

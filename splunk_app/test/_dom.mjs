@@ -304,6 +304,79 @@ const sigmaStub = {
       : "export const sdfCircle = () => ({}), sdfSquare = () => ({}), sdfDiamond = () => ({}), sdfTriangle = () => ({});" }));
   },
 };
+// sigma: "record" puts in place a sigma.js renderer that draws nothing and records what the Network graph view gives it
+// (globalThis.fpSigma: the graph, the options, the event handlers; emit(event) calls them), with the measures the view
+// reads: the graph's box (dims, 800 x 600 px), the nodes' positions framed in it (stage padding 24 px; the camera's ratio
+// zooms around the centre), node sizes as radii in px, and a label's box from its length (6 px a character, 12 px high, 3 px
+// from the node, centred above and below; a labelBackground's padding around it when one is given), at the side asked for
+// (sigma.js's nodeLabelBox, which records its calls in nodeLabelBoxCalls). Its camera has the methods of sigma.js's own
+// Camera, read from the bundled sigma.js's declarations (no more: a call to a method sigma.js has not throws, as in the
+// browser), each recording its calls in camera.calls; animate and reset move it at once.
+const CAMERA_METHODS = [...readFileSync(join(UI, "../../node_modules/sigma/dist/declarations/src/core/camera.d.ts"), "utf8").split("export default class Camera")[1].matchAll(/^ {4}(?!private |static |get )(\w+)\(/gm)].map((m) => m[1]);
+if (!CAMERA_METHODS.includes("reset") || !CAMERA_METHODS.includes("animate")) throw new Error(`sigma.js's Camera declarations not read: ${CAMERA_METHODS}`);
+const SIGMA_RECORD = `
+const CAMERA_METHODS = ${JSON.stringify(CAMERA_METHODS)};
+const HOME = { x: 0.5, y: 0.5, ratio: 1, angle: 0 };
+const textBox = (d, r) => {
+  const w = d.label.length * 6, h = 12, m = 3;
+  switch (d.labelPosition || "right") {
+    case "left": return { minX: -(r + m + w), maxX: -(r + m), minY: -h / 2, maxY: h / 2 };
+    case "above": return { minX: -w / 2, maxX: w / 2, minY: -(r + m + h), maxY: -(r + m) };
+    case "below": return { minX: -w / 2, maxX: w / 2, minY: r + m, maxY: r + m + h };
+    default: return { minX: r + m, maxX: r + m + w, minY: -h / 2, maxY: h / 2 };
+  }
+};
+const box = (d, r) => {
+  if (!d.label || d.labelVisibility === "hidden") return null;
+  const b = textBox(d, r), p = d.labelBackgroundColor ? d.labelBackgroundPadding || 0 : 0;
+  return { minX: b.minX - p, maxX: b.maxX + p, minY: b.minY - p, maxY: b.maxY + p };
+};
+export default class Sigma {
+  constructor(graph, container, options) {
+    Object.assign(this, { graph, container, options, handlers: new Map(), camera: { x: 0.5, y: 0.5, ratio: 1, angle: 0 }, dims: { width: 800, height: 600 }, killed: false });
+    this.nodeLabelBoxCalls = [];
+    this.labelRenderer = { nodeLabelBox: (d, r) => { this.nodeLabelBoxCalls.push(d); return box(d, r); } };
+    const cam = this.camera;
+    this.cameraApi = { calls: [] };
+    for (const name of CAMERA_METHODS) this.cameraApi[name] = (...args) => {
+      this.cameraApi.calls.push([name, ...args]);
+      if (name === "getState") return { ...cam };
+      if (name === "animate") { Object.assign(cam, args[0]); return Promise.resolve(); }
+      if (name === "reset") { Object.assign(cam, HOME); return Promise.resolve(); }
+      return name === "isAnimating" ? false : this.cameraApi;
+    };
+    globalThis.fpSigma = this;
+  }
+  on(ev, fn) { if (!this.handlers.has(ev)) this.handlers.set(ev, []); this.handlers.get(ev).push(fn); return this; }
+  emit(ev, arg) { for (const fn of this.handlers.get(ev) || []) fn(arg); }
+  getGraph() { return this.graph; }
+  getNodeDisplayData(k) {
+    if (!this.graph.hasNode(k)) return undefined;
+    const a = this.graph.getNodeAttributes(k);
+    return { x: a.x, y: a.y, size: a.size, label: a.label, labelPosition: a.labelPos ?? "right", visibility: "visible" };
+  }
+  framedGraphToViewport(d) {
+    const xs = this.graph.mapNodes((k, a) => a.x), ys = this.graph.mapNodes((k, a) => a.y), pad = 24;
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const k = Math.min((this.dims.width - 2 * pad) / ((x1 - x0) || 1), (this.dims.height - 2 * pad) / ((y1 - y0) || 1)) / this.camera.ratio;
+    return { x: this.dims.width / 2 + (d.x - (x0 + x1) / 2) * k, y: this.dims.height / 2 - (d.y - (y0 + y1) / 2) * k };
+  }
+  scaleSize(s) { return s; }
+  getCamera() { return this.cameraApi; }
+  getDimensions() { return { ...this.dims }; }
+  setNodesState() {}
+  setEdgesState() {}
+  setGraphState() {}
+  kill() { this.killed = true; }
+}`;
+const sigmaRecord = {
+  name: "fortiprint-test-sigma-record",
+  setup(b) {
+    b.onResolve({ filter: /^sigma(\/rendering)?$/ }, (a) => ({ path: a.path, namespace: "fp-sigma-rec" }));
+    b.onLoad({ filter: /.*/, namespace: "fp-sigma-rec" }, (a) => ({ resolveDir: UI, loader: "js", contents: a.path === "sigma" ? SIGMA_RECORD
+      : "export const sdfCircle = () => ({}), sdfSquare = () => ({}), sdfDiamond = () => ({}), sdfTriangle = () => ({});" }));
+  },
+};
 // charts: "stub" puts charts.jsx's exports in place, each returning its first argument (an option builder gives back what
 // it was given), and Chart a <div data-chart> that records its props in globalThis.fpCharts (a test calls a chart's onClick
 // as a click on a point would)
@@ -331,16 +404,17 @@ const ctxOnly = {
  * render and options, the hooks, and the page context Ctx, and imports the bundle. Effects run at the next timeout (no
  * animation frame here). app: true bundles the page itself (app.jsx, its App and Ctx) with the chart views as placeholders,
  * but those named in views (["graph", "map", "vdb", "destinations"]); charts: "stub" bundles a view that draws charts with
- * placeholder charts (chartStub).
+ * placeholder charts (chartStub); sigma: "record" gives the Network graph the recording renderer (sigmaRecord) in place of
+ * the one that throws.
  */
-export async function loadUi(exports, { app = false, charts = null, views = [] } = {}) {
+export async function loadUi(exports, { app = false, charts = null, views = [], sigma = null } = {}) {
   const lines = ['export { h, render, options, Fragment } from "preact";', 'export { useState, useRef, useEffect } from "preact/hooks";',
     'export { Ctx } from "./app.jsx";', ...Object.entries(exports).map(([mod, names]) => `export { ${names.join(", ")} } from ${JSON.stringify(mod)};`)];
   const r = await esbuild.build({
     stdin: { contents: lines.join("\n"), resolveDir: UI, loader: "js", sourcefile: "ui-test-entry.js" },
     bundle: true, write: false, format: "esm", platform: "browser", target: "node22", jsx: "automatic", jsxImportSource: "preact",
     loader: { ".css": "text" }, define: { __FP_VERSION__: '"test"', "process.env.NODE_ENV": '"production"' },
-    plugins: [app ? viewStubs(views) : ctxOnly, ...(charts === "stub" ? [chartStub] : []), ...(views.includes("graph") ? [sigmaStub] : [])], logLevel: "silent",
+    plugins: [app ? viewStubs(views) : ctxOnly, ...(charts === "stub" ? [chartStub] : []), ...(sigma === "record" ? [sigmaRecord] : views.includes("graph") ? [sigmaStub] : [])], logLevel: "silent",
   });
   // imported from a file (in the OS temp dir), not a data: URL: an error's stack names the module once per frame, and a
   // data: URL is the whole bundle

@@ -6,7 +6,7 @@
 // collections, bundles, runs and Python states without a format_version field. Old and new
 // fingerprints cannot be compared, so data in another format is refused or flagged on load.
 export const FORMAT_VERSION = 2;
-export const APP_VERSION = "0.4.0";
+export const APP_VERSION = "0.4.1";
 
 /** The format a stored object (baseline info, run, bundle meta, Python state) was written in: 1 when it does not say. */
 export const formatOf = (x) => (Number.isInteger(x?.format_version) ? x.format_version : 1);

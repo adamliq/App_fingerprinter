@@ -124,6 +124,15 @@ not only the status.
 * `fortiprint show LOG --state state --src 10.1.2.3` prints fingerprints.
   `fortiprint graph LOG --out g.cypher` exports a Neo4j graph.
 
+## What changed in 0.4.1
+
+Display fixes in the Splunk app: one-session bars on the similarity histograms, the Anomalies
+table's width with a session open, the cap-boundary threshold field's hint, the labels of the
+Sessions over time chart and the Network graph, the session panel's Connections columns, and
+the Network graph's Fit button. The engines, the stored formats and the
+Splunk search are unchanged, so nothing needs rebuilding: what 0.4.0 stored loads as it is. The
+list is in the user guide's [release notes](splunk_app/fortiprint/README.md#release-notes).
+
 ## What changed in 0.4.0
 
 * **Triage in five parts** with the framework's levels (above), in place of one verdict and
@@ -203,7 +212,7 @@ and the sizing advice that came from it.
 The browser keeps each Splunk user's data in a database of its own, kept apart from the
 others by name only, so a shared browser profile is not access control.
 
-## Limits of 0.4.0
+## Limits of 0.4.1
 
 * FortiPrint reads FortiGate traffic logs only. It does not classify connection outcomes (a
   timeout or reset counts as permitted), read session duration or packet counts, scope source

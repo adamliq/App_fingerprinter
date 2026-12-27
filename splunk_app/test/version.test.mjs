@@ -21,7 +21,7 @@ function conf(text) {
 }
 
 test("version (§7.2): APP_VERSION equals package.json, package-lock.json and app.conf; build follows it", () => {
-  assert.equal(APP_VERSION, "0.4.0");
+  assert.equal(APP_VERSION, "0.4.1");
   assert.equal(FORMAT_VERSION, 2);
   assert.equal(JSON.parse(read("package.json")).version, APP_VERSION);
   const lock = JSON.parse(read("package-lock.json"));
@@ -32,6 +32,6 @@ test("version (§7.2): APP_VERSION equals package.json, package-lock.json and ap
   assert.equal(app.id.version, APP_VERSION);
   const [maj, min, pat] = APP_VERSION.split(".").map(Number);
   assert.equal(app.install.build, String(maj * 10000 + min * 100 + pat));
-  assert.equal(app.install.build, "400");
+  assert.equal(app.install.build, "401");
   assert.ok(app.launcher.description.length <= 200, `the launcher description has ${app.launcher.description.length} characters`);
 });

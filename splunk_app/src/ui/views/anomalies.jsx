@@ -11,6 +11,11 @@ const SUB = "Only sessions flagged OUTLIER or CLUSTER are triaged. Sorted by att
   + "firewall-only assessment computed in your browser from attack-type signals: OUTLIER and CLUSTER say a session is unusual, not "
   + "that it is an attack. Copy the LLM prompt from a session for an optional second opinion.";
 const Dash = () => <span class="fp-muted">–</span>;
+// fmtTime's "2026-12-10 08:41:00Z" as two unbreakable parts, so a narrow column puts the time under the date
+const DateTime = ({ text }) => {
+  const i = text.indexOf(" ");
+  return i < 0 ? text : <><span class="fp-nw">{text.slice(0, i)}</span> <span class="fp-nw">{text.slice(i + 1)}</span></>;
+};
 
 export function AnomaliesView() {
   const { engine, env, run, status, dispositions, refreshDispositions, runOp, refuseBusy, focus, setFocus, toast, showGraph, setTab } = useContext(Ctx);
@@ -89,18 +94,22 @@ export function AnomaliesView() {
       const ap = r.annotations?.approved_source;
       return <span class="fp-mono">{r.entity}{ap && !ap.expired && <span class="fp-tag" title={`Approved source: ${ap.purpose}, owner ${ap.owner}. Still scored.`}>approved (still scored)</span>}</span>;
     } },
-    { key: "start", label: "Start (UTC)", nowrap: true, render: (r) => fmtTime(r.start) },
+    // the date and the time each kept whole, one over the other: the column is 60 px narrower than on one line
+    { key: "start", label: "Start (UTC)", render: (r) => <DateTime text={fmtTime(r.start)} /> },
     { key: "nn_score", label: "NN sim.", num: true, render: (r) => fmtScore(r.nn_score) },
     { key: "signals", label: "Top signal", nowrap: true, sort: (r) => (r.signals || []).length, render: (r) => {
       const sg = (r.signals || []).map((x) => (typeof x === "string" ? { kind: x } : x)).filter((x) => x.kind !== "new_host")
         .sort((a, b) => (b.severity || 0) - (a.severity || 0));
       return sg.length ? <span title={sg.map((x) => x.text || sigLabel(x.kind)).join("\n")}>{sigLabel(sg[0].kind)}{sg.length > 1 ? <span class="fp-muted"> +{sg.length - 1}</span> : ""}</span> : <span class="fp-muted">–</span>;
     } },
-    { key: "disposition", label: "Disposition", nowrap: true, sort: (r) => (legacy ? null : dispositions?.entries?.[r.session_id]?.label ?? null), render: (r) => {
+    // the label and the "accepted" tag each kept whole, the tag under the label where the column is narrower than both: the
+    // column stays as wide as its header whatever the analyst sets (on one line, "TP accepted" widened the table and moved
+    // the session panel)
+    { key: "disposition", label: "Disposition", sort: (r) => (legacy ? null : dispositions?.entries?.[r.session_id]?.label ?? null), render: (r) => {
       if (legacy) return <Dash />;
       const d = DISPOSITION_SHORT[dispositions?.entries?.[r.session_id]?.label];
       const acc = accepted.has(r.session_id);
-      return d || acc ? <span>{d || ""}{acc && <span class="fp-tag">accepted</span>}</span> : <Dash />;
+      return d || acc ? <span class="fp-disp">{d && <span class="fp-nw">{d}</span>}{acc && <span class="fp-tag">accepted</span>}</span> : <Dash />;
     } },
   ];
 
@@ -124,7 +133,9 @@ export function AnomaliesView() {
           <label class="fp-check">score ≥ <input class="fp-input" type="number" min="0" max="10" value={minScoreText} style={{ width: "56px" }}
                                                           onInput={(e) => setMinScoreText(e.target.value)} onBlur={() => setMinScoreText(String(minScore))} /></label>
         </div>
-        <DataTable rows={rows} columns={columns} selectedKey={selected} maxHeight={640}
+        {/* as wide as the widest the run's rows have made it (steadyWidth): a filter that hides rows does not narrow the
+            table, and so does not move the session panel or the filter box being typed in */}
+        <DataTable rows={rows} columns={columns} selectedKey={selected} maxHeight={640} steadyWidth={`anomalies@${run.at}`}
                    onRowClick={(r) => setFocus((f) => ({ ...f, session: r.session_id }))} />
         <p class="fp-small fp-muted" style={{ marginTop: "8px" }}>
           Thresholds for this run: {runThresholdsText(run)}

@@ -18,6 +18,8 @@ import { makeConfig, parseApprovedSources, parseAssetRoles } from "../src/engine
 import { dataFields, DATA_SAME, draftOf, editDraft, followStored, savedElsewhere, sameNumber } from "../src/ui/drafts.js";
 import { settingsFields, SETTINGS_SAME, SAVED_ELSEWHERE_ID, savedElsewhereNote, UNSAVED_SETTINGS, FORM_LABEL } from "../src/ui/settingsform.js";
 import { tuneParams, DISPOSITION_SHORT } from "../src/ui/triage.js";
+import { placeLabels, LABEL_SIDES } from "../src/ui/graphlabels.js";
+import { fmtTime } from "../src/ui/format.js";
 import { EngineHost } from "../src/worker/host.js";
 import { QUICK_CALLS, busyText } from "../src/ui/busy.js";
 import { VectorDB } from "../src/vdb/db.js";
@@ -41,7 +43,7 @@ const LIMIT = { timeout: 30_000 }, LIMIT_SLOW = { timeout: 60_000 };
 // next test or keeps the file running.
 startWatchdog({ file: "test/forms.test.mjs", stop: () => closePages({ now: true }), cleanup: () => closePages() });
 
-let ui, appUi, mapUi, pageUi, hookUi;
+let ui, appUi, mapUi, pageUi, hookUi, overviewUi, graphUi;
 before(async () => {
   ui = await loadUi({ "./usedraft.js": ["useDraft"], "./views/settings.jsx": ["SettingsView"], "./components.jsx": ["Disposition", "analystActions"],
     "./views/vdb.jsx": ["TuneCard"] });
@@ -51,7 +53,11 @@ before(async () => {
   // the page with the views that call the engine when opened as they are (Network graph, Embedding map, Vector DB,
   // Destinations), with placeholder charts and no WebGL2
   pageUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, charts: "stub", views: ["graph", "map", "vdb", "destinations"] });
-  hookUi = await loadUi({ "./components.jsx": ["useViewOp"], "./busy.js": ["busyError"] });
+  hookUi = await loadUi({ "./components.jsx": ["useViewOp", "DataTable"], "./busy.js": ["busyError"] });
+  // the page with its Overview as it is (placeholder charts), and with its Network graph on a renderer that records what
+  // the view gives it (the charts module as it is: the graph reads the theme's colours from it)
+  overviewUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, charts: "stub", views: ["overview"] });
+  graphUi = await loadUi({ "./app.jsx": ["App"] }, { app: true, views: ["graph"], sigma: "record" });
 }, { timeout: 120_000 });
 
 test("the test DOM's fields read keys and script writes as headless Chromium does", LIMIT, async () => {
@@ -573,7 +579,7 @@ test("page: style.css shows the Settings tab's dot and keeps its words for scree
   // properties that hide, clip, shrink, move or fade an element and its content: allowed only at a value with no effect
   const NO_EFFECT = { "clip-path": ["none"], clip: ["auto"], transform: ["none"], scale: ["none", "1"], translate: ["none"], filter: ["none"],
     "mask-image": ["none"], zoom: ["normal", "1", "100%", "reset"], "content-visibility": ["visible"] };
-  // each screen width and media setting style.css's @media rules tell apart (its breakpoints at 1100 and 1400 px), both themes
+  // each screen width and media setting style.css's @media rules tell apart (its breakpoint between 1100 and 1101 px), both themes
   const cases = css.mediaCases();
   assert.ok(cases.some((m) => m.width === 1100) && cases.some((m) => m.width === 1101), JSON.stringify(cases));
   for (const media of cases) for (const [theme, accent] of [["light", "#1b64be"], ["dark", "#519ced"]]) {
@@ -2202,4 +2208,434 @@ test("useViewOp: a view's operation waits while another runs, then the last requ
   ended();
   await settle();
   assert.equal(ran(), "2,2,3");
+});
+
+// ---- 0.4.1: the display fixes, rendered (tools/ui_layout_check.cjs measures them in Chromium; display.test.mjs the chart
+// options as ECharts lays them out and the label placement) ----
+
+const classes = (el) => (el?.getAttribute("class") || "").split(/\s+/).filter(Boolean);
+const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+
+/**
+ * A browser's layout in the test DOM, for fn: an element's box is what the test sets (el.fpRect: getBoundingClientRect;
+ * el.fpBox: clientLeft, clientWidth, scrollWidth), 0 otherwise, and ResizeObserver records its observers and the elements
+ * each observes (fn's second argument: the elements observed by the observers not disconnected); their callbacks are called
+ * by the test (fn's first argument), as a browser calls them after a layout. Taken away again afterwards.
+ */
+async function withLayout(fn) {
+  const proto = Object.getPrototypeOf(newPage().root);
+  const observers = [];
+  proto.getBoundingClientRect = function () { return this.fpRect ?? { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }; };
+  for (const k of ["clientLeft", "clientWidth", "scrollWidth"]) Object.defineProperty(proto, k, { configurable: true, get() { return this.fpBox?.[k] ?? 0; } });
+  globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb; this.els = []; observers.push(this); } observe(el) { this.els.push(el); } disconnect() { this.gone = true; } };
+  try {
+    return await fn(async () => { for (const o of observers.filter((x) => !x.gone)) o.cb([]); await settle(4); },
+      () => observers.filter((x) => !x.gone).flatMap((o) => o.els));
+  }
+  finally {
+    delete proto.getBoundingClientRect;
+    for (const k of ["clientLeft", "clientWidth", "scrollWidth"]) delete proto[k];
+    delete globalThis.ResizeObserver;
+  }
+}
+
+test("Anomalies table: Start (UTC) shows the date and the time each whole, the time under the date in a narrow column", LIMIT, async () => {
+  const { A } = await twoTabs();
+  const starts = (await A.call("getRun")).anomalies.map((a) => fmtTime(a.start)).sort();
+  const page = await appPage(A, "anomalies", { ui: pageUi });
+  const card = page.card("Anomalies");
+  const heads = findAll(card, (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼]/g, "").trim());
+  const i = heads.indexOf("Start (UTC)");
+  assert.ok(i >= 0, heads.join(", "));
+  const cells = findAll(card, (el) => el.localName === "tr" && classes(el).includes("clickable")).map((tr) => tr.childNodes[i]);
+  assert.equal(cells.length, starts.length);
+  for (const td of cells) {
+    // not one unbreakable line (the column's 150 px): two unbreakable parts with a space between, which a narrow column wraps
+    assert.ok(!classes(td).includes("nowrap"), td.getAttribute("class"));
+    const parts = findAll(td, (el) => classes(el).includes("fp-nw")).map((el) => el.textContent);
+    assert.equal(parts.length, 2);
+    assert.match(parts[0], /^\d{4}-\d\d-\d\d$/);
+    assert.match(parts[1], /^\d\d:\d\d:\d\dZ$/);
+    assert.equal(td.textContent, `${parts[0]} ${parts[1]}`);
+  }
+  // the sessions' own start times, as before
+  assert.deepEqual(cells.map((td) => td.textContent).sort(), starts);
+  page.close();
+});
+
+test("a table wider than its box says so over it, names the columns out of view, follows its scrolling, and says nothing once it fits; the line is shown at every width in both themes; the box and the table are both watched for a new size", LIMIT, async () => {
+  const { A } = await twoTabs();
+  await withLayout(async (layoutDone, observed) => {
+    const page = await appPage(A, "anomalies", { ui: pageUi });
+    const card = page.card("Anomalies");
+    const wrap = find(card, (el) => classes(el).includes("fp-table-wrap"));
+    // the box, and the table in it: a table that grows or shrinks in a box that keeps its size (rows filtered) changes
+    // which columns are out of view as well
+    const table = find(wrap, (el) => el.localName === "table");
+    assert.equal(table.parentNode, wrap);
+    assert.ok(observed().includes(wrap) && observed().includes(table), "the box and the table are observed");
+    const ths = findAll(wrap, (el) => el.localName === "th");
+    const hint = () => find(card, (el) => classes(el).includes("fp-scroll-hint"));
+    // nothing laid out yet (every box 0): no line
+    assert.equal(hint(), null);
+    // the 0.4.0 table at 1600 px with a session open: its columns' widths in a 774 px box
+    const widths = [179, 96, 102, 72, 97, 88, 150, 63, 114, 84];
+    assert.equal(ths.length, widths.length);
+    const total = widths.reduce((a, b) => a + b, 0);
+    const lay = (scroll, box) => {
+      wrap.fpRect = { left: 100, right: 102 + box, top: 0, bottom: 300, width: box + 2, height: 300 };
+      wrap.fpBox = { clientLeft: 1, clientWidth: box, scrollWidth: Math.max(total, box) };
+      let x = 101 - scroll;
+      ths.forEach((th, i) => { th.fpRect = { left: x, right: x + widths[i], top: 0, bottom: 30, width: widths[i], height: 30 }; x += widths[i]; });
+    };
+    lay(0, 774);
+    await layoutDone();
+    assert.equal(hint()?.textContent, "→ Scroll sideways for 4 more columns: Start (UTC), NN sim., Top signal, Disposition");
+    assert.equal(hint().localName, "p");
+    assert.equal(hint().nextSibling, wrap, "over the table");
+    // shown: nothing from the line up to the page hidden, and the style sheet shows it (in both themes, at every width)
+    page.root.setAttribute("class", "fp-root");
+    const css = styleSheet();
+    for (const media of css.mediaCases()) for (const theme of ["light", "dark"]) {
+      page.root.setAttribute("data-theme", theme);
+      for (let n = hint(); n && n !== page.root; n = n.parentNode) {
+        assert.ok(!n.hasAttribute("hidden") && n.getAttribute("aria-hidden") !== "true", `${n.localName}.${n.getAttribute("class")}`);
+        const st = css.style(n, media);
+        assert.ok(st.display !== "none" && [undefined, "visible", "inherit"].includes(st.visibility) && st.opacity !== "0" && !/^0(px)?$/.test(st["font-size"] ?? "")
+          && !/^0(px)?$/.test(st.height ?? "") && st.position !== "absolute", `${n.localName}.${n.getAttribute("class")}: ${JSON.stringify(st)} (${theme}, ${JSON.stringify(media)})`);
+      }
+    }
+    // scrolled to the end (a scroll event, no resize)
+    lay(total - 774, 774);
+    wrap.dispatchEvent({ type: "scroll", bubbles: false });
+    await settle(4);
+    assert.equal(hint()?.textContent, "← Scroll sideways for 2 more columns: Assessment, Score");
+    // a box as wide as the table: the line goes
+    lay(0, total);
+    await layoutDone();
+    assert.equal(hint(), null);
+    page.close();
+  });
+});
+
+test("Settings: the cap-boundary OUTLIER threshold's field is wide enough for its whole hint, \"same as OUTLIER\" (150 px; the other number fields 110 px), at every width in both themes", LIMIT, async () => {
+  const { A } = await twoTabs();
+  const page = await appPage(A, "settings");
+  const f = page.field("fp-set-cap_outlier_threshold"), other = page.field("fp-set-min_flows");
+  assert.ok(f && other);
+  assert.equal(f.getAttribute("placeholder"), "same as OUTLIER");
+  assert.equal(f.getAttribute("type"), "number");
+  assert.ok(classes(f).includes("fp-hinted"));
+  assert.ok(!classes(other).includes("fp-hinted"));
+  const css = styleSheet();
+  const px = (v) => parseFloat(String(v).split(/\s+/)[0]);
+  const root = page.root;
+  root.setAttribute("class", "fp-root"); // main.jsx mounts the page in .fp-root (the themes' colours are set on it)
+  for (const media of css.mediaCases()) for (const theme of ["light", "dark"]) {
+    root.setAttribute("data-theme", theme);
+    const at = `${theme}, ${JSON.stringify(media)}`;
+    const st = css.style(f, media);
+    assert.equal(st.width, "150px", at);
+    assert.equal(css.style(other, media).width, "110px", at);
+    // the hint as Chromium draws it at the page's font takes 101 px (npm run check:layout measures it): 150 px less the
+    // padding, the borders and the spin buttons (15 px) leaves room for it
+    const inner = px(st.width) - px(st["padding-left"]) - px(st["padding-right"]) - 2 * px(st.border) - 15;
+    assert.ok(inner >= 101, `${inner} px inside (${at})`);
+  }
+  page.close();
+});
+
+test("Overview: the Sessions over time chart's threshold line is named in a key under the chart, not in the chart; the Table view has no key", LIMIT, async () => {
+  const { A } = await twoTabs();
+  const run = await A.call("getRun");
+  globalThis.fpCharts = [];
+  const page = await appPage(A, "overview", { ui: overviewUi });
+  const LABEL = "Scatter of session similarity over time";
+  const chart = find(page.root, (el) => el.getAttribute("data-chart") === LABEL);
+  const key = () => find(page.root, (el) => classes(el).includes("fp-chart-key"));
+  assert.ok(chart && key());
+  assert.equal(key().previousSibling, chart, "right under the chart");
+  assert.ok(classes(key()).includes("fp-legend"));
+  // shown: nothing from the key up to the page hidden, and the style sheet shows it (in both themes, at every width)
+  for (let n = key(); n && n !== page.root; n = n.parentNode) assert.ok(!n.hasAttribute("hidden") && n.getAttribute("aria-hidden") !== "true", `${n.localName}.${n.getAttribute("class")}`);
+  page.root.setAttribute("class", "fp-root");
+  const css = styleSheet();
+  for (const media of css.mediaCases()) for (const theme of ["light", "dark"]) {
+    page.root.setAttribute("data-theme", theme);
+    for (let n = key(); n && n !== page.root; n = n.parentNode) {
+      const st = css.style(n, media);
+      assert.ok(st.display !== "none" && [undefined, "visible", "inherit"].includes(st.visibility), `${n.localName}.${n.getAttribute("class")}: ${st.display} ${st.visibility} (${theme}, ${JSON.stringify(media)})`);
+    }
+  }
+  assert.deepEqual(findAll(key(), (el) => classes(el).includes("k")).map((k) => k.textContent), [`OUTLIER threshold ${run.thresholds.outlier}`]);
+  const sw = find(key(), (el) => classes(el).includes("sw"));
+  assert.deepEqual(classes(sw), ["sw", "line"]);
+  assert.equal(sw.getAttribute("aria-hidden"), "true");
+  // the chart draws its lines from the same thresholds (charts.jsx gives them no label: display.test.mjs)
+  const props = globalThis.fpCharts.findLast((p) => p.label === LABEL);
+  assert.equal(props.option.thresholds.outlier, run.thresholds.outlier);
+  await click(byText(page.root, "button", "Table"));
+  assert.equal(key(), null);
+  page.close();
+});
+
+test("Network graph: each always-shown label takes the side the placement gives for the graph as drawn (measured with its background), its text over the nodes and its background under them; placed again once the view keeps still after a zoom; Fit puts the camera back", LIMIT, async () => {
+  const { A } = await twoTabs();
+  const VARS = { "--surface-1": "#fafafb", "--text-primary": "#111111" };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: (n) => VARS[n] ?? "#808080" });
+  try {
+    globalThis.fpSigma = null;
+    const page = await appPage(A, "graph", { ui: graphUi });
+    for (let i = 0; i < 50 && !globalThis.fpSigma; i++) { await wait(20); await settle(2); }
+    const s = globalThis.fpSigma;
+    assert.ok(s, "the renderer was made");
+    await wait(20);
+    const st = s.options.styles.nodes;
+    assert.deepEqual(st.labelPosition, { attribute: "labelPos", defaultValue: "right" });
+    // sigma.js draws its layers in order; in a layer, backdrops, then the nodes, then label backgrounds and labels' text.
+    // A label's text is in its node's layer, after every node drawn before it (none of a lower layer is drawn over it), and
+    // its background is a backdrop around the label alone, drawn before that layer's nodes (it hides none of them); no
+    // labelBackground, which sigma.js draws over the nodes of the label's layer
+    const LAYERS = ["edges", "topEdges", "nodes", "topNodes"], layer = (d) => LAYERS.indexOf(d ?? "nodes");
+    assert.equal(st.labelBackgroundColor, undefined);
+    const states = [[{}, {}, {}], [{ forceLabel: true }, {}, {}], [{ forceLabel: true }, { isHovered: true }, {}], [{}, { isHighlighted: true }, { hasHighlighted: true }],
+      [{ forceLabel: true }, {}, { hasHighlighted: true }]];
+    for (const [a, state, gs] of states) {
+      const at = JSON.stringify([a, state, gs]);
+      assert.equal(st.labelDepth(a, state, gs), st.depth(a, state, gs), `the label in its node's layer: ${at}`);
+      // over every node not pointed at or pinned
+      assert.ok(layer(st.labelDepth(a, state, gs)) >= layer(st.depth({}, {}, {})), at);
+    }
+    assert.equal(st.labelDepth({}, {}, {}), "nodes");
+    assert.equal(st.labelDepth({}, { isHovered: true }, {}), "topNodes");
+    assert.equal(st.labelDepth({}, { isHighlighted: true }, {}), "topNodes");
+    // the background: shown with every label shown always, around the label alone; with the node too when pointed at
+    assert.equal(st.backdropColor, "#fafafb");
+    assert.ok(st.backdropLabelPadding > 0);
+    assert.equal(st.backdropVisibility({ forceLabel: true }, {}, {}), "visible");
+    assert.equal(st.backdropArea({ forceLabel: true }, {}, {}), "label");
+    assert.equal(st.backdropVisibility({ forceLabel: true }, {}, { hasHighlighted: true }), "hidden", "a label hidden while a node is pinned");
+    assert.equal(st.backdropVisibility({}, { isHighlighted: true }, { hasHighlighted: true }), "visible");
+    assert.equal(st.backdropArea({}, { isHighlighted: true }, { hasHighlighted: true }), "label");
+    assert.equal(st.backdropVisibility({}, { isHovered: true }, {}), "visible");
+    assert.equal(st.backdropArea({}, { isHovered: true }, {}), "both");
+    assert.equal(st.backdropVisibility({}, {}, {}), "hidden", "no label shown always: no backdrop");
+    const g = s.graph;
+    const forced = g.filterNodes((k, a) => a.forceLabel);
+    assert.ok(forced.length >= 4, `${forced.length} always-shown labels`);
+    // the sides placeLabels gives for the graph as the renderer measures it now
+    const want = ({ withZ = true } = {}) => {
+      const pos = new Map(), nodes = [], labels = [];
+      g.forEachNode((k, a) => {
+        const d = s.getNodeDisplayData(k), p = s.framedGraphToViewport(d), r = s.scaleSize(d.size);
+        pos.set(k, p);
+        nodes.push({ key: k, x: p.x, y: p.y, r });
+        // the label's box with its background's padding around the text (the backdrop's, which sigma.js's nodeLabelBox
+        // measures as a labelBackground's); in the graph's order: placeLabels takes the more important first itself
+        const bg = { labelBackgroundColor: st.backdropColor, labelBackgroundPadding: st.backdropLabelPadding };
+        if (a.forceLabel) labels.push({ key: k, x: p.x, y: p.y, z: withZ ? a.z : 0, boxes: Object.fromEntries(LABEL_SIDES.map((side) => [side, s.labelRenderer.nodeLabelBox({ ...d, labelVisibility: "visible", labelPosition: side, ...bg }, r)])) });
+      });
+      const edges = g.mapEdges((e, a, u, v) => ({ x1: pos.get(u).x, y1: pos.get(u).y, x2: pos.get(v).x, y2: pos.get(v).y }));
+      return placeLabels({ labels, nodes, edges, ...s.getDimensions() });
+    };
+    const shown = () => forced.map((k) => [k, g.getNodeAttribute(k, "labelPos")]);
+    const calls = s.nodeLabelBoxCalls.length;
+    const first = want();
+    assert.deepEqual(shown(), forced.map((k) => [k, first.get(k)]));
+    // the view measured each label with the background's padding
+    const measured = s.nodeLabelBoxCalls.slice(0, calls);
+    assert.ok(measured.length >= 4 * forced.length, `${measured.length} boxes measured`);
+    for (const d of measured) assert.deepEqual([d.labelBackgroundColor, d.labelBackgroundPadding], ["#fafafb", st.backdropLabelPadding]);
+    // zoomed out six times: the nodes close in; placed again 200 ms after the last frame
+    s.camera.ratio = 6;
+    const zoomed = want();
+    // (the importance matters for this view: the labels in the order of the graph alone take other sides)
+    assert.notDeepEqual([...want({ withZ: false })].sort(), [...zoomed].sort(), "the zoomed view tells the importance");
+    assert.ok(forced.some((k) => zoomed.get(k) !== first.get(k)), "the zoom changes some sides");
+    s.emit("afterRender");
+    await wait(50);
+    assert.deepEqual(shown(), forced.map((k) => [k, first.get(k)]), "not while the view may still move");
+    await wait(300);
+    assert.deepEqual(shown(), forced.map((k) => [k, zoomed.get(k)]));
+    // Fit: the camera back to where it started (sigma.js's Camera.reset, animated)
+    const cam = s.getCamera();
+    cam.calls.length = 0;
+    await click(byText(page.root, "button", "Fit"));
+    assert.deepEqual(cam.calls.filter(([m]) => m !== "getState"), [["reset", { duration: 300 }]]);
+    assert.equal(s.camera.ratio, 1);
+    page.close();
+    await settle(2);
+    assert.equal(s.killed, true, "the renderer is ended with the view");
+  } finally { delete globalThis.getComputedStyle; }
+});
+
+test("DataTable steadyWidth: the table keeps the widest natural width its rows have given it for the key (rows filtered out, a remount); another key starts from its own rows; without a key no width is set", LIMIT, async () => {
+  const { h, render, DataTable } = hookUi;
+  await withLayout(async (layoutDone) => {
+    const { root } = newPage();
+    const columns = [{ key: "a", label: "A" }];
+    const rowsOf = (n) => Array.from({ length: n }, (_, i) => ({ session_id: `s${i}`, a: "x".repeat(i + 1) }));
+    // the table's natural width (style width min-content, min-width 0): 100 px and 10 a character of its longest cell; as
+    // laid out otherwise: the box's 900 px
+    const table = () => find(root, (el) => el.localName === "table");
+    const lay = () => {
+      table().getBoundingClientRect = function () {
+        const natural = this.style.width === "min-content" && this.style.minWidth === "0px";
+        const cells = findAll(this, (el) => el.localName === "td" && !classes(el).includes("fp-muted")); // not the "No rows" line
+        const w = natural ? 100 + 10 * Math.max(0, ...cells.map((td) => td.textContent.length)) : 900;
+        return { left: 0, right: w, top: 0, bottom: 20, width: w, height: 20 };
+      };
+    };
+    const show = async (rows, steadyWidth) => { render(h(DataTable, { columns, rows, steadyWidth }), root); await settle(4); };
+    const minWidth = () => table().style.minWidth || "";
+    await show(rowsOf(6), "run-1");
+    lay();
+    await layoutDone();
+    assert.equal(minWidth(), "160px", "6 rows: the longest cell 6 characters");
+    assert.equal(table().style.width, undefined, "the style the measure set is put back");
+    // filtered to 1 row, then none: the width stays
+    await show(rowsOf(1), "run-1");
+    assert.equal(minWidth(), "160px");
+    await show([], "run-1");
+    assert.equal(minWidth(), "160px");
+    // more rows, a longer cell (All sessions): wider, and it stays
+    await show(rowsOf(9), "run-1");
+    assert.equal(minWidth(), "190px");
+    await show(rowsOf(2), "run-1");
+    assert.equal(minWidth(), "190px");
+    // closed and opened again on 1 row: the width kept for the key, at once (in the first frame, before any measure)
+    render(null, root);
+    await settle(2);
+    render(h(DataTable, { columns, rows: rowsOf(1), steadyWidth: "run-1" }), root);
+    assert.equal(minWidth(), "190px", "in the first frame");
+    await settle(4);
+    assert.equal(minWidth(), "190px");
+    // another key (a new run): from its own rows
+    lay();
+    await show(rowsOf(2), "run-2");
+    assert.equal(minWidth(), "120px");
+    // no key: no width set, as before
+    render(null, root);
+    await settle(2);
+    await show(rowsOf(6), null);
+    lay();
+    await layoutDone();
+    assert.equal(minWidth(), "");
+    render(null, root);
+    await settle(2);
+  });
+});
+
+test("Anomalies: the table keeps its width while the filter hides rows, so the session panel does not move; the Disposition cell's \"accepted\" tag goes under its label rather than widen the column", LIMIT, async () => {
+  const { A } = await twoTabs();
+  const run = await A.call("getRun");
+  await withLayout(async (layoutDone) => {
+    const page = await appPage(A, "anomalies", { ui: pageUi });
+    const card = page.card("Anomalies");
+    const table = find(card, (el) => el.localName === "table");
+    const nRows = () => findAll(table, (el) => el.localName === "tr" && classes(el).includes("clickable")).length;
+    // natural width: 500 px and 50 a row shown
+    table.getBoundingClientRect = function () {
+      const w = this.style.width === "min-content" && this.style.minWidth === "0px" ? 500 + 50 * nRows() : 1200;
+      return { left: 0, right: w, top: 0, bottom: 20, width: w, height: 20 };
+    };
+    await layoutDone();
+    const rows = nRows();
+    assert.ok(rows >= 2, `${rows} rows`);
+    assert.equal(table.style.minWidth, `${500 + 50 * rows}px`);
+    const filter = find(card, (el) => el.localName === "input" && el.getAttribute("aria-label") === "Filter");
+    await type(filter, run.anomalies[0].session_id);
+    assert.ok(nRows() < rows && nRows() >= 1, `${nRows()} rows`);
+    assert.equal(table.style.minWidth, `${500 + 50 * rows}px`, "one session's row");
+    await type(filter, "zzz-no-such-row");
+    assert.equal(nRows(), 0);
+    assert.equal(table.style.minWidth, `${500 + 50 * rows}px`, "no row");
+    await type(filter, "");
+    assert.equal(nRows(), rows);
+    page.close();
+  });
+  // the Disposition column: not kept to one line; a label set and the session accepted: the label and the tag each whole,
+  // in a box that puts the tag under the label where the column is narrower than both
+  const page = await appPage(A, "anomalies", { ui: pageUi });
+  const card = page.card("Anomalies");
+  const heads = findAll(card, (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼]/g, "").trim());
+  const col = heads.indexOf("Disposition");
+  assert.ok(col >= 0, heads.join(", "));
+  await click(find(card, (el) => el.localName === "tr" && classes(el).includes("clickable")));
+  await settle(6);
+  await click(page.button("True positive"));
+  await settle(6);
+  await click(page.button("Accept as normal"));
+  await settle(8);
+  const td = findAll(card, (el) => el.localName === "tr" && classes(el).includes("clickable")).map((tr) => tr.childNodes[col]).find((x) => x.textContent.includes("accepted"));
+  assert.ok(td, "a row reads accepted");
+  assert.ok(!classes(td).includes("nowrap"), td.getAttribute("class"));
+  const box = td.firstChild;
+  assert.deepEqual(classes(box), ["fp-disp"]);
+  assert.deepEqual([...box.childNodes].map((n) => [classes(n).join(" "), n.textContent]), [["fp-nw", "TP"], ["fp-tag", "accepted"]]);
+  const css = styleSheet();
+  page.root.setAttribute("class", "fp-root");
+  for (const media of css.mediaCases()) {
+    const b = css.style(box, media), label = css.style(box.firstChild, media), tag = css.style(box.lastChild, media);
+    assert.deepEqual([b.display, b["flex-wrap"]], ["inline-flex", "wrap"], JSON.stringify(media));
+    assert.deepEqual([label["white-space"], tag["white-space"]], ["nowrap", "nowrap"], JSON.stringify(media));
+    assert.equal(tag["margin-left"], "0", "no indent when under the label");
+  }
+  page.close();
+});
+
+test("session panel Connections: Sent and Rcvd come right after Flows (in view in a narrow panel), and the last column is named Intervals, with its meaning", LIMIT, async () => {
+  const { A } = await twoTabs();
+  const page = await appPage(A, "anomalies", { ui: pageUi });
+  await click(find(page.card("Anomalies"), (el) => el.localName === "tr" && classes(el).includes("clickable")));
+  await settle(8);
+  const h3 = find(page.root, (el) => el.localName === "h3" && el.textContent.startsWith("Connections (top "));
+  assert.ok(h3, "the session panel's Connections");
+  let wrap = h3.nextSibling;
+  while (wrap && !find(wrap, (el) => el.localName === "table")) wrap = wrap.nextSibling;
+  const ths = findAll(find(wrap, (el) => el.localName === "table"), (el) => el.localName === "th");
+  const label = (th) => th.textContent.replace(/[▲▼?]/g, "").trim();
+  assert.deepEqual(ths.map(label), ["Peer", "Service", "Scope", "Flows", "Sent", "Rcvd", "Allowed", "Blocked", "+s first", "+s last", "Every (s)", "CV", "Intervals"]);
+  const last = ths.at(-1);
+  const help = find(last, (el) => el.getAttribute("title")) ?? last;
+  assert.match(help.getAttribute("title") || "", /^Gaps between this connection's flows/);
+  page.close();
+});
+
+test("style: from 1101 px the Anomalies table's column is as wide as the table needs and the panel keeps 420 px; the scroll line and the threshold key use the theme's secondary text colour", LIMIT, async () => {
+  const { A } = await twoTabs();
+  const page = await appPage(A, "anomalies", { ui: pageUi });
+  const split = find(page.root, (el) => classes(el).includes("fp-split-table"));
+  assert.deepEqual(classes(split), ["fp-grid", "split", "fp-split-table"]);
+  const css = styleSheet();
+  const cols = (el, width) => css.style(el, { width })["grid-template-columns"];
+  for (const width of [1101, 1280, 1400, 1401, 1600, 1920]) assert.equal(cols(split, width), "minmax(0, min-content) minmax(420px, 1fr)", `${width} px`);
+  for (const width of [800, 1100]) assert.equal(cols(split, width), "1fr", `${width} px`);
+  // the other two-column views are as they were
+  const other = page.document.createElement("div");
+  other.setAttribute("class", "fp-grid split");
+  page.root.appendChild(other);
+  for (const width of [1280, 1600]) assert.equal(cols(other, width), "minmax(420px, 1.1fr) minmax(420px, 1fr)");
+  // the scroll line and the key's swatches, made in the page's root: the colour of the page's other secondary text (the
+  // legends), which differs between the themes
+  const root = page.root;
+  root.setAttribute("class", "fp-root"); // main.jsx mounts the page in .fp-root (the themes' colours are set on it)
+  const make = (tag, cls, parent = root) => { const el = page.document.createElement(tag); el.setAttribute("class", cls); parent.appendChild(el); return el; };
+  const hint = make("p", "fp-scroll-hint");
+  const key = make("div", "fp-legend fp-chart-key");
+  const solid = make("span", "sw line", make("span", "k", key)), dashed = make("span", "sw line dashed", make("span", "k", key));
+  const colours = {};
+  for (const theme of ["light", "dark"]) {
+    root.setAttribute("data-theme", theme);
+    const secondary = normColor(css.style(key).color);
+    colours[theme] = secondary;
+    assert.equal(normColor(css.style(hint).color), secondary, theme);
+    assert.equal(normColor(css.style(solid)["background-color"]), secondary, theme);
+    const d = css.style(dashed);
+    assert.ok(/^2px dashed /.test(d["border-top"]) && normColor(d["border-top"].replace(/^2px dashed /, "")) === secondary, `${d["border-top"]} (${theme})`);
+    assert.equal(d.height, "0", theme);
+    assert.ok([undefined, "none"].includes(d["background-image"]) && ["none", "transparent", undefined].includes(d["background-color"]), theme);
+  }
+  assert.notEqual(colours.light, colours.dark);
+  page.close();
 });

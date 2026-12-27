@@ -75,7 +75,7 @@ test("the built page files are ASCII: Splunk Web serves them without a charset",
 });
 
 test("npm run check with no path checks the package of app.conf's version, not the file name that sorts last", (t) => {
-  // a copy of the checker, app.conf and a dist/ with other versions' packages: 0.9.0 and 0.10.0 sort after 0.4.0
+  // a copy of the checker, app.conf and a dist/ with other versions' packages: 0.9.0 and 0.10.0 sort after this version
   const d = mkdtempSync(join(tmpdir(), "spl-pick-"));
   t.after(() => rmSync(d, { recursive: true, force: true }));
   for (const sub of ["tools", "fortiprint/default", "dist"]) mkdirSync(join(d, sub), { recursive: true });

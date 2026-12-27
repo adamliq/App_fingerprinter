@@ -66,9 +66,12 @@
 .fp-grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
 .fp-grid.cols-3 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 .fp-grid.split { grid-template-columns: minmax(420px, 1.1fr) minmax(420px, 1fr); align-items: start; }
-/* Anomalies: up to 1400 px the table takes a larger share, so its first six columns (to Source IP) stay in view with the
-   session panel open (from about 1100 px; the panel keeps its 420 px minimum) */
-@media (min-width: 1101px) and (max-width: 1400px) { .fp-grid.split.fp-split-table { grid-template-columns: minmax(420px, 1.3fr) minmax(420px, 1fr); } }
+/* Anomalies (from 1101 px): the table's column is as wide as the table needs to show every column whole (its min-content),
+   as far as the session panel keeps its 420 px; the panel takes the rest. So at 1600 px every column is in view with the
+   panel open; narrower, the table scrolls sideways and the line over it says so (DataTable's .fp-scroll-hint). The table's
+   min-content does not follow the rows in view: DataTable's steadyWidth keeps it at the widest the run's rows have made it,
+   so filtering, a disposition or Accept as normal moves neither the panel nor the toolbar */
+@media (min-width: 1101px) { .fp-grid.split.fp-split-table { grid-template-columns: minmax(0, min-content) minmax(420px, 1fr); } }
 @media (max-width: 1100px) { .fp-grid.split { grid-template-columns: 1fr; } }
 
 .fp-card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
@@ -97,6 +100,8 @@
   background: var(--surface-1); border: 1px solid var(--border-strong); border-radius: 6px; padding: 5px 8px; color: var(--text-primary); min-width: 0; }
 .fp-field textarea { font-family: var(--mono); font-size: 12px; }
 .fp-field input[type="number"] { width: 110px; }
+/* a number field with a hint in it ("same as OUTLIER"): wide enough for the whole hint beside the spin buttons */
+.fp-field input[type="number"].fp-hinted { width: 150px; }
 .fp-check { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); }
 .fp-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
 .fp-seg button { border: 0; background: var(--surface-1); padding: 4px 10px; cursor: pointer; color: var(--text-secondary); }
@@ -105,6 +110,8 @@
 .fp-seg button:disabled { opacity: .5; cursor: not-allowed; }
 
 .fp-table-wrap { overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+/* over a table wider than its box: which way to scroll and the columns out of view (DataTable) */
+.fp-scroll-hint { margin: 0 0 6px; font-size: 12px; color: var(--text-secondary); text-align: right; }
 .fp-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .fp-table th { text-align: left; font-weight: 600; color: var(--text-secondary); background: var(--surface-2); position: sticky; top: 0; padding: 6px 8px; white-space: nowrap; z-index: 1; }
 .fp-table td { padding: 5px 8px; border-top: 1px solid var(--border); vertical-align: top; }
@@ -153,6 +160,10 @@
 .fp-legend .sw.sq { border-radius: 2px; }
 .fp-legend .sw.diamond { border-radius: 1px; transform: rotate(45deg) scale(.85); }
 .fp-legend .sw.line { width: 16px; height: 2px; border-radius: 1px; }
+/* the Sessions over time chart's threshold lines, named under the chart (the lines are drawn in the chart's text colour) */
+.fp-chart-key { margin-top: 6px; }
+.fp-chart-key .sw.line { background: var(--text-secondary); }
+.fp-chart-key .sw.line.dashed { height: 0; background: none; border-top: 2px dashed var(--text-secondary); border-radius: 0; }
 
 .fp-graph { position: relative; height: 640px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); overflow: hidden; }
 /* the node box: wide enough for a session id, a flow count and a size side by side (Splunk Web check: at 320 px the addresses
@@ -210,3 +221,7 @@
 .fp-mini th, .fp-mini td { padding: 2px 6px; }
 .fp-tag { display: inline-block; font-size: 11px; padding: 0 6px; margin-left: 6px; border-radius: 4px; background: var(--surface-3);
   color: var(--text-secondary); white-space: nowrap; vertical-align: 1px; }
+/* the Anomalies Disposition cell: its label and "accepted" tag side by side, or the tag under the label where the column is
+   narrower than both (it keeps the width of its header: the table's width does not change when the analyst sets one) */
+.fp-disp { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.fp-disp .fp-tag { margin-left: 0; vertical-align: 0; }

@@ -3,7 +3,7 @@ import { Ctx } from "../app.jsx";
 import { Card, Tile, Empty, DataTable, Seg, TypeBadges } from "../components.jsx";
 import { Chart, timelineOption, histogramOption, rankedBarsOption, heatmapOption } from "../charts.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtWhen, fmtDur } from "../format.js";
-import { LEGACY_RUN_BANNER, isLegacyRun, runMarkPhrase, analystValidation, ratePct, outlierTileNote, runCapThreshold, sigLabel } from "../triage.js";
+import { LEGACY_RUN_BANNER, isLegacyRun, runMarkPhrase, analystValidation, ratePct, outlierTileNote, runCapThreshold, timelineThresholdKeys, sigLabel } from "../triage.js";
 
 const CLUSTER_SUB = "Near-identical sessions from different source IPs: consistent with automation, sanctioned or not (deployment, "
   + "backup, monitoring, or a worm or bot); the operator cannot be determined from firewall logs.";
@@ -93,6 +93,7 @@ export function OverviewView() {
   const topHosts = [...derived.hosts].filter((h) => (metric === "anomalies" ? h.anomalies : h.score))
     .sort((a, b) => (metric === "anomalies" ? b.anomalies - a.anomalies || byScore(a, b) : byScore(a, b) || b.anomalies - a.anomalies)).slice(0, 12);
   const lv = s.levels || { likely: 0, suspected: 0, possible: 0 };
+  const lineThresholds = { ...s.thresholds, cap_outlier: runCapThreshold(run) }; // the Sessions over time chart's lines and their key
 
   return (
     <div>
@@ -124,8 +125,11 @@ export function OverviewView() {
               { key: "types", label: "Result", render: (r) => <TypeBadges types={r.types} />, sort: (r) => r.types.length },
             ]} />
           ) : (
-            <Chart height={300} label="Scatter of session similarity over time" option={timelineOption({ results: run.results, thresholds: { ...s.thresholds, cap_outlier: runCapThreshold(run) } })}
-                   onClick={(p) => p.data?.session_id && openSession(p.data.session_id)} />
+            <><Chart height={300} label="Scatter of session similarity over time" option={timelineOption({ results: run.results, thresholds: lineThresholds })}
+                     onClick={(p) => p.data?.session_id && openSession(p.data.session_id)} />
+              {/* the threshold lines' key, under the chart: a label in the plot covered the sessions beside it */}
+              <div class="fp-legend fp-chart-key">{timelineThresholdKeys(lineThresholds).map((k) => (
+                <span class="k" key={k.name}><span class={`sw line${k.dashed ? " dashed" : ""}`} aria-hidden="true" />{k.name}</span>))}</div></>
           )}
         </Card>
         <Card title="Similarity to the baseline" sub="Nearest-neighbour cosine similarity of every analysed session. The long left tail is what OUTLIER detection looks at.">

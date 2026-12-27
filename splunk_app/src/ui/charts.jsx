@@ -8,7 +8,8 @@ import {
   BrushComponent, VisualMapComponent,
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
-import { fmtTime, fmtScore } from "./format.js";
+import { fmtTime, fmtScore, fmtNum } from "./format.js";
+import { timelineThresholdKeys } from "./triage.js";
 
 // No ToolboxComponent: it always registers saveAsImage and dataView, whose fallbacks use an
 // iframe, window.open and document.write. The brush is driven by the app's own buttons instead.
@@ -79,11 +80,18 @@ const tooltipBase = (t) => ({
   backgroundColor: t.surface, borderColor: t.axis, borderWidth: 1, textStyle: { color: t.text, fontSize: 12 }, confine: true,
 });
 
+// A log axis starts its bars at 1, so a bin holding one session drew a bar of no height: the axis and the bars start half a
+// session lower (min and startValue), so such a bar reaches from the axis to the 1 line. That start is the only tick below
+// 1, and it has no label: the ticks name real counts only. An empty bin stays null, drawn as nothing.
+export const LOG_AXIS_MIN = 0.5;
+const countText = (n, noun) => `${n} ${n === 1 ? noun.replace(/s$/, "") : noun}`;
+
 /** Pre-binned similarity histogram with OUTLIER / CLUSTER threshold rules (and the cap-boundary OUTLIER one when given as a number). */
 export function histogramOption({ hist, thresholds, xName = "Nearest-neighbour cosine similarity", yName = "sessions", logY = false, color }) {
   const t = themeVars();
   const w = (hist.hi - hist.lo) / Math.max(1, hist.counts.length);
   const data = hist.counts.map((c, i) => [hist.lo + (i + 0.5) * w, c, hist.lo + i * w, hist.lo + (i + 1) * w]);
+  const yLog = { type: "log", logBase: 10, min: LOG_AXIS_MIN, startValue: LOG_AXIS_MIN, axisLabel: { ...axisCommon(t).axisLabel, formatter: (v) => (v >= 1 ? fmtNum(v) : "") } };
   const lines = [];
   if (thresholds?.outlier !== undefined) lines.push({ name: `OUTLIER < ${thresholds.outlier}`, xAxis: thresholds.outlier });
   if (typeof thresholds?.cap_outlier === "number") {
@@ -94,9 +102,9 @@ export function histogramOption({ hist, thresholds, xName = "Nearest-neighbour c
     animation: false,
     grid: { left: 48, right: 16, top: 28, bottom: 40 },
     tooltip: { ...tooltipBase(t), trigger: "item",
-      formatter: (p) => `<b>${esc(p.value[1])}</b> sessions<br/><span style="color:${t.text2}">similarity ${p.value[2].toFixed(3)}–${p.value[3].toFixed(3)}</span>` },
+      formatter: (p) => `<b>${esc(countText(p.value[1], yName))}</b><br/><span style="color:${t.text2}">similarity ${p.value[2].toFixed(3)}–${p.value[3].toFixed(3)}</span>` },
     xAxis: { type: "value", min: hist.lo, max: hist.hi, name: xName, nameLocation: "middle", nameGap: 26, ...axisCommon(t), splitLine: { show: false } },
-    yAxis: { type: logY ? "log" : "value", name: yName, minInterval: 1, ...axisCommon(t), logBase: 10 },
+    yAxis: { name: yName, ...axisCommon(t), ...(logY ? yLog : { type: "value", minInterval: 1 }) },
     series: [{
       type: "bar", barWidth: "88%", data: data.map((d) => (logY && d[1] === 0 ? [d[0], null, d[2], d[3]] : d)),
       itemStyle: { color: color || t.s1, borderRadius: [3, 3, 0, 0] },
@@ -121,12 +129,10 @@ export function timelineOption({ results, thresholds }) {
     name: st[k].name, type: "scatter", symbol: st[k].symbol, symbolSize: st[k].size,
     itemStyle: { color: st[k].color, borderColor: t.surface, borderWidth: 1.5 },
     data: results.filter((r) => kindOf(r.types) === k).map((r) => ({ value: [r.start * 1000, r.nn_score], session_id: r.session_id, entity: r.entity, types: r.types })),
-    markLine: k === "normal" && thresholds ? { symbol: "none", silent: true, lineStyle: { color: t.text2, width: 1, type: "solid" },
-      label: { color: t.text2, fontSize: 11, formatter: "{b}", position: "insideEndTop" },
-      data: [{ name: `OUTLIER threshold ${thresholds.outlier}`, yAxis: thresholds.outlier },
-        // at the left end, so the two labels do not overlap when the thresholds are close
-        ...(typeof thresholds.cap_outlier === "number" ? [{ name: `cap-boundary threshold ${thresholds.cap_outlier}`, yAxis: thresholds.cap_outlier,
-          lineStyle: { type: "dashed" }, label: { position: "insideStartTop" } }] : [])] } : undefined,
+    // the lines without labels: a label in the plot covered the sessions beside it; the page names them in a key under the
+    // chart (overview.jsx, timelineThresholdKeys), where nothing is drawn
+    markLine: k === "normal" && thresholds ? { symbol: "none", silent: true, lineStyle: { color: t.text2, width: 1, type: "solid" }, label: { show: false },
+      data: timelineThresholdKeys(thresholds).map((key) => ({ name: key.name, yAxis: key.value, ...(key.dashed ? { lineStyle: { type: "dashed" } } : {}) })) } : undefined,
   }));
   return {
     animation: false,

@@ -165,7 +165,7 @@ export function SettingsView() {
                 {type === "select" ? (
                   <select value={cfg[k]} onChange={(e) => edit(k, e.target.value)} {...field(k)}>{optionsWith(o.options, cfg[k]).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
                 ) : type === "optional" ? (
-                  <input type="number" min={o.min} max={o.max} step={o.step || 1} value={cfg[k] ?? ""} placeholder="same as OUTLIER"
+                  <input type="number" class="fp-hinted" min={o.min} max={o.max} step={o.step || 1} value={cfg[k] ?? ""} placeholder="same as OUTLIER"
                          onInput={(e) => edit(k, e.target.value)} {...field(k)} />
                 ) : <input type="number" min={o.min} max={o.max} step={o.step || 1} value={cfg[k]} onInput={(e) => edit(k, e.target.value)} {...field(k)} />}
                 {markNote(k)}

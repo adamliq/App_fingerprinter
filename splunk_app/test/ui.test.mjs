@@ -587,10 +587,14 @@ test("cap-boundary threshold: Settings help, the run's thresholds, the session p
   for (const r of [unset, before, noCap]) assert.equal(outlierTileNote(r), "NN similarity < 0.9");
   const overview = view("views/overview.jsx");
   assert.ok(overview.includes("note={outlierTileNote(run)}") && !overview.includes("note={`NN similarity < ${s.thresholds.outlier}`}"));
-  assert.ok(overview.includes("thresholds: { ...s.thresholds, cap_outlier: runCapThreshold(run) }")
+  // the timeline's lines and the key under it (0.4.1) both take the run's cap-boundary threshold
+  assert.ok(overview.includes("const lineThresholds = { ...s.thresholds, cap_outlier: runCapThreshold(run) };")
+    && overview.includes("timelineOption({ results: run.results, thresholds: lineThresholds })") && overview.includes("timelineThresholdKeys(lineThresholds)")
     && overview.includes("thresholds: { outlier: s.thresholds.outlier, cap_outlier: runCapThreshold(run) }"));
   const charts = view("charts.jsx");
-  assert.ok(charts.includes("name: `cap-boundary < ${thresholds.cap_outlier}`") && charts.includes("name: `cap-boundary threshold ${thresholds.cap_outlier}`"));
+  // 0.4.1: the timeline's line names come from timelineThresholdKeys (drawn in a key under the chart, not on the lines)
+  assert.ok(charts.includes("name: `cap-boundary < ${thresholds.cap_outlier}`") && charts.includes("timelineThresholdKeys(thresholds)")
+    && view("triage.js").includes("name: `cap-boundary threshold ${thresholds.cap_outlier}`"));
   const anomalies = view("views/anomalies.jsx");
   assert.ok(anomalies.includes("Thresholds for this run: {runThresholdsText(run)}") && anomalies.includes("thresholdsChanged(run, status.cfg) &&"));
 
