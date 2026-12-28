@@ -32,6 +32,22 @@ hunts for two things:
 Each finding then gets a triage (heuristic, optional LLM). See **[DESIGN.md](DESIGN.md)**
 for the full design.
 
+Around detection, 0.5.0 adds three things that never flag a session and never change what is
+flagged:
+
+* **Pattern matches** for every analysed session: the attack-type patterns (scanning, lateral
+  movement, command-and-control and others) are looked for in the sessions that were not
+  flagged too, and listed as *pattern match, not flagged*, with no level and no score.
+* **Campaigns:** flagged sessions linked by a shared CLUSTER, a shared rare external address, the
+  same source IP and pattern, or near-identical fingerprints with a shared pattern, in one run
+  and, with `--history`, across days.
+* **Threat intelligence:** the addresses in the traffic are matched against a built-in list
+  (the 209 IP indicators of CISA Sigma rule 261455, low confidence) and your own CSV lists. A
+  permitted contact with a listed address adds a *contact with a listed address* pattern to a
+  flagged session (at most *possible* on its own), and a listed beacon or upload destination
+  can make command-and-control or exfiltration *suspected*. A listing is reputation, not
+  behaviour; listed addresses are never contacted.
+
 ## Quick start
 
 ```bash
@@ -57,6 +73,7 @@ Expected result on the demo data (90 live sessions, no false positives):
 [OUTLIER+CLUSTER] 10.10.1.40@20261210T030000Z  nn=0.5363 cluster=C1(4 source IPs)
     attack: suspected: possible command-and-control and possible new management-service access (score 6/10) | execution: Likely scripted automation | evidence: good (within FortiPrint's checks)
     impact: Not established by firewall logs. | AI involvement: Unknown; no corroborating evidence.
+    campaign: R1 (4 source IPs; same CLUSTER C1)
     - [novelty] Novel services for this host: 5985/tcp, 8443/tcp
     - [pace] Metronomic periodic connections: 45.77.12.9 8443/tcp every 60s (cv 0.01 over 12 intervals)
     - [novelty] External peers no host in the baseline has used: 45.77.12.9
@@ -68,7 +85,48 @@ Expected result on the demo data (90 live sessions, no false positives):
     - [novelty] Novel services for this host: 3389/tcp
     - [novelty] Novel internal peers: 3 (10.10.0.32, 10.10.0.35, 10.10.0.37)
     > Network activity from 10.10.1.15 consistent with interactive use (low certainty), targeting 17 IPs and 6 services. Attack assessment: possible new management-service access. Evidence: New admin service permitted for this source IP: 3389/tcp (RDP port).
+
+--- Patterns (a session counts under each of its patterns) ---
+  horizontal scanning (T1046, at most suspected): 1 flagged; 1 source IP
+  lateral movement (T1021, at most possible): 1 flagged; 1 source IP
+  new management-service access (routine; no ATT&CK technique, at most possible): 6 flagged; 6 source IPs
+  command-and-control (T1071, at most possible): 4 flagged; 4 source IPs
+  exfiltration (T1048/T1041, at most possible): 1 flagged; 1 source IP
+
+--- Campaigns in this run ---
+  R1  4 source IPs, 4 sessions, 2026-12-10: same CLUSTER C1; shared 45.77.12.9
+
+--- Threat intel ---
+Lists: CISA ARTEX c261455@81000ccfe0d9 (209, low confidence)
+Matched over: all 47,521 parsed flows
+Source IPs with permitted contacts to listed addresses: 0 (0 flagged above); attempted only: 0; listed source IPs: 0; inbound: 0 addresses; common, not counted: 0 addresses
+Learned sessions with a listed contact: 0
 ```
+
+No session that was not flagged matches a pattern on the demo day, and no demo address is on
+the CISA list. With your own list naming the CLUSTER's beacon destination, for example a file
+`intel.csv` holding the lines `ip,threat_key,weight` and `45.77.12.9,feed-a,80`,
+`fortiprint detect sample_data/live.log --state state --intel-csv intel.csv` lifts the four
+CLUSTER hosts from suspected (6/10) to likely (firewall-only) (8/10), names the listing in each
+of them, and lists the contacts:
+
+```
+[OUTLIER+CLUSTER] 10.10.1.40@20261210T030000Z  nn=0.5363 cluster=C1(4 source IPs)
+    attack: likely (firewall-only): suspected command-and-control and possible new management-service access (score 8/10) | execution: Likely scripted automation | evidence: good (within FortiPrint's checks)
+    impact: Not established by firewall logs. | AI involvement: Unknown; no corroborating evidence.
+    intel: contacted 45.77.12.9 (intel.csv feed-a, weight 80; permitted, 13 flows, 1MB received)
+    campaign: R1 (4 source IPs; same CLUSTER C1)
+...
+--- Threat intel ---
+Lists: CISA ARTEX c261455@81000ccfe0d9 (209, low confidence); intel.csv: 1 used
+Matched over: all 47,521 parsed flows
+Source IPs with permitted contacts to listed addresses: 4 (4 flagged above); attempted only: 0; listed source IPs: 0; inbound: 0 addresses; common, not counted: 0 addresses
+Learned sessions with a listed contact: 0
+  10.10.1.40 -> 45.77.12.9  permitted  13 flows, 0 blocked  2026-12-10 03:00-03:12 UTC  analysed+whole load  [feed-a]
+  ...
+```
+
+The same address on the built-in list (low confidence) would leave them suspected (6/10).
 
 `detect` exits with status 2 when it finds anomalies, so scripts can act on the result.
 Errors exit with status 1, including a refused state or file and a setting out of range (for
@@ -123,6 +181,84 @@ not only the status.
   the fingerprints, which include internal IPs, to the API.
 * `fortiprint show LOG --state state --src 10.1.2.3` prints fingerprints.
   `fortiprint graph LOG --out g.cypher` exports a Neo4j graph.
+
+### Threat intelligence, patterns and campaigns (0.5.0)
+
+* **Threat intel in `detect`.** The built-in list (the 209 IP indicators of CISA Sigma rule
+  261455 r1v1, ids `c261455:87` to `c261455:295`, low confidence, 4 of them shared egress
+  addresses that never score) is on by default; `--no-intel` turns it off for one run.
+  `--intel-csv FILE` (repeatable) adds a list of your own: a CSV with an `ip` column and the
+  optional columns `threat_key`, `description`, `weight` (0–100), `time` (epoch seconds) and
+  `disabled`; other columns are ignored. `--intel-max-age-days N` leaves out rows whose `time`
+  is more than N days old. Every parsed flow is matched, not only the analysed sessions, and
+  the listed addresses are never contacted. The output gains an `intel:` line per listed
+  contact of a flagged session and a *Threat intel* section (lists used, what was matched,
+  counts, one line per contact), and the report's `intel` object holds the same.
+  `fortiprint intel list` prints the built-in table (id, address, shared or not), and
+  `fortiprint intel show c261455:142` one indicator. The common-address rule, the range guard
+  and the effect on the triage are those of the Splunk app (its user guide, *Threat
+  intelligence*).
+* **Patterns.** `detect` prints a *Patterns* section, and the report's `pattern_matches` lists
+  the sessions that match a pattern but were not flagged (no level, no score; `approved` is
+  fixed at detection). `fortiprint patterns REPORT` prints the same summary from a saved
+  report, `--pattern KEY` (for example `command_and_control`) the sessions with that pattern,
+  and `--json` either as JSON. `fortiprint catalogue` lists what FortiPrint looks for and what
+  traffic logs cannot show; `--markdown` prints it as [docs/CATALOGUE.md](docs/CATALOGUE.md).
+* **Campaigns.** `detect` prints the run's campaigns (R1, R2, …) and a `campaign:` line per
+  member. With `--history` it also keeps the flagged sessions in `STATE/campaigns.json` (with a
+  `campaigns.lock` beside it while it writes) and links them across days into campaigns K0001,
+  K0002, …. The history keeps the state's `campaign_history_days` (30 by default) of data
+  time and at most 10,000 flagged sessions. `fortiprint campaigns --state DIR` lists them,
+  `--id K0001` shows one with its sessions and why they link, and `--json` prints JSON. A
+  history file that cannot be read is moved aside as `campaigns.json.unreadable-<UTC time>`
+  and a new one is started; one written by a newer version is left as it is. Without
+  `--history`, `detect` writes no history file. On the demo data,
+  `fortiprint campaigns --state state` prints:
+
+  ```
+  --- Campaign history (state/campaigns.json, 1 data day) ---
+    K0001  4 source IPs over 1 day (2026-12-10): shared 45.77.12.9; same CLUSTER
+  6 flagged sessions held; 0 approved sessions left out; 1 campaign.
+  ```
+* **Inbound test data.** `fortiprint synth --out DIR --inbound` (and `node stress/gen.mjs …
+  --inbound` in `splunk_app/`) also writes traffic from external source IPs: clients of a
+  published service on the baseline days, and on the live day two scanners, a
+  brute-force-like burst, and returning and new clients (`truth.json`). It is
+  analysed only with `--sources all`. Without the option the logs are byte for byte as before.
+  On the demo with `--sources all` for baseline and live, the 96 live sessions give 9
+  anomalies: the 6 internal ones above and 3 external (the two scanners *suspected horizontal
+  scanning*, the burst *unknown* with no pattern).
+* **Developers:** `python -m fortiprint.intel compile` rebuilds the built-in table from the
+  vendored rule (`rules/sigma/cisa/261455/`; needs PyYAML, in the `dev` extra), `check`
+  verifies the rule's sha256, that a recompile is byte-identical to both committed outputs and
+  that the ids are unchanged, and `list` prints the table. The Splunk app stores the table in a
+  reversible text encoding so that its package holds no listed address in plain text; that is
+  packaging hygiene, not a security control. See NOTICE for the attribution.
+
+## What changed in 0.5.0
+
+* **Pattern matches for every session**, campaigns in a run and across days, and threat-intel
+  matching against the built-in CISA ARTEX list and your own lists (above). Only OUTLIER and
+  CLUSTER flag a session, so the same sessions are flagged as in 0.4.1 and the false-positive
+  rates are unchanged.
+* **Triage:** a new pattern, *contact with a listed address* (at most *possible* alone, never a
+  second pattern), and a listed beacon or upload destination lifts command-and-control or
+  exfiltration to *suspected* for that session; with your own list that can make it *likely
+  (firewall-only)*, with the low-confidence built-in list never. AI involvement stays unknown.
+  Learning is unchanged; the run counts the learned sessions with a listed contact.
+* **New commands and options:** `detect --history`, `--no-intel`, `--intel-csv`,
+  `--intel-max-age-days`; `campaigns`, `patterns`, `catalogue`, `intel list`, `intel show`;
+  `synth --inbound`; `python -m fortiprint.intel` for developers.
+* **Splunk app:** the *Patterns*, *Campaigns* and *Threat IPs* tabs, a contacts search over
+  the whole loaded range, your indicators and an ignore list in *Settings*, and threat-intel
+  marks on *Anomalies*, *Destinations*, the *Network graph* and the session panel. A Splunk
+  lookup as a threat-intel source (CSV, KV store or Enterprise Security `ip_intel`) is planned
+  for 0.5.1. The list is in the user guide's
+  [release notes](splunk_app/fortiprint/README.md#release-notes).
+* **Nothing needs rebuilding:** the fingerprint, the sessions and the stored formats (format 2)
+  are unchanged. A report or run made before 0.5.0 has no pattern matches of unflagged
+  sessions, no threat intel and no campaigns; run `detect` again (or re-score in the app) to
+  get them.
 
 ## What changed in 0.4.1
 
@@ -189,6 +325,8 @@ traffic. The analyst's browser does everything else:
 * the vector database, which persists in IndexedDB
 * OUTLIER and CLUSTER detection and threshold tuning
 * the triage views (heuristic, with a copyable LLM prompt)
+* the Patterns, Campaigns and Threat IPs tabs and the threat-intel matching (the built-in list
+  is bundled with the app; nothing is fetched)
 * an interactive WebGL network graph and a PCA/UMAP embedding map
 
 On the demo data, checked in Splunk with 0.4.0, it gives the same anomalies as the Python
@@ -212,12 +350,27 @@ and the sizing advice that came from it.
 The browser keeps each Splunk user's data in a database of its own, kept apart from the
 others by name only, so a shared browser profile is not access control.
 
-## Limits of 0.4.1
+## Limits of 0.5.0
 
 * FortiPrint reads FortiGate traffic logs only. It does not classify connection outcomes (a
   timeout or reset counts as permitted), read session duration or packet counts, scope source
-  IPs by device or VDOM, or correlate IPS, identity, asset or threat-intelligence data. A
-  time-of-day token in the fingerprint was planned and not done.
+  IPs by device or VDOM, or correlate IPS, identity or asset data. Threat intelligence is
+  matched against IP addresses only: the domains, hashes and command lines of the CISA rule are
+  not in traffic logs. A time-of-day token in the fingerprint was planned and not done.
+* A listing is reputation, not behaviour. The built-in list has no per-entry dates; listed
+  cloud and VPS addresses may have been reassigned since.
+* The Splunk app's contacts search was measured on raw events only. Inbound contacts, the CIM
+  data model and accelerated `tstats` contact searches were not measured in Splunk (the local
+  test indexes hold no traffic from external sources, and no CIM add-on is installed); they are
+  unit-tested. With `tstats`, IPv6 indicators are matched in analysed sessions only.
+* A host logged in two spellings of one address (for example an IPv6 address in upper case
+  one day and lower case the next) can read *new* against the baseline, or *not listed* on its
+  second row, in the app's *Threat IPs*.
+* The similar-sessions campaign link (0.95), the common-address rule and the campaign address
+  guard are not tuned on real logs: the test data repeats the same attack every day.
+  *Permitted flows after a block* is not measured on real logs; it is shown, never scored.
+* A Splunk lookup as a threat-intel source and the Enterprise Security `ip_intel` preset are
+  planned for 0.5.1.
 * The cap-boundary threshold was never tested on an attack that starts just after midnight
   (see above).
 * States, baselines and bundles from 0.3.0 or earlier must be rebuilt.

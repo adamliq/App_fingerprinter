@@ -31,7 +31,7 @@ import { fmtBytes, fmtNum, fmtScore, fmtDur } from "../src/ui/format.js";
 import { makeConfig, validateConfig, parseIntelList, parseIntelIgnore } from "../src/engine/config.js";
 import { intelCoverage, coverageWords, notListedText, listingText, listedAria, listedGreyText, greyNotesText, strengthText, fileContactsLine,
   builtinTableText, INTEL_LIST_HELP, INTEL_IGNORE_HELP, INTEL_LOOKUP_LATER, INTEL_MIN_WEIGHT_HELP, openRunIntelLines, learnedListedNote,
-  INTEL_OFF_LINE } from "../src/ui/triage.js";
+  INTEL_OFF_LINE, INTEL_CONTACTS_HELP, INTEL_GUARD_TEXT } from "../src/ui/triage.js";
 import { pyFixed } from "../src/engine/pyfmt.js";
 import { readFileSync } from "node:fs";
 import { FINISHING, lateCancelText } from "../src/ui/busy.js";
@@ -1627,6 +1627,12 @@ test("Settings → Threat intelligence texts (spec 2.11): the built-in table, th
     + "CISA: listed cloud and VPS infrastructure may be historical; do not block on a single match.");
   assert.equal(builtinTableText({ error: "digest mismatch" }), "The built-in table cannot be read (digest mismatch): it is not used.");
   assert.ok(INTEL_LIST_HELP.includes("A label with a comma and no weight ends with a comma (203.0.113.7, feed a, b,)."));
+  // the 0.5.0 release review: the range limit reads as a width (a /8 is refused, a /24 accepted); a range never scores; the contacts
+  // search times are the measured ones (raw events only: tstats was not measured)
+  assert.ok(INTEL_LIST_HELP.includes("ranges no wider than /16 (IPv4) or /32 (IPv6)") && !INTEL_LIST_HELP.includes("at least"), INTEL_LIST_HELP);
+  assert.ok(INTEL_GUARD_TEXT.startsWith("A range is matched (and shown, never scored) only when it covers at most 256 of the run's addresses"));
+  assert.ok(INTEL_CONTACTS_HELP.includes("on a 5.4 million-event day (raw events) 3.0–3.3 s with the built-in list and 13.1–13.4 s with 500 of "
+    + "your indicators."), INTEL_CONTACTS_HELP);
   assert.ok(INTEL_IGNORE_HELP.includes("A reason with no expiry whose last comma part reads as an expiry (a date, or nothing) ends with a comma"));
   assert.equal(INTEL_LOOKUP_LATER, "A Splunk lookup source (CSV, KV store or Enterprise Security ip_intel) is planned for 0.5.1.");
   assert.ok(!/[Ll]ookup rows/.test(INTEL_MIN_WEIGHT_HELP));

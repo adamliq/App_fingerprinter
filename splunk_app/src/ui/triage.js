@@ -744,6 +744,8 @@ export const REASON = Object.freeze({
   before_050: "run made before 0.5.0: re-score it on Data & baseline",
   before_040: "run made before 0.4.0: load the data again and analyse",
   not_splunk: "not looked up: not running inside Splunk Web",
+  // the Splunk lookup source's codes (WP10, planned for 0.5.1): no_lookup, not_shared, no_ip_values, no_access, over_budget,
+  // chunk_failed and v6_truncated have no producer in 0.5.0
   no_lookup: "lookup not found, not shared with FortiPrint, or not readable with your role",
   not_shared: "the lookup is in another app and not shared with FortiPrint",
   no_ip_values: "the lookup has no rows with a {field} value",
@@ -757,7 +759,7 @@ export const REASON = Object.freeze({
   not_narrowable: "could not be narrowed in this data source: matched in analysed sessions only",
   history_off: "campaign history is off",
 });
-/** no_lookup for Enterprise Security's ip_intel lookup. */
+/** no_lookup for Enterprise Security's ip_intel lookup (WP10, planned for 0.5.1: no producer in 0.5.0). */
 export const NO_LOOKUP_ES = "lookup not found: Enterprise Security is not installed or not visible to your role";
 
 /**
@@ -766,6 +768,7 @@ export const NO_LOOKUP_ES = "lookup not found: Enterprise Security is not instal
  */
 export function reasonText(code, { field = "ip", lookup = "" } = {}) {
   if (typeof code !== "string" || !code) return "–";
+  // 0.5.1 (WP10): no producer in 0.5.0
   if (code === "no_lookup" && lookup === "ip_intel") return NO_LOOKUP_ES;
   return Object.hasOwn(REASON, code) ? REASON[code].replace("{field}", String(field)) : code.replace(/_/g, " ");
 }
@@ -1066,6 +1069,7 @@ const TRUNCATED = ["outbound rows cut at 20,000", "inbound rows cut at 5,000", "
  */
 export function intelCoverage(intel) {
   if (!intel || typeof intel !== "object" || intel.status === "off") return null;
+  // a source other than builtin and typed is a lookup (WP10, planned for 0.5.1: no producer in 0.5.0)
   const on = (Array.isArray(intel.sources) ? intel.sources : []).filter((s) => s && s.status !== "off")
     .map((s) => (s.key === "builtin" ? "the built-in list" : s.key === "typed" ? "your indicators" : textOf(s.label) || "a lookup"));
   if (!on.length) return null;
@@ -1161,7 +1165,7 @@ export function builtinTableText(t, versions = null) {
     + `egress addresses and never score. Table ${t.tag}. CISA: listed cloud and VPS infrastructure may be historical; do not block on a single match.`;
 }
 export const INTEL_LIST_HELP = "One per line: address or CIDR range, label (optional), weight 0–100 (optional; no weight counts as 1). Public "
-  + "addresses only; ranges at least /16 (IPv4) or /32 (IPv6); a /32 or /128 is an address. Lines starting with # are ignored. A label "
+  + "addresses only; ranges no wider than /16 (IPv4) or /32 (IPv6); a /32 or /128 is an address. Lines starting with # are ignored. A label "
   + "with a comma and no weight ends with a comma (203.0.113.7, feed a, b,). On a live Splunk load these entries are written into the "
   + "contacts search, so they appear in your Splunk search history and the _audit index.";
 export const INTEL_IGNORE_HELP = "One per line: address, CIDR range or built-in id (c261455:142), reason, expiry (YYYY-MM-DD, optional; applies "
@@ -1170,14 +1174,15 @@ export const INTEL_IGNORE_HELP = "One per line: address, CIDR range or built-in 
 export const INTEL_MIN_WEIGHT_HELP = "Your indicators with a lower weight are not used (an indicator without a weight counts as 1).";
 export const INTEL_CONTACTS_HELP = "One more Splunk search per live load finds the built-in list and your indicators in every flow of the range, "
   + "not only in the analysed sessions, which see about a quarter of the contacts (measured on generated data). Raw events and tstats: "
-  + "narrowed by the addresses; on a 5.4 million-event day 3–4 s with the built-in list and about 12–13 s with 500 of your indicators. "
-  + "With tstats, IPv6 entries are not searched and are matched in analysed sessions only. "
+  + "narrowed by the addresses; on a 5.4 million-event day (raw events) 3.0–3.3 s with the built-in list and 13.1–13.4 s with 500 of your "
+  + "indicators. With tstats, IPv6 entries are not searched and are matched in analysed sessions only. "
   + "The data model source cannot be narrowed and reads the whole range (an unnarrowed raw read of the same day took 31 s; the data model "
   + "was not measured here). Your indicators appear in Splunk search history and _audit. Log files loaded here are always matched in "
   + "every flow: nothing leaves the browser.";
 export const INTEL_LOOKUP_LATER = "A Splunk lookup source (CSV, KV store or Enterprise Security ip_intel) is planned for 0.5.1.";
-export const INTEL_GUARD_TEXT = "A range is used only when it matches at most 256 of the run's addresses, or 1 % when that is more; all ranges "
-  + "are dropped when together they would add 500 or more addresses and more than 5 %. Exact addresses are always used.";
+export const INTEL_GUARD_TEXT = "A range is matched (and shown, never scored) only when it covers at most 256 of the run's addresses, or 1 % "
+  + "when that is more; all ranges are dropped when together they would add 500 or more addresses and more than 5 %. Exact addresses are "
+  + "always used.";
 export const INTEL_COMMON_TEXT = "An address that 3 or more baseline source IPs used, or more than 20 (or 2 %) of this run's source IPs, is "
   + "common: it is shown, never scored.";
 const REJECT_WORDS = Object.freeze({ invalid: "invalid", mapped: "IPv4-mapped IPv6", non_global: "not a public address", too_broad: "range too broad",

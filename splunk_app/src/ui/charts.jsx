@@ -238,6 +238,8 @@ const utcLabel = (ms, unit) => new Date(ms).toISOString().slice(unit >= 86400 ? 
  * (TOP_BAND: the legend's line, then the names' line; the legend scrolls rather than wrap onto the names).
  */
 const TOP_BAND = 50;
+/** The shortest bar a count above 0 draws in the activity charts (px; the layout check's minimum bar rule). */
+export const MIN_BAR_PX = 2;
 const bandLegend = (t) => ({ type: "scroll", top: 0, textStyle: { color: t.text2, fontSize: 11 }, itemWidth: 14, itemHeight: 10, pageTextStyle: { color: t.text2 },
   pageIconColor: t.text2, pageIconInactiveColor: t.grid });
 const valueAxis = (t, name, side = "left", more = {}) => ({ type: "value", name, minInterval: 1, ...axisCommon(t),
@@ -260,9 +262,11 @@ export function threatActivityOption({ series, change = null, kind = "sources" }
   const bars = kind === "sources"
     ? [{ name: "Active source IPs", key: "sources", color: t.s1 }]
     : [{ name: "Analysed flows", key: "flows", color: t.s1 }, { name: "Blocked flows", key: "blocked", color: t.serious }];
+  // an empty bucket draws no bar (null) and every other bar is at least MIN_BAR_PX tall (WP11 layout check: an hour's 51
+  // flows beside one of 7,000 drew 1.3 px)
   const out = bars.map((b, i) => ({
-    name: b.name, type: "bar", barMaxWidth: 18, barGap: "10%", itemStyle: { color: b.color, borderRadius: [2, 2, 0, 0] },
-    data: buckets.map((x) => [at(x), x[b.key]]), ...(i === 0 && area ? { markArea: area } : {}),
+    name: b.name, type: "bar", barMaxWidth: 18, barGap: "10%", barMinHeight: MIN_BAR_PX, itemStyle: { color: b.color, borderRadius: [2, 2, 0, 0] },
+    data: buckets.map((x) => [at(x), x[b.key] || null]), ...(i === 0 && area ? { markArea: area } : {}),
   }));
   if (kind === "sources") {
     out.push({ name: "Likely or suspected source IPs", type: "line", yAxisIndex: 1, symbol: "circle", symbolSize: 5, showSymbol: buckets.length <= 60,
@@ -313,9 +317,10 @@ export function sourceActivityOption({ activity, firstFlagged = null, firstListe
              axisLabel: { ...axisCommon(t).axisLabel, hideOverlap: true, formatter: (v) => utcLabel(v, step) } },
     yAxis: [valueAxis(t, "sessions"), valueAxis(t, "flows", "right")],
     series: [
-      { name: "Sessions started", type: "bar", barMaxWidth: 14, itemStyle: { color: t.s1 }, data: buckets.map((b) => [at(b), b.started]),
+      // (as threatActivityOption: an empty bucket draws no bar, every other bar is at least MIN_BAR_PX tall)
+      { name: "Sessions started", type: "bar", barMaxWidth: 14, barMinHeight: MIN_BAR_PX, itemStyle: { color: t.s1 }, data: buckets.map((b) => [at(b), b.started || null]),
         markLine: marks.length ? { symbol: "none", silent: true, label: { show: false }, data: marks } : undefined },
-      { name: "Flagged sessions active", type: "bar", barMaxWidth: 14, itemStyle: { color: t.critical }, data: buckets.map((b) => [at(b), b.flagged]) },
+      { name: "Flagged sessions active", type: "bar", barMaxWidth: 14, barMinHeight: MIN_BAR_PX, itemStyle: { color: t.critical }, data: buckets.map((b) => [at(b), b.flagged || null]) },
       { name: "Flows", type: "line", yAxisIndex: 1, symbol: "circle", symbolSize: 4, showSymbol: buckets.length <= 60, lineStyle: { color: t.s2, width: 1.5 },
         itemStyle: { color: t.s2 }, data: buckets.map((b) => [at(b), b.flows]) },
     ],

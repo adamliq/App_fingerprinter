@@ -277,6 +277,7 @@ CLUSTER and similarity no longer add points: they are context and execution evid
 | authentication abuse | `auth_service_repeat` | possible | 3 | Firewall traffic alone does not reveal failed logins: obtain identity, VPN or host authentication logs. |
 | command-and-control | `periodic_beacon` to an external destination | possible | 3, or 4 when that destination is also a rare external peer | Validate against DNS, endpoint, proxy or threat-intelligence data. |
 | exfiltration | `large_upload` | possible | 5 | Compare with backups and business transfers; firewall logs do not establish data contents. |
+| contact with a listed address (0.5.0) | a usable threat-intel match (section 9), not a signal | possible | 2 for a permitted contact or a listed source with permitted flows, 1 for blocked attempts only | A listing is reputation, not behaviour: check what the host exchanged with the address (proxy, DNS, EDR) before blocking; listed cloud and VPS addresses are often reassigned. |
 
 The qualifier is the strongest a pattern can carry, and a pattern is named with it
 ("suspected horizontal scanning", "possible lateral movement"). A pattern scores the most
@@ -293,6 +294,50 @@ and are all marked *possible*.
 
 Periodic connections to internal destinations are execution evidence, not
 command-and-control: an internal relay used for C2 scores lower.
+
+**Threat intelligence in the assessment (0.5.0).** Only *usable* matches count (section 9: an
+exact address, not shared egress, not ignored on the session's day, not common). Three rules,
+applied after the signal patterns:
+
+1. **Lift.** A usable permitted contact with a beacon destination of the session lifts
+   command-and-control, and one with an upload destination lifts exfiltration, when that
+   pattern is present: +1 point and the qualifier *suspected* for this session, with the
+   evidence "Beacon destination … is listed by …" or "Upload destination … is listed by …".
+   Once per pattern; the shown listing is the first usable one with normal confidence, else the
+   first usable one. A match used for a lift is not used again in rule 2.
+2. **listed_contact** over the other usable matches: 2 points when any is a permitted contact
+   (or a listed source with more flows than blocked flows), else 1 when any is a blocked
+   attempt. It is its own family, listed last, with up to 3 evidence lines.
+3. **Level.** The band comes from the family sum of the behavioural patterns (all but
+   listed_contact, lifts applied), and the cap from the 0.4.1 rule over them with the lifted
+   qualifiers when any lift has normal confidence; with only low-confidence lifts (the built-in
+   list) the cap is the larger of the plain cap and *suspected*. The score is the sum with
+   listed_contact added, kept within the level's band. So listed_contact never changes the
+   level, never counts as a second pattern and never crosses a band; alone it gives *possible*
+   with 1 or 2 points; a lift makes one pattern at most suspected (score 6); *likely* still needs
+   two behavioural patterns, and a lift from the low-confidence built-in list never makes a
+   session likely.
+
+Detection is untouched: matching runs after detection on its output. Execution, evidence
+quality and impact are unchanged; AI involvement stays "Unknown; no corroborating evidence.",
+and a context line says once, when a built-in listing matches, that the CISA ARTEX list names
+infrastructure linked to an AI-driven penetration-testing framework and that a contact does
+not show who operated the activity or whether AI was involved. The context names at most 3
+listed addresses; a recommended action asks to check what the host exchanged with them before
+blocking. Learning is unchanged: clean sessions are learned whatever their listed contacts,
+and the run counts them. Hand-checked results (vectors P9):
+
+| Session | 0.4.1 | 0.5.0 |
+|---|---|---|
+| OUTLIER, no pattern, permitted contact with a usable listed address | no indication / 0 | possible / 2 |
+| OUTLIER, no pattern, blocked attempts only | no indication / 0 | possible / 1 |
+| horizontal scanning + unrelated permitted contact | suspected / 5 | suspected / 6 |
+| broad discovery + C2 (no rare peer) + unrelated permitted contact | likely / 7 | likely / 9 |
+| C2 with a rare peer alone, beacon destination listed (any list) | possible / 3 | suspected / 5 |
+| exfiltration alone, upload destination listed | possible / 3 | suspected / 6 |
+| demo CLUSTER hosts (C2 + rare peer + management), beacon on your list | suspected / 6 | likely (firewall-only) / 8 |
+| the same, beacon on the built-in list only | suspected / 6 | suspected / 6 |
+| only shared, common, ignored or range matches | unchanged | unchanged (shown, not scored) |
 
 **Execution.** A session is `likely_scripted` ("Likely scripted automation") when it shows
 any of: machine-speed fan-out; systematic scanning (a sweep, vertical scan or broad
@@ -332,6 +377,14 @@ The output is JSON with these fields: `summary`, `attack_assessment` {`level`, `
 `recommended_actions`, plus `format` and `backend`. The recommended actions always start with
 identifying the device and user behind the source IP at the session's start.
 
+The prompt of the LLM analyst (and the app's copied prompt) carries an anomaly's threat-intel
+matches only when it has one, with typed labels and keys cut to safe characters and 64 code
+points and no description; without a match it is byte-identical to 0.4.1. The system prompt
+says that a listing is reputation, not behaviour, and `post_check` holds an answer to the rules
+above (listed_contact only with a usable match, a raised qualifier only where rule 1 lifts, the
+level capped by rule 3). Campaigns and pattern matches of unflagged sessions are read by no
+triage function and never enter the prompt.
+
 * `--analyst heuristic` (default) runs the triage offline.
 * `--analyst claude` sends the evidence to Claude with structured output and server-side refusal
   fallback. The evidence is the fingerprint, features, nearest-neighbour scores, cluster
@@ -362,6 +415,19 @@ identifying the device and user behind the source IP at the session's start.
   connection, logon or exploit succeeded. Deny is not intent: a blocked attempt may be a
   misconfiguration, and the initiating tool may see only a timeout. IP is not identity:
   see §6.
+* A listing is reputation, not behaviour (0.5.0): an address on a threat-intelligence list was
+  seen in an attack at some time, and a contact with it shows only that a host reached it.
+  Pattern matches of sessions that were not flagged and listed contacts never flag a session.
+
+**The catalogue (0.5.0).** `fortiprint/catalogue.json` is the one list of what FortiPrint looks
+for, what it covers only in part, and what traffic logs cannot show, with a stable id per row
+(DET for the two detections, NOV, PACE and STR for the signals, INT for threat intel and GAP for
+what is not covered) and the patterns each row feeds. Both engines read the same
+file (the app bundles a byte copy, checked by a test); the app's *Patterns → Catalogue* view
+and `fortiprint catalogue` print it, and [docs/CATALOGUE.md](docs/CATALOGUE.md) is its Markdown
+form (`fortiprint catalogue --markdown`, checked against the file by a test). The gaps are
+fixed: logons and authentication results, payloads and file contents, DNS names, the user or
+device behind an address, host-level stages, and traffic that does not cross the firewall.
 
 ## 6. Deployment notes and limitations
 
@@ -404,7 +470,8 @@ identifying the device and user behind the source IP at the session's start.
   signals and not done. Nor is anything that needs fields the search does not read today, or
   data other than traffic logs: connection outcome classes (timeout, reset, no reply), session
   duration and packet counts, device and VDOM scope, interfaces, NAT, and correlation with IPS,
-  identity, asset or threat-intelligence data.
+  identity or asset data. Threat intelligence (section 9) is matched against IP addresses
+  only; a Splunk lookup as a threat-intel source is planned for 0.5.1.
 
 ## 7. Browser-only Splunk app
 
@@ -589,6 +656,38 @@ test CIM app had been removed. The session lines are the same text for every sou
 check of both forms against a model of the SPL commands found no difference (1,620 flow sets,
 772,420 rows).
 
+### Worker only, and the hand-checked vectors (0.5.0)
+
+The 0.5.0 engine parts that both engines run are held to **hand-checked vectors**: each file
+under `tests/fixtures/intel/` and `tests/fixtures/campaigns/` holds inputs and expected outputs
+written by hand, each with a one-line reason, and the Python tests and the node tests both
+load the files and must equal the expected outputs, so a bug copied into both engines still
+fails. `splunk_app/tools/parity_dump.mjs` also compares the engines on the demo day and a
+300-host generated day (byte-identical JSON).
+
+| # | What | Cases (at least) |
+|---|---|---|
+| P1 | built-in entries from the two table copies | 209 ids `c261455:87` to `:295`; the 4 shared egress ids |
+| P2 | address and range canonical forms | padded, zero-led, upper-case and expanded IPv6, IPv4-mapped, zone id, port, brackets, `/32`, `/128`, host bits set |
+| P3 | typed and ignore list rules and problem texts | each problem text; 500 and 501 entries; expiry the day before, on and after |
+| P4 | lookup and `--intel-csv` row build | weights 0, 1, 49, 50, empty, "0.8", "high", "100.0", "-5", "250" at minimum weight 1 and 50; times; age boundary; duplicates |
+| P5 | range guard | per-range limit and limit + 1; the total of 500 against 5 % at its boundaries |
+| P6 | matching, hits, per-session intel, common rule | permitted, attempted, listed source, shared, ignored by id and by range before and after expiry, range kept and dropped, IPv6, mapped address, baseline popularity 2 and 3, use by 20 and 21 of 50 sources |
+| P7 | contacts from flows | each class at its cap and cap + 1, inbound grouping, contact-only peer |
+| P8 | upload destinations | absent when empty; sorted |
+| P9 | triage | every row of the table in section 5, the lift's listing choice, shared-only, common-only, range-only, an approved source with a listed contact |
+| P10 | prompt, system prompt, `post_check` | a key with a quote, newline and 80 characters; each `post_check` rule |
+| P11 | pattern matches, pattern summary, approved on a day | approved before, on and after expiry; a routine-only source |
+| P13 | campaigns in a run | each link alone; the address guard at its limit and limit + 1 and at exactly half flagged; popularity 2 and 3; a pattern set alone and the same /24 do not link; a cluster-only group; cosine rounding at 0.9499995 and 0.9500005 |
+| P14 | campaign history over 4 runs | replace by session and by range; retention with "now" inside and far before the data; the 10,000 cap; the similarity cache; ids across K9999 and K10000; split and merge stubs; relink after approved-source and settings changes |
+
+Not in parity, because only the browser worker has them (as for *Destinations*): the SPL
+builders of the contacts search and the job handling, the per-source rollup of *Threat IPs*
+(`src/worker/threats.js`), its series and the change rule, both *Threat IPs* tables,
+`source_baseline` (the baseline class recorded at detection), "looks scheduled", the campaign
+timelines and the UI. The CLI prints none of these. The catalogue is one JSON file with a
+byte-copy test, not a parity case.
+
 ### Known gaps
 
 * **Wide sweeps.** One scanning session produces one row per peer and service, so very wide
@@ -597,3 +696,150 @@ check of both forms against a model of the SPL commands found no difference (1,6
 * **One baseline per Splunk user and browser profile.** There is no central copy; analysts
   exchange bundles.
 
+## 8. Campaigns (0.5.0)
+
+Campaigns group flagged sessions (OUTLIER or CLUSTER) that belong together. They are display
+only: no triage function, prompt or sort reads them, and a proof test in both engines gives the
+same analysis of every demo anomaly with campaigns on and off and with a history of 0 or 3
+earlier runs. `fortiprint/campaigns.py` and `splunk_app/src/engine/campaigns.js` are the same
+algorithm with the same JSON (vectors P13 and P14).
+
+**Entries.** One per flagged session: source IP, start and end, UTC day, types, CLUSTER id,
+level and score, its pattern keys, up to 8 *indicative* external addresses, up to 5 top external
+destinations and 8 threat-intel keys (display only), whether its source IP was approved on that
+day, and its fingerprint vector (index-sorted, rounded to 6 decimals) when it has a pattern. An
+address is indicative when it is a rare external peer of the session, a beacon or upload
+destination of it, or a usable listed address, and, for the last three, fewer than
+`rare_peer_max_sources + 2` baseline source IPs used it: beacons and uploads are not otherwise
+tested for fleet rarity, so without this two hosts that sync to one cloud-storage address
+would link.
+
+**Address guard,** relative to the run: an address links only when at most
+max(5, 2 % of the run's source IPs) source IPs of the run reached it, or at least half of
+those that did were flagged. An absolute cap did nothing on a small or a source-filtered load.
+
+**Links,** over the entries in (start, session id) order with union-find, approved sources left
+out first and counted:
+
+* L1 *same CLUSTER* (in the history: the same run and CLUSTER id, as CLUSTER ids restart in
+  every run);
+* L2 *shared address*: both entries hold the address;
+* L3 *same source IP and pattern*: at least one shared pattern key;
+* L4 *similar sessions*: both have a vector, the same basis, a shared pattern key, and a cosine
+  of at least `campaign_similarity` (0.95; 0 turns it off). The cosine is computed in float64 by
+  one merge in index order and rounded to 6 decimals in both engines, so they agree.
+
+Never a link: a pattern set alone (8 of the 19 flagged sessions at 2,500 hosts and 91 of the 100
+at 20,000 have no pattern at all), the same /24, time alone, a list id alone, common addresses
+and approved sources. A group is a campaign when it has 2 or more source IPs or a CLUSTER
+member, and across days also when its members come from 2 or more analyses. In-run ids are R1,
+R2, … by earliest member; a group linked only by CLUSTER, with no pattern and no linking
+address, is *cluster only*. L4 compares every pair of entries, so above
+`CAMPAIGN_SIMILAR_MAX` (2,000 flagged sessions with a pattern) it is skipped for the run and the
+output says so (`similar_skipped`). Each member anomaly gets a `campaign` field of its own,
+never in `annotations`, which the prompt copies.
+
+**History** (`link_history` / `linkHistory`, pure, with "now" as an input). The browser keeps it
+in the IndexedDB value `campaign_history`, written in one read-modify-write transaction after the
+run is saved (a failed write keeps the run and is shown on the tab); the CLI keeps it in
+`STATE/campaigns.json` with `detect --history`, written to a temporary file and moved into place
+under an exclusive `campaigns.lock`. Each update:
+
+1. **Replaces** stored entries of the same sessions, and those of the same source and range
+   whose source IP the run selected (a re-analysis replaces what was there).
+2. **Retention** in data time: the newest data is the latest of the entries' ends and the
+   analyses' ends, at most a day after "now" (so one far-future timestamp in a bad log cannot
+   age everything out); entries older than `campaign_history_days` (30, 1–365) before it go,
+   then the oldest beyond 10,000 entries. At most 400 analyses are kept.
+3. **Similarity cache:** each new entry with a vector is compared with the kept ones of the same
+   source and basis that share a pattern; pairs at 0.90 or more (the lowest allowed threshold)
+   are kept, at most 8, so a threshold change needs no recomputation.
+4. **Approved** is recomputed for every entry from the current approved sources on the entry's
+   own day.
+5. **Links** L1–L4 over the kept entries: L1, L3 and L4 only between entries of the same source
+   key (the same Splunk base search or data model, files, or the CLI); L2 across them.
+6. **Ids** K0001, … in order of each group's earliest member: a group keeps the smallest id its
+   members already had, a split gives the later part a new id, and every other id becomes a stub
+   that points to the id it merged into, so a remembered id still resolves. The ids are
+   deterministic, so the CLI and the browser give the same ids for the same sequence of runs.
+
+A settings change to the approved sources, the similarity or the days relinks the stored
+entries at once (steps 2 and 4–6). The history records, per source key, the UTC days on which
+each source IP with an entry was analysed, so the timeline can tell *analysed, not flagged*
+from *no analysis* (before a source IP's first entry it reads *not recorded*).
+
+**Basis.** An entry's basis is the baseline's id, the fingerprint format and a hash of the
+fingerprint settings. L1–L3 work across a baseline rebuild; L4 links only entries with the same
+basis; entries are never re-scored; the timeline marks the day of a rebuild.
+
+**Files from other versions.** A history written by a newer version is neither read nor
+written (the tab and the CLI say so). The CLI moves a file it cannot read aside as
+`campaigns.json.unreadable-<UTC time>` and starts a new one.
+
+**Caps and cost.**
+
+| Item | Cap | Over the cap |
+|---|---|---|
+| Indicative addresses / top destinations / intel keys / similar pairs per entry | 8 / 5 / 8 / 8 | cut |
+| Similarity links in one run | 2,000 flagged sessions with a pattern | L4 skipped for the run, `similar_skipped` |
+| History | 10,000 entries, 1–365 data days, 400 analyses | oldest dropped |
+| Timeline lanes | 30 campaigns; 30 source IPs in a campaign's detail | "and N more" |
+
+At 10,000 entries the history is about 8.75 MB of JSON. Measured: the IndexedDB write 107–112
+ms in Chromium (215–231 ms at 20,000); linking a run of 100 new entries 0.41–0.49 s in the
+browser engine and 1.29–1.37 s in Python (3.0–3.3 s at 20,000 entries, which is why the cap is
+10,000); a relink without a run 80 ms. In the multi-day test (1,000 hosts, four live days), the
+botnet (8 source IPs, through its shared address and CLUSTER), the lateral movement and the
+exfiltration (2 source IPs each) spanned the days; the admin scenario's host linked across days
+only through L3 on the routine pattern, and its rotated host joined only through L4 (cosine
+0.97, over the 0.95 threshold). No benign session joined an attack campaign. The generator repeats the same attack
+daily, so 0.95 is untested on real logs.
+
+## 9. Threat intelligence and the built-in table (0.5.0)
+
+**Sources.** The built-in table (the CISA list, low confidence), your indicators in the app's
+Settings or `--intel-csv` files in the CLI (normal confidence, with weights from 0 to 100 and a
+minimum weight), and an ignore list (addresses, ranges or built-in ids with a reason and an
+optional expiry). A Splunk lookup source is planned for 0.5.1. Every entry is reduced to a
+canonical address or range (vectors P2); private, reserved and IPv4-mapped addresses and ranges
+wider than /16 (IPv4) or /32 (IPv6) are refused.
+
+**Matching** runs after detection on its output, never before: analysed sessions always, and
+every flow of the load when the flows are there (every parsed flow of a log file in the CLI or
+the browser; the contacts search of a live Splunk load). A match is *usable*, and can score,
+only when it matched an exact address that is not shared egress, not ignored on the session's
+day and not *common*: used by 3 or more baseline source IPs, or by more than 20 (or 2 %) of the
+run's source IPs. A range of your own is matched (and shown, never scored) only when it
+covers at most 256 of the run's addresses (or 1 % when that is more), and all ranges are
+dropped when together they would add 500 or more addresses and more than 5 %. Contact rows
+are capped per class (20,000 outbound, 5,000 inbound, 5,000 and 2,000 for range-only matches)
+and marked partial over the cap. The listed addresses are never contacted.
+
+**Provenance.** The table is compiled from CISA Sigma rule 261455 r1v1 ("Detects ARTEX Framework
+IOCs and TTPs", TLP:CLEAR), vendored byte for byte under `rules/sigma/cisa/261455/` with a
+`provenance.json` that records its sha256 and retrieval date (2026-12-18). Its `keywords_ips`
+list holds 209 values: 207 IPv4 and 2 IPv6, all canonical and global, none in the default
+internal networks. The values are numbered 1-based across all of the rule's keyword lists in
+file order, so the ids are `c261455:87` to `c261455:295`; 4 of them fall inside the shared
+egress ranges of `fortiprint/intel/egress.py` and never score. The rule has no per-entry dates,
+and the upstream commit is not recorded.
+
+`python -m fortiprint.intel compile` (developer only; PyYAML) refuses a rule whose sha256
+differs from the provenance, checks every value, and writes two outputs from one table: the
+Python module `fortiprint/intel/compiled/c261455.py` and the app's
+`splunk_app/src/engine/generated/intel_c261455.json`. The table's tag (`c261455@` and the first
+12 hex digits of its digest) names the exact table a run was matched with. The ids are frozen
+by `tests/fixtures/intel/c261455_ids.json`; a later revision of the rule gets a new prefix.
+`check` verifies the sha256, that a recompile is byte-identical to both outputs, the shared
+flags, the values and the ids.
+
+**The app's copy is encoded, and that is not a security control.** The app's JSON stores each
+string value in the reversible text encoding `wp-r18-v1` (ROT13 on letters, ROT5 on digits, `.`
+and `~` swapped, then reversed; it is its own inverse). Anyone can decode it, and the engine
+decodes it once when it first needs the table. It exists so that the package holds no listed address or rule text in plain
+text: a scanner of the package (Splunk AppInspect's host and IP check, for one) would otherwise
+list every address, and `npm run check` can then fail any packaged file that holds a listed
+address in plain text. The table is imported only by the worker host, so it is in
+`engine.host.mjs` and in no other bundle (checked by the build, a test and the package check).
+The attribution is in `NOTICE`, `splunk_app/licenses/cisa-261455.txt` and the package's
+`THIRD-PARTY-NOTICES.txt`.

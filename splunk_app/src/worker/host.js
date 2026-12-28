@@ -3106,7 +3106,8 @@ export class EngineHost {
    * cluster-only groups only with showClusterOnly), cluster_only (how many), approved_left_out, flagged, similar_skipped and
    * similar_max (This run), timeline, detail (of `id`; across days a merged id gives the campaign it joined), at}. With
    * summary, only {scope, history, at}: the Settings page's Clear campaign history… asks for the numbers, which are the
-   * stored history's also while the history is off (it still deletes it). history.newer: a newer version
+   * stored history's also while the history is off (it still deletes it); while it is on, history.campaigns also counts its
+   * campaigns that are not cluster-only (the Overview's Campaigns tile). history.newer: a newer version
    * wrote the stored history (it is neither read nor changed).
    */
   async rpc_campaigns({ scope = "run", id = null, showClusterOnly = false, summary = false } = {}) {
@@ -3124,7 +3125,11 @@ export class EngineHost {
         history.missing = "it was analysed while the history was off, or the history was cleared or has aged it out since";
       }
     }
-    if (summary) return { scope, history, at: run?.at ?? null };
+    if (summary) {
+      // the Overview's Campaigns tile (spec 2.7): the campaigns across days that the list shows by default (not cluster-only)
+      if (on && h && !h.newer) history.campaigns = historyCampaigns(h).filter((c) => c.cluster_only !== true).length;
+      return { scope, history, at: run?.at ?? null };
+    }
     if (scope === "days") {
       if (!on) return { scope, history, age: null, rows: [], cluster_only: 0, approved_left_out: 0, flagged: 0, timeline: null, detail: null, at: run?.at ?? null };
       await this.readDispositions();

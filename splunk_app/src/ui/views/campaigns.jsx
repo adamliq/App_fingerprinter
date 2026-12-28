@@ -270,7 +270,7 @@ export function CampaignsView() {
   const { engine, run, status, dispositions, refreshDispositions, focus, setFocus, setTab, toast, refuseBusy } = useContext(Ctx);
   const historyOn = status?.settings?.campaignHistory !== false;
   const [scope, setScope] = useState(historyOn ? "days" : "run");
-  const [data, setData] = useState(null);
+  const [got, setData] = useState(null);
   const [sel, setSel] = useState(null);
   const [sort, setSort] = useState(null); // null: the default order (the worker's)
   const [hideReviewed, setHideReviewed] = useState(false);
@@ -291,9 +291,12 @@ export function CampaignsView() {
     if (!run && sc === "run") { setData(null); return undefined; }
     let alive = true;
     engine.call("campaigns", { scope: sc, id: sel, showClusterOnly })
-      .then((d) => alive && setData({ ...d, asked: sel }), (e) => { if (alive) { setData(null); toast(e.message, "error"); } });
+      .then((d) => alive && setData({ ...d, asked: sel, scope: sc }), (e) => { if (alive) { setData(null); toast(e.message, "error"); } });
     return () => { alive = false; };
   }, [run?.at, sel, dispositions, sc, showClusterOnly, reload, status?.cfg]);
+  // the answer for the scope shown: until the other scope's answer comes (Across days ↔ This run), "Loading…", never the
+  // other scope's campaigns under this scope's title (a K id under "Campaigns in this run" opened nothing; review WP11-F2)
+  const data = got && got.scope === sc ? got : null;
   const rows = useMemo(() => {
     const all = (data?.rows || []).filter((r) => !hideReviewed || !r.dimmed);
     return sortCampaignRows(all, sort);

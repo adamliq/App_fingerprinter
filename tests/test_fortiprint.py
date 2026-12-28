@@ -357,7 +357,7 @@ def test_version_matches_pyproject():
 
     import fortiprint
     from fortiprint.version import FORMAT_VERSION
-    assert fortiprint.__version__ == "0.4.1"
+    assert fortiprint.__version__ == "0.5.0"
     assert fortiprint.FORMAT_VERSION == FORMAT_VERSION == 2
     text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     try:

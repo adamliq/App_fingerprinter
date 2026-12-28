@@ -17,7 +17,7 @@ before(async () => {
   newPage();
   // the theme's colours (charts.jsx's themeVars reads them from the page's computed style)
   globalThis.getComputedStyle = () => ({ getPropertyValue: (n) => VARS[n] ?? "#808080" });
-  ui = await loadUi({ "./charts.jsx": ["histogramOption", "timelineOption", "LOG_AXIS_MIN", "threatActivityOption", "sourceActivityOption"], "./components.jsx": ["columnsOutOfView", "scrollHintText"] });
+  ui = await loadUi({ "./charts.jsx": ["histogramOption", "timelineOption", "LOG_AXIS_MIN", "threatActivityOption", "sourceActivityOption", "MIN_BAR_PX"], "./components.jsx": ["columnsOutOfView", "scrollHintText"] });
   patUi = await loadUi({ "./views/patterns.jsx": ["patternChartOption"] }, { views: ["patterns"] });
   // ECharts measures text with a canvas, which node has not: 7 px a character
   echarts.setPlatformAPI({ measureText: (text) => ({ width: String(text).length * 7 }) });
@@ -404,7 +404,8 @@ test("Threat IPs Flows over time: analysed and blocked flows (bars, one axis); p
   const option = ui.threatActivityOption({ series: { unit: D, buckets }, change, kind: "flows" });
   assert.deepEqual(option.series.map((x) => [x.name, x.type]), [["Analysed flows", "bar"], ["Blocked flows", "bar"]]);
   assert.equal(option.yAxis.length, 1);
-  assert.deepEqual(option.series[1].data.map((d) => d[1]), [0, 10, 20, 30, 40, 50]);
+  // (an empty bucket draws no bar: null, WP11)
+  assert.deepEqual(option.series[1].data.map((d) => d[1]), [null, 10, 20, 30, 40, 50]);
   assert.equal(option.xAxis.axisLabel.formatter(TD * 1000), "2026-12-01");
   drawn(option, ({ texts }) => {
     for (const t of ["Analysed flows", "Blocked flows", "first half", "second half", "flows"]) assert.ok(texts.includes(t), t);
@@ -425,6 +426,53 @@ test("Threat IPs panel activity: sessions started, flagged sessions active (bars
   });
   // without markers: no markLine
   assert.equal(ui.sourceActivityOption({ activity: { step: 300, buckets } }).series[0].markLine, undefined);
+});
+
+/** Each bar series' drawn bars, laid out by ECharts (760 x 240 px): per series, per bucket, its height in px (0: none). */
+function barHeights(option) {
+  const c = echarts.init(null, null, { renderer: "svg", ssr: true, width: 760, height: 240 });
+  try {
+    c.setOption(option);
+    const out = {};
+    c.getModel().eachSeriesByType("bar", (s) => {
+      const d = s.getData();
+      out[s.name] = Array.from({ length: d.count() }, (_, i) => {
+        const el = d.getItemGraphicEl(i);
+        return el && el.shape && !el.invisible ? Math.abs(el.shape.height) : 0;
+      });
+    });
+    return out;
+  } finally { c.dispose(); }
+}
+
+test("Threat IPs activity charts keep the minimum bar rule (WP11): a count above 0 draws a bar at least MIN_BAR_PX tall, also beside counts thousands of times larger, and an empty bucket draws none", () => {
+  assert.equal(ui.MIN_BAR_PX, 2);
+  // a busy day: 7,000 flows and 2,000 source IPs an hour, one quiet hour (51 flows, 1 source IP, 1 blocked flow) and one empty
+  const quiet = 3, empty = 4;
+  const buckets = Array.from({ length: 24 }, (_, i) => ({ t: TD + i * H, sources: i === quiet ? 1 : i === empty ? 0 : 2000, likely_suspected: 0,
+    flows: i === quiet ? 51 : i === empty ? 0 : 7000, blocked: i === quiet ? 1 : i === empty ? 0 : 300 }));
+  const off = { shown: false, reason: "short", whole_days: 1, slack_s: 1800 };
+  const seen = [];
+  for (const kind of ["sources", "flows"]) {
+    const bars = barHeights(ui.threatActivityOption({ series: { unit: H, buckets }, change: off, kind }));
+    for (const [name, hs] of Object.entries(bars)) {
+      const key = { "Active source IPs": "sources", "Analysed flows": "flows", "Blocked flows": "blocked" }[name];
+      buckets.forEach((b, i) => {
+        if (b[key] > 0) assert.ok(hs[i] >= ui.MIN_BAR_PX - 1e-9, `${kind}: ${name} at hour ${i} (${b[key]}) drawn ${hs[i]} px`);
+        else assert.equal(hs[i], 0, `${kind}: ${name} at the empty hour ${i} drawn ${hs[i]} px`);
+      });
+      seen.push(`${name} ${hs[quiet].toFixed(2)} px`);
+    }
+  }
+  assert.equal(seen.length, 3, seen.join("; "));
+  // the panel's activity: one session started beside 300, an empty bucket
+  const act = Array.from({ length: 12 }, (_, i) => ({ t: TD + i * 300, started: i === quiet ? 1 : i === empty ? 0 : 300, active: 1, flagged: i === quiet ? 1 : 0, flows: 10, blocked: 0 }));
+  const panel = barHeights(ui.sourceActivityOption({ activity: { step: 300, buckets: act } }));
+  act.forEach((b, i) => {
+    if (b.started > 0) assert.ok(panel["Sessions started"][i] >= ui.MIN_BAR_PX - 1e-9, `panel: Sessions started at ${i} (${b.started}) drawn ${panel["Sessions started"][i]} px`);
+    else assert.equal(panel["Sessions started"][i], 0, `panel: the empty bucket ${i} drawn`);
+    assert.equal(panel["Flagged sessions active"][i] > 0, b.flagged > 0, `panel: Flagged sessions active at ${i}`);
+  });
 });
 
 /** Every text the option draws, laid out by ECharts at width x height: its text and its box in the chart (px). */

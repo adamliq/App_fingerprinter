@@ -123,6 +123,81 @@ test("VectorDB: a commit from a tab holding an older copy fails and changes noth
   await assert.rejects(tabA.save("baseline"), ConflictError);
 });
 
+// a backend that runs `hooks` (one per compare-and-swap, in order) just before a compare-and-swap of a manifest: what
+// another tab does while this commit has written its arrays and documents but not yet switched the manifest (a hook's
+// own swaps run no hook)
+class RacingBackend extends MemoryBackend {
+  constructor() { super(); this.hooks = []; this.swaps = 0; this.inHook = false; }
+  async cas(...args) {
+    const hook = this.inHook ? null : this.hooks.shift();
+    if (hook) { this.inHook = true; try { await hook(); } finally { this.inHook = false; } }
+    this.swaps++;
+    return super.cas(...args);
+  }
+}
+
+test("VectorDB: a forced commit (the live run) is stored also when another tab saved its copy at the same moment (last writer wins)", async () => {
+  const dim = 32, V = randomVectors(12, dim, 5, 11);
+  const copy = (ids) => { const s = new SparseVectorStore({ dim }); s.add(ids.map((i) => V[i]), ids.map((i) => ({ session_id: `s${i}`, entity: "h" }))); return s; };
+  const backend = new RacingBackend();
+  const tabA = new VectorDB(backend), tabB = new VectorDB(backend);
+  // both tabs loaded the same stored run
+  await tabA.commit("live", copy([0, 1]), { replace: true, docs: [{ session_id: "s0", by: "first" }], values: { run: "first" }, force: true });
+  await tabB.collection("live");
+  // A analyses; while it writes, B saves its run (the whole commit, as a tab whose Analyse finished first)
+  backend.hooks = [() => tabB.commit("live", copy([2, 3, 4]), { replace: true, docs: [{ session_id: "s2", by: "B" }], values: { run: "B" }, force: true })];
+  const swaps = backend.swaps;
+  const got = await tabA.commit("live", copy([5, 6, 7, 8]), { replace: true, docs: [{ session_id: "s5", by: "A" }], values: { run: "A" }, force: true });
+  assert.equal(backend.swaps - swaps, 3); // A's first swap (refused: B's copy is stored now), B's, A's again over B's copy
+  // A's run is the one stored, whole: its rows, documents and values; B's copy and the first one are gone
+  const fresh = new VectorDB(backend);
+  const stored = await fresh.collection("live");
+  assert.deepEqual([stored.size, stored.rowOf("s5"), stored.rowOf("s2")], [4, 0, undefined]);
+  assert.deepEqual(await fresh.getDoc("live", "s5"), { session_id: "s5", by: "A" });
+  assert.equal(await fresh.getValue("run"), "A");
+  const m = await backend.get("kv", "collection:live");
+  assert.equal(m.gen, got.gen);
+  assert.deepEqual([...new Set((await backend.keys("blobs")).map((k) => k.split("/")[1]))], [got.gen]); // only A's arrays are left
+  assert.deepEqual((await backend.keys("docs")).map((k) => k.split("\u0000")[1]), ["s5"]); // only A's documents
+  // B is now behind, as after any later forced save: its plain save is refused
+  await assert.rejects(tabB.save("live"), ConflictError);
+});
+
+test("VectorDB: a forced commit that loses every try says another tab saved at the same moment; over a removed copy, or a plain commit, it is not tried again", async () => {
+  const dim = 32, V = randomVectors(12, dim, 5, 12);
+  const copy = (ids) => { const s = new SparseVectorStore({ dim }); s.add(ids.map((i) => V[i]), ids.map((i) => ({ session_id: `s${i}`, entity: "h" }))); return s; };
+  const backend = new RacingBackend();
+  const tabA = new VectorDB(backend), tabB = new VectorDB(backend);
+  await tabA.commit("live", copy([0]), { replace: true, docs: [{ session_id: "s0" }], values: { run: "first" }, force: true });
+  // B saves before each of A's three swaps
+  const bSaves = (n) => Array.from({ length: n }, (_, i) => () => tabB.commit("live", copy([1 + i]), { replace: true, docs: [{ session_id: `s${1 + i}` }], values: { run: `B${i}` }, force: true }));
+  backend.hooks = bSaves(3);
+  await assert.rejects(tabA.commit("live", copy([9]), { replace: true, docs: [{ session_id: "s9" }], values: { run: "A" }, force: true }),
+    (e) => e instanceof ConflictError && e.message === "Another browser tab saved its live data at the same moment, so this one was not stored. Try again.");
+  // B's last copy is stored, whole; nothing of A's is left
+  assert.equal(await tabA.getValue("run"), "B2");
+  assert.equal((await new VectorDB(backend).collection("live")).rowOf("s3"), 0);
+  assert.deepEqual([...new Set((await backend.keys("blobs")).map((k) => k.split("/")[1]))], [(await backend.get("kv", "collection:live")).gen]);
+  assert.deepEqual((await backend.keys("docs")).map((k) => k.split("\u0000")[1]), ["s3"]);
+  // B removed the stored copy meanwhile (Clear all or a drop): that took A's writes too, so A does not store a copy without them
+  backend.hooks = [() => tabB.drop("live")];
+  await assert.rejects(tabA.commit("live", copy([9]), { replace: true, docs: [{ session_id: "s9" }], values: { run: "A" }, force: true }),
+    (e) => e instanceof ConflictError && /changed in another browser tab since this page loaded/.test(e.message));
+  assert.equal(await backend.get("kv", "collection:live"), undefined);
+  assert.deepEqual([(await backend.keys("blobs")).length, (await backend.keys("docs")).length], [0, 0]);
+  // a forced commit that keeps the lineage (its documents are under the stored copy's names) and a plain one: never again
+  await tabA.commit("live", copy([0]), { replace: true, docs: [{ session_id: "s0" }], force: true });
+  for (const opts of [{ force: true }, {}]) {
+    await tabA.collection("live");
+    backend.hooks = bSaves(1);
+    const swaps = backend.swaps;
+    await assert.rejects(tabA.commit("live", copy([9]), { docs: [{ session_id: "s9" }], ...opts }),
+      (e) => e instanceof ConflictError && /changed in another browser tab since this page loaded/.test(e.message));
+    assert.equal(backend.swaps - swaps, 2); // B's and A's one refused swap
+    await tabA.commit("live", copy([0]), { replace: true, docs: [{ session_id: "s0" }], force: true }); // A current again
+  }
+});
+
 test("VectorDB: a commit's function value updates the stored value in the same step; a throwing one changes nothing", async () => {
   const backend = new MemoryBackend();
   const dim = 16, V = randomVectors(4, dim, 3, 5);

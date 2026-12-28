@@ -14,7 +14,9 @@
 //  3. the previous generation (and lineage) are deleted afterwards.
 // An interrupted commit leaves the previous copy intact; a commit from a tab
 // that loaded an older copy fails with ConflictError instead of overwriting
-// newer data. Other tabs are told about changes over BroadcastChannel.
+// newer data, except a forced one (the live run: the last writer wins), which
+// is switched in also over a copy another tab saved while it wrote its own.
+// Other tabs are told about changes over BroadcastChannel.
 import { SparseVectorStore, TYPED, CorruptCollectionError } from "./sparse.js";
 import { openBackend } from "./storage.js";
 
@@ -25,11 +27,17 @@ const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(
 const docPrefix = (name, lineage) => (lineage ? `${name}:${lineage}` : name);
 
 export class ConflictError extends Error {
-  constructor(name) {
-    super(`The ${name} data was changed in another browser tab since this page loaded. Reload the page and try again.`);
+  constructor(name, message = `The ${name} data was changed in another browser tab since this page loaded. Reload the page and try again.`) {
+    super(message);
     this.name = "ConflictError";
   }
 }
+
+// a forced commit (last writer wins) that started a new lineage: how often it compares and swaps against the manifest
+// another tab stored while it wrote its arrays and documents, before it gives up
+const FORCE_TRIES = 3;
+const savedAtOnce = (name) => new ConflictError(name, `Another browser tab saved its ${name} data at the same moment, so this one was not `
+  + "stored. Try again.");
 
 export class VectorDB {
   constructor(backend, { channel = null } = {}) {
@@ -119,12 +127,15 @@ export class VectorDB {
    *   delDocs - session ids whose documents go once the manifest is switched (not with
    *             replace, which drops the old documents anyway); an interrupted delete
    *             only leaves a document that no row has
-   *   force   - overwrite whatever another tab stored (last writer wins)
+   *   force   - overwrite whatever another tab stored (last writer wins), also a manifest another tab switched while
+   *             this commit wrote its arrays and documents: with a new lineage (replace, or no stored copy) nothing of
+   *             this commit lies under the other copy's names, so the swap is tried again against it (FORCE_TRIES),
+   *             and the copy it replaced is then deleted as on any commit
    */
   async commit(name, store, { replace = false, docs = [], values = {}, delDocs = [], force = false } = {}) {
     const key = manifestKey(name);
-    const old = (await this.backend.get("kv", key)) || null;
-    const expected = force ? (old?.token ?? null) : this._known(name);
+    let old = (await this.backend.get("kv", key)) || null;
+    let expected = force ? (old?.token ?? null) : this._known(name);
     if ((old?.token ?? null) !== expected) throw new ConflictError(name);
 
     const gen = uid();
@@ -137,7 +148,7 @@ export class VectorDB {
       await this.backend.delPrefix("blobs", `${name}/${gen}/`);
       if (newLineage) await this.backend.delPrefix("docs", `${docPrefix(name, lineage)}\u0000`);
     };
-    let ok = false;
+    let ok = false, raced = false;
     try {
       for (const [arr, ta] of Object.entries(arrays)) {
         const u8 = new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength);
@@ -154,10 +165,21 @@ export class VectorDB {
       }
       const extra = Object.entries(values).map(([k, v]) => [`value:${k}`, v]);
       ok = await this.backend.cas(key, expected, manifest, extra);
+      // forced: another tab saved its copy meanwhile; with a new lineage this commit's arrays and documents are its own (a
+      // commit elsewhere deletes only its own and the copy it replaced), so it swaps against that copy, read again, which
+      // is then the one deleted below. Not over a removed copy: a drop or Clear all there took this commit's writes too.
+      for (let tries = 1; !ok && force && newLineage && tries < FORCE_TRIES; tries++) {
+        const now = (await this.backend.get("kv", key)) || null;
+        if (!now) break;
+        old = now;
+        expected = now.token;
+        raced = true;
+        ok = await this.backend.cas(key, expected, manifest, extra);
+      }
     } finally {
       if (!ok) await cleanup().catch(() => {});
     }
-    if (!ok) throw new ConflictError(name);
+    if (!ok) throw raced ? savedAtOnce(name) : new ConflictError(name);
 
     this.collections.set(name, store);
     this.tokens.set(name, gen);

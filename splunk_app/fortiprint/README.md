@@ -16,9 +16,18 @@ them with a baseline in a vector database. It reports two kinds of finding:
 Each finding gets a triage in five separate parts: attack assessment, execution, evidence
 quality, impact and AI involvement (see *What FortiPrint can and cannot tell you*).
 
+Three views help you investigate a run (see *Patterns*, *Campaigns* and *Threat IPs*):
+**Patterns** lists the attack-type patterns found in every analysed session, flagged or not;
+**Campaigns** groups flagged sessions that belong together, in one run and across days; and
+**Threat IPs** has one row per source IP, with what it did, whether the baseline knew it, and
+whether it touched an address on a threat-intelligence list (a built-in CISA list and your own
+indicators, see *Threat intelligence*). None of them flags a session: only OUTLIER and CLUSTER
+do.
+
 Everything after the search runs in your browser: the engine, the vector database (IndexedDB),
 the detection and the graphs. The app has no server-side code, scripted inputs, KV Store
-collections or external network calls.
+collections or external network calls. It never contacts a listed address and fetches no
+list.
 
 ## Install
 
@@ -40,6 +49,8 @@ Install the app on your search heads only. It has no parts for indexers or forwa
    these ranges are fingerprinted.
 3. On **Data & baseline**, search 1–4 weeks of history, build the baseline, then search recent
    traffic and press **Analyse**.
+4. Optionally, add your own threat indicators, and turn the built-in CISA list off or on, under
+   **Settings → Threat intelligence** (see *Threat intelligence*).
 
 ## Thresholds and auto-tune
 
@@ -107,7 +118,10 @@ the firewall's action, byte counts and timing. Its triage keeps five parts separ
   uploads); being an OUTLIER or part of a CLUSTER adds nothing. 10 is the strongest indication
   firewall logs can give, never a confirmed compromise. Command-and-control, exfiltration,
   lateral movement and authentication abuse are at most *possible* from firewall logs; each
-  needs endpoint, identity or other evidence to confirm.
+  needs endpoint, identity or other evidence to confirm. A threat-intelligence listing can add
+  to this (see *What a listing does to the triage*): a contact with a listed address is a
+  pattern of its own, at most *possible*, and a listed beacon or upload destination can make
+  command-and-control or exfiltration *suspected*.
 * **Execution:** likely scripted, consistent with interactive activity, or mixed/unknown,
   with reasons. Likely scripted automation does not identify who created or controlled the
   tool.
@@ -125,7 +139,7 @@ the firewall's action, byte counts and timing. Its triage keeps five parts separ
 * **AI involvement:** unknown. Firewall logs can support detection of automation, but they
   generally cannot determine whether AI generated or controlled the activity.
 
-Three rules apply everywhere:
+Four rules apply everywhere:
 
 * **Allowed is not success.** An allowed flow shows that the policy permitted it, not that
   a connection, logon or exploit succeeded.
@@ -136,6 +150,14 @@ Three rules apply everywhere:
 * **An IP address is not a person or device.** DHCP, NAT, VPN pools, VDI and proxies change
   who is behind an address. Identify the device and user at the session's start (DHCP,
   VPN, NAC, AD or FSSO logs) before acting.
+* **A listing is reputation, not behaviour.** An address on a threat-intelligence list is one
+  that someone saw used for an attack at some time; cloud and VPS addresses have often been
+  reassigned since. A contact with it shows that a host reached it, not what was exchanged,
+  and not who operated the activity or whether AI was involved.
+
+Only OUTLIER and CLUSTER flag a session. A pattern match in a session that was not flagged, and
+a contact with a listed address, are shown on the *Patterns* and *Threat IPs* tabs, never as
+anomalies, so the false-positive rates are those of 0.4.x.
 
 Not in this version: the fingerprint has no time-of-day feature. FortiPrint does not use
 connection outcomes (timeouts, resets), durations, packet counts, interfaces or NAT, does not
@@ -158,6 +180,316 @@ on each anomaly (true positive, false positive, expected, unknown); the Overview
 * **Logging.** Enable traffic logging (`set logtraffic all`) on the policies you care
   about. With only "security events" logging, most flows are missing. `logtraffic-start`
   doubles the volume for no benefit; FortiPrint only needs session-close logs.
+
+## Patterns
+
+The **Patterns** tab lists the attack-type patterns of the attack assessment: horizontal
+scanning, vertical scanning, broad network discovery, lateral movement, restricted-service
+targeting, new management-service access, authentication abuse, command-and-control and
+exfiltration, and *contact with a listed address* when a threat-intelligence source is on.
+Every pattern is shown, also when no session has it, so you see what was looked for. Each has a
+stable key, such as `horizontal_scanning`, that never changes; the filters, the CSV columns and
+the command-line report use it.
+
+After detection, FortiPrint looks for these patterns in **every** analysed session, not only in
+the flagged ones:
+
+* **Flagged:** anomalies that carry the pattern, counted by their level ("1 likely, 2
+  suspected").
+* **Not flagged:** sessions that match the pattern but were not flagged. This is a *pattern
+  match, not flagged*: it gets no level, no score and no assessment, and it never makes the
+  session an anomaly. Only OUTLIER and CLUSTER flag a session, so pattern matching changes no
+  false-positive rate. Such a session is still learned as clean when you press **Analyse**
+  with learning on, as before: a match is not a verdict, and leaving these sessions out of the
+  baseline would change later detection.
+* **Ceiling:** the strongest level the pattern can give ("at most suspected" or "at most
+  possible"); the ATT&CK technique is marked *possible*.
+* **Hide approved sources** (on by default) leaves sessions from approved sources (*Settings →
+  Approved sources*, on the session's own day) out of the not-flagged counts and says how many
+  it left out.
+
+A row opens the pattern: its validation step, what firewall logs cannot show for it, and its
+sessions, flagged ones first, 50 at a time. Each session opens in its panel; **Show in
+Anomalies**, **Show in Threat IPs** and **Show in network graph** take the pattern's sessions or
+source IPs to those tabs. The chart under the table counts each pattern's source IPs by the
+level of their flagged sessions, with a hatched part for source IPs that were never flagged
+with it. The **Catalogue** view lists everything FortiPrint looks for, what it covers only in
+part, and what traffic logs cannot show (logons, payloads, DNS names, the user or device behind
+an address, host-level stages, traffic that does not cross the firewall); a session with a
+pattern counts once in each of its patterns' rows.
+
+**The routine pattern.** *New management-service access* is a known source IP's first permitted
+connection to an admin or database port. It is routine for a new application, so it carries a
+*routine* tag and does not lead the "not flagged" counts on *Threat IPs* (it is shown on
+request). It is matched against the baseline, so it repeats every day until those sessions are
+learned (**Analyse** with learning on, or *Accept as normal* on the session). On a generated
+test day of 2,500 hosts, every one of the 113 not-flagged pattern matches was this pattern; at
+20,000 hosts all 1,315 were. 8 of the 19 flagged sessions at 2,500 hosts, and 91 of the 100 at
+20,000, carry no pattern at all: they were flagged for being unusual or clustered.
+
+The session panel of an unflagged session with a pattern shows a *Patterns (not flagged)* block
+with the evidence and says that no assessment was made. The run's CSV export gains a
+`patterns_not_flagged` column; `patterns` still holds the patterns of flagged sessions only.
+
+## Campaigns
+
+The **Campaigns** tab groups flagged sessions (OUTLIER or CLUSTER) that belong together. Four
+links join two flagged sessions, each shown in words:
+
+* **same CLUSTER** ("same CLUSTER C1"): both are in the same CLUSTER of one run;
+* **shared address** ("shared 203.0.113.9"): both reached the same rare external address (an
+  external peer no baseline source IP used, a beacon or upload destination that few source IPs
+  of the fleet use, or a listed address that counts). An address that more than 5 source IPs
+  of the run reached (or 2 % of them, when that is more) links nothing unless at least half of
+  those source IPs were flagged, so hosts that sync to the same cloud service do not form a
+  campaign;
+* **same source IP and pattern**: the same source IP with at least one attack-type pattern in
+  common;
+* **similar sessions** ("similar sessions (0.97)"): two sessions that share a pattern and whose
+  fingerprints are near-identical (cosine similarity at least *Settings → Campaigns → Link
+  similar sessions*, 0.95 by default; 0 turns this link off). Only sessions scored against the
+  same baseline are compared.
+
+What never links: a pattern alone, the same /24 (shown, never a link), time alone, the same
+threat-intelligence list, a common address, and approved sources, which are left out (the tab
+says how many). A group is a campaign when it has two or more source IPs or a CLUSTER member;
+across days also when its sessions come from two or more analyses.
+
+* **This run** lists the campaigns of the last run (R1, R2, …). A group that only a CLUSTER
+  holds together, with no pattern and no shared address, has the badge *cluster only*; the
+  *Overview*'s CLUSTER table shows those too. When a run has more than 2,000 flagged sessions
+  with a pattern, the similar-sessions link is not looked for in that run (it compares every
+  pair), and the tab says so; the other links still apply.
+* **Across days** (with *Settings → Campaigns → Keep a campaign history in this browser*, on by
+  default) keeps the flagged sessions of each analysis in this browser and links them across
+  days (K0001, K0002, …; an id is never reused, and a campaign that merges into another keeps
+  pointing to it). The history holds the last 30 days of data by default (*Days of history*,
+  1–365), counted back from the newest data analysed, not from today's date, and at most 10,000
+  flagged sessions (the oldest go first). It holds flagged sessions only: no aggregates and no
+  edges. A CLUSTER links only sessions of the same analysis; the same-source and
+  similar-sessions links join only sessions read from the same place (the same Splunk base
+  search or data model, or files); a shared address links across them. Use one browser profile
+  for one site, as for its baseline. After a baseline rebuild, earlier sessions keep their levels
+  and still link through shared addresses and the same source IP and pattern, but not as
+  similar sessions, which compare sessions scored against the same baseline only; the timeline
+  marks the day of the rebuild. Cluster-only groups are listed only with **Show cluster-only
+  groups**.
+
+The timeline has one lane per campaign (the first 30 of the list) and one cell per UTC day (per
+hour for a run of at most two days). A cell is *flagged* (filled, with the count), *analysed,
+not flagged* (outlined, "0"), *–* (no analysis covered those source IPs that day) or *not recorded* ("?",
+dashed: the history keeps a source IP's analysed days only from its first flagged session on), so
+the states differ by more than colour; *Table view* gives the same cells as text. A campaign
+opens its detail: its member sessions (those of the current run open in the session panel),
+a timeline of its source IPs, the shared addresses with the source IPs that reached them, why
+each pair is linked, the most of its source IPs active in one hour, and badges:
+
+* *looks scheduled*: one source IP on 3 or more days, every session starting within 30 minutes
+  of the same time of day (UTC), as a backup job or a scanner on a timer would;
+* *one source, routine pattern*: one source IP linked only through new management-service
+  access;
+* *new in this run*.
+
+**Mark campaign as expected…** and **Mark campaign as false positive…** ask first, then label
+every member session, earlier ones included. Campaigns whose sessions are all labelled expected
+or false positive are dimmed and sorted last; **Hide campaigns reviewed as expected or false
+positive** hides them. **Approve a source…** opens *Settings → Approved sources* with a new line
+for the source IP; fill in the purpose and owner and save. Saving a change to the approved
+sources, the days or the similarity links the kept history again at once.
+
+Campaigns are display only: they flag nothing and change no level, score, assessment or
+prompt. **Clear campaign history…** on this tab or in *Settings* deletes the history after
+asking; *Clear everything* deletes it too, a new baseline does not. When the history does not
+hold the last analysis, the tab says why (see *Troubleshooting*).
+
+## Threat IPs
+
+The **Threat IPs** tab has one row per source IP that FortiPrint analysed in the last run, plus
+one for each host that contacted a listed address only outside an analysed session (*no analysed
+session*: found by the contacts search over the whole load, see *Threat intelligence*). The
+header says what a row covers: only the first 15 minutes of each session are analysed (flows
+after it are counted, not analysed), sessions under the minimum flow count are neither, and "seen
+before" means the baseline at detection. An IP address is a network endpoint at a time (NAT, VPN
+pools, DHCP), not a device or person.
+
+**Tiles** (each for the source IPs of the table, in the scope chosen):
+
+| Tile | Value | Click |
+|---|---|---|
+| Source IPs | source IPs analysed; external ones and those with listed contacts only in the note | Show All |
+| Likely or suspected | source IPs whose worst level is likely or suspected | Show Likely or suspected |
+| New vs baseline | new source IPs and new ones in a known /24 (/64 for IPv6); the note counts returning ones and those with a thin history | Show New |
+| Analysed flows | flows in analysed windows; flows after the window in the note | – |
+| Blocked share | blocked flows ÷ analysed flows; with none, "denied traffic may not be logged" | – |
+| Likely or suspected with blocked flows | those with at least one blocked flow; the note counts those that then got a new permitted service in the same session (a deny is a standing rule, not a reaction) | – |
+| Threat intel | source IPs with a permitted contact to a listed address that counts; attempted only, listed source IPs and common addresses in the note | Show Intel |
+| Patterns, not flagged | source IPs never flagged that match a pattern other than the routine one, approved sources left out | Show Patterns, not flagged |
+| Rare external peers | flagged source IPs with a rare external peer; unflagged ones with one in the note | scrolls to *Listed and rare addresses* |
+
+When the analysed data covers two or more whole UTC days and the run loaded every source IP, the
+*Source IPs*, *Likely or suspected* and *Analysed flows* tiles and the charts compare the second
+half of those days with the first ("+12 (+4%) second half vs first half"); otherwise there is no
+change line. *Source IPs over time* and *Flows over time* chart the run by hour (or by day for
+longer runs), each with a *Table view*.
+
+**Source table.** **Show** picks the rows: *Flagged or intel* (the default), *Likely or
+suspected*, *Flagged*, *Intel*, *Listed, not usable* (only shared, common, ignored or range
+matches), *Patterns, not flagged*, *New*, *All*, and *External* when the run has external source
+IPs. The search box takes an address or its start, a CIDR range (`10.20.1.0/24`), a pattern key
+or name, an ATT&CK id, a signal, a cluster id or a campaign id; the *Patterns*, *Campaigns* and
+second-table buttons add removable chips ("pattern …", "campaign …", "contacted …"). The columns
+are Level, Score, Source IP (with tags such as *external*, *approved source* and its asset role),
+Patterns (of flagged sessions, then muted "not flagged: …"), Intel, Flagged (anomalies /
+sessions), Flows, Blocked share and Baseline. A source IP that was not flagged reads *not
+flagged*, without a score. Rows are sorted by level, score, threat intel, not-flagged patterns,
+anomalies and flows, then by address; a header sorts all rows. There is no row limit: rows come
+500 at a time (**Show 500 more**). **Export CSV** writes every row of the current view with every
+metric.
+
+**Panel.** A row opens the source IP's panel: when it was seen; its baseline class; its traffic
+(sessions, analysed flows, flows after the window, bytes sent and received, sent to external
+addresses); its allowed and blocked mix; its worst level, anomalies and CLUSTER ids; execution;
+"AI involvement: unknown; no corroborating evidence."; one line per threat-intel hit with its
+own **Events in Search**; its patterns; its campaign; its top destinations and services; its
+labels; its sessions (each opens in the session panel, flagged or not); and an activity chart.
+**Show in network graph**, **Its destinations** (*Destinations* filtered to `src:` and the
+address), **Events in Search** and **Events in Search, last 7 days** (inside Splunk Web) work as
+in the session panel.
+
+**Baseline classes** are recorded at detection: *returning* (at least the minimum history of
+baseline sessions), *thin history*, *new in a known /24* (another baseline source IP in the same
+/24, or /64), *new*, and, for external source IPs scored against a baseline built with *Sources:
+internal*, *outside the baseline's scope* (not counted as new).
+
+**External source IPs.** With *Settings → Sources: internal* (the default) the tab says that
+external source IPs are not loaded and how to include them: set *Sources: all*, then build the
+baseline and load the live data again (both need it: more data, and every external source is new
+until the baseline holds it). When a run has external source IPs, a **Source IPs** control
+picks *Internal*, *External* or *All* (All by default); the tiles, charts and tables follow it,
+and the External view shows what fits inbound traffic: permitted / blocked flows, permitted flows to a new service
+after a block, internal targets, services, and first and last seen. Listed external addresses
+that reached your hosts are in *Listed and rare addresses* either way.
+
+**Listed and rare addresses**, under the source table, lists every listed address the run saw
+(in either direction, counting or not), every rare external peer of an anomaly, and every beacon
+and upload destination of an anomaly, at most 2,000 rows, with the reasons as badges, the
+direction, the source IPs (flagged), flows, blocked flows, bytes sent, top services, first and
+last time, and whether the figures cover analysed sessions or the whole load. A row opens its
+hits, each with **Events in Search**, **Source IP in this tab** and **Pairs in Destinations**;
+**Show its source IPs** filters the source table to the source IPs that reached it. A
+rare external peer is not malicious: CDNs rotate addresses. Permitted is not success. A listing
+is reputation, not behaviour.
+
+**"–" is not zero.** A cell reads "–" only when something was not looked up or is not available,
+and its title says why, for example "run made before 0.5.0: re-score it on Data & baseline".
+*Not listed* means every threat-intel source that is on covered the address over the whole load;
+*not listed (analysed sessions)* means one covered it only in analysed sessions.
+
+## Threat intelligence
+
+FortiPrint matches the addresses in your traffic against threat-intelligence lists. It never
+contacts a listed address and never fetches a list: the lists are the one built into the app and
+the one you type.
+
+* **CISA ARTEX IP indicators (built-in)**, *Settings → Threat intelligence*, on by default: the
+  209 IP indicators (207 IPv4, 2 IPv6) of CISA's Sigma rule 261455 r1 v1, "Detects ARTEX
+  Framework IOCs and TTPs" (TLP:CLEAR), retrieved 2026-12-18, with ids `c261455:87` to
+  `c261455:295`. All are **low confidence**: a match on this list never raises a session above
+  *suspected* (a session that is *likely* from its own patterns stays likely). 4 are shared
+  egress addresses (many unrelated users share them) and never score. CISA warns that listed
+  cloud and VPS infrastructure may be historical: do not block on a single match. *Show
+  indicators* lists them. The list has no per-entry dates.
+* **Your indicators**: one entry per line, an address or a CIDR range, an optional label and an
+  optional weight from 0 to 100 (no weight counts as 1), for example `203.0.113.7, partner
+  feed, 80`. Public addresses only; ranges no wider than /16 (IPv4) or /32 (IPv6); a /32 or
+  /128 is an address; at most 500 entries; lines starting with `#` are ignored. A label with a
+  comma and no weight ends with a comma (`203.0.113.7, feed a, b,`). *Minimum weight* (default
+  1) leaves out entries with a lower weight. They count as a normal-confidence source.
+* **Ignore**: one entry per line, an address, a CIDR range or a built-in id (`c261455:142`), a
+  reason, and an optional expiry (`YYYY-MM-DD`, through that UTC day of the session). At most
+  500 entries. A reason with no expiry whose last comma part reads as a date (or is empty) ends
+  with a comma (`203.0.113.7, ticket 7, 2026-01-01,`). Ignored matches are shown greyed and
+  never score.
+* A Splunk lookup source (CSV, KV store or Enterprise Security `ip_intel`) is planned for
+  0.5.1; 0.5.0 has none.
+
+Matching runs at each **Analyse** and re-score, with the settings saved then; a run keeps the
+lists it was matched with.
+
+**What is searched.** Analysed sessions are always matched. Beyond them:
+
+* **Log files** loaded in the browser: every parsed flow (the *Data & baseline* tab says "Listed
+  addresses matched over all … parsed flows"). Session files hold no flows, so their sessions are
+  matched in analysed sessions only.
+* **A live Splunk load** runs one more search after its edge searches, the **contacts search**,
+  which finds every flow of the loaded range to or from a listed address, also flows of
+  sessions too short to analyse (*Settings → Threat intelligence → Search all traffic of a
+  Splunk load for listed addresses*, on by default). Analysed sessions see about a quarter of the
+  contacts on generated test data. On raw events and accelerated summaries it is narrowed to the
+  listed addresses; the CIM data model's events cannot be narrowed, so that search reads the
+  whole range. With accelerated summaries, IPv6 entries are not searched and are matched in
+  analysed sessions only. The *Data & baseline* tab gives its result ("Contacts search: 10 rows
+  for 213 listed addresses and ranges over the whole range (3.1 s)"), the entries it could not
+  search, and whether it failed; a failed or partial search leaves the rest matched in analysed
+  sessions only. Your indicators are written into that search, so they appear in your Splunk
+  search history and the `_audit` index. Rows per kind are capped (20,000 outbound to listed
+  addresses, 5,000 inbound from them, 5,000 and 2,000 for range-only matches); a class over its
+  cap is marked partial.
+
+**Roles and outcomes.** In an assessment, a match is *contacted* (a host of yours reached a
+listed address and the firewall permitted at least one flow), *attempted* (only blocked flows) or
+*listed source* (an analysed source IP is itself listed). On *Threat IPs*, each hit is a *listed
+destination* or a *listed source (inbound)* (a listed address reached one of your hosts), and
+*permitted* or *blocked*. "Permitted, nothing received" says that no byte came back: a permitted
+connection is not an exchange.
+
+**Which matches count.** A match counts (it is *usable*) when it matched an exact address, not a
+range; the address is not a shared egress address; it is not ignored on that day; and it is not
+**common**. An address is common when 3 or more baseline source IPs used it, or more than 20 (or
+2 %) of the run's source IPs: a CDN, SaaS or reassigned cloud address would otherwise count for
+every host that uses it. Every other match is shown, greyed with its reason ("listed (shared)",
+"listed (common: 42 hosts)", "listed (ignored)", "listed (range)"), and never scores. A range in
+your list is matched (and shown, never scored) only when it covers at most 256 of the run's
+addresses, or 1 % when that is more; all ranges are dropped when together they would add 500
+or more addresses and more than 5 %. Exact addresses are always used.
+
+**What a listing does to the triage.** A listing never flags a session and never changes OUTLIER,
+CLUSTER, the evidence quality or what is learned. On a flagged session:
+
+* A match that counts, other than one that lifts a pattern (next point), adds the pattern
+  *contact with a listed address*: 2 points for a permitted contact (or a listed source with
+  permitted flows), 1 for blocked attempts only. Alone it makes the session at most *possible*
+  with a score of at most 2. Beside a behavioural pattern it adds to the score within the
+  level's band, never changes the level and never counts as a second pattern.
+* A listed beacon destination lifts *command-and-control*, and a listed upload destination lifts
+  *exfiltration*, to *suspected* for that session (+1 point). With your indicators this can make
+  a session *likely (firewall-only)*; a lift from the low-confidence built-in list never does.
+  For example, a lone command-and-control pattern to a rare external peer goes from possible / 3
+  to suspected / 5; the demo's CLUSTER hosts go from suspected / 6 to likely (firewall-only) / 8
+  with their beacon destination on your list, and stay suspected / 6 with it on the built-in
+  list.
+* The assessment's context names each listing ("is listed by CISA ARTEX (c261455:142, low
+  confidence) … A listing is reputation, not behaviour; listed cloud and VPS addresses are often
+  reassigned."), and a recommended action says to check what the host exchanged with the address
+  (proxy, DNS, EDR) before blocking. AI involvement stays "Unknown; no corroborating evidence.":
+  the ARTEX list names infrastructure linked to an AI-driven penetration-testing framework, and a
+  contact does not show who operated the activity or whether AI was involved.
+* The copied LLM prompt carries the matches (labels and keys cleaned and cut, never a
+  description) only when there is one; without a match it is the 0.4.1 prompt.
+
+Clean sessions with a listed contact are learned as before; the run counts them ("Learned
+sessions with a listed contact") so you can review them.
+
+**Where it shows.** The *Overview*'s *Threat intel* tile, the *Threat IPs* tab (tile, Intel
+column, panel lines, *Listed and rare addresses*), a *listed* chip on the source IP in
+*Anomalies* (the filter word `listed` finds them), a *Threat intel* section in the session panel
+for flagged and unflagged sessions alike, an *Intel* column and the filter word `listed` on
+*Destinations*, a ring around listed addresses in the *Network graph*, and an `intel` column in
+the run's CSV export.
+
+**What firewall logs cannot show.** A proxy or NAT in front of the FortiGate hides the listed
+address; traffic the FortiGate does not log is not matched; domains, file hashes, user agents and
+command lines on the CISA list are not in traffic logs and are not used.
 
 ## Searching only some source IPs
 
@@ -366,6 +698,28 @@ UTC+8 to UTC+10 midnight UTC is the morning peak. These rates are computed. In S
 checked only at about 40 events per second around midnight UTC, where every slice completed
 and gave the same sessions as one search.
 
+**Threat intel, Threat IPs and campaigns (0.5.0).** Measured on the same test data:
+
+* **Contacts search** (one more job per live Splunk load, from raw events; *Threat
+  intelligence*): on the 5.4-million-event test day, narrowed to the built-in list and 4 of your
+  indicators, it took 3.0–3.3 seconds and read 6,301 events; with 500 of your indicators,
+  13.1–13.4 seconds and 34,229 events. The first run as admin was slower each time (12.9 and
+  17.2 seconds). A user with only the `user` role got the same rows in about the same time. The
+  same day unnarrowed took 31 seconds; the CIM data model's events, which cannot be narrowed,
+  were not measured. On the demo's live day it took 0.7–1.7 seconds.
+* **Threat IPs:** the tiles, charts and the first page of the default view (19 and 100 rows)
+  took 55 ms for 2,194 source IPs and 635 ms for 17,464 (a day of 20,000 test hosts) in the
+  engine (medians), with about 3 MB and 22–25 MB more worker memory. Loading every external
+  source as well (*Sources: all*) on a test day with 6 external sources gave 2,200 rows in
+  48 ms.
+* **Patterns:** matching every session added 2 ms to detection at 3,770 sessions and 20 ms at
+  42,549.
+* **Campaign history:** at its cap of 10,000 flagged sessions it is about 9 MB of JSON
+  (8.75 MB measured). Saving it took 107–112 ms in Chromium, linking a run of 100 flagged
+  sessions into it 0.4–0.5 seconds, and linking it again after a settings change 80 ms. The
+  *Overview*'s Campaigns tile counts the history's campaigns on each visit after a run:
+  0.3–0.5 seconds of engine time at the cap, after the rest of the page is shown.
+
 ## Data and privacy
 
 * What is stored: the baseline (session fingerprints, embedding vectors and per-source-IP
@@ -398,6 +752,18 @@ and gave the same sessions as one search.
   dispositions and their notes: a bundle carries all of them, a run export those of the run's
   sessions. Importing a bundle merges its dispositions into yours: for a session both have,
   the newer entry replaces yours.
+* **Campaign history** (with *Settings → Campaigns → Keep a campaign history in this browser*
+  on) is kept in the same database: the flagged sessions of each analysis (source IPs, session
+  ids, start and end times, patterns, levels, shared addresses and fingerprint vectors), no
+  aggregates and no edges. It stays in this browser and is not carried in bundles, so another
+  browser starts with an empty history. **Clear campaign history…** or **Clear everything**
+  removes it.
+* **Threat intelligence.** Your indicators and ignore list are kept with the settings in this
+  browser; importing a bundle or a Python state keeps this browser's lists, as it keeps the
+  approved sources. A live Splunk load writes the built-in list and your indicators into its
+  contacts search, so they appear in your Splunk search history and in the `_audit` index; the
+  contact rows it returns are stored with the run. Nothing is sent to or fetched from a listed
+  address, and nothing leaves Splunk and this browser.
 
 ## Troubleshooting
 
@@ -433,13 +799,50 @@ and gave the same sessions as one search.
   a new baseline on the **Data & baseline** tab, or import a bundle or Python state from this
   version. Until then, detection, appending, auto-tune, dispositions and *accept as normal*
   are refused.
+* **A threat-intel cell or tile reads "–":** its title gives the reason. "run made before
+  0.5.0: re-score it on Data & baseline": re-score the run (contacts outside the analysed
+  sessions then need the data loaded again). "threat intel is off": turn the built-in list on or
+  add indicators in *Settings → Threat intelligence*, then re-score.
+* **"Contacts search failed", "did not run" or "is off" on Data & baseline:** the listed
+  addresses were matched in analysed sessions only, and the line gives the reason, for example
+  "threat intel was off when the data was loaded: load the data again" or Splunk's message.
+  "Contacts search is off" means it is turned off in *Settings → Threat intelligence*.
+  Indicators added after a load are matched in analysed sessions only until you load the data
+  again. "Session files hold no flows": a sessions file has no flows to match; load the raw logs
+  instead.
+* **"outbound rows cut at 20,000"** (or another kind): the contacts search found more rows of
+  that kind than it keeps, usually because of a busy range in your indicators; addresses outside
+  the kept rows read "not listed (analysed sessions)". Use exact addresses or a narrower range.
+* **Campaigns: "The history does not hold the last analysis":** the reason follows. "it was
+  made before 0.5.0 (re-score it to add it)"; "it was analysed while the history was off, or the
+  history was cleared or has aged it out since": analyse or re-score it again with the history
+  on; "saving it failed (…)": the browser refused to store it, usually for lack of storage
+  space; the run itself is kept.
+* **"Campaign history: … written by a newer FortiPrint version"**: an older version of the app
+  was installed over a newer one. It neither reads nor changes that history; install the newer
+  version again, or press **Clear campaign history…** to start a new one.
 
 ## Upgrading
 
 Install the new `.spl` over the old one (**Install app from file**, with **Upgrade app**
 ticked). Each version has a new `build` number in `app.conf`, so browsers fetch the new
 JavaScript. Baselines stored in browsers are kept; a version that needs a rebuild says so on
-the **Data & baseline** tab. Upgrading from 0.4.0 to 0.4.1 needs no rebuild. 0.4.0 changes the fingerprint and the session rules: baselines,
+the **Data & baseline** tab.
+
+**From 0.4.x to 0.5.0 nothing needs rebuilding.** The fingerprint, the sessions, the
+baselines, the thresholds and the stored formats are unchanged (format 2), and detection
+flags the same sessions. A run made by 0.4.x opens: its anomalies, their assessments and the
+patterns of its flagged sessions show as before, and what needs data it did not record (threat
+intel, the baseline class, the patterns of unflagged sessions, its campaigns) reads "–" with the
+reason "run made before 0.5.0: re-score it on Data & baseline". A re-score fills them in, compared
+with the baseline and settings at re-score time;
+contacts outside the analysed sessions need the data loaded again. The campaign history starts
+empty and fills from the next analysis. Settings saved by 0.4.x load as they are; the new ones
+take their defaults (built-in list on, contacts search on, campaign history on). If you go back
+to 0.4.1, it opens a run made by 0.5.0 without the new fields: *contact with a listed address*
+shows as a plain pattern line, and its CSV export lacks the new columns.
+
+Upgrading from 0.4.0 to 0.4.1 needs no rebuild. 0.4.0 changes the fingerprint and the session rules: baselines,
 bundles and Python states from older versions are refused for detection with a message until
 you rebuild. A detection run made by an older version stays viewable until then; the rebuild
 removes it, so export it first (**Anomalies → Export CSV** or **Export JSON**) if you need it.
@@ -462,6 +865,82 @@ version, and the text of any error message. The minified files in `appserver/sta
 are built from `splunk_app/src` there with `npm run package`.
 
 ## Release notes
+
+* **0.5.0:** three new tabs to investigate a run, and threat-intelligence matching. **No
+  rebuild is needed:** the fingerprint, the sessions, the stored formats (format 2) and the
+  detection are unchanged, so the same sessions are flagged and the false-positive rates are
+  those of 0.4.1. Runs, labels and settings stored by 0.4.x load as they are.
+
+  * **Patterns tab.** The attack-type patterns are now looked for in every analysed session.
+    A session that matches a pattern but was not flagged is listed as a *pattern match, not
+    flagged*: no level, no score, no assessment, never an anomaly. The tab has the library
+    (flagged and not-flagged counts per pattern, its ceiling, ATT&CK id, validation step and
+    what traffic logs cannot show), a chart, and the Catalogue of what FortiPrint looks for and
+    cannot see. The run's CSV export gains `intel`, `patterns_not_flagged` and `campaign`
+    columns.
+  * **Campaigns tab.** Flagged sessions that belong together are grouped, in the run (R1, R2,
+    …) and across days (K0001, …) from a campaign history kept in this browser (on by default;
+    30 days, at most 10,000 flagged sessions; not in bundles). The links are the same CLUSTER,
+    a shared rare address, the same source IP and pattern, and near-identical sessions with a
+    shared pattern (similarity 0.95 by default); a pattern alone, a /24, time, a common address
+    and a list never link, and approved sources are left out. A timeline, badges (*looks
+    scheduled*, *one source, routine pattern*, *new in this run*), and marking a whole campaign
+    as expected or false positive. Campaigns are display only: they change no level and flag
+    nothing.
+  * **Threat IPs tab.** One row per analysed source IP, every row, with its level, patterns,
+    threat intel, flows, blocked share and its class against the baseline (returning, thin
+    history, new, new in a known /24), 9 tiles with a second-half-against-first-half change
+    rule for runs of whole days, two charts, a panel per source IP, and a second table of listed
+    and rare addresses. With *Sources: all*, a control shows internal, external or all source
+    IPs, and the external view shows permitted and blocked flows, permitted flows after a
+    block, internal targets and services.
+  * **Built-in CISA ARTEX IP indicators:** the 209 IP indicators of CISA Sigma rule 261455
+    (on by default; *Settings → Threat intelligence*). They are low confidence: a match on this
+    list never raises a session above *suspected* (a session that is *likely* from its own
+    patterns stays likely). The 4 shared egress addresses never score, and nor does an address
+    that many of your hosts use (3 or more baseline source IPs, or more than 20 or 2 % of the
+    run's). Do not block on a single match: listed cloud and VPS addresses may be historical.
+  * **Your indicators:** up to 500 addresses or ranges, with a label and a weight (0–100), a
+    minimum weight, and an ignore list with reasons and expiry dates. A range that would match
+    many of the run's addresses is not used.
+  * **Contacts search:** a live Splunk load runs one more search to match every flow of the
+    loaded range against the lists, also flows of sessions too short to analyse (3.0–3.3 s
+    narrowed on a 5.4-million-event test day; can be turned off). Log files are matched over
+    every parsed flow.
+  * **Triage.** A permitted contact with a listed address that counts adds the pattern
+    *contact with a listed address* to a flagged session: alone at most *possible* with a score
+    of at most 2, and never a second pattern. A listed beacon destination lifts
+    command-and-control, and a listed upload destination exfiltration, to *suspected*; with your
+    indicators this can make a session *likely (firewall-only)*, with the built-in list it never
+    does. The assessment, the recommended actions and the copied LLM prompt name the listing; AI
+    involvement stays unknown. Listings never flag a session, and learning is unchanged: the run
+    counts the clean sessions with a listed contact it learned.
+  * **Elsewhere:** *Destinations* gains an *Intel* column and the filters `src:` and `listed`;
+    the *Network graph* draws a ring around listed addresses; *Anomalies* shows a *listed* chip;
+    the session panel has a *Threat intel* section and a *Patterns (not flagged)* block; the
+    *Overview* gains Threat intel and Campaigns tiles.
+  * **Splunk lookup source:** a CSV, KV store or Enterprise Security `ip_intel` lookup as a
+    threat-intel source is planned for **0.5.1**; 0.5.0 has the built-in list and your
+    indicators only.
+  * **Upgrading:** a run made by 0.4.x opens; what it did not record reads "–" until you
+    re-score it. The campaign history starts empty. If you go back to 0.4.1, a 0.5.0 run opens
+    without the new columns. The CSV export of a run made before 0.5.0 has no `intel`,
+    `patterns_not_flagged` or `campaign` column; re-score the run to get them. In the JSON
+    export, `pattern_matches[].approved` is fixed at detection: approving a source later does
+    not change it.
+  * **Known limits:**
+    * The contacts search was measured on raw events only. Inbound contacts, the CIM data
+      model and accelerated-summary contact searches were not measured in Splunk: the local
+      test indexes hold no traffic from external sources, and no CIM add-on was installed.
+      With accelerated summaries, IPv6 indicators are matched in analysed sessions only.
+    * The same host logged in two spellings of one address (for example an IPv6 address in
+      upper case one day and lower case the next) can read *new* against the baseline, or
+      *not listed* on its second row.
+    * The similar-sessions link (0.95) and the common-address and campaign-address rules are
+      not tuned on real logs; the test data repeats the same attack every day.
+    * *Permitted flows after a block* is not measured on real logs; it is a tile note and a
+      column only and never scores.
+    * The Splunk lookup source and the Enterprise Security `ip_intel` preset are 0.5.1.
 
 * **0.4.1:** display fixes only. **No rebuild is needed:** baselines, tuning results, runs,
   labels and settings stored by 0.4.0 load as they are, and the detection, the stored formats
@@ -693,6 +1172,13 @@ are built from `splunk_app/src` there with `npm run package`.
 ## Licences and trademarks
 
 Third-party licences are listed in `THIRD-PARTY-NOTICES.txt`.
+
+The built-in threat-intelligence list holds the IP indicators (ids `c261455:87` to
+`c261455:295`) of CISA Sigma rule 261455 r1v1, "Detects ARTEX Framework IOCs and TTPs"
+(TLP:CLEAR), author CISA (Cybersecurity and Infrastructure Security Agency), retrieved
+2026-12-18. Indicators compiled by CISA from the sources the rule cites. TLP:CLEAR permits
+disclosure. Used unmodified, with attribution. No endorsement by CISA. The full credit is in
+`THIRD-PARTY-NOTICES.txt` ("Third-party data: cisa-261455").
 
 Fortinet, FortiGate and FortiOS are trademarks of Fortinet, Inc. FortiPrint is an independent
 project and is not affiliated with, sponsored by or endorsed by Fortinet. Splunk is a trademark

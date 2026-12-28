@@ -7,7 +7,7 @@ exports without a "format_version" field). Old and new fingerprints cannot be co
 a state or file in another format is refused or flagged when it is loaded.
 """
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 FORMAT_VERSION = 2
 
 

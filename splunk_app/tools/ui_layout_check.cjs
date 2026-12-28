@@ -55,9 +55,25 @@
 //      the table; the tiles, the table and the panel by the rules of 2 and 5; then the Network graph: the listed peers'
 //      nodes with their ring drawn (pixels on the ring canvas) and the legend's "listed by threat intel" key; at the same
 //      three widths and themes.
+//  10. every tab in the first page's pass (0.5.0, WP11): the Overview's tiles (the nine in order, Threat intel and Campaigns
+//      after "Source IPs affected" and clickable, no text cut, every tile inside a row of tiles that wraps rather than
+//      scroll) and its tables (CLUSTER groups, Analyst validation); Data & baseline (its tables, the live load's threat-intel
+//      line, its fields by the rules of 3, a select's arrow measured in Chromium); Vector DB's tables; the Embedding map
+//      (drawn, every text inside it); the Anomalies session panel (nothing in it wider than it); Destinations twice: opened
+//      by the Threat IPs panel's "Its destinations" (the pairs, filter src:{ip}, every row that source IP), then every
+//      destination; each table by the rules of 2. Bar charts (Source IPs ranked, Source IPs per pattern, Threat IPs' Source
+//      IPs over time, Flows over time and a source IP's activity): every bar holding a value at least 2 px long.
+//  11. a run with no flagged session (0.5.0, WP11): in a fourth page (its own storage), the demo's baseline built, then
+//      thresholds no session crosses (OUTLIER below -1, CLUSTER needing 1,000 source IPs) saved in Settings, the live day
+//      and Analyse (0 anomalies); the Overview's tiles; Patterns lists every pattern (none flagged, the attack sessions'
+//      matches as not flagged) and its drill-down; Campaigns says "No flagged sessions, so no campaigns." (This run) and
+//      "No flagged sessions are kept yet ..." (Across days); Threat IPs' default view says "No flagged source IPs and no
+//      listed contacts in this run." with "Show all {n}", which lists the n source IPs, all "not flagged", the first one's
+//      panel beside them; by the rules of 2 and 5, at the same three widths and themes.
 // Exits 0 when every case passes, 1 when one fails, 2 when it cannot run.
 //
 // usage: node tools/ui_layout_check.cjs [pages folder] [--json result.json] [--shots folder] [--scale 2]
+//        [--only main,external,intel,noflag] (a developer's shortcut: only those pages, and the result says so)
 // The measurement functions are exported for scripts that drive Splunk Web itself (require this file).
 "use strict";
 const http = require("http");
@@ -74,6 +90,7 @@ const HIST = [
 ];
 const TIMELINE = "Scatter of session similarity over time";
 const MIN_BAR = 2; // px: a bar this tall is seen at 1x
+const DEST_WAIT_MS = 60000; // how long "Its destinations" and the no-flag Show all may take to settle before the judge says so
 const SPIN_FALLBACK = 15, ARROW = 24; // px: Chromium's number spin buttons (calibrated at run time) and a select's arrow
 
 /** fortiprint.js with the chart instances and the graph renderer handed to window (for the check only). */
@@ -224,11 +241,12 @@ const tableAt = (page, selector, { panel = null } = {}) => page.evaluate(({ sele
 }, { selector, panel });
 
 /**
- * Threat IPs' tiles (0.5.0): each tile's box against the row of tiles, and each part (label, value, note) against its tile:
- * cut (wider than its box, or out of the tile), the rows the tiles take.
+ * A row of tiles (0.5.0: Threat IPs' nine, and the Overview's with its two new tiles): each tile's box against the row of
+ * tiles, and each part (label, value, note) against its tile: cut (wider than its box, or out of the tile), the rows the
+ * tiles take, and whether each tile is a button (clickable).
  */
-const threatTiles = (page) => page.evaluate(() => {
-  const box = document.querySelector(".fp-threat-tiles");
+const tilesAt = (page, selector) => page.evaluate((selector) => {
+  const box = document.querySelector(selector);
   if (!box) return { present: false };
   const bb = box.getBoundingClientRect();
   const tiles = [...box.querySelectorAll(":scope > .fp-tile")].map((t) => {
@@ -237,13 +255,88 @@ const threatTiles = (page) => page.evaluate(() => {
       const pr = p.getBoundingClientRect();
       return { part: p.className, text: p.innerText.trim(), cut: p.scrollWidth > p.clientWidth + 1 || pr.right > r.right + 0.5 || pr.left < r.left - 0.5 || pr.bottom > r.bottom + 0.5 };
     });
-    return { label: t.querySelector(":scope > .label")?.innerText.trim() || null, top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height),
+    const lab = t.querySelector(":scope > .label");
+    return { label: lab?.innerText.trim() || null, value: t.querySelector(":scope > .value")?.innerText.trim() ?? null,
+      button: t.localName === "button", top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height),
+      // where the label starts in its tile (px from the tile's top): a row's tiles start their text at one height
+      label_at: lab ? Math.round((lab.getBoundingClientRect().top - r.top) * 10) / 10 : null,
       inside: r.left >= bb.left - 0.5 && r.right <= bb.right + 0.5, cut: parts.filter((x) => x.cut).map((x) => `${x.part}: ${x.text}`) };
   });
   const tops = [...new Set(tiles.map((t) => t.top))];
+  // a row whose tiles start their labels at different heights (WP11: a tile that is a button centred its text in the
+  // row's height, beside tiles that start at the top)
+  const misaligned = tops.map((y) => tiles.filter((t) => t.top === y && t.label_at !== null)).filter((row) => row.length > 1
+    && Math.max(...row.map((t) => t.label_at)) - Math.min(...row.map((t) => t.label_at)) > 1).map((row) => row.map((t) => `${t.label} ${t.label_at} px`).join(", "));
   return { present: true, width: Math.round(bb.width), overflows: box.scrollWidth > box.clientWidth + 1, tiles: tiles.length, rows: tops.length,
-    per_row: tops.map((y) => tiles.filter((t) => t.top === y).length), detail: tiles };
-});
+    per_row: tops.map((y) => tiles.filter((t) => t.top === y).length), misaligned, detail: tiles };
+}, selector);
+/** Threat IPs' tiles (0.5.0). */
+const threatTiles = (page) => tilesAt(page, ".fp-threat-tiles");
+/**
+ * The Overview's tiles (0.5.0, WP11): the 0.4.1 seven with the two new ones after "Source IPs affected" (spec 2.7), the new
+ * ones clickable (buttons) unless they read "–" or "off".
+ */
+const OVERVIEW_TILE_SELECTOR = ".fp-main .fp-tiles:not(.fp-threat-tiles)";
+const OVERVIEW_TILES = ["Sessions analysed", "Anomalous sessions", "Attack assessment", "OUTLIER", "CLUSTER groups", "Source IPs affected", "Threat intel", "Campaigns", "Baseline"];
+const overviewTiles = (page) => tilesAt(page, OVERVIEW_TILE_SELECTOR);
+
+/**
+ * Every table the tab shows now (DataTable's .fp-table-wrap inside .fp-main, drawn), each measured by tableAt (WP11: every
+ * tab by the same rules). A table is named by its aria-label, else by the heading over it (h3, then its card's h2).
+ */
+async function tablesShown(page, prefix, { skip = [] } = {}) {
+  const found = await page.evaluate(() => {
+    document.querySelectorAll("[data-lc-table]").forEach((w) => w.removeAttribute("data-lc-table"));
+    return [...document.querySelectorAll(".fp-main .fp-table-wrap")].filter((w) => w.offsetParent !== null).map((w, i) => {
+      w.setAttribute("data-lc-table", String(i));
+      const label = w.querySelector(":scope > table")?.getAttribute("aria-label");
+      let head = null;
+      for (let el = w; el && !head && !el.matches(".fp-main"); el = el.parentElement) head = el.querySelector(":scope > h3")?.innerText.trim() || null;
+      return { i, name: label || head || w.closest(".fp-card")?.querySelector("h2")?.innerText.trim() || `table ${i + 1}` };
+    });
+  });
+  const out = [];
+  for (const { i, name } of found) {
+    if (skip.some((s) => (s instanceof RegExp ? s.test(name) : s === name))) continue;
+    out.push({ name: `${prefix}: ${name}`, key: `${prefix.toLowerCase().replace(/[^a-z0-9]+/g, "_")}_${i}`, table: await tableAt(page, `[data-lc-table="${i}"]`) });
+  }
+  return out;
+}
+
+/**
+ * The bar charts whose aria-label matches (0.5.0, WP11: "charts keep the minimum bar rule"): every bar holding a value above
+ * 0 is drawn at least MIN_BAR px long in its value's direction (height for upright bars, width for lying ones), stacked
+ * segments each on their own.
+ */
+const barSizes = (page, src, min) => page.evaluate(({ src, min }) => {
+  const re = new RegExp(src);
+  return (window.__fpCharts || []).filter((c) => !c.isDisposed() && c.getDom().isConnected && re.test(c.getDom().getAttribute("aria-label") || "")).map((c) => {
+    const small = [];
+    let bars = 0, shortest = null;
+    c.getModel().eachSeriesByType("bar", (s) => {
+      const d = s.getData();
+      const lying = s.coordinateSystem?.getBaseAxis?.()?.dim === "y";
+      const dim = d.mapDimension(lying ? "x" : "y");
+      for (let i = 0; i < d.count(); i++) {
+        const v = Number(d.get(dim, i));
+        if (!(v > 0)) continue;
+        bars++;
+        const el = d.getItemGraphicEl(i);
+        let px = 0;
+        if (el && !el.invisible && !el.ignore && el.shape) {
+          const b = el.getBoundingRect().clone();
+          const m = el.getComputedTransform();
+          if (m) b.applyTransform(m);
+          px = Number((lying ? b.width : b.height).toFixed(2));
+        }
+        shortest = shortest === null ? px : Math.min(shortest, px);
+        if (px < min) small.push(`${s.name || "bars"} #${i} (${v}): ${px} px`);
+      }
+    });
+    return { label: (c.getDom().getAttribute("aria-label") || "").split(":")[0], bars, shortest, small };
+  });
+}, { src: src.source, min });
+const BAR_CHARTS = /^(Source IPs ranked|Source IPs per pattern|Source IPs over time|Flows over time|Activity of )/;
 /** A split layout's panel (0.5.0, Threat IPs): its width against what it holds (nothing in it is to be scrolled to sideways). */
 const panelBox = (page, selector) => page.evaluate((selector) => {
   const p = document.querySelector(selector);
@@ -417,8 +510,29 @@ const spinWidth = (page) => page.evaluate((fallback) => {
   return Math.max(0, Math.round(lo - text));
 }, SPIN_FALLBACK);
 
+/**
+ * Chromium's select arrow (WP11): the width a select gives up to its arrow, measured on a select sized by its option (as the
+ * Data tab's Range select is): its box less its borders, padding and the option's text. The fixed 24 px of 0.4.1 was 4 px
+ * more than Chromium gives here, so a select that shows "Last 24 hours" whole was judged cut.
+ */
+const selectArrow = (page) => page.evaluate((fallback) => {
+  const host = document.querySelector(".fp-main") || document.body;
+  const row = document.createElement("div");
+  row.className = "fp-row";
+  Object.assign(row.style, { position: "absolute", left: "-9999px", top: "0" });
+  row.innerHTML = '<label class="fp-field">x<select class="fp-input"><option>Mmmmmmmmmm 24</option></select></label>';
+  host.appendChild(row);
+  const sel = row.querySelector("select"), s = getComputedStyle(sel);
+  const c = document.createElement("canvas").getContext("2d");
+  c.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+  const edges = ["borderLeftWidth", "borderRightWidth", "paddingLeft", "paddingRight"].reduce((m, k) => m + parseFloat(s[k]), 0);
+  const w = sel.getBoundingClientRect().width - edges - c.measureText(sel.options[0].text).width;
+  row.remove();
+  return w > 0 && w < 60 ? Math.round(w * 10) / 10 : fallback;
+}, ARROW);
+
 /** Every Settings field: its placeholder and value against its inner width (text measured with the field's own font). */
-const settingsFields = (page, spin) => page.evaluate(({ spin, arrow }) => {
+const settingsFields = (page, spin, arrow = ARROW) => page.evaluate(({ spin, arrow }) => {
   const c = document.createElement("canvas").getContext("2d");
   const widthOf = (el, text) => { const s = getComputedStyle(el); c.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`; return c.measureText(text).width; };
   return [...document.querySelectorAll(".fp-main input, .fp-main select, .fp-main textarea")].filter((el) => el.type !== "checkbox" && el.type !== "file" && el.offsetParent !== null).map((el) => {
@@ -434,10 +548,12 @@ const settingsFields = (page, spin) => page.evaluate(({ spin, arrow }) => {
     const ph = el.getAttribute("placeholder") || "";
     const r = { label, id: el.id || null, kind, width: Math.round(el.getBoundingClientRect().width), inner: Math.round(inner), placeholder: ph || null, value: kind === "textarea" ? null : value };
     if (ph) { r.placeholder_px = Math.round(longestLine(ph)); r.placeholder_cut = kind !== "textarea" && r.placeholder_px > inner; }
-    if (kind !== "textarea" && value) { r.value_px = Math.round(widthOf(el, value)); r.value_cut = r.value_px > inner; }
+    // a select's text against its inner width with 1 px to spare: the arrow is measured on a select sized by its option,
+    // whose box Chromium sizes in whole px (WP11: "Last 24 hours" fits its select, 77.9 px of text in 77.7 px)
+    if (kind !== "textarea" && value) { const vw = widthOf(el, value); r.value_px = Math.round(vw); r.value_cut = vw > inner + (kind === "select" ? 1 : 0); }
     return r;
   });
-}, { spin, arrow: ARROW });
+}, { spin, arrow });
 
 /** The Network graph's always-shown labels (OUTLIER, CLUSTER, source IPs): their boxes, overlaps with each other, nodes and edges. */
 const graphLabels = (page) => page.evaluate(() => {
@@ -529,6 +645,7 @@ function judge(m) {
       if (tt.tiles !== 9) f.push(`Threat IPs at ${m.width} px: ${tt.tiles} tiles, not 9`);
       if (tt.overflows || tt.detail.some((t) => !t.inside)) f.push(`Threat IPs at ${m.width} px: tiles out of their row (${tt.detail.filter((t) => !t.inside).map((t) => t.label).join(", ") || "it scrolls"})`);
       for (const t of tt.detail) if (t.cut.length) f.push(`Threat IPs at ${m.width} px: tile "${t.label}" cuts its text (${t.cut.join("; ")})`);
+      for (const row of tt.misaligned || []) f.push(`Threat IPs at ${m.width} px: a row of tiles starts its labels at different heights (${row})`);
     }
   }
   // Threat IPs' External scope (WP3c): every inbound column drawn, a value in each row, external rows only, the panel's line
@@ -624,6 +741,87 @@ function judge(m) {
       if (c.cut.length) f.push(`${at}: "${c.label}" (${c.width} px) cuts text at its edge: ${c.cut.slice(0, 3).join("; ")}`);
       if (c.overlaps.length) f.push(`${at}: "${c.label}" draws texts over each other: ${c.overlaps.slice(0, 3).join("; ")}`);
     }
+  }
+  // the Overview's tiles (WP11): the nine in order, the two new ones clickable, none cut, all inside a row that wraps
+  const ot = m.overview_tiles;
+  if (ot) {
+    const at = `Overview at ${m.width} px`;
+    if (!ot.present) f.push(`${at}: no tiles`);
+    else {
+      const labels = ot.detail.map((t) => t.label);
+      if (labels.join("|") !== OVERVIEW_TILES.join("|")) f.push(`${at}: the tiles are ${labels.join(", ")}, not ${OVERVIEW_TILES.join(", ")}`);
+      for (const t of ot.detail.filter((x) => ["Threat intel", "Campaigns"].includes(x.label))) {
+        if (!t.button && !["–", "off"].includes(t.value)) f.push(`${at}: the ${t.label} tile (${t.value}) is not a button`);
+      }
+      if (ot.overflows || ot.detail.some((t) => !t.inside)) f.push(`${at}: tiles out of their row (${ot.detail.filter((t) => !t.inside).map((t) => t.label).join(", ") || "it scrolls"})`);
+      for (const t of ot.detail) if (t.cut.length) f.push(`${at}: tile "${t.label}" cuts its text (${t.cut.join("; ")})`);
+      for (const row of ot.misaligned || []) f.push(`${at}: a row of tiles starts its labels at different heights (${row})`);
+    }
+  }
+  // bar charts (WP11): every bar holding a value is drawn at least MIN_BAR px long
+  for (const c of m.bars || []) {
+    if (c.small.length) f.push(`"${c.label}" at ${m.width} px: ${c.small.length} bar(s) holding a value drawn under ${MIN_BAR} px (${c.small.slice(0, 3).join("; ")})`);
+  }
+  if (m.bars_expected) {
+    const seen = new Set((m.bars || []).filter((c) => c.bars > 0).map((c) => c.label));
+    for (const name of m.bars_expected) if (![...seen].some((l) => l.startsWith(name))) f.push(`"${name}" at ${m.width} px: no bar chart with bars measured`);
+  }
+  // Destinations with the src: filter (WP11; spec 2.8): opened by Threat IPs' "Its destinations", the pairs of that source IP
+  const ds = m.destinations;
+  if (ds) {
+    const at = `Destinations (src: filter) at ${m.width} px`;
+    if (!ds.button) f.push(`${at}: the Threat IPs panel of ${ds.ip} has no "Its destinations" button`);
+    else {
+      if (ds.timeout) f.push(`${at}: "Its destinations" left the page on ${JSON.stringify(ds.tab)}${ds.loading ? ", still loading," : ""} after ${DEST_WAIT_MS / 1000} s, not on Destinations with its pairs drawn`);
+      if (ds.filter !== `src:${ds.ip}`) f.push(`${at}: the filter reads ${JSON.stringify(ds.filter)}, not "src:${ds.ip}"`);
+      if (ds.kind !== "Source → destination pairs") f.push(`${at}: the kind shown is ${JSON.stringify(ds.kind)}, not the pairs`);
+      if (!ds.rows) f.push(`${at}: no pair listed`);
+      if (ds.other_sources.length) f.push(`${at}: ${ds.other_sources.length} row(s) of another source IP (${ds.other_sources.slice(0, 3).join(", ")})`);
+    }
+  }
+  // Data & baseline (WP11): the live load's threat-intel line (spec 2.10)
+  if (m.data && !m.data.intel_line) f.push(`Data & baseline at ${m.width} px: no threat-intel line under the live load`);
+  // Embedding map (WP11): the map drawn, every text inside it, none over another above the plot
+  const mp = m.map;
+  if (mp) {
+    const at = `Embedding map at ${m.width} px`;
+    if (!mp.length) f.push(`${at}: no map drawn`);
+    for (const c of mp) {
+      if (c.cut.length) f.push(`${at}: "${c.label}" (${c.width} px) cuts text at its edge: ${c.cut.slice(0, 3).join("; ")}`);
+      if (c.overlaps.length) f.push(`${at}: "${c.label}" draws texts over each other: ${c.overlaps.slice(0, 3).join("; ")}`);
+    }
+  }
+  // the Anomalies session panel (WP11: panels fit)
+  const ap = m.anomaly_panel;
+  if (ap) {
+    if (!ap.present) f.push(`Anomalies at ${m.width} px: no session panel`);
+    else if (ap.overflows || ap.wider_than_panel.length) f.push(`Anomalies at ${m.width} px: the session panel of ${ap.title} holds something wider than it (${ap.wider_than_panel.slice(0, 3).join("; ") || "it scrolls sideways"})`);
+  }
+  // a run with no flagged session (WP11; spec 2.1 empty states): Patterns and Threat IPs still list every pattern and source,
+  // Campaigns says why it has none
+  const nf = m.noflag;
+  if (nf) {
+    const at = `No-flag run at ${m.width} px`;
+    if (nf.anomalies !== "0") f.push(`${at}: the Overview's Anomalous sessions tile reads ${JSON.stringify(nf.anomalies)}, not 0`);
+    if (nf.pattern_rows < NOFLAG_PATTERN_ROWS) f.push(`${at}: the pattern library lists ${nf.pattern_rows} patterns, not every one (${NOFLAG_PATTERN_ROWS})`);
+    if (nf.flagged_cells.some((x) => x !== "0")) f.push(`${at}: a pattern's Flagged cell is not 0 (${nf.flagged_cells.join(", ")})`);
+    if (!(nf.not_flagged > 0)) f.push(`${at}: no pattern match listed as not flagged`);
+    if (nf.campaigns_run !== NOFLAG_CAMPAIGNS) f.push(`${at}: Campaigns (This run) reads ${JSON.stringify(nf.campaigns_run)}, not "${NOFLAG_CAMPAIGNS}"`);
+    if (nf.campaigns_days !== null && nf.campaigns_days !== NOFLAG_DAYS) f.push(`${at}: Campaigns (Across days) reads ${JSON.stringify(nf.campaigns_days)}, not "${NOFLAG_DAYS}"`);
+    if (nf.threats_empty !== NOFLAG_THREATS) f.push(`${at}: Threat IPs' default view reads ${JSON.stringify(nf.threats_empty)}, not "${NOFLAG_THREATS}"`);
+    if (!nf.show_all || nf.show_all !== `Show all ${nf.sources}`) f.push(`${at}: the button is ${JSON.stringify(nf.show_all)}, not "Show all ${nf.sources}"`);
+    if (nf.show_all) {
+      if (nf.show_all_timeout) f.push(`${at}: Show all did not settle in ${DEST_WAIT_MS / 1000} s (the default view's empty state, or the source table still loading)`);
+      if (nf.show_all_view !== "All" || nf.show_all_tile !== "Source IPs") {
+        f.push(`${at}: Show all opened the ${JSON.stringify(nf.show_all_view)} view (tile pressed: ${nf.show_all_tile ? JSON.stringify(nf.show_all_tile) : "none"}) with ${nf.rows_all} rows, not "All" (the Source IPs tile) with ${nf.sources}`);
+      }
+    }
+    if (nf.rows_all !== Number(String(nf.sources).replace(/,/g, ""))) f.push(`${at}: Show all lists ${nf.rows_all} source IPs, not ${nf.sources}`);
+    if ((nf.flagged_rows || []).length) f.push(`${at}: ${nf.flagged_rows.length} source IP row(s) not "not flagged" (${nf.flagged_rows.slice(0, 3).join(", ")})`);
+  }
+  for (const s of m.data_fields || []) {
+    if (s.placeholder_cut) f.push(`Data & baseline at ${m.width} px: placeholder "${s.placeholder}" of "${s.label}" is cut (${s.placeholder_px} px of text in ${s.inner} px)`);
+    if (s.value_cut) f.push(`Data & baseline at ${m.width} px: value "${s.value}" of "${s.label}" is cut (${s.value_px} px of text in ${s.inner} px)`);
   }
   for (const s of m.settings || []) {
     if (s.placeholder_cut) f.push(`Settings at ${m.width} px (${s.source}): placeholder "${s.placeholder}" of "${s.label}" is cut (${s.placeholder_px} px of text in ${s.inner} px)`);
@@ -885,43 +1083,263 @@ async function measureIntel(page, width, { shots = null, tag = "" } = {}) {
   return m;
 }
 
+/** A screenshot for a person: no pointer over the page, no tooltip left from the measurements, no toast (they last seconds). */
+const makeShot = (page, shots, tag) => async (name, opts = {}) => {
+  if (!shots) return;
+  fs.mkdirSync(shots, { recursive: true });
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => (window.__fpCharts || []).forEach((c) => { if (!c.isDisposed()) c.dispatchAction({ type: "hideTip" }); }));
+  await page.waitForFunction(() => !document.querySelector(".fp-toast"), null, { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(shots, `${tag}${name}.png`), ...opts });
+};
+
+// ---- a run with no flagged session (WP11) ----
+const NOFLAG_PATTERN_ROWS = 10; // the nine PATTERNS rows, then listed_contact (the built-in list is on by default)
+const NOFLAG_CAMPAIGNS = "No flagged sessions, so no campaigns.";
+const NOFLAG_DAYS = "No flagged sessions are kept yet: each analysis adds its flagged sessions.";
+const NOFLAG_THREATS = "No flagged source IPs and no listed contacts in this run.";
+const NOFLAG_SETTINGS = { outlier_threshold: "-1", cluster_min_hosts: "1000" };
+
+/**
+ * The no-flag variant (WP11): the demo's baseline sessions and Build, then thresholds that no session crosses saved in
+ * Settings (OUTLIER below -1, CLUSTER needing 1,000 source IPs), the live sessions, and Analyse: 0 anomalies, while the live
+ * day's attack sessions still match their patterns (listed, not flagged).
+ */
+async function prepareNoFlag(page, files) {
+  const steps = {};
+  await page.evaluate(() => document.querySelectorAll(".fp-toast").forEach((x) => x.setAttribute("data-lc-seen", "")));
+  await tab(page, "Data & baseline");
+  await page.locator('.fp-main input[type="file"]').nth(0).setInputFiles(files.baseline);
+  steps.baseline = await toastThen(page, /Loaded [\d,]+ sessions/);
+  await page.click('.fp-main button:has-text("Build baseline")');
+  steps.build = await toastThen(page, /Baseline built/);
+  await tab(page, "Settings");
+  await page.waitForSelector("#fp-set-outlier_threshold", { timeout: 60000 });
+  for (const [k, v] of Object.entries(NOFLAG_SETTINGS)) await page.fill(`#fp-set-${k}`, v);
+  await page.click('.fp-main button:has-text("Save settings")');
+  steps.settings = await toastThen(page, /Settings saved/);
+  await tab(page, "Data & baseline");
+  await page.locator('.fp-main input[type="file"]').nth(1).setInputFiles(files.live);
+  steps.live = await toastThen(page, /Loaded [\d,]+ sessions/);
+  await page.click('.fp-main button.primary:has-text("Analyse")');
+  steps.analyse = await toastThen(page, /anomalies in [\d,]+ sessions/);
+  return steps;
+}
+
+/**
+ * One window width of the no-flag step (WP11), on the page prepared with prepareNoFlag: the Overview (its tiles), Patterns
+ * (every pattern row, none flagged, the not-flagged matches, the drill-down of the pattern with the most), Campaigns (This
+ * run and Across days say why there is none), Threat IPs (the default view's empty state and its "Show all {n}" button,
+ * then every source IP, none flagged, the first one's panel), each table by the rules of 2 and the tiles by those of 5.
+ */
+async function measureNoFlag(page, width, { shots = null, tag = "" } = {}) {
+  const m = { width, step: "noflag", theme: await page.evaluate(() => document.querySelector(".fp-root").getAttribute("data-theme")), tables: [], bars: [] };
+  const shot = makeShot(page, shots, tag);
+  const nf = {};
+  await tab(page, "Overview");
+  await settle(page, ".fp-main canvas");
+  m.overview_tiles = await overviewTiles(page);
+  nf.anomalies = m.overview_tiles.detail?.find((t) => t.label === "Anomalous sessions")?.value ?? null;
+  m.tables.push(...await tablesShown(page, "Overview"));
+  m.bars.push(...await barSizes(page, BAR_CHARTS, MIN_BAR));
+  await shot("noflag-overview", { fullPage: true });
+  // Patterns: every row, the Flagged cells, the not-flagged matches; the drill-down of the pattern with the most
+  await tab(page, "Patterns");
+  await page.waitForSelector('table[aria-label="Pattern library"] tbody tr', { timeout: 60000 });
+  await settle(page);
+  const lib = await page.evaluate(() => {
+    const t = document.querySelector('table[aria-label="Pattern library"]');
+    const heads = [...t.querySelectorAll("thead th")].map((th) => th.innerText.replace(/[\u25b2\u25bc?]/g, "").trim());
+    const fi = heads.indexOf("Flagged"), ni = heads.indexOf("Not flagged");
+    const rows = [...t.querySelectorAll("tbody tr")];
+    const num = (td) => Number((td?.innerText || "").replace(/[^\d,].*$/s, "").replace(/,/g, "")) || 0;
+    const counts = rows.map((tr) => num(tr.children[ni]));
+    return { rows: rows.length, flagged: rows.map((tr) => (tr.children[fi]?.innerText || "").trim()), not_flagged: counts.reduce((a, b) => a + b, 0), pick: counts.indexOf(Math.max(...counts)) };
+  });
+  Object.assign(nf, { pattern_rows: lib.rows, flagged_cells: lib.flagged, not_flagged: lib.not_flagged });
+  m.tables.push({ name: "Pattern library (no flag)", key: "noflag_patterns_library", table: await tableAt(page, PATTERN_TABLES[0][2]) });
+  if (lib.pick >= 0 && lib.not_flagged > 0) {
+    await page.locator('table[aria-label="Pattern library"] tbody tr').nth(lib.pick).click();
+    await page.waitForSelector('table[aria-label^="Sessions with"]', { timeout: 60000 });
+    await page.waitForFunction(() => /Sessions [\d,]+-[\d,]+ of|No session with this pattern/.test(document.querySelector(".fp-main")?.innerText || ""), null, { timeout: 60000 });
+    await settle(page);
+    m.tables.push({ name: "Pattern drill-down (no flag)", key: "noflag_patterns_drill", table: await tableAt(page, PATTERN_TABLES[1][2]) });
+  }
+  m.bars.push(...await barSizes(page, BAR_CHARTS, MIN_BAR));
+  await shot("noflag-patterns", { fullPage: true });
+  // Campaigns: This run, then Across days (the campaign history is on by default)
+  await tab(page, "Campaigns");
+  const campaignsText = () => page.evaluate(() => {
+    const said = [...document.querySelectorAll(".fp-main .fp-card p.fp-muted")].map((p) => p.innerText.trim()).filter(Boolean);
+    return said.find((t) => /^No flagged sessions/.test(t)) || said.find((t) => /^No /.test(t)) || said[0] || null;
+  });
+  // (the view drawn, whatever it says: its scope buttons or a card's sentence; Across days is the one shown first while the
+  // history is kept; the sentences are the judge's to compare)
+  const drawn = () => !!document.querySelector(".fp-main .fp-seg, .fp-main .fp-card p.fp-muted") && !/Loading/.test(document.querySelector(".fp-main")?.innerText || "");
+  await page.waitForFunction(drawn, null, { timeout: 60000 });
+  await settle(page);
+  const days = await page.locator('.fp-main .fp-seg button:text-is("Across days")').count();
+  const pressed = (name) => page.waitForFunction((name) => document.querySelector('.fp-main .fp-seg button[aria-pressed="true"]')?.textContent === name
+    && !!document.querySelector(".fp-main .fp-card p.fp-muted, .fp-main .fp-card table") && !/Loading/.test(document.querySelector(".fp-main")?.innerText || ""), name, { timeout: 60000 });
+  if (days) {
+    await page.click('.fp-main .fp-seg button:text-is("This run")');
+    await pressed("This run");
+  }
+  await settle(page);
+  nf.campaigns_run = await campaignsText();
+  await shot("noflag-campaigns");
+  nf.campaigns_days = null;
+  if (days) {
+    await page.click('.fp-main .fp-seg button:text-is("Across days")');
+    await pressed("Across days");
+    await settle(page);
+    nf.campaigns_days = await campaignsText();
+  }
+  // Threat IPs: the default view (Flagged or intel) is empty and offers every source IP; then Show all
+  await tab(page, "Threat IPs");
+  await page.waitForSelector(".fp-threat-tiles .fp-tile", { timeout: 60000 });
+  await page.selectOption('.fp-main select[aria-label="Show"]', "flagged_or_intel");
+  await page.waitForFunction(() => !!document.querySelector(".fp-main .fp-empty") || !!document.querySelector('table[aria-label="Source IPs"] tbody tr[data-row-key]'), null, { timeout: 60000 });
+  await settle(page);
+  Object.assign(nf, await page.evaluate(() => {
+    const box = document.querySelector(".fp-main .fp-empty");
+    const tile = [...document.querySelectorAll(".fp-threat-tiles > .fp-tile")].find((t) => t.querySelector(":scope > .label")?.innerText.trim() === "Source IPs");
+    return { threats_empty: box?.querySelector("p")?.innerText.trim() || null, show_all: box?.querySelector("button")?.innerText.trim() || null,
+      sources: tile?.querySelector(":scope > .value")?.innerText.trim() || null };
+  }));
+  m.threat_tiles = await threatTiles(page);
+  await shot("noflag-threats-default", { fullPage: true });
+  if (nf.show_all) {
+    await page.click(".fp-main .fp-empty button");
+    // settled: the default view's empty state left, the source table's page drawn ("showing n of m"), nothing loading;
+    // whatever view Show all opened, the judge compares it with "All" and every source IP (review WP11-F1)
+    const settled = await waitOrFalse(page, () => {
+      const card = document.querySelector('.fp-main select[aria-label="Show"]')?.closest(".fp-card"); // the source table's card (not "Source IPs over time")
+      return !document.querySelector(".fp-main .fp-empty") && /^showing [\d,]+ of [\d,]+/.test(card?.querySelector('[role="status"]')?.textContent || "")
+        && !/Loading/.test(document.querySelector(".fp-main")?.innerText || "");
+    }, null, DEST_WAIT_MS);
+    await settle(page);
+    Object.assign(nf, { show_all_timeout: !settled }, await page.evaluate(() => {
+      const sel = document.querySelector('.fp-main select[aria-label="Show"]');
+      const view = { show_all_view: sel?.options[sel.selectedIndex]?.text ?? null,
+        show_all_tile: document.querySelector('.fp-threat-tiles button.fp-tile[aria-pressed="true"] .label')?.textContent ?? null };
+      const t = document.querySelector('table[aria-label="Source IPs"]');
+      if (!t) return { ...view, rows_all: 0, flagged_rows: [] };
+      const heads = [...t.querySelectorAll("thead th")].map((th) => th.innerText.replace(/[\u25b2\u25bc?]/g, "").trim());
+      const li = heads.indexOf("Level");
+      const rows = [...t.querySelectorAll("tbody tr[data-row-key]")];
+      return { ...view, rows_all: rows.length, flagged_rows: rows.filter((tr) => (tr.children[li]?.innerText || "").trim() !== "not flagged").map((tr) => tr.getAttribute("data-row-key")) };
+    }));
+    if (nf.rows_all > 0) {
+      const first = page.locator('table[aria-label="Source IPs"] tbody tr[data-row-key]').first();
+      const ip = await first.getAttribute("data-row-key");
+      await first.click();
+      await page.waitForFunction((ip) => document.querySelector("[data-split-panel] h2")?.textContent === ip && !!document.querySelector('table[aria-label^="Sessions of"]'), ip, { timeout: 60000 });
+      await panelToTop(page);
+      await settle(page);
+      m.threat_panel = await panelBox(page, "[data-split-panel]");
+      for (const [name, key, selector, panel] of THREAT_TABLES.slice(0, 3)) {
+        if (key === "threats_addresses" && !(await page.locator(selector).count())) continue; // (no listed or rare address in the run)
+        m.tables.push({ name: `${name} (no flag)`, key: `${key}_noflag`, panel: !!panel, table: await tableAt(page, selector, { panel }) });
+      }
+      m.threat_panel_top = await panelHeading(page);
+    }
+    await shot("noflag-threats", { fullPage: true });
+  }
+  m.noflag = nf;
+  m.failures = judge(m);
+  m.pass = !m.failures.length;
+  return m;
+}
+
+/**
+ * page.waitForFunction, bounded, that answers false at its timeout instead of throwing: a view that never reaches the state
+ * waited for is measured as it is and judged (a failure the judge names), not "could not check" (review WP11-F1).
+ */
+const waitOrFalse = (page, fn, arg, timeout = 60000) => page.waitForFunction(fn, arg, { timeout })
+  .then(() => true, (e) => { if (e?.name === "TimeoutError" || /Timeout \d+ms exceeded/.test(String(e?.message))) return false; throw e; });
+
+/**
+ * Threat IPs' panel button "Its destinations" (WP11; spec 2.8): Destinations opens on the pairs with the filter src:{ip}.
+ * Waits for the Destinations view to settle (its tab selected, its filter field and its table or empty state drawn, nothing
+ * loading), not for the filter it should show: the filter, the kind, the rows and a view that never settles (timeout) are
+ * the judge's to name (review WP11-F1).
+ */
+async function openDestinations(page, ip) {
+  const button = page.locator('[data-split-panel] button:text-is("Its destinations")');
+  if (!(await button.count())) return { ip, button: false };
+  await button.first().click();
+  const settled = await waitOrFalse(page, () => document.querySelector(".fp-tab[aria-selected=true]")?.textContent.startsWith("Destinations")
+    && !!document.querySelector('.fp-main input[aria-label="Filter"]') && !!document.querySelector(".fp-main .fp-table, .fp-main .fp-empty")
+    && !/Loading/.test(document.querySelector(".fp-main")?.innerText || ""), null, DEST_WAIT_MS);
+  await settle(page);
+  return page.evaluate(({ ip, settled }) => {
+    const t = document.querySelector(".fp-main .fp-table");
+    const heads = t ? [...t.querySelectorAll("thead th")].map((th) => th.innerText.replace(/[\u25b2\u25bc?]/g, "").trim()) : [];
+    const at = heads.indexOf("Source IP");
+    const rows = t ? [...t.querySelectorAll("tbody tr")].filter((tr) => !(tr.children.length === 1 && tr.children[0].colSpan > 1)) : [];
+    return { ip, button: true, timeout: !settled, tab: document.querySelector(".fp-tab[aria-selected=true]")?.textContent ?? null,
+      loading: /Loading/.test(document.querySelector(".fp-main")?.innerText || ""),
+      filter: document.querySelector('.fp-main input[aria-label="Filter"]')?.value ?? null,
+      kind: [...document.querySelectorAll('.fp-main .fp-seg button[aria-pressed="true"]')].map((b) => b.textContent).find((x) => /Destination|pairs/.test(x)) || null,
+      title: document.querySelector(".fp-main .fp-card h2")?.textContent || null, rows: rows.length,
+      other_sources: !t ? [] : at < 0 ? ["(no Source IP column)"] : rows.map((tr) => tr.children[at]?.innerText.trim()).filter((x) => x !== ip) };
+  }, { ip, settled });
+}
+
 /** One window width: every measurement, with the theme as it is. */
 async function measureAll(page, width, { shots = null, tag = "", seeded = false } = {}) {
   const m = { width, theme: await page.evaluate(() => document.querySelector(".fp-root").getAttribute("data-theme")) };
   const truth = await stored(page);
   m.thresholdKey = truth.run?.thresholds ? `OUTLIER threshold ${truth.run.thresholds.outlier}` : null;
-  // a screenshot for a person: no pointer over the page, no tooltip left from the measurements, no toast (they last seconds)
-  const shot = async (name, opts = {}) => {
-    if (!shots) return;
-    fs.mkdirSync(shots, { recursive: true });
-    await page.mouse.move(1, 1);
-    await page.evaluate(() => (window.__fpCharts || []).forEach((c) => { if (!c.isDisposed()) c.dispatchAction({ type: "hideTip" }); }));
-    await page.waitForFunction(() => !document.querySelector(".fp-toast"), null, { timeout: 15000 }).catch(() => {});
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: path.join(shots, `${tag}${name}.png`), ...opts });
-  };
+  const shot = makeShot(page, shots, tag);
+  m.tables = [];
+  m.bars = [];
   await tab(page, "Overview");
   await settle(page, ".fp-main canvas");
   m.histograms = await histograms(page, truth);
   m.timeline = await timeline(page);
+  // the tiles with the two new ones, the tables under the charts and the ranked bars (WP11)
+  m.overview_tiles = await overviewTiles(page);
+  m.tables.push(...await tablesShown(page, "Overview"));
+  m.bars.push(...await barSizes(page, BAR_CHARTS, MIN_BAR));
   await shot("overview");
+  // Data & baseline (WP11): its tables, the live load's threat-intel line, its fields
+  await tab(page, "Data & baseline");
+  await settle(page);
+  m.data = await page.evaluate(() => ({ intel_line: document.querySelector("[data-intel-line]")?.innerText.trim() || null }));
+  m.tables.push(...await tablesShown(page, "Data & baseline"));
+  m.spin_px = await spinWidth(page);
+  m.arrow_px = await selectArrow(page);
+  m.data_fields = await settingsFields(page, m.spin_px, m.arrow_px);
+  await shot("data", { fullPage: true });
   await tab(page, "Vector DB");
   await settle(page, ".fp-main canvas");
   m.histograms.push(...await histograms(page, truth));
   m.histograms_expected = HIST.length;
+  m.tables.push(...await tablesShown(page, "Vector DB"));
   await shot("vdb", { fullPage: true });
+  // Embedding map (WP11): the map drawn (PCA), every text inside it
+  await tab(page, "Embedding map");
+  await page.waitForFunction(() => (window.__fpCharts || []).some((c) => !c.isDisposed() && c.getDom().isConnected && (c.getDom().getAttribute("aria-label") || "").startsWith("Scatter plot of session embeddings")), null, { timeout: 120000 });
+  await settle(page, ".fp-main canvas");
+  m.map = await chartTexts(page, /^Scatter plot of session embeddings/);
+  await shot("map");
   await tab(page, "Anomalies");
   await page.click('.fp-seg button:has-text("Anomalies")').catch(() => {});
   await page.locator(".fp-grid.split > .fp-card:first-child .fp-table tbody tr").first().click();
   await page.waitForFunction(() => /@/.test(document.querySelector(".fp-grid.split > .fp-card:nth-child(2) h2")?.textContent || ""), null, { timeout: 60000 });
   await settle(page);
   m.table = await anomaliesTable(page);
+  m.anomaly_panel = await panelBox(page, ".fp-grid.split > .fp-card:nth-child(2)");
   await shot("anomalies");
   // Patterns (0.5.0): the library, then the drill-down of the pattern with the most sessions (flagged and not flagged)
   await tab(page, "Patterns");
   await page.waitForSelector('table[aria-label="Pattern library"] tbody tr', { timeout: 60000 });
   await settle(page);
-  m.tables = [{ name: PATTERN_TABLES[0][0], key: PATTERN_TABLES[0][1], table: await tableAt(page, PATTERN_TABLES[0][2]) }];
+  m.tables.push({ name: PATTERN_TABLES[0][0], key: PATTERN_TABLES[0][1], table: await tableAt(page, PATTERN_TABLES[0][2]) });
+  m.bars.push(...await barSizes(page, BAR_CHARTS, MIN_BAR));
   const pick = await page.evaluate(() => {
     const rows = [...document.querySelectorAll('table[aria-label="Pattern library"] tbody tr')];
     const n = (td) => Number((td?.innerText || "").replace(/[^\d,].*$/s, "").replace(/,/g, "")) || 0;
@@ -1000,6 +1418,7 @@ async function measureAll(page, width, { shots = null, tag = "", seeded = false 
   await page.evaluate(() => document.querySelector('[data-split-panel] [aria-label^="Activity of "]')?.scrollIntoView({ block: "center" }));
   await settle(page);
   m.threat_charts = await chartTexts(page);
+  m.bars.push(...await barSizes(page, BAR_CHARTS, MIN_BAR));
   const addr = page.locator('table[aria-label="Listed and rare addresses"] tbody tr[data-row-key]').first();
   if (await addr.count()) {
     await addr.click();
@@ -1015,17 +1434,35 @@ async function measureAll(page, width, { shots = null, tag = "", seeded = false 
   await settle(page);
   m.threat_panel_top = await panelHeading(page);
   await shot("threats", { fullPage: true });
+  // Destinations with the src: filter (WP11; spec 2.8): the panel's "Its destinations" opens the source IP's pairs; then
+  // every destination (no filter), by the rules of 2
+  m.destinations = await openDestinations(page, ip);
+  if (m.destinations.button) {
+    m.tables.push({ name: "Destinations (src: filter)", key: "destinations_src", table: await tableAt(page, ".fp-main .fp-table-wrap") });
+    await shot("destinations-src", { fullPage: true });
+  } else await tab(page, "Destinations"); // (judged: no "Its destinations" button)
+  await page.fill('.fp-main input[aria-label="Filter"]', "");
+  await page.click('.fp-main .fp-seg button:text-is("Destinations")');
+  await page.waitForFunction(() => /^Destinations \(\d/.test(document.querySelector(".fp-main .fp-card h2")?.textContent || "")
+    && document.querySelector('.fp-main .fp-seg button[aria-pressed="true"]')?.textContent === "Destinations"
+    && !!document.querySelector(".fp-main .fp-table tbody tr") && !/Loading/.test(document.querySelector(".fp-main").innerText), null, { timeout: 60000 });
+  await settle(page);
+  m.tables.push({ name: "Destinations", key: "destinations", table: await tableAt(page, ".fp-main .fp-table-wrap") });
+  await shot("destinations", { fullPage: true });
+  m.bars_expected = ["Source IPs ranked", "Source IPs per pattern", "Source IPs over time"];
   await tab(page, "Settings");
   await settle(page, "#fp-set-source");
   const spin = await spinWidth(page);
   m.spin_px = spin;
+  const arrow = await selectArrow(page);
+  m.arrow_px = arrow;
   m.settings = [];
   const source = page.locator("#fp-set-source");
   const was = await source.inputValue();
   for (const v of await source.evaluate((s) => [...s.options].map((o) => o.value))) {
     await source.selectOption(v);
     await page.waitForTimeout(200);
-    m.settings.push(...(await settingsFields(page, spin)).map((x) => ({ ...x, source: v })));
+    m.settings.push(...(await settingsFields(page, spin, arrow)).map((x) => ({ ...x, source: v })));
     if (v === was) await shot("settings", { fullPage: true });
   }
   await source.selectOption(was);
@@ -1109,6 +1546,12 @@ async function main() {
   const argv = process.argv.slice(2);
   const option = (name) => { const i = argv.indexOf(name); return i < 0 ? null : argv.splice(i, 2)[1]; };
   const JSON_OUT = option("--json"), SHOTS = option("--shots"), SCALE = Number(option("--scale") || 1);
+  // --only main,external,intel,noflag: the pages to check (default every one; a developer's shortcut, the check passes only
+  // for the pages it ran and says which)
+  const STEPS = ["main", "external", "intel", "noflag"];
+  const ONLY = (option("--only") || STEPS.join(",")).split(",").map((x) => x.trim()).filter(Boolean);
+  if (!ONLY.length || ONLY.some((x) => !STEPS.includes(x))) { console.error(`ui_layout_check: --only takes ${STEPS.join(", ")}`); process.exit(2); }
+  const runs = (x) => ONLY.includes(x);
   const PAGES = path.resolve(argv[0] || path.join(__dirname, "..", "fortiprint", "appserver", "static", "pages"));
   if (!fs.existsSync(path.join(PAGES, "fortiprint.js"))) {
     console.error(`ui_layout_check: no fortiprint.js in ${PAGES} (run npm run build first, or name a built pages folder)`);
@@ -1124,7 +1567,7 @@ async function main() {
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch();
   const out = { pages: PAGES, fortiprint_js_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(PAGES, "fortiprint.js"))).digest("hex"), demo: files,
-                inbound_demo: inbound, intel_live: raw, cases: [], external_cases: [], intel_cases: [] };
+                inbound_demo: inbound, intel_live: raw, only: ONLY, cases: [], external_cases: [], intel_cases: [], noflag_cases: [] };
   const CASES = [[1600, "light"], [1280, "light"], [1600, "dark"]];
   const errors = [];
   // a page with its own storage (a fresh database), prepared with `sessions`
@@ -1147,31 +1590,47 @@ async function main() {
     await page.waitForTimeout(500);
   };
   try {
-    const { ctx, page, prepare: steps } = await newPage(files);
-    out.prepare = steps;
-    // the seeded campaign history (Across days, WP5), written once the demo is analysed
-    out.history_seeded = await seedHistory(page, JSON.parse(fs.readFileSync(HISTORY_FIXTURE, "utf8")));
-    for (const [width, theme] of CASES) {
-      await setCase(page, width, theme);
-      out.cases.push(await measureAll(page, width, { shots: SHOTS, tag: `${theme}-${width}-`, seeded: !!out.history_seeded }));
+    if (runs("main")) {
+      const { ctx, page, prepare: steps } = await newPage(files);
+      out.prepare = steps;
+      // the seeded campaign history (Across days, WP5), written once the demo is analysed
+      out.history_seeded = await seedHistory(page, JSON.parse(fs.readFileSync(HISTORY_FIXTURE, "utf8")));
+      for (const [width, theme] of CASES) {
+        await setCase(page, width, theme);
+        out.cases.push(await measureAll(page, width, { shots: SHOTS, tag: `${theme}-${width}-`, seeded: !!out.history_seeded }));
+      }
+      await ctx.close();
     }
-    await ctx.close();
-    // the External scope (WP3c), on the inbound demo
-    const ex = await newPage(inbound);
-    out.external_prepare = ex.prepare;
-    for (const [width, theme] of CASES) {
-      await setCase(ex.page, width, theme);
-      out.external_cases.push(await measureExternal(ex.page, width, { shots: SHOTS, tag: `${theme}-${width}-` }));
+    if (runs("external")) {
+      // the External scope (WP3c), on the inbound demo
+      const ex = await newPage(inbound);
+      out.external_prepare = ex.prepare;
+      for (const [width, theme] of CASES) {
+        await setCase(ex.page, width, theme);
+        out.external_cases.push(await measureExternal(ex.page, width, { shots: SHOTS, tag: `${theme}-${width}-` }));
+      }
+      await ex.ctx.close();
     }
-    await ex.ctx.close();
-    // threat intel (WP8), on a raw-log run with the typed list
-    const ri = await newPage(files, (page) => prepareRaw(page, files, raw));
-    out.intel_prepare = ri.prepare;
-    for (const [width, theme] of CASES) {
-      await setCase(ri.page, width, theme);
-      out.intel_cases.push(await measureIntel(ri.page, width, { shots: SHOTS, tag: `${theme}-${width}-` }));
+    if (runs("intel")) {
+      // threat intel (WP8), on a raw-log run with the typed list
+      const ri = await newPage(files, (page) => prepareRaw(page, files, raw));
+      out.intel_prepare = ri.prepare;
+      for (const [width, theme] of CASES) {
+        await setCase(ri.page, width, theme);
+        out.intel_cases.push(await measureIntel(ri.page, width, { shots: SHOTS, tag: `${theme}-${width}-` }));
+      }
+      await ri.ctx.close();
     }
-    await ri.ctx.close();
+    if (runs("noflag")) {
+      // a run with no flagged session (WP11), on the demo with thresholds that no session crosses
+      const nf = await newPage(files, (page) => prepareNoFlag(page, files));
+      out.noflag_prepare = nf.prepare;
+      for (const [width, theme] of CASES) {
+        await setCase(nf.page, width, theme);
+        out.noflag_cases.push(await measureNoFlag(nf.page, width, { shots: SHOTS, tag: `${theme}-${width}-` }));
+      }
+      await nf.ctx.close();
+    }
   } catch (e) {
     out.error = String(e.stack || e).slice(0, 2000);
   } finally {
@@ -1180,8 +1639,10 @@ async function main() {
     fs.rmSync(plantDir, { recursive: true, force: true });
   }
   out.page_errors = errors;
-  out.pass = !out.error && !errors.length && !!out.history_seeded && out.cases.length === 3 && out.cases.every((c) => c.pass && c.campaigns_days)
-    && out.external_cases.length === 3 && out.external_cases.every((c) => c.pass) && out.intel_cases.length === 3 && out.intel_cases.every((c) => c.pass);
+  const whole = (list) => list.length === 3 && list.every((c) => c.pass);
+  out.pass = !out.error && !errors.length
+    && (!runs("main") || (!!out.history_seeded && whole(out.cases) && out.cases.every((c) => c.campaigns_days)))
+    && (!runs("external") || whole(out.external_cases)) && (!runs("intel") || whole(out.intel_cases)) && (!runs("noflag") || whole(out.noflag_cases));
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(out, null, 1));
   for (const c of out.cases) {
     const h = c.histograms.map((x) => `${x.min_nonempty_px ?? "-"} px`).join("/");
@@ -1211,15 +1672,26 @@ async function main() {
       + `graph: ${c.intel_graph?.listed?.length ?? 0} listed node(s) (${(c.intel_graph?.listed || []).join(", ")}), ring ${c.intel_graph?.ring_px ?? 0} px, legend ${c.intel_graph?.legend ? "yes" : "no"}`);
     for (const f of c.failures) console.log(`      ${f}`);
   }
+  for (const c of out.noflag_cases) {
+    const n = c.noflag || {};
+    console.log(`${c.pass ? "pass" : "FAIL"}  ${c.theme} ${c.width} px  no-flag run: ${n.anomalies ?? "-"} anomalies; ${n.pattern_rows ?? 0} patterns listed (Flagged ${[...new Set(n.flagged_cells || [])].join("/")}), `
+      + `${n.not_flagged ?? 0} not-flagged matches; Campaigns: ${JSON.stringify(n.campaigns_run)}${n.campaigns_days ? ` / ${JSON.stringify(n.campaigns_days)}` : ""}; `
+      + `Threat IPs: ${JSON.stringify(n.threats_empty)}, ${JSON.stringify(n.show_all)} -> ${n.rows_all ?? 0} rows (${(n.flagged_rows || []).length} not "not flagged"); `
+      + `${(c.tables || []).map((x) => `${x.name} ${x.table?.scrollWidth}/${x.table?.clientWidth} px${x.table?.hint?.shown ? " (hint)" : ""}`).join(", ")}; `
+      + `tiles: Overview ${c.overview_tiles?.per_row?.join("+") ?? "-"}, Threat IPs ${c.threat_tiles?.per_row?.join("+") ?? "-"}`);
+    for (const f of c.failures) console.log(`      ${f}`);
+  }
   if (out.error) console.log(`      could not check: ${out.error.split("\n")[0]}`);
   if (errors.length) console.log(`      page errors: ${errors.join("; ")}`);
-  if (!out.history_seeded) console.log("      the campaign history could not be seeded (no database holding the run)");
-  console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies, Patterns, Campaigns (This run, Across days) and Threat IPs tables, Campaigns timelines, Threat IPs tiles, panel and chart texts, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases; `
-    + `Threat IPs External scope ${out.external_cases.filter((c) => c.pass).length} of 3 cases; threat intel (raw logs) ${out.intel_cases.filter((c) => c.pass).length} of 3 cases `
-    + `(fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
+  if (runs("main") && !out.history_seeded) console.log("      the campaign history could not be seeded (no database holding the run)");
+  const tally = (name, list, step) => (runs(step) ? `${name} ${list.filter((c) => c.pass).length} of 3 cases` : `${name} not run`);
+  console.log(`${out.pass ? "pass" : "FAIL"}: ${tally("every tab (Overview tiles, Data & baseline, Vector DB, Embedding map, Anomalies, Patterns, Campaigns (This run, Across days), Threat IPs, Destinations (src: filter and all), Settings, Network graph: tables, tiles, panels, chart texts, bars, fields and labels)", out.cases, "main")}; `
+    + `${tally("Threat IPs External scope", out.external_cases, "external")}; ${tally("threat intel (raw logs)", out.intel_cases, "intel")}; ${tally("a run with no flagged session", out.noflag_cases, "noflag")} `
+    + `(fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)}${ONLY.length < STEPS.length ? `; only ${ONLY.join(", ")}` : ""})`);
   process.exit(out.error ? 2 : out.pass ? 0 : 1);
 }
 
 module.exports = { patchBundle, stored, seedHistory, DAYS_TABLES, DAYS_CHARTS, histograms, timeline, tableAt, anomaliesTable, PATTERN_TABLES, CAMPAIGN_TABLES, CAMPAIGN_CHARTS, THREAT_TABLES, THREAT_CHARTS, threatTiles, panelBox, chartTexts, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions,
-  EXTERNAL_COLUMNS, externalScope, measureExternal, inboundSessions, HIST, MIN_BAR, prepareRaw, intelCells, measureIntel, plantedLog, INTEL_TYPED };
+  EXTERNAL_COLUMNS, externalScope, measureExternal, inboundSessions, HIST, MIN_BAR, prepareRaw, intelCells, measureIntel, plantedLog, INTEL_TYPED,
+  tilesAt, overviewTiles, OVERVIEW_TILES, tablesShown, barSizes, BAR_CHARTS, openDestinations, prepareNoFlag, measureNoFlag, NOFLAG_SETTINGS, makeShot, settle, tab };
 if (require.main === module) main();

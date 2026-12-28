@@ -3911,6 +3911,48 @@ const shiftedRun = (run, days, tag) => {
 };
 const sidsOf = (run) => run.campaigns.entries.map((e) => e.sid);
 
+// a second tab's whole Analyse, run just before this tab's live run is switched in (after its arrays and documents are
+// written): `race` is called once, at the next compare-and-swap of the live collection's manifest
+class LiveRaceBackend extends CopyingBackend {
+  constructor() { super(); this.race = null; }
+  async cas(key, ...rest) {
+    const race = key === "collection:live" ? this.race : null;
+    if (race) { this.race = null; await race(); }
+    return super.cas(key, ...rest);
+  }
+}
+
+test("two tabs that press Analyse at the same moment: neither is refused, the run stored last is kept whole (last writer wins), the history holds it (review WP11-F4)", async () => {
+  const backend = new LiveRaceBackend();
+  const openDb = async () => new VectorDB(backend);
+  const { host: A, D } = await demoRun("two-analyse", openDb);
+  const B = new EngineHost(() => {}, { openDb });
+  await B.call("init", { dbName: "two-analyse" });
+  await B.call("loadFiles", { purpose: "live", files: [file(`${D}/live.log`)] });
+  await A.call("loadFiles", { purpose: "live", files: [file(`${D}/live.log`)] });
+  // both start from the same stored run; B's Analyse ends while A writes its run
+  let runB = null;
+  backend.race = async () => { runB = (await B.call("detect", {})).run; };
+  const { run: runA } = await A.call("detect", {});
+  assert.ok(runB && runA.anomalies.length === runB.anomalies.length && runA.anomalies.length > 0);
+  // A's run is the one stored (its manifest, its run value), and a fresh tab reads it whole: every session has its document
+  const stored = await backend.get("kv", "collection:live");
+  assert.equal(stored.gen, A.db.tokens.get("live"));
+  assert.notEqual(stored.gen, B.db.tokens.get("live"));
+  assert.equal((await A.db.getValue("run")).at, runA.at);
+  assert.equal((await A.db.getValue("run_intel")).at, runA.at);
+  const C = new EngineHost(() => {}, { openDb });
+  await C.call("init", { dbName: "two-analyse" });
+  assert.equal(C.run.at, runA.at);
+  const docs = await C.db.getDocs("live", runA.results.map((r) => r.session_id));
+  assert.equal(docs.filter(Boolean).length, runA.results.length);
+  // only A's arrays are left (B's copy, which A replaced, is deleted as any replaced copy is)
+  assert.deepEqual([...new Set((await backend.keys("blobs", "live/")).map((k) => k.split("/")[1]))], [stored.gen]);
+  // the campaign history holds the stored run (the same sessions again: one run row, its flagged sessions once)
+  const h = await A.db.getValue(HISTORY_KEY);
+  assert.deepEqual([h.runs.length, h.entries.length], [1, runA.campaigns.entries.length]);
+});
+
 test("campaign history: detect writes the run's flagged sessions; two tabs writing at once lose none; each run is held once", async () => {
   const backend = new CopyingBackend();
   const openDb = async () => new VectorDB(backend);

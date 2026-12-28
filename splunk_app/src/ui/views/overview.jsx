@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState } from "preact/hooks";
+import { useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card, Tile, Empty, DataTable, Seg, TypeBadges } from "../components.jsx";
 import { Chart, timelineOption, histogramOption, rankedBarsOption, heatmapOption } from "../charts.jsx";
@@ -14,13 +14,29 @@ const VALIDATION_SUB = "Your dispositions for this run's anomalies, stored in th
 
 /**
  * The Campaigns tile (spec 2.7, WP4): the run's campaigns that are not cluster-only (a cluster-only one is the CLUSTER
- * groups tile's group again), the cluster-only ones in the note; "–" and the reason for a run made before 0.5.0.
+ * groups tile's group again), the cluster-only ones in the note, then the campaign history's part (historyNote); "–" and
+ * the reason for a run made before 0.5.0.
  */
-export function campaignTile(run) {
+export function campaignTile(run, history = null) {
   const list = Array.isArray(run?.campaigns?.campaigns) ? run.campaigns.campaigns : null;
   if (!list) return { value: "–", note: reasonText(runAge(run) || "before_050") };
   const clusterOnly = list.filter((c) => c?.cluster_only === true).length;
-  return { value: fmtNum(list.length - clusterOnly), note: clusterOnly ? `+${fmtNum(clusterOnly)} cluster only` : "in this run" };
+  return { value: fmtNum(list.length - clusterOnly),
+           note: [clusterOnly ? `+${fmtNum(clusterOnly)} cluster only` : "in this run", historyNote(history)].filter(Boolean).join(" · ") };
+}
+
+/**
+ * The campaign history's part of the Campaigns tile's note (spec 2.7; review WP11-F3): "{k} across {d} days in history"
+ * (k: the campaigns across days that the Campaigns tab lists by default, not cluster-only; d: the days held), "history
+ * empty", or "history off"; none while it is not read (or a newer version wrote it: the Campaigns tab says so).
+ * `history`: the Campaigns RPC's summary `history` ({on, days, campaigns, newer}), or {on: false}.
+ */
+export function historyNote(history) {
+  if (!history || typeof history !== "object") return null;
+  if (history.on === false) return "history off";
+  if (history.newer || !Number.isFinite(history.campaigns) || !Number.isFinite(history.days)) return null;
+  if (!history.days) return "history empty";
+  return `${fmtNum(history.campaigns)} across ${fmtNum(history.days)} day${history.days === 1 ? "" : "s"} in history`;
 }
 
 /**
@@ -62,9 +78,21 @@ function ValidationTable({ name, rows }) {
 }
 
 export function OverviewView() {
-  const { status, run, dispositions, openSession, showGraph, showSource, showThreats, setTab } = useContext(Ctx);
+  const { engine, status, run, dispositions, openSession, showGraph, showSource, showThreats, setTab } = useContext(Ctx);
   const [hostMetric, setHostMetric] = useState("anomalies");
   const [showTable, setShowTable] = useState(false);
+  // the Campaigns tile's history part (spec 2.7): the campaign history read by the Campaigns RPC (its summary) once the
+  // Overview shows a run, never at init (spec 3.15.1); "history off" needs no read
+  const historyOn = status?.settings?.campaignHistory !== false;
+  const [history, setHistory] = useState(null);
+  useEffect(() => {
+    setHistory(null);
+    if (!run || !historyOn) return undefined;
+    let alive = true;
+    engine.call("campaigns", { scope: "days", summary: true })
+      .then((d) => { if (alive) setHistory(d?.history || null); }, () => { if (alive) setHistory(null); }); // (the note leaves it out)
+    return () => { alive = false; };
+  }, [run?.at, historyOn, status?.cfg]);
 
   const derived = useMemo(() => {
     if (!run) return null;
@@ -150,7 +178,7 @@ export function OverviewView() {
             : <Tile label="Threat intel" value={it.value} note={it.note} title="Source IPs with a permitted contact to a listed address: open Threat IPs, Show Intel"
                     onClick={it.value === "–" || !showThreats ? undefined : () => showThreats({ show: "intel" })} />;
         })()}
-        <Tile label="Campaigns" {...campaignTile(run)} title="Flagged sessions of this run linked into campaigns: open the Campaigns tab" onClick={() => setTab("campaigns")} />
+        <Tile label="Campaigns" {...campaignTile(run, historyOn ? history : { on: false })} title="Flagged sessions of this run linked into campaigns: open the Campaigns tab" onClick={() => setTab("campaigns")} />
         <Tile label="Baseline" value={fmtNum(status.baseline.sessions)} note={`${fmtNum(status.baseline.hosts)} source IP profiles${s.learned ? ` · +${s.learned} learned` : ""}`} />
       </div>
 

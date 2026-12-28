@@ -297,14 +297,12 @@
    "id": "INT-003",
    "title": "Contact with an address in a Splunk lookup",
    "kind": "intel",
-   "coverage": "partly",
+   "coverage": "not covered",
    "signal": null,
-   "rule": "threat-intel match",
-   "patterns": [
-    "listed_contact"
-   ],
+   "rule": null,
+   "patterns": [],
    "config": [],
-   "note": "Analysed sessions only; never flags."
+   "note": "Planned for 0.5.1: a Splunk lookup source (CSV, KV store or the Enterprise Security ip_intel preset). Not in 0.5.0."
   },
   {
    "id": "GAP-001",

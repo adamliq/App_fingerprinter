@@ -534,6 +534,11 @@ const hasClass = (el, cl) => (el.getAttribute?.("class") || "").split(/\s+/).inc
 const tableIn = (node, label) => find(node, (el) => el.localName === "table" && (el.getAttribute("aria-label") || "") === label);
 const bodyRows = (table) => findAll(table, (el) => el.localName === "tr" && el.parentNode?.localName === "tbody");
 const card = (root, title) => find(root, (el) => el.localName === "section" && find(el, (x) => x.localName === "h2")?.textContent.startsWith(title));
+/** The Overview's Campaigns tile: [value, note, element name]. */
+const campaignsTileOf = (root) => {
+  const tile = find(root, (el) => hasClass(el, "fp-tile") && find(el, (x) => hasClass(x, "label"))?.textContent === "Campaigns");
+  return [find(tile, (x) => hasClass(x, "value")).textContent, find(tile, (x) => hasClass(x, "note")).textContent, tile.localName];
+};
 
 /** The page (app.jsx) on a host, with the Campaigns, Overview and Threat IPs views as they are and placeholder charts. */
 async function appPage(host, hash) {
@@ -618,6 +623,40 @@ test("page: the Campaigns tab lists R1 in 9 columns, draws the timeline's three 
   } finally { page.close(); }
 });
 
+test("page: switching Across days ↔ This run shows \"Loading…\" until the new scope's answer comes, never the other scope's campaigns under its title (review WP11-F2)", LIMIT, async () => {
+  const { host } = demo;
+  // the engine's answer for one scope held back until the test releases it (Splunk Web: 20-60 ms)
+  const held = { scope: null, release: null };
+  host.call = async function (method, args = {}) {
+    if (method === "campaigns" && args.scope === held.scope) await new Promise((done) => { held.release = done; });
+    return EngineHost.prototype.call.call(this, method, args);
+  };
+  const page = await appPage(host, "campaigns");
+  const keys = () => findAll(page.root, (el) => el.localName === "tr" && el.hasAttribute("data-row-key")).map((r) => r.getAttribute("data-row-key"));
+  const loading = () => !!find(page.root, (el) => el.getAttribute("role") === "status" && el.textContent === "Loading…");
+  try {
+    assert.ok(card(page.root, "Campaigns: across days"));
+    assert.deepEqual(keys(), ["K0001"]);
+    for (const [to, title, list, key] of [["run", "Campaigns: this run", "Campaigns in this run", "R1"], ["days", "Campaigns: across days", "Campaigns across days", "K0001"]]) {
+      held.scope = to;
+      await click(byText(page.root, "button", to === "run" ? "This run" : "Across days"));
+      await settle(12);
+      assert.ok(held.release, `the ${to} answer is held`);
+      // while it is held: no campaign of the other scope, no card or list of this scope, but "Loading…"
+      assert.deepEqual(keys(), [], `no row while the ${to} answer is held`);
+      assert.ok(!card(page.root, title) && !tableIn(page.root, list), `no ${title} card yet`);
+      assert.ok(loading(), "Loading…");
+      held.scope = null;
+      held.release();
+      held.release = null;
+      await settle(12);
+      assert.ok(card(page.root, title), title);
+      assert.deepEqual(bodyRows(tableIn(page.root, list)).map((r) => r.getAttribute("data-row-key")), [key]);
+      assert.ok(!loading());
+    }
+  } finally { page.close(); delete host.call; held.release?.(); }
+});
+
 test("page: a campaign of 40 source IPs shows 30 lanes and \"and 10 more source IPs\"; a run whose similarity links were skipped says so; the help line's words", LIMIT, async () => {
   const { host } = demo;
   const saved = host.run;
@@ -670,14 +709,22 @@ test("page: the session panel's Campaign line (Part of R1: ...) opens the campai
     await settle(12);
     assert.equal(page.selected(), "Campaigns");
     assert.ok(card(page.root, "Campaign R1"), "the campaign's detail opened");
-    // the Overview tile: R1 is not cluster-only
+    // the Overview tile: R1 is not cluster-only; the history (on by default) holds the demo's run: K0001 over 1 day (spec 2.7)
     await page.open("Overview");
-    const tile = find(page.root, (el) => hasClass(el, "fp-tile") && find(el, (x) => hasClass(x, "label"))?.textContent === "Campaigns");
-    assert.deepEqual([find(tile, (x) => hasClass(x, "value")).textContent, find(tile, (x) => hasClass(x, "note")).textContent, tile.localName], ["1", "in this run", "button"]);
-    await click(tile);
+    assert.deepEqual(campaignsTileOf(page.root), ["1", "in this run · 1 across 1 day in history", "button"]);
+    await click(find(page.root, (el) => hasClass(el, "fp-tile") && find(el, (x) => hasClass(x, "label"))?.textContent === "Campaigns"));
     await settle(8);
     assert.equal(page.selected(), "Campaigns");
   } finally { page.close(); }
+  // the history off: "history off", and the Overview reads no history for it
+  await host.call("setConfig", { settings: { campaignHistory: false } });
+  const calls = [];
+  host.call = async function (method, args = {}) { calls.push(`${method}${args?.summary ? " summary" : ""}`); return EngineHost.prototype.call.call(this, method, args); };
+  const off = await appPage(host, "overview");
+  try {
+    assert.deepEqual(campaignsTileOf(off.root), ["1", "in this run · history off", "button"]);
+    assert.ok(!calls.includes("campaigns summary"), calls.join());
+  } finally { off.close(); delete host.call; await host.call("setConfig", { settings: { campaignHistory: true } }); }
   // a session not in a campaign: no line
   const other = run.anomalies.find((a) => !a.campaign);
   const page2 = await appPage(host, "anomalies");
@@ -688,7 +735,7 @@ test("page: the session panel's Campaign line (Part of R1: ...) opens the campai
   } finally { page2.close(); }
 });
 
-test("Overview tile: only campaigns that are not cluster-only are counted (the cluster-only ones in the note); a run made before 0.5.0 shows –", LIMIT, async () => {
+test("Overview tile: only campaigns that are not cluster-only are counted (the cluster-only ones in the note), then the history's part; a run made before 0.5.0 shows –", LIMIT, async () => {
   const ui = await loadUi({ "./views/overview.jsx": ["campaignTile"] }, { charts: "stub" });
   const camp = (id, clusterOnly) => ({ id, cluster_only: clusterOnly });
   const run = (list) => ({ format_version: 2, patterns: {}, campaigns: list && { v: 1, campaigns: list } });
@@ -696,6 +743,17 @@ test("Overview tile: only campaigns that are not cluster-only are counted (the c
   assert.deepEqual(ui.campaignTile(run([camp("R1", false), camp("R2", true), camp("R3", false)])), { value: "2", note: "+1 cluster only" });
   assert.deepEqual(ui.campaignTile(run([])), { value: "0", note: "in this run" });
   assert.equal(ui.campaignTile(run(null)).value, "–");
+  // the campaign history's part (spec 2.7; review WP11-F3): "{k} across {d} days in history", "history off", "history empty";
+  // none while not read (null) or for a history a newer version wrote
+  const two = run([camp("R1", false), camp("R2", true)]);
+  assert.deepEqual(ui.campaignTile(two, { on: true, days: 30, campaigns: 12, sessions: 80 }), { value: "1", note: "+1 cluster only · 12 across 30 days in history" });
+  assert.deepEqual(ui.campaignTile(run([camp("R1", false)]), { on: true, days: 1, campaigns: 1 }), { value: "1", note: "in this run · 1 across 1 day in history" });
+  assert.deepEqual(ui.campaignTile(run([]), { on: true, days: 2, campaigns: 0 }), { value: "0", note: "in this run · 0 across 2 days in history" });
+  assert.deepEqual(ui.campaignTile(run([]), { on: true, days: 0, campaigns: 0, sessions: 0 }), { value: "0", note: "in this run · history empty" });
+  assert.deepEqual(ui.campaignTile(two, { on: false }), { value: "1", note: "+1 cluster only · history off" });
+  assert.deepEqual(ui.campaignTile(two, { on: true, newer: true, days: 0 }), { value: "1", note: "+1 cluster only" });
+  assert.deepEqual(ui.campaignTile(two, { on: true, days: 3 }), { value: "1", note: "+1 cluster only" }); // (no count: not shown)
+  assert.deepEqual(ui.campaignTile(run(null), { on: false }), { value: "–", note: ui.campaignTile(run(null)).note }); // a run before 0.5.0: its reason only
 });
 
 // ------------------------------------------------------------------ across days (spec 2.4, 3.15; WP5)

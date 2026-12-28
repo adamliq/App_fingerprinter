@@ -2,8 +2,9 @@
 
 FortiPrint for Splunk brings the [fortiprint](../README.md) detector into Splunk Web with **no
 server-side components**. Splunk is only the data source: one SPL search summarises FortiGate
-traffic. Everything else runs in the analyst's browser tab, including the vector database and
-the graphs:
+traffic (plus, on a live load with threat intel on, one contacts search that finds the listed
+addresses in every flow). Everything else runs in the analyst's browser tab, including the
+vector database and the graphs:
 
 * sessionisation and fingerprinting
 * embedding
@@ -20,10 +21,12 @@ Splunk search head                       Browser tab (Splunk Web page)
 -----------------                        ------------------------------------------------------
 `fortiprint_traffic` (macro)             page (Preact)               module Web Worker
   -> SPL: sessionise + aggregate  --->   Overview  Anomalies        EngineHost
-     one row per                         Network graph (sigma.js)     rows -> SessionAgg
-     (session, peer, service)            Embedding map (ECharts)      fingerprint + embed (2048-d)
-  REST v2 jobs via Splunk Web proxy      Vector DB  Data  Settings    sparse vector DB  <-> IndexedDB
-  json_cols, 50k rows per page                     ^   RPC  |          detect / tune / layouts
+     one row per                         Patterns  Campaigns          rows -> SessionAgg
+     (session, peer, service)            Threat IPs  Destinations     fingerprint + embed (2048-d)
+  REST v2 jobs via Splunk Web proxy      Network graph (sigma.js)     sparse vector DB  <-> IndexedDB
+  json_cols, 50k rows per page           Embedding map (ECharts)      detect / tune / layouts
+  + one contacts search per live load    Vector DB  Data  Settings    triage, threat intel, campaigns,
+    (threat intel on)                              ^   RPC  |         Threat IPs rollup
                                                    +--------+
 ```
 
@@ -54,6 +57,15 @@ Splunk search head                       Browser tab (Splunk Web page)
      signals, nearest baseline sessions, connections and a drill-down to the raw events in
      Search, with dispositions (true positive, false positive, expected, unknown) and *accept
      as normal*.
+   * **Patterns** (0.5.0): the attack-type patterns of every analysed session (a match in a
+     session that was not flagged is listed, never flagged) and the catalogue of what
+     FortiPrint looks for and what traffic logs cannot show.
+   * **Campaigns** (0.5.0): flagged sessions that belong together, in the run and across days
+     from a campaign history kept in this browser. Display only.
+   * **Threat IPs** (0.5.0): one row per analysed source IP with its level, patterns, threat
+     intel, flows and class against the baseline, with tiles, charts and a panel per source IP.
+     Threat intel matches the built-in CISA ARTEX IP indicators and the analyst's own list; a
+     listing never flags a session.
    * **Destinations:** destinations and services contacted by many source IPs in the run, and
      by flagged ones.
    * **Network graph:** WebGL graph of Host → Session → Peer.
@@ -196,6 +208,15 @@ Files work as well as Splunk searches:
   signed-in user through Splunk Web's own REST proxy with the user's CSRF token. The
   fingerprints contain internal IPs, so treat exported bundles and copied LLM prompts as
   sensitive.
+* **Campaign history (0.5.0).** With *Settings → Campaigns → Keep a campaign history in this
+  browser* on, the flagged sessions of each analysis are kept in the same database
+  (`fortiprint:<user>`, value `campaign_history`). It is not carried in bundles, so another
+  browser starts with an empty history.
+* **Threat-intel indicators (0.5.0).** The analyst's indicators and ignore list are kept with
+  the settings. A live Splunk load writes the built-in list and the analyst's indicators into
+  its contacts search, so they appear in the user's Splunk search history and in the `_audit`
+  index; the contact rows it returns are stored with the run. No listed address is contacted
+  and no list is fetched.
 * **Imported bundles are untrusted input.** `decodeBundle` checks the vector and document
   layout; the settings merge takes known keys only, and the baseline info and tuning result
   are rebuilt from known, well-typed fields (`cleanBaselineInfo`, `cleanTune` in
@@ -225,26 +246,28 @@ npm run build -- --dev       # unminified with inline source maps
 npm run package              # build, then dist/fortiprint-<version>.spl (reproducible: see Releasing below)
 npm run check                # heuristic AppInspect-style checks of dist/fortiprint-<version>.spl (app.conf's version)
 npm run check:ui             # the Settings tab's dot and name in headless Chromium, on the built page (needs Playwright)
-npm run check:layout         # histogram bars, the Anomalies table's width, Settings hints and chart and graph labels in headless Chromium at 1600 and 1280 px (needs Playwright)
+npm run check:layout         # the 0.4.1 display checks (histogram bars, the Anomalies table's width, Settings hints, chart and graph labels) plus the 0.5.0 tabs, threat intel and every tab, in headless Chromium at 1600 and 1280 px and dark at 1600 px (needs Playwright)
 ```
 
 At 0.4.0, `npm test` runs 233 tests in 9 files and `python3 -m pytest -q` in the repository root
 runs 141; all pass. At 0.4.1, `npm test` runs 255 tests in 10 files (the new
 `test/display.test.mjs` holds the histogram, timeline, label-placement and scroll-hint checks) and
-pytest still runs 141; all pass. Some test comments and section headers name the internal review round or
-audit item a test came from (for example "fix round 040d", "the 040h review's F3", "040g audit
-A3"); those reviews are not part of this repository, and each test's name and comments say what
-it checks.
+pytest still runs 141; all pass. At 0.5.0, `npm test` runs 477 tests in 16 files and
+`python3 -m pytest -q` runs 321; all pass. Some test comments and section headers name the
+internal review round or audit item a test came from (for example "fix round 040d", "the 040h
+review's F3", "040g audit A3"); those reviews are not part of this repository, and each test's
+name and comments say what it checks.
 
 | Path | What it is |
 |---|---|
-| `src/engine/` | JavaScript port of the Python engine: parse, sessionise, aggregate, profiles, fingerprint, hashing embedder, detect, tune, triage (`analyst.js`). `tests/test_js_parity.py` in the repository root keeps it identical to Python. |
+| `src/engine/` | JavaScript port of the Python engine: parse, sessionise, aggregate, profiles, fingerprint, hashing embedder, detect, tune, triage (`analyst.js`). `tests/test_js_parity.py` in the repository root keeps it identical to Python. 0.5.0 adds `intel.js` (threat-intel matching, the common rule, the range guard), `intel_table.js` (the built-in CISA table, encoded), `campaigns.js` (campaign links and history) and `generated/` (the catalogue's byte copy and the compiled CISA table). |
 | `src/vdb/` | The vector database. `sparse.js` holds the CSR store, inverted index, exact cosine search with filters, upsert, soft delete, compact and leave-one-out stats. `storage.js` is the IndexedDB/memory backend. `db.js` handles collections and generation-based chunked saves. |
-| `src/splunk/` | `spl.js` generates the SPL from the engine config. `rest.js` is the REST v2 job client. `rows.js` turns json_cols rows into SessionAggs. |
-| `src/worker/` | `host.js` (EngineHost: every operation the UI calls), `graph.js` (graph data plus ForceAtlas2), `project.js` (PCA, and UMAP seeded with exact kNN from the vector DB), `formats.js` (.fpvdb bundles, .npy, sessions JSON), `entry.js` (worker shell). |
+| `src/splunk/` | `spl.js` generates the SPL from the engine config. `rest.js` is the REST v2 job client. `rows.js` turns json_cols rows into SessionAggs. `intel_spl.js` (0.5.0) builds the contacts search. |
+| `src/worker/` | `host.js` (EngineHost: every operation the UI calls), `graph.js` (graph data plus ForceAtlas2), `project.js` (PCA, and UMAP seeded with exact kNN from the vector DB), `formats.js` (.fpvdb bundles, .npy, sessions JSON), `entry.js` (worker shell), `threats.js` (0.5.0: the *Threat IPs* rollup, tiles, series and tables). |
 | `src/ui/` | Preact UI: `main.jsx` entry, `app.jsx` shell, `charts.jsx` (ECharts builders), `presshold.js` (holds an answer back while a press is under way; tested in `test/presshold.test.mjs`), `busy.js` (one long engine operation at a time: the engine's quick calls, and what the page says while one runs; `app.jsx` knows each long call while the engine runs it, runOp's and those made outside it, refuses another asked for meanwhile, and the Network graph and Embedding map wait with `components.jsx` useViewOp; once the engine says a Splunk search, a baseline build or detection has reached its last step, which Cancel does not stop (`host.js` lastStep: the sessions' assembly, the saves), the progress box shows "Finishing: too late to cancel" in place of Cancel, and a Cancel pressed too late is answered), `views/*`. |
 | `fortiprint/` | The Splunk app: config, views and nav, the `fortiprint_traffic` and `fortiprint_dm_filter` macros, and the built bundles. |
 | `package.mjs` | Packages `fortiprint/` as `dist/fortiprint-<version>.spl`. It checks that `[install] build` follows the version (major × 10000 + minor × 100 + patch), so every release changes Splunk Web's static-file cache key. Every entry is dated by `SOURCE_DATE_EPOCH`, else by the last commit that touched `fortiprint/`; without `SOURCE_DATE_EPOCH` it refuses a `fortiprint/` with uncommitted changes, and it prints the time it used. |
+| `tools/parity_dump.mjs` | Runs the JavaScript engine on test inputs and writes its outputs for the Python tests that compare the two engines (`tests/test_js_parity.py`, `test_projection.py`, `test_campaigns.py`). 0.5.0 adds `--patterns` (the worker's run on the demo day and a generated day), `--intel` (a run's threat intel), and `--campaigns` and `--history` (the campaign vectors; DESIGN.md section 7). |
 | `tools/check_package.mjs` | `npm run check`: heuristic, AppInspect-style checks of the packaged `.spl` (layout, permissions, `app.conf` and `default.meta` rules, XML, icons, risky JavaScript patterns). It does not replace AppInspect, which has not been run on this package. |
 | `tools/ui_dot_check.cjs` | `npm run check:ui [pages folder]`: the Settings tab's "unsaved changes" dot as headless Chromium draws it, which the rendered tests cannot see (they read the style sheet's rules, not paint). It builds nothing: it serves the built page (default `fortiprint/appserver/static/pages`, after `npm run build`) on 127.0.0.1, edits *Minimum flows* without saving, opens *Overview*, and checks in the light and dark themes at 1480 and 760 px that the dot has a box, sits beside the word, is what the browser finds at its centre, has at least 20 pixels and its centre pixel in the theme's accent colour, and that the tab's accessible name is "Settings (unsaved changes)" ("Settings" with nothing edited). Exit 0 when all pass, 1 when one fails, 2 when it cannot run; `--json <file>` and `--shots <folder>` keep the results and screenshots. It needs Playwright and its Chromium (`npm i -g playwright && npx playwright install chromium`), so it is not part of `npm test`, which needs node only; run it after changing the tab bar's styles or markup. |
 | `test/_watchdog.mjs` | Used by `test/forms.test.mjs`, whose tests each have a time limit, and tested in `test/watchdog.test.mjs`; it also registers the hooks that name each test to it. node:test's own timer does not keep the event loop alive, so a test that awaits a promise that never settles, with nothing else pending, would be cancelled together with every test after it, none failing by name: while a test or the file's before hooks run, the watchdog's heartbeat keeps the loop alive, so the limit fires, the test fails by name ("test timed out after 30000ms") and the next one runs. A test stuck in a loop of promises never lets a timer run, so neither its limit nor the file's end can stop it. A worker thread watches the file's heartbeat; after 10 s without one it names the test and, through the inspector, unmounts the pages the test rendered (`test/_dom.mjs` closePages), which ends a page's loop and fails the test; if the file still does not answer, or runs on 30 s after its last test, it ends the file's process. A hang therefore usually fails the named tests in about 75 s; sometimes the watchdog ends the file instead, naming the stuck test on stderr. Either way no process is left behind. |
@@ -632,10 +655,11 @@ single addresses read 84% as many events as the full live-day load (4,865,016 ag
     to keep runs short. The embedding map and the graph sample large sets.
   * **Beyond that,** narrow the macro to the networks you care about or shorten the baseline
     window.
-* **Not in 0.4.0.** The planned time-of-day token in the fingerprint was not done, nor the
-  plan's later phases: new fields from the SPL (connection outcomes, duration, packets,
-  device and VDOM scope, interfaces, NAT) and data beyond FortiGate traffic logs (IPS,
-  identity, assets). Baselines, bundles and Python states from 0.3.0 must be rebuilt
+* **Not in 0.5.0.** The Splunk lookup source (CSV, KV store) and the Enterprise Security
+  `ip_intel` preset are planned for 0.5.1. The planned time-of-day token in the fingerprint
+  was not done, nor the plan's later phases: new fields from the SPL (connection outcomes,
+  duration, packets, device and VDOM scope, interfaces, NAT) and data beyond FortiGate traffic
+  logs (IPS, identity, assets). Baselines, bundles and Python states from 0.3.0 must be rebuilt
   (fingerprint format 2). Signal texts shared with the Python tool still say *host*. A run
   loaded from files cut in different ways refuses *accept as normal* for all its sessions when
   any cut differs from the baseline's, as learning does.

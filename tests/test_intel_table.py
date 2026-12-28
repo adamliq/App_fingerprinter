@@ -302,4 +302,3 @@ def test_no_email_address_in_the_repository_except_the_vendored_rule():
         if n:
             counts[rel] = n
     assert counts == EMAIL_EXCEPTIONS
-

@@ -13,7 +13,8 @@ folder and in [`experiments/`](experiments/).
 **Which version was measured.** Sections 1 to 5 and 8 give FortiPrint 0.4.0 figures, measured
 on 2026-12-20 and 2026-12-25, next to the 0.3.0 figures they replace; each 0.4.0 figure names
 its results file. Section 9 (the threat-intel contacts search) gives 0.5.0 figures, measured on
-2026-12-28. Version 0.4.0 starts a session at midnight UTC for every source IP that never
+2026-12-28, and section 10 (pattern matches, *Threat IPs*, inbound traffic and campaigns) 0.5.0
+engine figures measured on 2026-12-27 and 2026-12-28. Version 0.4.0 starts a session at midnight UTC for every source IP that never
 goes 30 minutes quiet (*Session cap*, default 24 hours) and changes the fingerprint, so session
 and row counts, slice look-backs near midnight, detection times and flag rates changed. A
 baseline built with 0.3.0 must be rebuilt. Sections 6 and 7 (hundreds of millions of events,
@@ -1561,3 +1562,100 @@ than a file load of the same flows.
   cannot be narrowed: they are left out of the search, matched in analysed sessions only, and the
   coverage line says so. IPv4 addresses stay covered over the whole load (an IPv4 host has no
   IPv6 contacts); only IPv6 addresses read "not listed (analysed sessions)".
+
+## 10. Pattern matches, Threat IPs and campaigns (0.5.0)
+
+Measured on 2026-12-27 and 2026-12-28 in the engines only (node for the browser engine, the
+Python CLI, Chromium for IndexedDB), with the sessions of the stress days of sections 3 and 4:
+baseline 2026-11-02 to 06, live day 2026-11-07, thresholds from *Auto-tune* applied, no
+learning. 0.5.0 flags the same sessions as 0.4.1: none of this changes detection.
+
+### Pattern matches for every session
+
+| Live day | Sessions | Flagged | Flagged without a pattern | Not-flagged pattern matches | Pattern step, JS | Pattern step, Python |
+|---|---|---|---|---|---|---|
+| 2,500 hosts | 3,770 | 19 | 8 | 113 sessions, all *new management-service access* | 2.1 ms (median) | 2.4 ms |
+| 20,000 hosts | 42,549 | 100 | 91 | 1,315 sessions from 1,233 source IPs, all *new management-service access* | 16.65 ms (median; 20.3 ms in an earlier run) | 32.88 ms |
+
+So flagged sessions without a pattern were 8 of 19 and 91 of 100: they were flagged for being
+unusual or clustered, not for an attack-type pattern. Every not-flagged match on these days is
+the routine pattern (a known source IP's first permitted admin or database port), which is why
+*Threat IPs* does not lead with it. Both engines gave the same pattern keys for every session,
+the same not-flagged list and the same summary.
+
+### Threat IPs rollup
+
+The per-source rollup is built once per run in the worker; a cold call (cache dropped, garbage
+collected) gives the tiles, the charts and the first page of the default view (*Flagged or
+intel*: 19 and 100 rows).
+
+| Live day | Source IPs | Anomalies | Tiles + first page, cold (median / max of 5) | Worker heap growth | `source_baseline` stored with the run |
+|---|---|---|---|---|---|
+| 2,500 hosts | 2,194 | 19 | 55 ms / 94 ms | 0.7–3.2 MB | 83,513 bytes |
+| 20,000 hosts | 17,464 | 100 | 635 ms / 811 ms | 22–24.5 MB | 682,246 bytes |
+
+Warm calls on the 20,000-host day: the first page 9 ms, a sort 18–42 ms, a CIDR search 27 ms,
+the listed and rare addresses 114 ms, and a CSV of all 17,464 rows 302 ms.
+
+### Inbound traffic (`--inbound`, Sources: all)
+
+`node stress/gen.mjs … --inbound` adds traffic from external source IPs: clients of a published
+service on the baseline days, and on the live day (with `--attacks`) two scanners, a
+brute-force-like burst, and returning and new clients. Without the option the output is byte
+for byte as before. The 2,500-host days were generated with it (69–76 s a day with
+sessionizing) and sessionized with *Sources: all*:
+
+* Baseline 18,888 sessions; live 3,776 sessions from 2,200 source IPs, 6 of them external.
+* Build 3.57 s, tune 2.60 s, detect 2.14 s; worker heap about 250 MB, RSS about 480 MB.
+* 23 anomalies: 20 internal and 3 external. The two scanners are *suspected horizontal
+  scanning* (5/10). The burst matches no pattern, so it is *unknown* (0) and the *Likely or
+  suspected with blocked flows* tile leaves it out, although its row shows 10 permitted flows
+  after a block.
+* Tiles and first page, cold (median / max of 5): All 47.7 / 82 ms, Internal 39.1 / 48.9 ms,
+  External 44.9 / 52.8 ms.
+* With a baseline of internal source IPs only, the 3 benign external clients are flagged
+  OUTLIER (*new host*, unknown) and read *outside the baseline's scope* on *Threat IPs*.
+
+On the demo data (`fortiprint synth --inbound`, Sources all for baseline and live): 96 live
+sessions, 50 internal and 6 external rows, 9 anomalies (the 6 internal ones of the demo and the
+3 external ones above), tiles and first page in 1–7 ms.
+
+### Campaigns in a run
+
+| Live day | Flagged | Campaigns | Detect (whole) | Campaigns JSON |
+|---|---|---|---|---|
+| Demo | 6 | R1: the 4 CLUSTER hosts (same CLUSTER C1, shared beacon destination) | – | – |
+| 2,500 hosts | 19 | 3: R1 the botnet 10.20.1.85–88 (CLUSTER C1 and its shared external address); R2 cluster-only (C2); R3 C3, not cluster-only because its members carry the routine pattern | 2.5 s | 16.6 KB |
+| 20,000 hosts | 100 | 1: R1 the botnet, through its shared external address alone | 211.5 s (peak RSS 2.8 GB) | 36.6 KB |
+
+The similarity link compares every pair of flagged sessions with a pattern: 1,000 / 3,000 /
+6,000 of them took 96 ms / 701 ms / 3,080 ms in the browser engine and 0.48 s / 4.23 s (1,000 /
+3,000) in Python, so above 2,000 it is skipped for the run (`similar_skipped`). At the cap of
+2,000 the link took 327 ms in the browser engine and 1.91 s in Python.
+
+### Campaign history
+
+A multi-day test: 1,000 hosts, 2 million events a day, baseline 2026-11-02 to 06, live days 07 to
+10 (attacks on the same hosts on 07 and 08, rotated hosts with the same external addresses on
+09, none on 10), analysed one day at a time with the history on: 53 entries from 4 runs.
+
+* K0001 the botnet (8 source IPs, through its shared address and CLUSTER), K0002 the lateral
+  movement and K0003 the exfiltration (2 source IPs each, through shared addresses) span the
+  days. K0004, the admin scenario, links across days only through the same source IP and the
+  routine pattern; its rotated host joins only as a similar session (0.97).
+* No benign session joined an attack campaign.
+
+Cost at the cap and above it:
+
+| Entries | JSON | IndexedDB write (Chromium) | Link 100 new entries, JS | Link 100 new entries, Python | Relink without a run, JS |
+|---|---|---|---|---|---|
+| 10,000 | 8.75 MB | 107–112 ms | 408–492 ms | 1.29–1.37 s (3.2–3.6 s for 333 new) | 80 ms |
+| 20,000 | 17.49 MB | 215–231 ms | – | 3.0–3.3 s | – |
+
+The Python times at 20,000 set the cap at 10,000 entries in both engines. At the cap, the
+*Overview*'s Campaigns tile counts the history's campaigns on each visit after a run: 0.3–0.5 s
+of worker time, after the rest of the page is shown.
+
+**Not measured here:** real logs. The generator repeats the same attack every day, so the
+similarity threshold (0.95), the common-address rule and the campaign address guard are not
+tuned on real traffic, and *permitted flows after a block* has not been seen on real logs.
