@@ -7,4 +7,4 @@
 27.6 STAGE {"name":"load_baseline","s":26.94}
 35.1 PROBE {"name":"after_load","live_heap_mb":1947,"heap_total_mb":1966,"backing_store_mb":73,"peak_heap_used_mb_so_far":2719,"probe_ms":7460}
 ERROR page.evaluate: Target page, context or browser has been closed
-    at /tmp/claude-0/s/959209566631/scratchpad/scale/browser/chrome/chrome_run.cjs:50:28
+    at <workdir>/scale/browser/chrome/chrome_run.cjs:50:28

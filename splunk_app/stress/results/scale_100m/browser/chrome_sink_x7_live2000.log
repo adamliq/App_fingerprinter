@@ -9,5 +9,5 @@
 253.2 PROBE {"name":"build_peak","live_heap_mb":3748,"heap_total_mb":3945,"backing_store_mb":419,"peak_heap_used_mb_so_far":3828,"probe_ms":22108}
 286.8 PAGE CRASHED
 ERROR page.evaluate: Target crashed 
-    at /tmp/claude-0/s/959209566631/scratchpad/scale/browser/chrome/chrome_run.cjs:50:28
+    at <workdir>/scale/browser/chrome/chrome_run.cjs:50:28
 wall 287.1s exit 2

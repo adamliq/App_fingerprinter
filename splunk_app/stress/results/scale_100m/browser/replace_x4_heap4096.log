@@ -1,9 +1,9 @@
 probe start: {"live_heap_mb":6,"heap_total_mb":15,"array_buffers_mb":1,"rss_mb":51,"peak_heap_used_mb_so_far":7,"gc_ms":5}
-  /tmp/claude-0/s/959209566631/scratchpad/big/d02.json: 169312 sessions
-  /tmp/claude-0/s/959209566631/scratchpad/big/d03.json: 338032 sessions
-  /tmp/claude-0/s/959209566631/scratchpad/big/d04.json: 508052 sessions
-  /tmp/claude-0/s/959209566631/scratchpad/big/d05.json: 677620 sessions
-  /tmp/claude-0/s/959209566631/scratchpad/big/d06.json: 848252 sessions
+  <workdir>/big/d02.json: 169312 sessions
+  <workdir>/big/d03.json: 338032 sessions
+  <workdir>/big/d04.json: 508052 sessions
+  <workdir>/big/d05.json: 677620 sessions
+  <workdir>/big/d06.json: 848252 sessions
 load_baseline: 15.17s
 probe after_load: {"live_heap_mb":1665,"heap_total_mb":1730,"array_buffers_mb":1,"rss_mb":2039,"peak_heap_used_mb_so_far":1681,"gc_ms":746}
 probe build_peak_buildBaseline_2: {"live_heap_mb":3838,"heap_total_mb":4030,"array_buffers_mb":210,"rss_mb":4356,"peak_heap_used_mb_so_far":3912,"gc_ms":3036}

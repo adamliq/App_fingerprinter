@@ -1,5 +1,5 @@
 probe start: {"live_heap_mb":6,"heap_total_mb":15,"array_buffers_mb":1,"rss_mb":51,"peak_heap_used_mb_so_far":7,"gc_ms":6}
-  /tmp/claude-0/s/959209566631/scratchpad/big/d02.json: 84656 sessions
+  <workdir>/big/d02.json: 84656 sessions
 load_baseline: 1.54s
 probe after_load: {"live_heap_mb":234,"heap_total_mb":271,"array_buffers_mb":1,"rss_mb":343,"peak_heap_used_mb_so_far":362,"gc_ms":99}
 probe build_peak_buildBaseline_2: {"live_heap_mb":483,"heap_total_mb":834,"array_buffers_mb":46,"rss_mb":978,"peak_heap_used_mb_so_far":884,"gc_ms":439}

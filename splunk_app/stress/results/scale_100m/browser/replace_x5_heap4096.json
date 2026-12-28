@@ -5,10 +5,10 @@
   "out": "results/replace_x5_heap4096.json",
   "backend": "disk",
   "live": "2000",
-  "live-file": "/tmp/claude-0/s/959209566631/scratchpad/big/d07.json",
+  "live-file": "<workdir>/big/d07.json",
   "days": "02,03,04,05,06",
   "export": true,
-  "tmp": "/tmp/claude-0/s/959209566631/scratchpad/scale/browser/tmp"
+  "tmp": "<workdir>/scale/browser/tmp"
  },
  "node": "v22.23.5",
  "heap_limit_mb": 4144,
