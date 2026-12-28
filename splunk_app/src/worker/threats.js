@@ -195,6 +195,22 @@ function classifierOf(run, cfg) {
 }
 
 /**
+ * Where an address of the run was matched with the intel lists (spec 2.2 States): "whole_load" when the run's contacts
+ * (run.intel.contacts) are "ok" and no entry of the address's IP version was left out of a Splunk load's contacts search
+ * (contacts.left_out_v: not narrowable in its data source, or past the search's length cap; spec 3.4.1), else "analysed"
+ * (analysed sessions). An IPv4 address has IPv4 contacts only, so the IPv6 entries tstats cannot narrow leave it covered
+ * over the whole load. Without an address: the run's coverage (its status alone).
+ */
+export function contactsCoverage(intel, addr = null) {
+  const c = intel?.contacts;
+  if (c?.status !== "ok") return "analysed";
+  const vs = Array.isArray(c.left_out_v) ? c.left_out_v : [];
+  if (addr === null || !vs.length) return "whole_load";
+  const p = typeof addr === "string" ? parseIP(addr) : null;
+  return p && !vs.includes(p.v) ? "whole_load" : "analysed";
+}
+
+/**
  * The row a canonical hit address belongs to (spec 3.2.2: run.intel keeps addresses canonical, the sessions their
  * entities as logged, such as an upper-case or uncompressed IPv6 address): the entity of `entities` with that canonical
  * address (an entity logged canonically first, else the first seen), else the address itself (a contact-only peer, an
@@ -243,7 +259,7 @@ function intelOf(run, rowKey = (a) => a) {
   const sources = Array.isArray(intel?.sources) ? intel.sources : [];
   const on = sources.filter((s) => s && s.status !== "off");
   return { on: !!intel, anyOn: on.length > 0, answered: on.some((s) => s.status === "ok" || s.status === "partial"), per,
-           coverage: intel?.contacts?.status === "ok" ? "whole_load" : "analysed" };
+           coverage: contactsCoverage(intel) };
 }
 
 /**
@@ -288,7 +304,7 @@ export function threatRollup(run, aggs, cfg) {
     const x = intel.per.get(ip);
     if (!intel.on || !intel.answered) return { rank: -1, hits: 0, contacted: false, attempted_only: false, listed_source: false, coverage: null };
     return { rank: x ? x.rank : 0, hits: x ? x.hits.length : 0, contacted: !!x?.contacted, attempted_only: !!x && x.attempted && !x.contacted,
-             listed_source: !!x?.listed_source, coverage: intel.coverage };
+             listed_source: !!x?.listed_source, coverage: contactsCoverage(run?.intel, ip) };
   };
   const rows = [];
   let hasExternal = false;

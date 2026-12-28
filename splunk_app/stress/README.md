@@ -12,7 +12,8 @@ folder and in [`experiments/`](experiments/).
 
 **Which version was measured.** Sections 1 to 5 and 8 give FortiPrint 0.4.0 figures, measured
 on 2026-12-20 and 2026-12-25, next to the 0.3.0 figures they replace; each 0.4.0 figure names
-its results file. Version 0.4.0 starts a session at midnight UTC for every source IP that never
+its results file. Section 9 (the threat-intel contacts search) gives 0.5.0 figures, measured on
+2026-12-28. Version 0.4.0 starts a session at midnight UTC for every source IP that never
 goes 30 minutes quiet (*Session cap*, default 24 hours) and changes the fingerprint, so session
 and row counts, slice look-backs near midnight, detection times and flag rates changed. A
 baseline built with 0.3.0 must be rebuilt. Sections 6 and 7 (hundreds of millions of events,
@@ -1500,3 +1501,63 @@ the lookup uses the address parts a range fixes, so `10.20.0.0/20` and `10.20.0.
 FortiPrint cuts every load exactly with `cidrmatch` afterwards. For `tstats`, CIDR
 matching on accelerated summaries is reported to be unreliable across Splunk versions, so
 ranges become whole-octet wildcard prefixes (`10.20.1.*`), and IPv6 is not narrowed.
+
+## 9. The threat-intel contacts search (0.5.0)
+
+A live Splunk load runs one more job after its edge searches: the contacts search, which finds
+every flow of the loaded range to or from a listed address (the built-in list and your
+indicators), including flows of sessions too short to analyse. It is narrowed to the listed
+addresses and ranges like a source-IP filter (section 8), on both addresses. A sliced load's job
+covers the range widened by the slices' clock skew and cuts the flows' own time back to the
+range exactly.
+
+Measured on 2026-12-28 through Splunk's REST API on the otherwise idle test machine, with the
+search text the app builds, as admin and as a `user`-role account (`fpuser`). Each set of rows
+was compared with a reference search written separately: the base search with
+`(srcip=X OR dstip=X …)` for every searched entry, `stats … by srcip dstip dstport proto action
+logid type`, grouped into contacts in Python. The time range was the day, and each job was
+widened by the measured skew (1 s on both indexes).
+
+| Day | Entries | Search | admin | `fpuser` | Events read | Matching events | Rows |
+|---|---|---|---|---|---|---|---|
+| Stress, 2026-11-07 | 209 built-in + 4 typed | narrowed in the first command (37,840 bytes) | 12.92 s, then 3.14 s | 3.26 s, 3.32 s | 6,301 | 84 | 10 |
+| Stress, 2026-11-07 | the same | base search with a pipe, terms in a `\| search` after it (37,867 bytes) | 3.04 s, 3.07 s | 3.02 s | 6,301 | 84 | 10 |
+| Stress, 2026-11-07 | 209 built-in + 500 typed | narrowed in the first command (119,624 bytes) | 17.17 s, then 13.41 s | 13.10 s | 34,229 | 84 | 10 |
+| Demo, 2026-12-10 | 209 built-in + 5 typed | narrowed in the first command (38,146 bytes) | 1.65 s | 0.74 s | 23,593 | 2,693 | 304 |
+| Demo, 2026-12-10 | the same, source-IP filter of 1 address and a /30 | narrowed in the first command | 0.71 s | 0.72 s | 23,593 | 256 | 25 |
+
+Times are Splunk's run durations; where two are given, the same job ran twice, and the first
+run as admin was the slower one.
+The stress day's typed entries were 185.220.101.47, 45.153.160.2, 91.243.44.130 and
+185.220.101.0/24, plus 496 random global addresses in the 500-entry run. The demo day's were
+four addresses and 142.250.73.0/24.
+
+**The rows equal the reference** for every pair, in every run of the table and for both
+accounts: the same pairs and services, flows, blocked flows, bytes and first and last times.
+The 10 stress rows are the planted bots' and hosts' contacts (84 flows; a statistics log and a
+session-start log were left out, as in every load). The 304 demo rows are 47 contacts with listed addresses and 257 with addresses only
+in the listed range. With the source-IP filter, 25 rows remain, all from the filtered source
+IPs. A search without the outbound source condition returned 304 rows there, 279 more than the
+reference.
+
+**A pipe such as `| eval` in the base search did not slow it (measured):** Splunk's optimiser
+still applied the terms of the `| search` after it. Commands that stop the optimiser
+(`appendpipe`, transforming commands) make the search read every event of the range. 500 typed
+entries tripled the time: the lookup reads the candidate events of each value (34,229 against
+6,301 here).
+
+**Rows past a class's cap.** The search sorts each class by flows and then by the addresses as
+text (`str()`), as a file load does. Splunk's default sort orders IPv4 addresses numerically
+(198.51.100.9 before 198.51.100.10), so a class cut at its cap would otherwise keep other rows
+than a file load of the same flows.
+
+**Not measured here:**
+
+* Inbound contacts (a listed address as the source): neither index holds traffic from an
+  address outside the internal networks (0 events on the stress day). The unit tests cover them.
+* The data model and `tstats` sources: the CIM stand-in was removed from this Splunk. Their
+  contacts searches are unit-tested only. The data model is never narrowed and reads every event
+  of the range, like the source-IP filter on that source (section 8). With `tstats`, IPv6 entries
+  cannot be narrowed: they are left out of the search, matched in analysed sessions only, and the
+  coverage line says so. IPv4 addresses stay covered over the whole load (an IPv4 host has no
+  IPv6 contacts); only IPv6 addresses read "not listed (analysed sessions)".

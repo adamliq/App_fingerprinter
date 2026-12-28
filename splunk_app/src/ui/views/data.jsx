@@ -5,7 +5,7 @@ import { fmtNum, fmtTime, fmtWhen, fmtBytes, download } from "../format.js";
 import { csrfFromCookie } from "../../splunk/rest.js";
 import { parseHosts } from "../../splunk/spl.js";
 import { pressHold, attachPressHold } from "../presshold.js";
-import { cutPhrase, fileContactsLine, percentileRows, percentilesNote, futureText, capSuggestion, LEGACY_BASELINE, dataBlocks, blockedNote, thresholdsNotice,
+import { cutPhrase, fileContactsLine, splunkContactsLine, percentileRows, percentilesNote, futureText, capSuggestion, LEGACY_BASELINE, dataBlocks, blockedNote, thresholdsNotice,
   hostHint, KEEP_THRESHOLDS, KEEP_THRESHOLDS_HELP, RESCORE_HELP, applyBlock } from "../triage.js";
 import { appliedThresholds } from "../../engine/config.js";
 import { CAP_TUNE_MIN } from "../../engine/detect.js";
@@ -95,8 +95,9 @@ function DatasetSummary({ ds, live = false, intelOn = true }) {
   if (!ds) return null;
   const src = ds.source || {};
   // a live file load: listed addresses are matched over every parsed flow (spec 2.10), session files only in their sessions;
-  // nothing while every intel source is off in Settings
-  const intelLine = live ? fileContactsLine(src, intelOn) : null;
+  // a live Splunk load: what its contacts search found, or why it did not cover the whole range (WP9); nothing while every
+  // intel source is off in Settings
+  const intelLine = live ? fileContactsLine(src, intelOn) ?? splunkContactsLine(src, ds.contacts, intelOn) : null;
   return (
     <dl class="fp-kv" style={{ margin: "10px 0" }}>
       <dt>Loaded</dt><dd><b>{fmtNum(ds.sessions)}</b> sessions from <b>{fmtNum(ds.hosts)}</b> source IPs{ds.edges ? ` · ${fmtNum(ds.edges)} edges` : ""}</dd>

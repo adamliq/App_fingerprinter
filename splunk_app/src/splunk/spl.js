@@ -51,7 +51,8 @@
 
 import { parseIP, compressV6 } from "../engine/net.js";
 
-const q = (s) => `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+/** A string as an SPL string literal (double quotes; backslashes and quotes escaped). */
+export const q = (s) => `"${String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
 export function cidrExpr(field, nets) {
   if (!nets || !nets.length) return "false()";
@@ -152,8 +153,11 @@ export function hostPushdown(source, hosts, { oneSearch = null } = {}) {
   return blocked.length ? null : values;
 }
 
-// The pushed values, and the entries that cannot be pushed and that no pushed value's range covers.
-function pushPlan(source, hosts) {
+/**
+ * The pushed values, and the entries that cannot be pushed and that no pushed value's range covers (hostPushdown; the
+ * contacts search, intel_spl.js, narrows by the values and leaves the blocked entries out).
+ */
+export function pushPlan(source, hosts) {
   const out = hosts.map((h) => pushOne(source, h));
   const values = withoutCovered(out.filter((v) => v !== null)), ranges = values.map(pushedRange);
   const covered = (h) => { const r = pushedRange(h); return ranges.some((k) => coversRange(k, r)); };
@@ -348,7 +352,7 @@ export function buildSummaryCountSpl(opts = {}, summariesOnly = true) {
     + `from datamodel=${model}.${ds}${src.dmFilter ? ` where ${src.dmFilter}` : ""}`;
 }
 
-const PROTO_NAME = `case(proto==1,"icmp",proto==6,"tcp",proto==17,"udp",proto==47,"gre",proto==50,"esp",proto==58,"icmp6",proto==132,"sctp",true(),tostring(proto))`;
+export const PROTO_NAME = `case(proto==1,"icmp",proto==6,"tcp",proto==17,"udp",proto==47,"gre",proto==50,"esp",proto==58,"icmp6",proto==132,"sctp",true(),tostring(proto))`;
 // the data model's transport name (the Fortinet add-on's protocol lookup) back to FortiOS's protocol
 // number, so services are keyed exactly as on raw events
 const PROTO_NUM = `case(transport=="tcp",6,transport=="udp",17,transport=="icmp",1,in(transport,"ipv6-icmp","icmp6","icmpv6"),58,`
@@ -358,20 +362,29 @@ const PROTO_NUM = `case(transport=="tcp",6,transport=="udp",17,transport=="icmp"
 /**
  * The lines that turn the source's records into one row per flow with the
  * fields t src dst dport proto blocked sent rcvd dst_int (nothing else).
+ * Contacts mode (opts.contacts = {terms}, the contacts search of intel_spl.js):
+ * every source, whatever cfg.sources and hosts say (the search's tail picks the
+ * rows), no dst_int, and narrowed by `terms` (pushPlan values) on both the
+ * source and the destination: raw events in the base search's first command
+ * when it is one search command (oneSearch === true), else in a `| search`
+ * right after it (with no appendpipe in that search, Splunk's optimizer still
+ * merges it into the index scan); tstats in its where clause; the data model
+ * source never (it reads the whole range).
  */
-function flowLines(cfg, src, { hosts = null, tRange = null, oneSearch = null } = {}) {
+export function flowLines(cfg, src, { hosts = null, tRange = null, oneSearch = null, contacts = null } = {}) {
   const nets = cfg.internal_nets;
-  hosts = hosts?.length ? hosts : null;
-  // a host list names the sources itself, so it replaces "internal only"
-  const srcFilter = hosts ? ` AND (${hostsExpr("src", hosts)})` : cfg.sources === "internal" ? ` AND (${cidrExpr("src", nets)})` : "";
-  const push = hostPushdown(src.source, hosts, { oneSearch });
+  hosts = contacts ? null : hosts?.length ? hosts : null;
+  // a host list names the sources itself, so it replaces "internal only"; the contacts search keeps every source
+  const srcFilter = contacts ? "" : hosts ? ` AND (${hostsExpr("src", hosts)})` : cfg.sources === "internal" ? ` AND (${cidrExpr("src", nets)})` : "";
+  const push = contacts ? (src.source === "datamodel" || !contacts.terms?.length ? null : contacts.terms) : hostPushdown(src.source, hosts, { oneSearch });
   const terms = (fields) => (push ? `(${push.flatMap((v) => fields.map((f) => `${f}=${v}`)).join(" OR ")})` : "");
   const tCut = tRange ? [`| where t>=${Number(tRange[0])} AND t<${Number(tRange[1])}`] : [];
-  const keep = [`| fields t src dst dport proto blocked sent rcvd dst_int | fields - _*`];
+  const dstInt = contacts ? "" : " dst_int";
+  const keep = [`| fields t src dst dport proto blocked sent rcvd${dstInt} | fields - _*`];
   if (src.source === "tstats") {
     const [model, ds] = dataModelParts(src.dataModel);
     const f = (x) => `${ds}.${x}`;
-    const where = [src.dmFilter && (push ? `(${src.dmFilter})` : src.dmFilter), terms([f("src")])].filter(Boolean).join(" AND ");
+    const where = [src.dmFilter && (push ? `(${src.dmFilter})` : src.dmFilter), terms(contacts ? [f("src"), f("dest")] : [f("src")])].filter(Boolean).join(" AND ");
     // Group by the FortiOS session (device, session id, addresses, destination port, transport) AND the second; the eval/stats
     // below then merge each session's rows - statistics and start logs included - into one flow.
     // Rows without a session id ("~") are not merged across seconds, but tstats has grouped
@@ -393,20 +406,25 @@ function flowLines(cfg, src, { hosts = null, tRange = null, oneSearch = null } =
       `| eval dst=dest, dport=coalesce(tonumber(dest_port), 0), proto=${PROTO_NUM}, blocked=if(isnotnull(mvfind(fp_acts, "^blocked$")), 1, 0), `
         + `sent=coalesce(sent, 0)/fp_x, rcvd=coalesce(rcvd, 0)/fp_x`,
       `| where isnotnull(t) AND NOT in(src, "unknown", "~") AND NOT in(dst, "unknown", "~")${srcFilter}`,
-      `| eval dst_int=if(${cidrExpr("dst", nets)}, dst, null())`,
+      ...(contacts ? [] : [`| eval dst_int=if(${cidrExpr("dst", nets)}, dst, null())`]),
       ...tCut,
       ...keep,
     ];
   }
+  // the contacts search narrows on both addresses: first in the base search when it is one search command, else right after it
+  const both = ["srcip", "src_ip", "dstip", "dest_ip"];
+  const head = !contacts ? eventsHead(src, terms(["srcip", "src_ip"]))
+    : src.source === "raw" && push && oneSearch !== true ? [...eventsHead(src), `| search ${terms(both)}`]
+    : eventsHead(src, src.source === "raw" ? terms(both) : "");
   return [
-    ...eventsHead(src, terms(["srcip", "src_ip"])),
+    ...head,
     `| eval src=coalesce(srcip, src_ip), dst=coalesce(dstip, dest_ip), fp_act=lower(coalesce(vendor_action, action))`,
     `| where isnotnull(src) AND isnotnull(dst) AND (isnull(type) OR type=="traffic") AND coalesce(tonumber(logid), 0)!=20 AND coalesce(fp_act, "")!="start"${srcFilter}`,
     // one pass over _raw for both cumulative byte counters (FortiOS writes sentbyte first)
     `| rex field=_raw "(?:^|[\\s,])sentbyte=\\"?(?<fp_sb>\\d+)(?:.*?[\\s,]rcvdbyte=\\"?(?<fp_rb>\\d+))?"`,
     `| eval t=${T_EXPR}, `
       + `dport=coalesce(dstport, dest_port, 0), proto=coalesce(proto, 6), blocked=if(in(fp_act,"deny","ip-conn","blocked","drop","reject"),1,0), `
-      + `sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0), dst_int=if(${cidrExpr("dst", nets)}, dst, null())`,
+      + `sent=coalesce(tonumber(fp_sb),sentbyte,0), rcvd=coalesce(tonumber(fp_rb),rcvdbyte,0)${contacts ? "" : `, dst_int=if(${cidrExpr("dst", nets)}, dst, null())`}`,
     ...tCut,
     ...keep,
   ];

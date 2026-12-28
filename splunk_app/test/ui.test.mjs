@@ -1581,7 +1581,7 @@ test("intel coverage line (spec 3.7): whole load with its contact rows, what was
   assert.deepEqual(intelCoverage({ sources: on, contacts: { status: "ok", rows: 6, truncated: [], not_searched: {} } }),
     { partial: false, text: "Threat intel: the built-in list and your indicators were matched against all traffic of the loaded range (6 contact rows)." });
   assert.deepEqual(intelCoverage({ sources: [on[1], { ...on[0], status: "off" }], contacts: { status: "partial", reason: "not_searched", rows: 1, not_searched: { after_load: 2 } } }),
-    { partial: true, text: "Threat intel: your indicators was matched against all traffic of the loaded range (1 contact row; 2 entries added after the load matched "
+    { partial: true, text: "Threat intel: your indicators were matched against all traffic of the loaded range (1 contact row; 2 entries added after the load matched "
       + "in analysed sessions only: load the data again)." });
   assert.ok(intelCoverage({ sources: on, contacts: { status: "partial", reason: "session_files", rows: 0 } }).text.endsWith(
     "(0 contact rows; session files hold no flows: their sessions are matched in analysed sessions only)."));

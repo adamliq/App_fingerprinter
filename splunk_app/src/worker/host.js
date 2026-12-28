@@ -24,10 +24,11 @@ import {
   DEFAULT_BASE_SEARCH, DEFAULT_DATA_MODEL, DEFAULT_DM_FILTER, SOURCES, dmFilterWarnings, parseHosts, hostPushdownNote, rawHead,
 } from "../splunk/spl.js";
 import { EdgeRowAssembler, colsToRows } from "../splunk/rows.js";
+import { buildContactsSpl, readContactRows, classifyContactsJob, contactsFailure } from "../splunk/intel_spl.js";
 import { pca2, umapLayout } from "./project.js";
 import {
   threatRollup, summaryOf, sortSources, filterSources, sourcePanel, dispositionCounts, tagsOf, addressRows, addressSearch, addressHits,
-  contactedBy, sourcesCsv, addressesCsv, sourceBaselineOf, listedSetOf, SCOPES,
+  contactedBy, sourcesCsv, addressesCsv, sourceBaselineOf, listedSetOf, SCOPES, contactsCoverage,
 } from "./threats.js";
 import { buildGraph, columnsLayout, forceLayout } from "./graph.js";
 import {
@@ -702,9 +703,42 @@ export function intelTableVersions() {
   return tableVersions;
 }
 
-/** A load's contacts as kept with a dataset and stored with a run (run_intel.load): {status, reason, truncated, not_searched, scope}. */
-const loadMeta = (c) => ({ status: c.status, reason: c.reason ?? null, truncated: [...(c.truncated || [])], not_searched: { ...(c.not_searched || {}) },
-                           scope: c.scope ?? null });
+/**
+ * A load's contacts as kept with a dataset and stored with a run (run_intel.load): {status, reason, truncated, not_searched,
+ * scope}; a Splunk load's also {left_out {not_narrowable, too_long} (the entries its search left out, per reason), search
+ * {mode, seconds, events, sid}} (WP9).
+ */
+const loadMeta = (c) => {
+  const lo = leftOutOf(c);
+  return { status: c.status, reason: c.reason ?? null, truncated: [...(c.truncated || [])], not_searched: { ...(c.not_searched || {}) },
+           scope: c.scope ?? null, ...(Object.keys(lo).length ? { left_out: lo } : {}),
+           ...(c.search && typeof c.search === "object" ? { search: { ...c.search } } : {}) };
+};
+/** Why a Splunk load's contacts search leaves an entry out (spec 3.4.1): not narrowable in its data source, or too long. */
+export const LEFT_OUT_REASONS = Object.freeze(["not_narrowable", "too_long"]);
+/**
+ * The entries a load's contacts search left out, per reason ({not_narrowable: [...], too_long: [...]}, keys with entries
+ * only). A list without reasons (a 0.5.0 development build stored one) counts as not narrowable.
+ */
+function leftOutOf(c) {
+  const lo = c?.left_out, out = {};
+  if (Array.isArray(lo)) { if (lo.length) out.not_narrowable = lo.filter((e) => typeof e === "string"); return out; }
+  if (!lo || typeof lo !== "object") return out;
+  for (const k of LEFT_OUT_REASONS) {
+    const xs = Array.isArray(lo[k]) ? lo[k].filter((e) => typeof e === "string") : [];
+    if (xs.length) out[k] = xs;
+  }
+  return out;
+}
+/**
+ * What the Data tab shows of a Splunk load's contacts (spec 2.10; WP9): {status, reason, rows (count), searched (count),
+ * not_searched, truncated, seconds, events, messages (at most 3)}.
+ */
+export function contactsSummary(c) {
+  return { status: c.status, reason: c.reason ?? null, rows: Array.isArray(c.rows) ? c.rows.length : 0,
+           searched: Array.isArray(c.searched) ? c.searched.length : 0, not_searched: { ...(c.not_searched || {}) }, truncated: [...(c.truncated || [])],
+           seconds: c.search?.seconds ?? null, events: c.search?.events ?? null, messages: (c.messages || []).slice(0, 3) };
+}
 /** Contacts of no load: status "none" and why (no_flows: session files; not_stored: a run stored without them; ...). */
 export const noContacts = (reason) => ({ status: "none", reason, rows: [], truncated: [], searched: [], not_searched: {}, scope: null });
 
@@ -713,7 +747,10 @@ export const noContacts = (reason) => ({ status: "none", reason, rows: [], trunc
  * re-score, those stored with the run): the rows whose listed side an entry that is on lists, as the CLI's, which searches
  * with those entries only; `searched` narrowed to them. Entries that are on and were not searched (typed after the load)
  * are counted in not_searched.after_load, and an "ok" search becomes "partial" (reason not_searched): their addresses
- * are matched in analysed sessions only. A load without contacts gives {contacts: null, note: {reason}}.
+ * are matched in analysed sessions only. Entries a Splunk load's search left out on purpose (not narrowable, too long;
+ * spec 3.4.1) are counted per reason, only while they are on, and leave the status as it is: left_out_v names their IP
+ * versions, whose addresses alone are matched in analysed sessions only (contactsCoverage). A load without contacts gives
+ * {contacts: null, note: {reason}}.
  */
 export function contactsFor(load, prep) {
   if (!load || load.status === "none" || !Array.isArray(load.rows)) return { contacts: null, note: { reason: load?.reason || "no_flows" } };
@@ -721,7 +758,20 @@ export function contactsFor(load, prep) {
   const rows = load.rows.filter((r) => m.refs(r.dir === "out" ? r.dst : r.src).length > 0);
   const on = new Set(prep.entries.map((e) => e.entry)), searched = new Set(load.searched || []);
   const c = { ...loadMeta(load), rows, searched: [...searched].filter((e) => on.has(e)).sort(cmpStr) };
-  const missing = [...on].filter((e) => !searched.has(e)).length;
+  // a load a 0.5.0 development build made partial for its left-out entries alone covers the whole load for the rest
+  if (c.status === "partial" && c.reason === "not_searched") { c.status = "ok"; c.reason = null; }
+  // the entries the search left out, counted while they are on (an entry turned off or deleted since is not named)
+  const lo = leftOutOf(load), left = new Set(), leftOn = {};
+  for (const k of LEFT_OUT_REASONS) {
+    delete c.not_searched[k];
+    for (const e of lo[k] || []) left.add(e);
+    const xs = (lo[k] || []).filter((e) => on.has(e));
+    if (xs.length) { c.not_searched[k] = xs.length; leftOn[k] = xs; }
+  }
+  if (Object.keys(leftOn).length) c.left_out = leftOn; else delete c.left_out;
+  c.left_out_v = [4, 6].filter((v) => Object.values(leftOn).some((xs) => xs.some((e) => (e.includes(":") ? 6 : 4) === v)));
+  // entries on and not searched for another reason were added after the load
+  const missing = [...on].filter((e) => !searched.has(e) && !left.has(e)).length;
   if (missing) {
     c.not_searched.after_load = missing;
     if (c.status === "ok") { c.status = "partial"; c.reason = "not_searched"; }
@@ -1812,6 +1862,9 @@ export class EngineHost {
         this.log(`Could not resolve ${earliest} → ${latest} (${e.message}); running one unsliced search`, "warn");
       }
     }
+    // the resolved range, kept with a live load's source (run.source.range, spec 3.15.1) also when it is searched unsliced
+    const resolved = Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) && range[1] > range[0] ? [range[0], range[1]] : null;
+    let skew = 0; // the slices' widening, which the contacts search uses too
     if (range && !(Number(this.cfg.window) > 0)) {
       // window 0 = the whole session: a session has no upper bound, so no slice could be exact
       this.log("The session window is 0 (whole sessions), so the range is searched as one job", "info");
@@ -1823,7 +1876,7 @@ export class EngineHost {
       jobs.push(res); warnings.push(...res.warnings);
     } else {
       const quotaMB = await this.splunk.diskQuotaMB?.({ signal: this.signal }) ?? null;
-      const skew = await this.timeSkew(range);
+      skew = await this.timeSkew(range);
       const cover = await this.summaryCoverage(range);
       if (cover) warnings.push(cover);
       for (const slice of this.sliceRange(range, { quotaMB, skew })) {
@@ -1842,6 +1895,11 @@ export class EngineHost {
         slice.done(res);
       }
     }
+    // threat intel over the whole load (spec 3.4.1): one more job before the last step, so Cancel stops it; a live load only.
+    // Its status never becomes a load warning or note (those feed the run's evidence quality)
+    const sliced = !!range && range[1] > range[0];
+    const contacts = purpose === "live"
+      ? await this.contactsSearch({ earliest, latest, cut: sliced ? [range[0], range[1]] : null, skew, hosts: filter, oneSearch }) : null;
     this.lastStep("loadSplunk", 100, 100, "assembling sessions");
     const aggs = asm.aggs();
     const scanned = jobs.reduce((a, j) => a + Number(j.status?.scanCount || 0), 0);
@@ -1853,11 +1911,90 @@ export class EngineHost {
                      ...(src.source === "raw" ? { baseSearch: src.baseSearch } : { dataModel: src.dataModel, dmFilter: src.dmFilter }),
                      earliest, latest, sid: jobs.map((j) => j.sid).join(", "), searches: jobs.length,
                      rows: asm.rows, skipped: asm.skipped, events: scanned, warnings, notes, ...(filter ? { sourceIps: filter } : {}) };
-    this.datasets[purpose] = { aggs, summary: summarize(aggs, source), params };
+    if (purpose === "live") {
+      // where the sessions came from, for the campaign history (spec 3.15.1): the source key and the resolved range
+      source.source_key = historySourceKey(source);
+      if (resolved) source.range = resolved;
+    }
+    this.datasets[purpose] = { aggs, summary: { ...summarize(aggs, source), ...(contacts ? { contacts: contactsSummary(contacts) } : {}) }, params,
+                               ...(contacts ? { contacts } : {}) };
     this.log(`Loaded ${aggs.length} sessions (${asm.rows} edge rows from ${scanned} events, ${jobs.length} search${jobs.length > 1 ? "es" : ""}) from Splunk`);
     for (const w of warnings) this.log(`Splunk results may be incomplete: ${w}`, "warn");
     for (const n of notes) this.log(n, "info");
     return this.datasets[purpose].summary;
+  }
+
+  /**
+   * The contacts search of a live Splunk load (spec 3.4.1; WP9): one job over the load's range that finds the entries that
+   * are on (the built-in list, your indicators) in every flow, not only in the analysed sessions. A sliced load (cut = its
+   * resolved range [E, L]) searches _time from E - skew to L + skew and cuts the flows' own time to [E, L), as the slices
+   * do; an unsliced one uses the load's earliest and latest and no cut. Returns the dataset's contacts ({status, reason,
+   * rows, truncated, searched, not_searched, scope, left_out {not_narrowable, too_long}, search {mode, seconds, events,
+   * sid}, messages}); status "none" when it does not run (the setting off, every intel source off, nothing to search). A
+   * failed job does not fail the load: status "failed" (rows kept when the job ended DONE with errors); a cancel stops the
+   * job and the load. Entries left out (not narrowable in this data source, or past the length cap) do not make it
+   * partial (spec 3.7): they are counted and named, and only addresses of their IP versions are matched in analysed
+   * sessions only (contactsFor, contactsCoverage).
+   */
+  async contactsSearch({ earliest, latest, cut = null, skew = 0, hosts = null, oneSearch = null }) {
+    const scope = { sources: this.cfg.sources, hosts: hosts ? [...hosts].sort(cmpStr) : null };
+    const none = (reason, extra = {}) => ({ ...noContacts(reason), scope, ...extra });
+    if (this.settings.intelContacts === false) return none("contacts_off");
+    const prep = intelPrep(this.cfg);
+    if (!intelOn(prep)) return none("intel_off");
+    const src = sourceOf(this.settings);
+    // the raw source narrows in the base search's first command only when Splunk says it is one search command
+    const one = src.source !== "raw" ? null : hosts ? oneSearch : await this.baseOneSearch({ fresh: true, signal: this.signal });
+    const builtinCount = prep.entries.filter((e) => e.source === "builtin").length;
+    let built;
+    try {
+      built = buildContactsSpl(this.cfg, prep.entries, { ...src, hosts, oneSearch: one, tRange: cut, builtinCount });
+    } catch (e) {
+      const f = contactsFailure(e);
+      this.log(`Contacts search not run: ${f.messages[0]}`, "warn");
+      return { ...none("search_failed"), status: "failed", messages: f.messages };
+    }
+    const all = [...new Set(prep.entries.map((e) => e.entry))];
+    const left_out = built.left_out;
+    const ns = Object.values(built.not_searched).reduce((a, b) => a + b, 0);
+    if (ns) {
+      const why = [built.not_searched.not_narrowable && `${built.not_searched.not_narrowable} not narrowable in this data source`,
+                   built.not_searched.too_long && `${built.not_searched.too_long} over the search's length limit`].filter(Boolean).join(", ");
+      this.log(`Contacts search: ${ns} entr${ns === 1 ? "y is" : "ies are"} matched in analysed sessions only (${why})`, "info");
+    }
+    if (!built.spl) return none(all.length ? "not_narrowable" : "no_entries", { not_searched: built.not_searched, left_out });
+    const [E, L] = cut || [null, null];
+    const job = cut ? { earliest: String(E - skew), latest: String(L + skew) } : { earliest, latest };
+    const t0 = Date.now(), objs = [];
+    const base = { rows: [], truncated: [], searched: built.searched, not_searched: built.not_searched, scope, left_out };
+    let res;
+    try {
+      res = await this.splunk.run(built.spl, {
+        ...job, signal: this.signal,
+        onProgress: (p) => {
+          const what = p.fetched !== undefined ? `reading ${p.fetched.toLocaleString()} / ${p.results.toLocaleString()} rows`
+            : `${String(p.state || "").toLowerCase()}${p.scanned ? `, ${p.scanned.toLocaleString()} events` : ""}`;
+          this.emit({ type: "progress", op: "loadSplunk", phase: `contacts search: ${what}`, done: 100, total: 100, detail: p });
+        },
+        onPage: (page) => { for (const r of colsToRows(page)) objs.push(r); },
+      });
+    } catch (e) {
+      if (e?.name === "AbortError") throw e;
+      const f = contactsFailure(e);
+      this.log(`Contacts search failed: listed addresses are matched in analysed sessions only (${f.messages[0]})`, "warn");
+      return { ...base, status: "failed", reason: f.reason, messages: f.messages,
+               search: { mode: src.source, seconds: Math.round((Date.now() - t0) / 100) / 10, events: null, sid: null } };
+    }
+    const read = readContactRows(objs);
+    const cls = classifyContactsJob(res.status, read.truncated);
+    // entries left out of the search are matched in analysed sessions only: counted and named (left_out), not partial
+    const { status, reason } = cls;
+    const search = { mode: src.source, seconds: Math.round((Date.now() - t0) / 100) / 10, events: Number(res.status?.scanCount ?? NaN), sid: res.sid ?? null };
+    if (!Number.isFinite(search.events)) search.events = null;
+    for (const m of cls.messages) this.log(`Contacts search: ${m}`, "warn");
+    if (read.skipped) this.log(`Contacts search: ${read.skipped} result rows were not contact rows and were skipped`, "warn");
+    this.log(`Contacts search: ${read.rows.length} rows for ${built.searched.length} listed addresses and ranges (${search.seconds} s)`);
+    return { ...base, status, reason, rows: read.rows, truncated: read.truncated, search, messages: cls.messages };
   }
 
   /**
@@ -2609,6 +2746,12 @@ export class EngineHost {
     built.intel.matched_over = { flows: wholeLoad ? Number(source?.flows) || 0 : 0, session_files: !!source?.session_files };
     enrichHits(built.intel, aggs, contacts);
     built.intel.contacts = { ...built.intel.contacts, rows: built.intel.contacts.rows.length };
+    // a Splunk load's contacts search (WP9): its source, time and events read, the whole-load evidence of a Splunk load
+    // (matched_over.flows stays 0 there: a Splunk load has no parsed-flow count)
+    if (contacts?.search) built.intel.contacts.search = { ...contacts.search };
+    // the IP versions of the entries on that the search left out (not narrowable, too long): addresses of these versions
+    // are matched in analysed sessions only (threats.js contactsCoverage); recorded only when there are some
+    if (contacts?.left_out_v?.length) built.intel.contacts.left_out_v = [...contacts.left_out_v];
     attachIntel(report, built);
     for (const r of report.results || []) if (r.intel) r.intel.chip = listedChip(built.sessions.get(r.session_id));
     return stored;
@@ -3053,7 +3196,7 @@ export class EngineHost {
     const si = sessionIntel(this.run, agg);
     if (!si.lines) return si;
     const drill = this.drillSource("live");
-    return { ...si, coverage: this.run.intel?.contacts?.status === "ok" ? "whole_load" : "analysed",
+    return { ...si, coverage: contactsCoverage(this.run.intel, agg.entity),
              lines: si.lines.map((l) => ({ ...l, spl: l.role === "source" ? buildRawEventsSpl(this.cfg, agg.entity, drill)
                : buildPairEventsSpl(this.cfg, agg.entity, l.address, drill) })) };
   }

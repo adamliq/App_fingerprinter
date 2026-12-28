@@ -1042,6 +1042,16 @@ const CONTACTS_REASON = Object.freeze({
   no_contacts: "the contacts search did not run for this load",
   not_searched: "entries added after the load are matched in analysed sessions only: load the data again",
   truncated: "contact rows were cut",
+  // a live Splunk load's contacts search (WP9)
+  contacts_off: "the contacts search is off in Settings → Threat intelligence",
+  not_narrowable: "no entry could be narrowed in this data source",
+  intel_off: "threat intel was off when the data was loaded: load the data again",
+  no_entries: "no usable entry to search for",
+  warnings: "Splunk warned about the contacts search",
+  search_failed: "the contacts search failed",
+  search_errors: "the contacts search ended with errors",
+  finalized: "the contacts search was stopped early",
+  search_refused: "Splunk refused the contacts search",
 });
 export const contactsReasonText = (code) => (Object.hasOwn(CONTACTS_REASON, code) ? CONTACTS_REASON[code] : reasonText(code));
 // a truncated contacts class (spec 3.4 caps)
@@ -1051,26 +1061,73 @@ const TRUNCATED = ["outbound rows cut at 20,000", "inbound rows cut at 5,000", "
  * The run's intel coverage line (spec 3.7; Threat IPs' notes and the Overview's run notes): which sources were matched
  * against all traffic of the load and how many contact rows that gave, with what was not; or that they were matched in
  * analysed sessions only, and why. Null with intel off or for a run made before 0.5.0. Built-in and typed never warn:
- * `partial` is true when the coverage is not the whole load (the Overview shows the line then).
+ * `partial` is true when the coverage is not the whole load for every entry (the Overview shows the line then): the
+ * contacts are not "ok", or a Splunk load's search left entries out.
  */
 export function intelCoverage(intel) {
   if (!intel || typeof intel !== "object" || intel.status === "off") return null;
   const on = (Array.isArray(intel.sources) ? intel.sources : []).filter((s) => s && s.status !== "off")
     .map((s) => (s.key === "builtin" ? "the built-in list" : s.key === "typed" ? "your indicators" : textOf(s.label) || "a lookup"));
   if (!on.length) return null;
-  const who = on.join(" and "), were = on.length > 1 ? "were" : "was";
+  // "your indicators" is plural on its own
+  const who = on.join(" and "), were = on.length > 1 || on[0] === "your indicators" ? "were" : "was";
   const c = intel.contacts && typeof intel.contacts === "object" ? intel.contacts : {};
   if (c.status === "ok" || c.status === "partial") {
     const extra = [];
     for (const k of Array.isArray(c.truncated) ? c.truncated : []) if (TRUNCATED[k]) extra.push(TRUNCATED[k]);
     const late = numberOf(c.not_searched?.after_load);
     if (late) extra.push(`${pl(late, "entry", "entries")} added after the load matched in analysed sessions only: load the data again`);
+    // entries a Splunk load's search left out (spec 3.4.1): the contacts stay ok, the line names them (and the Overview shows it)
+    let left = 0;
+    for (const [k, words] of LEFT_OUT) {
+      const n = numberOf(c.not_searched?.[k]);
+      if (n) { extra.push(`${pl(n, "entry", "entries")} in analysed sessions only: ${words}`); left += n; }
+    }
+    if (c.reason === "warnings") extra.push(CONTACTS_REASON.warnings);
     if (c.reason === "session_files") extra.push(CONTACTS_REASON.session_files);
     const rows = numberOf(c.rows) ?? (Array.isArray(c.rows) ? c.rows.length : 0);
-    return { partial: c.status !== "ok", text: `Threat intel: ${who} ${were} matched against all traffic of the loaded range (${pl(rows, "contact row")}`
+    return { partial: c.status !== "ok" || left > 0, text: `Threat intel: ${who} ${were} matched against all traffic of the loaded range (${pl(rows, "contact row")}`
       + `${extra.length ? `; ${extra.join("; ")}` : ""}).` };
   }
   return { partial: true, text: `Threat intel: ${who} ${were} matched in analysed sessions only (${contactsReasonText(c.reason || "no_flows")}).` };
+}
+
+// entries a Splunk load's contacts search left out (spec 3.4.1; WP9): matched in analysed sessions only
+const LEFT_OUT = Object.freeze([["not_narrowable", "not narrowable"], ["too_long", "the contacts search would be too long"]]);
+const LEFT_OUT_DATA = Object.freeze({ not_narrowable: "not narrowable in this data source", too_long: "over the search's length limit" });
+
+/**
+ * The Data tab's line for a live Splunk load (spec 2.10; WP9): "Contacts search: {rows} rows for {n} listed addresses and
+ * ranges over the whole range ({s} s)", then the classes it cut, the entries it did not search and why, and Splunk's
+ * warnings; or that it failed or did not run, and that listed addresses are then matched in analysed sessions only.
+ * INTEL_OFF_LINE while every intel source is off. source: the dataset's source; contacts: its summary.contacts
+ * (host.js contactsSummary). Null for other loads, and for a summary without contacts.
+ */
+export function splunkContactsLine(source, contacts, intelOn = true) {
+  if (source?.kind !== "splunk" || !contacts || typeof contacts !== "object") return null;
+  if (!intelOn) return INTEL_OFF_LINE;
+  const only = "listed addresses are matched in analysed sessions only";
+  const msg = (Array.isArray(contacts.messages) ? contacts.messages : []).map((m) => textOf(m)).filter(Boolean)[0] || "";
+  const shown = msg.length > 160 ? `${msg.slice(0, 159)}…` : msg;
+  const rows = numberOf(contacts.rows) ?? 0;
+  if (contacts.status === "none") {
+    if (contacts.reason === "contacts_off") return `Contacts search is off (Settings → Threat intelligence): ${only}`;
+    return `Contacts search did not run: ${only} (${contactsReasonText(contacts.reason)})`;
+  }
+  if (contacts.status === "failed") {
+    return `Contacts search failed: ${only} (${contactsReasonText(contacts.reason)}${shown ? `: ${shown}` : ""})`
+      + (rows > 0 ? `; the ${pl(rows, "row")} it returned are shown` : "");
+  }
+  const extra = [];
+  for (const k of Array.isArray(contacts.truncated) ? contacts.truncated : []) if (TRUNCATED[k]) extra.push(TRUNCATED[k]);
+  const ns = contacts.not_searched && typeof contacts.not_searched === "object" ? contacts.not_searched : {};
+  const left = Object.keys(LEFT_OUT_DATA).filter((k) => numberOf(ns[k]) > 0);
+  const k = left.reduce((a, key) => a + numberOf(ns[key]), 0);
+  if (k) extra.push(`${pl(k, "entry", "entries")} not searched: ${left.map((key) => `${fmtNum(ns[key])} ${LEFT_OUT_DATA[key]}`).join(", ")}`);
+  if (contacts.reason === "warnings" || (contacts.status === "partial" && shown)) extra.push(`Splunk warned: ${shown || "see the log"}`);
+  const secs = numberOf(contacts.seconds);
+  return `Contacts search: ${pl(rows, "row")} for ${fmtNum(numberOf(contacts.searched) ?? 0)} listed addresses and ranges over the whole range`
+    + `${secs === null ? "" : ` (${fmtNum(secs, 1)} s)`}${extra.length ? `; ${extra.join("; ")}` : ""}`;
 }
 
 /** The Data tab's line for a file load while every intel source is off (Settings: built-in list off, no indicator typed). */
@@ -1114,6 +1171,7 @@ export const INTEL_MIN_WEIGHT_HELP = "Your indicators with a lower weight are no
 export const INTEL_CONTACTS_HELP = "One more Splunk search per live load finds the built-in list and your indicators in every flow of the range, "
   + "not only in the analysed sessions, which see about a quarter of the contacts (measured on generated data). Raw events and tstats: "
   + "narrowed by the addresses; on a 5.4 million-event day 3–4 s with the built-in list and about 12–13 s with 500 of your indicators. "
+  + "With tstats, IPv6 entries are not searched and are matched in analysed sessions only. "
   + "The data model source cannot be narrowed and reads the whole range (an unnarrowed raw read of the same day took 31 s; the data model "
   + "was not measured here). Your indicators appear in Splunk search history and _audit. Log files loaded here are always matched in "
   + "every flow: nothing leaves the browser.";

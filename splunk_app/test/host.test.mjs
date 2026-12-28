@@ -6,7 +6,10 @@ import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { EngineHost, sessionIntel, parseCsvRows, runWarningsOf, destinationRows, destinationFilter, percentileStats, featurePercentiles, historyDetail, historyTimeline,
-  historyRows, HISTORY_NEWER } from "../src/worker/host.js";
+  historyRows, HISTORY_NEWER, intelPrep, contactsFor } from "../src/worker/host.js";
+import { contactsFromFlows } from "../src/engine/intel.js";
+import { contactsCoverage } from "../src/worker/threats.js";
+import { splunkContactsLine, intelCoverage } from "../src/ui/triage.js";
 import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, buildPairEventsSpl, validateSource, dataModelParts, dmFilterWarnings, parseHosts, hostPushdown, hostPushdownNote } from "../src/splunk/spl.js";
 import { SplunkClient } from "../src/splunk/rest.js";
 import { EdgeRowAssembler } from "../src/splunk/rows.js";
@@ -833,6 +836,8 @@ test("evidence quality: a time-sliced load's count of flows after the window is 
     parseTimes: async () => [E, L],
     run: async (spl, { earliest, latest, onPage }) => {
       if (/sk_lo/.test(spl)) { onPage({ fields: ["sk_lo", "sk_hi", "n"], columns: [[0], [0], [1]] }); return { sid: "P", results: 1, warnings: [], status: {} }; }
+      // the live load's contacts search (WP9) finds no listed address here
+      if (/fp_out=/.test(spl)) return { sid: "C", results: 0, warnings: [], status: {} };
       jobs.push(spl);
       const sliced = earliest !== undefined && earliest !== "";
       onPage(edgePage(sliced ? all.filter((f) => f.ts >= Number(earliest) && f.ts < Number(latest)) : all, cfg, spl));
@@ -1799,10 +1804,13 @@ test("source IP filter: loads record it, baselines keep it, and a filtered basel
   assert.equal(parsed, 1);
   await host.call("getSpl", {});
   assert.equal(parsed, 1, "kept for a while once known");
-  // an unfiltered load does not ask
+  // an unfiltered load does not ask for its edge searches; a live load asks once for its contacts search (WP9), which narrows
+  // in the base search's first command only when it is one search command
   parsed = 0;
-  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-1d", latest: "now" });
   assert.equal(parsed, 0);
+  await host.call("loadSplunk", { purpose: "live", earliest: "-1d", latest: "now" });
+  assert.equal(parsed, 1);
   baseShape = true;
 
   // a source that cannot narrow says so, as a warning (the page toasts only warnings and errors)
@@ -4560,4 +4568,314 @@ test("imports keep this browser's threat-intel lists (LOCAL_LISTS): the bundle's
   await host.call("importBundle", { data: encodeBundle(parts) });
   assert.deepEqual([host.cfg.intel_list, host.cfg.intel_ignore], [mine, myIgnore]);
   assert.ok(!logs.some((l) => /were not imported/.test(l.message)));
+});
+
+// ------------------------------------------------------------------ the contacts search of a live Splunk load (spec 3.4.1; WP9)
+const CONTACT_FIELDS = ["src", "dst", "fp_dir", "fp_x", "service", "flows", "blocked", "sent", "rcvd", "first", "last", "fp_c", "fp_rn"];
+/**
+ * A stand-in for Splunk's answer to the contacts search: the rows a file load gets from the same flows (contactsFromFlows,
+ * which test/spl.test.mjs proves equal to the search's own expressions), after the search's time cut when it has one; and
+ * `extra` rows (a sentinel, say). Values as strings, as json_cols gives them.
+ */
+function contactsPage(spl, flows, cfg, extra = []) {
+  const c = spl.match(/\| where t>=(-?[\d.]+) AND t<(-?[\d.]+)/);
+  const fl = c ? flows.filter((f) => f.ts >= Number(c[1]) && f.ts < Number(c[2])) : flows;
+  const rows = contactsFromFlows(fl, intelPrep(cfg).entries, cfg).rows;
+  const n = [0, 0, 0, 0];
+  const out = [...rows.map((r) => { const k = r.x * 2 + (r.dir === "out" ? 0 : 1); return { ...r, fp_dir: r.dir, fp_x: r.x, fp_c: k, fp_rn: ++n[k] }; }), ...extra];
+  return { fields: CONTACT_FIELDS, columns: CONTACT_FIELDS.map((f) => out.map((r) => String(r[f]))) };
+}
+
+/**
+ * A host whose Splunk holds a baseline (2026-12-11 to 13) and a live day (2026-12-14) of six workstations; on the live day
+ * 10.10.1.3 reaches the typed 203.0.113.77 in its analysed session, 10.10.1.9 reaches it once (a session under min_flows:
+ * not analysed) and 203.0.113.77 probes 10.10.1.5 (blocked). contacts(spl, ctx) answers the contacts search (default: the
+ * page above); the edge jobs see the internal sources' flows of their time range.
+ */
+async function contactsHost(name, { contacts = null, settings = {}, cfg = {} } = {}) {
+  const at = (s) => Date.parse(`${s}Z`) / 1000;
+  const flowsFor = (src, start, n, dsts) => Array.from({ length: n }, (_, i) => {
+    const [d, p, pr] = dsts[i % dsts.length];
+    return { ts: start + i * 30, srcip: src, dstip: d, dstport: p, proto: pr, action: "accept", blocked: false, sentbyte: 100, rcvdbyte: 200, service: serviceOf(p, pr) };
+  });
+  const NORMAL = [["10.10.0.20", 445, 6], ["52.96.1.10", 443, 6]];
+  const flows = [];
+  for (const d of ["11", "12", "13", "14"]) for (let h = 1; h <= 6; h++) flows.push(...flowsFor(`10.10.1.${h}`, at(`2026-12-${d}T09:00:00`) + h * 60, 20, NORMAL));
+  flows.push(...flowsFor("10.10.1.3", at("2026-12-14T09:04:15"), 2, [["203.0.113.77", 443, 6]]));
+  flows.push(...flowsFor("10.10.1.9", at("2026-12-14T11:00:00"), 1, [["203.0.113.77", 443, 6]]));
+  flows.push({ ...flowsFor("203.0.113.77", at("2026-12-14T12:00:00"), 1, [["10.10.1.5", 22, 6]])[0], action: "deny", blocked: true });
+  flows.sort((a, b) => a.ts - b.ts);
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: name });
+  const logs = [];
+  host.emit = (e) => { if (e.type === "log") logs.push(e); };
+  const jobs = [];
+  let range = [at("2026-12-11T00:00:00"), at("2026-12-14T00:00:00")];
+  const internal = (f) => f.srcip.startsWith("10.");
+  host.splunk = {
+    parseTimes: async () => range,
+    run: async (spl, opts) => {
+      const { earliest, latest, onPage } = opts;
+      if (/sk_lo/.test(spl)) { onPage({ fields: ["sk_lo", "sk_hi", "n"], columns: [[-5], [5], [10]] }); return { sid: "P", results: 1, warnings: [], status: {} }; }
+      if (/fp_out=/.test(spl)) {
+        jobs.push({ kind: "contacts", spl, earliest, latest });
+        if (contacts) return contacts(spl, { flows, cfg: host.cfg, opts, onPage });
+        const page = contactsPage(spl, flows, host.cfg);
+        onPage(page);
+        return { sid: "C1", results: page.columns[0].length, warnings: [], status: { scanCount: 42, messages: [] } };
+      }
+      jobs.push({ kind: "edges", spl, earliest, latest });
+      const sliced = earliest !== undefined && earliest !== "";
+      const fl = flows.filter((f) => internal(f) && (!sliced || (f.ts >= Number(earliest) && f.ts < Number(latest))));
+      onPage(edgePage(fl, host.cfg, spl));
+      return { sid: `S${jobs.length}`, results: 1, warnings: [], status: { scanCount: 1000 } };
+    },
+  };
+  await host.call("setConfig", { settings: { sliceEvents: 1e6, ...settings }, cfg: { intel_list: typedList("203.0.113.77, test feed, 80"), ...cfg } });
+  await host.call("loadSplunk", { purpose: "baseline", earliest: "-3d@d", latest: "@d" });
+  await host.call("buildBaseline", { mode: "replace" });
+  range = [at("2026-12-14T00:00:00"), at("2026-12-15T00:00:00")];
+  jobs.length = 0;
+  return { host, jobs, logs, flows, E: range[0], L: range[1] };
+}
+
+test("WP9 contacts search: one job after the edge jobs of a live sliced load, over [E - skew, L + skew] cut to [E, L); its rows reach the run (whole load)", async () => {
+  const { host, jobs, logs, E, L } = await contactsHost("t_contacts_ok");
+  const baselineJobs = jobs.length;
+  assert.equal(baselineJobs, 0, "a baseline load runs no contacts search");
+  const ds = await host.call("loadSplunk", { purpose: "live", earliest: "2026-12-14T00:00:00", latest: "2026-12-15T00:00:00" });
+  const kinds = jobs.map((j) => j.kind);
+  assert.deepEqual([kinds.filter((k) => k === "contacts").length, kinds.at(-1)], [1, "contacts"], "one contacts job, after every edge job");
+  const c = jobs.at(-1);
+  assert.deepEqual([c.earliest, c.latest], [String(E - 5), String(L + 5)], "the slices' skew widens its _time range");
+  assert.ok(c.spl.split("\n").includes(`| where t>=${E} AND t<${L}`), "the flows' own time is cut to the load's range");
+  assert.ok(c.spl.startsWith("search `fortiprint_traffic`\n| search (srcip="), "no parser answer: the terms follow the base search");
+  // the dataset: the rows, the Data tab's line, the source's range and key; nothing in the load's warnings or notes
+  assert.deepEqual(host.datasets.live.contacts.rows.map((r) => `${r.dir} ${r.src}>${r.dst} ${r.service} ${r.flows}/${r.blocked}`),
+    ["out 10.10.1.3>203.0.113.77 443/tcp 2/0", "out 10.10.1.9>203.0.113.77 443/tcp 1/0", "in 203.0.113.77>10.10.1.5 22/tcp 1/1"]);
+  assert.deepEqual({ ...ds.contacts, seconds: 0 }, { status: "ok", reason: null, rows: 3, searched: 210, not_searched: {}, truncated: [], seconds: 0, events: 42, messages: [] });
+  assert.match(splunkContactsLine(ds.source, ds.contacts), /^Contacts search: 3 rows for 210 listed addresses and ranges over the whole range \(\d+\.\d s\)$/);
+  assert.deepEqual(ds.source.range, [E, L]);
+  assert.match(ds.source.source_key, /^splunk:raw:[0-9a-f]{12}$/);
+  assert.deepEqual([ds.source.warnings, ds.source.notes], [[], []]);
+  assert.ok(logs.some((l) => /^Contacts search: 3 rows for 210 listed addresses and ranges/.test(l.message)));
+  // the run: matched over the whole load; the contact-only host and the inbound probe come from the rows
+  const run = (await host.call("detect", {})).run;
+  const ci = run.intel.contacts;
+  assert.deepEqual([ci.status, ci.rows, ci.searched.length, ci.search.mode, ci.search.events], ["ok", 3, 210, "raw", 42]);
+  assert.deepEqual(run.intel.matched_over, { flows: 0, session_files: false }, "a Splunk load has no parsed-flow count");
+  const hit = (peer, dir) => run.intel.hits.find((h) => h.addr === "203.0.113.77" && h.peer === peer && h.dir === dir);
+  assert.deepEqual([hit("10.10.1.3", "out")?.window, hit("10.10.1.9", "out")?.window, hit("10.10.1.5", "in")?.window], ["both", "range", "range"]);
+  assert.equal(intelCoverage(run.intel).partial, false);
+  assert.ok(!(run.run_warnings || []).some((w) => /contact/i.test(w.text)), "the contacts search is never a run warning");
+  assert.deepEqual(run.source.range, [E, L]);
+  // a re-score matches the stored rows again, with the search's record
+  const re = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual([re.intel.contacts.status, re.intel.contacts.rows, re.intel.contacts.search.events], ["ok", 3, 42]);
+  // an unsliced load (no range to resolve): the load's own earliest and latest, no cut
+  jobs.length = 0;
+  await host.call("loadSplunk", { purpose: "live" });
+  const u = jobs.find((j) => j.kind === "contacts");
+  assert.deepEqual([u.earliest, u.latest, /\| where t>=/.test(u.spl)], [undefined, undefined, false]);
+  assert.equal(host.datasets.live.summary.source.range, undefined, "no resolved range");
+});
+
+test("WP9 contacts search: a failed job fails only the contacts (load and run succeed), DONE with errors keeps its rows, warnings and a cut class are partial", async () => {
+  const { SplunkError } = await import("../src/splunk/rest.js");
+  let mode = "failed";
+  const { host, logs } = await contactsHost("t_contacts_fail", {
+    contacts: (spl, { flows, cfg, onPage }) => {
+      if (mode === "failed") throw new SplunkError("search failed: ERROR: Error in 'eval' command", { messages: ["ERROR: Error in 'eval' command"] });
+      if (mode === "http403") throw new SplunkError("Splunk REST POST failed: HTTP 403", { status: 403 });
+      const extra = mode === "truncated" ? [{ src: "198.51.100.1", dst: "10.10.1.1", fp_dir: "in", fp_x: 0, service: "22/tcp", flows: 1, blocked: 1, sent: 0,
+        rcvd: 0, first: 1, last: 1, fp_c: 1, fp_rn: 5001 }] : [];
+      onPage(contactsPage(spl, flows, cfg, extra));
+      const messages = mode === "errors" ? [{ type: "ERROR", text: "Streamed search execute failed" }, { type: "WARN", text: "w" }]
+        : mode === "warnings" ? [{ type: "INFO", text: "fine" }, { type: "WARN", text: "Search peer p1 is down" }] : [];
+      return { sid: "C", results: 3, warnings: [], status: { scanCount: 7, messages } };
+    },
+  });
+  const live = () => host.call("loadSplunk", { purpose: "live", earliest: "2026-12-14T00:00:00", latest: "2026-12-15T00:00:00" });
+  let ds = await live();
+  assert.deepEqual([ds.contacts.status, ds.contacts.reason, ds.contacts.rows], ["failed", "search_failed", 0]);
+  assert.equal(splunkContactsLine(ds.source, ds.contacts), "Contacts search failed: listed addresses are matched in analysed sessions only "
+    + "(the contacts search failed: search failed: ERROR: Error in 'eval' command)");
+  assert.ok(logs.some((l) => l.level === "warn" && /^Contacts search failed: listed addresses are matched in analysed sessions only/.test(l.message)));
+  assert.deepEqual([ds.sessions > 0, ds.source.warnings, ds.source.notes], [true, [], []], "the load itself succeeds");
+  let run = (await host.call("detect", {})).run;
+  assert.deepEqual([run.intel.contacts.status, run.intel.contacts.rows], ["failed", 0]);
+  assert.equal(intelCoverage(run.intel).text,
+    "Threat intel: the built-in list and your indicators were matched in analysed sessions only (the contacts search failed).");
+  assert.ok(!(run.run_warnings || []).some((w) => /contact/i.test(w.text)));
+  assert.ok(!run.intel.hits.some((h) => h.peer === "10.10.1.9"), "no whole-load row: the contact-only host is not known");
+  mode = "http403";
+  ds = await live();
+  assert.deepEqual([ds.contacts.status, ds.contacts.reason], ["failed", "search_refused"]);
+  // DONE with an ERROR message: failed, and the rows it returned are kept (a listing found is real)
+  mode = "errors";
+  ds = await live();
+  assert.deepEqual([ds.contacts.status, ds.contacts.reason, ds.contacts.rows], ["failed", "search_errors", 3]);
+  assert.match(splunkContactsLine(ds.source, ds.contacts), /ended with errors: ERROR: Streamed search execute failed\); the 3 rows it returned are shown$/);
+  run = (await host.call("detect", {})).run;
+  assert.deepEqual([run.intel.contacts.status, run.intel.hits.some((h) => h.peer === "10.10.1.9")], ["failed", true]);
+  assert.equal(intelCoverage(run.intel).partial, true, "not the whole load");
+  // WARN only: partial, rows kept
+  mode = "warnings";
+  ds = await live();
+  assert.deepEqual([ds.contacts.status, ds.contacts.reason, ds.contacts.rows, ds.contacts.messages], ["partial", "warnings", 3, ["WARN: Search peer p1 is down"]]);
+  assert.ok(splunkContactsLine(ds.source, ds.contacts).endsWith("; Splunk warned: WARN: Search peer p1 is down"));
+  run = (await host.call("detect", {})).run;
+  assert.ok(intelCoverage(run.intel).text.endsWith("(3 contact rows; Splunk warned about the contacts search)."), intelCoverage(run.intel).text);
+  assert.ok(!(run.run_warnings || []).some((w) => /peer p1/.test(w.text)), "Splunk's warning on the contacts job is not a run warning");
+  // a sentinel row past the inbound class's cap: partial, truncated, the sentinel dropped
+  mode = "truncated";
+  ds = await live();
+  assert.deepEqual([ds.contacts.status, ds.contacts.reason, ds.contacts.truncated, ds.contacts.rows], ["partial", "truncated", [1], 3]);
+  assert.match(splunkContactsLine(ds.source, ds.contacts), /; inbound rows cut at 5,000$/);
+});
+
+test("WP9 contacts search: off in Settings, or every intel source off, runs none; entries tstats cannot narrow are left out and named (contacts ok, IPv6 addresses in analysed sessions only), never counted as added later", async () => {
+  const { host, jobs } = await contactsHost("t_contacts_off", { settings: { intelContacts: false } });
+  let ds = await host.call("loadSplunk", { purpose: "live", earliest: "2026-12-14T00:00:00", latest: "2026-12-15T00:00:00" });
+  assert.ok(!jobs.some((j) => j.kind === "contacts"));
+  assert.deepEqual([ds.contacts.status, ds.contacts.reason], ["none", "contacts_off"]);
+  assert.equal(splunkContactsLine(ds.source, ds.contacts), "Contacts search is off (Settings → Threat intelligence): listed addresses are matched in analysed sessions only");
+  let run = (await host.call("detect", {})).run;
+  assert.deepEqual([run.intel.contacts.status, run.intel.contacts.reason], ["none", "contacts_off"]);
+  // every intel source off: nothing is searched
+  await host.call("setConfig", { settings: { intelContacts: true }, cfg: { intel_builtin: false, intel_list: [] } });
+  jobs.length = 0;
+  ds = await host.call("loadSplunk", { purpose: "live", earliest: "2026-12-14T00:00:00", latest: "2026-12-15T00:00:00" });
+  assert.deepEqual([jobs.some((j) => j.kind === "contacts"), ds.contacts.status, ds.contacts.reason], [false, "none", "intel_off"]);
+  // tstats: the IPv6 entries (the built-in list's two and one typed) cannot be narrowed: left out, the rest searched; the
+  // contacts stay ok (spec 3.7: partial is for a cut class or warnings) and the left-out entries are named
+  await host.call("setConfig", { settings: { source: "tstats" }, cfg: { intel_builtin: true, intel_list: typedList("203.0.113.77, a\n2001:db8::77, b") } });
+  jobs.length = 0;
+  ds = await host.call("loadSplunk", { purpose: "live", earliest: "2026-12-14T00:00:00", latest: "2026-12-15T00:00:00" });
+  const c = jobs.find((j) => j.kind === "contacts");
+  assert.ok(c.spl.startsWith("| tstats ") && !c.spl.includes("2001:db8::77"));
+  assert.deepEqual([ds.contacts.status, ds.contacts.reason, ds.contacts.searched, ds.contacts.not_searched], ["ok", null, 208, { not_narrowable: 3 }]);
+  const lo = host.datasets.live.contacts.left_out;
+  assert.deepEqual([Object.keys(lo), lo.not_narrowable.length, lo.not_narrowable.includes("2001:db8::77"), lo.not_narrowable.every((e) => e.includes(":"))],
+    [["not_narrowable"], 3, true, true], "the left-out entries, per reason");
+  assert.match(splunkContactsLine(ds.source, ds.contacts), /; 3 entries not searched: 3 not narrowable in this data source$/);
+  run = (await host.call("detect", {})).run;
+  assert.deepEqual([run.intel.contacts.status, run.intel.contacts.not_searched, run.intel.contacts.left_out_v], ["ok", { not_narrowable: 3 }, [6]],
+    "not counted as added after the load");
+  const cov = intelCoverage(run.intel);
+  assert.ok(cov.partial && cov.text.includes("; 3 entries in analysed sessions only: not narrowable"), "the coverage line names them (and the Overview shows it)");
+  // an IPv4 host has no IPv6 contacts: every analysed (IPv4) source is covered over the whole load; an IPv6 address is not
+  const all = (await host.call("threatSources", { show: "all" })).rows;
+  assert.ok(all.length >= 6 && all.every((r) => r.intel.coverage === "whole_load"), JSON.stringify(all.map((r) => [r.ip, r.intel.coverage])));
+  assert.equal((await host.call("threatSummary", {})).tiles.intel.coverage, "whole_load");
+  const quiet = run.results.find((r) => !r.types.length);
+  assert.equal((await host.call("sessionDetail", { sessionId: quiet.session_id })).intel.coverage, "whole_load");
+  assert.deepEqual(["10.10.1.3", "fd00::5", "FD00:0:0:0:0:0:0:5", "x"].map((a) => contactsCoverage(run.intel, a)), ["whole_load", "analysed", "analysed", "analysed"]);
+  // an entry typed after the load is counted as such, beside the left-out ones (and makes the contacts partial: WP8)
+  await host.call("setConfig", { cfg: { intel_list: typedList("203.0.113.77, a\n2001:db8::77, b\n198.51.100.8, c") } });
+  run = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual([run.intel.contacts.status, run.intel.contacts.not_searched], ["partial", { not_narrowable: 3, after_load: 1 }]);
+  assert.equal(contactsCoverage(run.intel, "10.10.1.3"), "analysed");
+});
+
+test("WP9 fix R1: entries the search left out count only while they are on: the built-in list turned off before Analyse leaves the contacts ok and whole-load", async () => {
+  const { host } = await contactsHost("t_contacts_r1");
+  // tstats, the built-in list and one typed IPv4 address: the built-in list's two IPv6 entries are left out
+  await host.call("setConfig", { settings: { source: "tstats" }, cfg: { intel_builtin: true, intel_list: typedList("203.0.113.77, a") } });
+  const ds = await host.call("loadSplunk", { purpose: "live", earliest: "2026-12-14T00:00:00", latest: "2026-12-15T00:00:00" });
+  assert.deepEqual([ds.contacts.status, ds.contacts.not_searched], ["ok", { not_narrowable: 2 }]);
+  // the built-in list off before Analyse: nothing that is on was left out
+  await host.call("setConfig", { cfg: { intel_builtin: false } });
+  for (const rescore of [false, true]) {
+    const run = (await host.call("detect", { rescore })).run;
+    const ci = run.intel.contacts;
+    assert.deepEqual([ci.status, ci.reason, ci.not_searched, ci.left_out_v, ci.searched], ["ok", null, {}, undefined, ["203.0.113.77"]], `rescore ${rescore}`);
+    const cov = intelCoverage(run.intel);
+    assert.deepEqual(cov, { partial: false, text: "Threat intel: your indicators were matched against all traffic of the loaded range (3 contact rows)." });
+    const rows = (await host.call("threatSources", { show: "all" })).rows;
+    assert.ok(rows.every((r) => r.intel.coverage === "whole_load"));
+    assert.equal(contactsCoverage(run.intel, "fd00::5"), "whole_load", "no entry left out at all");
+  }
+  // on again: named again (the load's record keeps every left-out entry)
+  await host.call("setConfig", { cfg: { intel_builtin: true } });
+  const run = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual([run.intel.contacts.status, run.intel.contacts.not_searched, run.intel.contacts.left_out_v], ["ok", { not_narrowable: 2 }, [6]]);
+});
+
+test("WP9 fix R1: a typed entry dropped for the search's length is named while it is on; deleted before a re-score, the contacts are whole-load again", async () => {
+  const { host, jobs } = await contactsHost("t_contacts_long");
+  // 500 of your indicators (the list's limit): 203.0.113.77, then 479 IPv6 addresses written out in full (eight groups),
+  // then 20 IPv4 addresses, which the length cap drops first (from the end)
+  const hex = (base, i) => (base + i).toString(16);
+  const v6 = Array.from({ length: 479 }, (_, i) => `2001:db8:${[0x1000, 0xa000, 0xb000, 0xc000, 0xd000, 0xe000].map((b) => hex(b, i)).join(":")}, v6 ${i}`);
+  const v4 = Array.from({ length: 20 }, (_, i) => `198.51.100.${i + 1}, v4 ${i}`);
+  const text = ["203.0.113.77, a", ...v6, ...v4].join("\n");
+  assert.equal(typedList(text).length, 500);
+  await host.call("setConfig", { cfg: { intel_list: typedList(text) } });
+  jobs.length = 0;
+  const ds = await host.call("loadSplunk", { purpose: "live", earliest: "2026-12-14T00:00:00", latest: "2026-12-15T00:00:00" });
+  const spl = jobs.find((j) => j.kind === "contacts").spl;
+  assert.ok(new TextEncoder().encode(spl).length <= 131072);
+  const tooLong = host.datasets.live.contacts.left_out.too_long;
+  assert.deepEqual([ds.contacts.status, ds.contacts.not_searched.too_long, ds.contacts.not_searched.not_narrowable], ["ok", tooLong.length, undefined]);
+  assert.ok(tooLong.length > 20 && v4.every((l) => tooLong.includes(l.split(",")[0])), "the IPv4 entries at the end went first");
+  assert.ok(!spl.includes("198.51.100.20") && spl.includes("203.0.113.77"));
+  let run = (await host.call("detect", {})).run;
+  assert.deepEqual([run.intel.contacts.status, run.intel.contacts.not_searched, run.intel.contacts.left_out_v], ["ok", { too_long: tooLong.length }, [4, 6]]);
+  assert.ok(intelCoverage(run.intel).text.includes(`; ${tooLong.length} entries in analysed sessions only: the contacts search would be too long`));
+  // IPv4 entries were left out: an IPv4 host may have reached one outside its analysed sessions (Threat IPs, session panel)
+  assert.ok((await host.call("threatSources", { show: "all" })).rows.every((r) => r.intel.coverage === "analysed"));
+  const sid = run.results[0].session_id;
+  assert.equal((await host.call("sessionDetail", { sessionId: sid })).intel.coverage, "analysed");
+  // the IPv4 ones deleted: only IPv6 entries are left out, and IPv4 hosts are covered over the whole load
+  await host.call("setConfig", { cfg: { intel_list: typedList(["203.0.113.77, a", ...v6].join("\n")) } });
+  run = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual([run.intel.contacts.status, run.intel.contacts.not_searched, run.intel.contacts.left_out_v], ["ok", { too_long: tooLong.length - 20 }, [6]]);
+  assert.ok((await host.call("threatSources", { show: "all" })).rows.every((r) => r.intel.coverage === "whole_load"));
+  assert.equal((await host.call("sessionDetail", { sessionId: sid })).intel.coverage, "whole_load");
+  // every dropped one deleted: nothing that is on was left out
+  const kept = ["203.0.113.77, a", ...v6.filter((l) => !tooLong.includes(l.split(",")[0]))];
+  await host.call("setConfig", { cfg: { intel_list: typedList(kept.join("\n")) } });
+  run = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual([run.intel.contacts.status, run.intel.contacts.reason, run.intel.contacts.not_searched, run.intel.contacts.left_out_v], ["ok", null, {}, undefined]);
+  assert.equal(intelCoverage(run.intel).partial, false);
+});
+
+test("WP9 fix R1: contactsFor counts left-out entries per reason while they are on; a development build's partial load (left_out a list) is ok again", () => {
+  const prep = (list) => intelPrep(makeConfig({ intel_builtin: false, intel_list: typedList(list) }));
+  const load = { status: "ok", reason: null, rows: [], truncated: [], searched: ["203.0.113.77"], not_searched: { not_narrowable: 1, too_long: 1 },
+                 left_out: { not_narrowable: ["2001:db8::77"], too_long: ["198.51.100.8"] }, scope: null };
+  let c = contactsFor(load, prep("203.0.113.77, a\n2001:db8::77, b\n198.51.100.8, c")).contacts;
+  assert.deepEqual([c.status, c.not_searched, c.left_out, c.left_out_v], ["ok", { not_narrowable: 1, too_long: 1 }, load.left_out, [4, 6]]);
+  c = contactsFor(load, prep("203.0.113.77, a\n2001:db8::77, b")).contacts;
+  assert.deepEqual([c.status, c.not_searched, c.left_out_v], ["ok", { not_narrowable: 1 }, [6]]);
+  c = contactsFor(load, prep("203.0.113.77, a")).contacts;
+  assert.deepEqual([c.status, c.not_searched, c.left_out, c.left_out_v], ["ok", {}, undefined, []]);
+  // an entry neither searched nor left out was added after the load
+  c = contactsFor(load, prep("203.0.113.77, a\n192.0.2.9, d")).contacts;
+  assert.deepEqual([c.status, c.reason, c.not_searched], ["partial", "not_searched", { after_load: 1 }]);
+  // a load a development build stored: partial for its left-out entries alone, left_out a list
+  const old = { ...load, status: "partial", reason: "not_searched", not_searched: { not_narrowable: 1 }, left_out: ["2001:db8::77"] };
+  c = contactsFor(old, prep("203.0.113.77, a")).contacts;
+  assert.deepEqual([c.status, c.reason, c.not_searched], ["ok", null, {}]);
+  c = contactsFor(old, prep("203.0.113.77, a\n2001:db8::77, b")).contacts;
+  assert.deepEqual([c.status, c.not_searched, c.left_out_v], ["ok", { not_narrowable: 1 }, [6]]);
+});
+
+test("WP9 contacts search: Cancel while it runs stops its job and the load (no dataset is kept)", async () => {
+  let saw = null;
+  const { host } = await contactsHost("t_contacts_cancel", {
+    contacts: (spl, { opts }) => new Promise((resolve, reject) => {
+      saw = "running";
+      opts.signal.addEventListener("abort", () => { saw = "aborted"; reject(new DOMException("aborted", "AbortError")); }, { once: true });
+    }),
+  });
+  const before = host.datasets.live;
+  const p = host.call("loadSplunk", { purpose: "live", earliest: "2026-12-14T00:00:00", latest: "2026-12-15T00:00:00" });
+  while (saw !== "running") await new Promise((r) => setTimeout(r, 5));
+  host.cancel();
+  await assert.rejects(p, { name: "AbortError" });
+  assert.equal(saw, "aborted", "the contacts job saw the cancel");
+  assert.equal(host.datasets.live, before, "no live dataset from a cancelled load");
+  assert.equal(host.busy, null);
 });

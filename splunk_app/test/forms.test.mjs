@@ -1941,6 +1941,8 @@ function heldSplunk(host) {
   const rows = Array.from({ length: 12 }, (_, i) => [`10.1.1.${i + 1}`, 1_800_000_000 + i * 60, 1_800_000_004 + i * 60, 5, 0, 1, "10.0.0.1", "53/udp", 5, 0, 100, 200, 1_800_000_000 + i * 60, 1_800_000_004 + i * 60, 1, 0]);
   const h = { held: 0, gates: [] };
   host.splunk = { parseTimes: async () => [0, 0], run: async (spl, { onPage, onProgress, signal }) => {
+    // the threat-intel contacts search (WP9), the live load's job after the edge job: answered at once, with no rows
+    if (/fp_out=/.test(spl)) return { sid: "C1", results: 0, warnings: [], status: { scanCount: 0, messages: [] } };
     onProgress({ state: "RUNNING", progress: 0.5, scanned: 1000 });
     h.held++;
     await new Promise((res, rej) => {
