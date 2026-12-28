@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { EngineHost, parseCsvRows, runWarningsOf, destinationRows, destinationFilter, percentileStats, featurePercentiles, historyDetail, historyTimeline,
+import { EngineHost, sessionIntel, parseCsvRows, runWarningsOf, destinationRows, destinationFilter, percentileStats, featurePercentiles, historyDetail, historyTimeline,
   historyRows, HISTORY_NEWER } from "../src/worker/host.js";
 import { buildEdgesSpl, buildSkewSpl, buildRawEventsSpl, buildPairEventsSpl, validateSource, dataModelParts, dmFilterWarnings, parseHosts, hostPushdown, hostPushdownNote } from "../src/splunk/spl.js";
 import { SplunkClient } from "../src/splunk/rest.js";
 import { EdgeRowAssembler } from "../src/splunk/rows.js";
-import { makeConfig, appliedThresholds } from "../src/engine/config.js";
+import { makeConfig, appliedThresholds, parseIntelList, parseIntelIgnore } from "../src/engine/config.js";
 import { sessionize, serviceOf, ProfileStore, edgeSequence, aggregate, fingerprintAgg, annotateAnomaly, heuristicAnalysis, utcDay, linkHistory, runKey,
   historyCampaigns } from "../src/engine/index.js";
 import { VectorDB } from "../src/vdb/db.js";
@@ -2350,7 +2350,7 @@ test("run exports (§6.7, D8): the CSV's triage and disposition columns; JSON an
   const csv = (await host.call("exportRun", { format: "csv" })).text;
   const [head, ...lines] = csv.split("\n");
   assert.equal(head, "session_id,entity,start,end,types,nn_score,own_history_score,cluster,level,score,attack_label,patterns,execution,"
-    + "execution_reasons,evidence_quality,impact,ai_involvement,disposition,disposition_note,signals,patterns_not_flagged,campaign");
+    + "execution_reasons,evidence_quality,impact,ai_involvement,disposition,disposition_note,signals,intel,patterns_not_flagged,campaign");
   assert.equal(lines.length, run.sessions);
   const rows = parseCsvRows(csv);
   const row = (sid) => rows.find((r) => r.session_id === sid);
@@ -2361,7 +2361,7 @@ test("run exports (§6.7, D8): the CSV's triage and disposition columns; JSON an
     level: "likely", score: "10", attack_label: a23.attack_assessment.label, patterns: a23.attack_assessment.patterns.map((p) => p.name).join("|"),
     execution: "Likely scripted automation", execution_reasons: a23.execution.reasons.join(" | "), evidence_quality: a23.evidence_quality.rating,
     impact: "Not established by firewall logs.", ai_involvement: "Unknown; no corroborating evidence.",
-    disposition: "true_positive", disposition_note: "EDR: =cmd, \"quoted\"", signals: row(s23).signals, patterns_not_flagged: "",
+    disposition: "true_positive", disposition_note: "EDR: =cmd, \"quoted\"", signals: row(s23).signals, intel: "", patterns_not_flagged: "",
     campaign: "",
   });
   assert.ok(row(s23).patterns.startsWith("suspected horizontal scanning|"));
@@ -4067,4 +4067,497 @@ test("campaign history written by a newer version (v 2): a detection, a settings
   assert.equal((await host.call("campaigns", { scope: "days", summary: true })).history.newer, true); // Settings' Clear question
   await host.call("clear", { what: "campaigns" });
   assert.equal(await host.db.getValue("campaign_history"), undefined);
+});
+
+// ---------------------------------------------------------------- threat intel in the worker (spec 3.4, 3.7, 5.1; WP8)
+// Three planted lines: `src` contacts `dst` on 443/tcp at hh:mm, hh:mm+1 and hh:mm+2 UTC of 2026-12-10 (as tests/test_intel.py)
+const plantedLines = (src, dst, hhmm) => {
+  const [hh, mm] = hhmm.split(":").map(Number), t0 = 1796860800 + hh * 3600 + mm * 60;
+  return [0, 1, 2].map((i) => `date=2026-12-10 time=${hhmm.slice(0, 3)}${String(mm + i).padStart(2, "0")}:00 eventtime=${t0 + 60 * i}000000000 tz="+0000" `
+    + `logid="0000000013" type="traffic" subtype="forward" srcip=${src} srcport=51000 dstip=${dst} dstport=443 proto=6 action="close" duration=2 `
+    + "sentbyte=1200 rcvdbyte=5400\n").join("");
+};
+const PLANTED = plantedLines("10.10.1.16", "203.0.113.77", "12:00");
+// the typed list of the acceptance (as the CLI's CSV of tests/test_intel.py: labels feed-a … feed-c, no weight)
+const TYPED_TEXT = "45.77.12.9, feed-a\n185.220.101.47, feed-b\n203.0.113.77, feed-c";
+const typedList = (text = TYPED_TEXT) => parseIntelList(text).entries;
+const pairOf = (h) => `${h.peer}>${h.addr}`;
+const levelsOf = (run) => Object.fromEntries(run.anomalies.map((a) => [a.session_id, [a.analysis.attack_assessment.level, a.analysis.attack_assessment.score]]));
+
+// the demo's raw logs and the planted lines, with the typed list entered before the load (built once, the tests below in order)
+let intelDemoP = null;
+const intelDemo = () => (intelDemoP ??= (async () => {
+  const D = demoDir();
+  const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  const host = new EngineHost(() => {}, { openDb });
+  await host.call("init", { dbName: "intel-demo" });
+  await host.call("loadFiles", { purpose: "baseline", files: [file(`${D}/baseline.log`)] });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("setConfig", { cfg: { intel_list: typedList() } });
+  const live = [file(`${D}/live.log`), textFile("planted.log", PLANTED)];
+  await host.call("loadFiles", { purpose: "live", files: live });
+  const { run } = await host.call("detect", {});
+  return { host, run, live, openDb };
+})());
+
+test("threat intel (WP8 acceptance): demo logs, planted lines and the typed list: the 6 outbound pairs with whole-load totals, a contact-only source, matches on the anomalies, the session panel and the exports", async () => {
+  const { host, run } = await intelDemo();
+  const i = run.intel;
+  // the 6 outbound pairs, each with its totals over the whole load (window both: also in analysed sessions; range: only outside)
+  assert.deepEqual(i.hits.map((h) => [pairOf(h), h.dir, h.flows, h.window, h.outcome, h.usable]).sort(), [
+    ["10.10.1.16>203.0.113.77", "out", 3, "range", "permitted", true],
+    ["10.10.1.23>185.220.101.47", "out", 4, "both", "permitted", true],
+    ...[40, 41, 42, 43].map((n) => [`10.10.1.${n}>45.77.12.9`, "out", 13, "both", "permitted", true])]);
+  assert.equal(i.hits.reduce((n, h) => n + h.flows, 0), 59, "6 pairs / 59 flows over the load");
+  const inside = i.hits.filter((h) => h.window !== "range");
+  assert.deepEqual([inside.length, inside.reduce((n, h) => n + h.flows, 0)], [5, 56], "5 pairs / 56 flows inside analysed sessions");
+  assert.deepEqual([i.contacts.status, i.contacts.reason, i.contacts.rows], ["ok", null, 6]);
+  assert.deepEqual(i.matched_over, { flows: 47524, session_files: false }, "matched over all 47,524 parsed flows");
+  assert.equal(i.counts.contact_only_sources, 1);
+  // the contacts are stored with the run (run_intel, in detection's commit), as the host holds them
+  const stored = await host.db.getValue("run_intel");
+  assert.deepEqual(stored, host.runIntel);
+  assert.deepEqual([stored.at, stored.contacts.length, stored.load.status], [run.at, 6, "ok"]);
+  // no intel status among the run's warnings
+  assert.ok(!(run.run_warnings || []).some((w) => /intel|listed|contact/i.test(JSON.stringify(w))), JSON.stringify(run.run_warnings));
+  // levels (as the CLI's CSV run): the BOTS likely 8 (firewall-only), 10.10.1.23 likely 10, 10.10.1.15 possible 3
+  const a = (ip) => run.anomalies.find((x) => x.entity === ip);
+  for (const n of [40, 41, 42, 43]) {
+    const x = a(`10.10.1.${n}`);
+    assert.deepEqual([x.analysis.attack_assessment.level, x.analysis.attack_assessment.score], ["likely", 8], x.entity);
+    assert.ok(x.analysis.attack_assessment.label.startsWith("likely (firewall-only)"), x.analysis.attack_assessment.label);
+    assert.deepEqual(x.intel.matches.map((m) => m.address), ["45.77.12.9"]);
+  }
+  assert.deepEqual([a("10.10.1.23").analysis.attack_assessment.level, a("10.10.1.23").analysis.attack_assessment.score], ["likely", 10]);
+  assert.deepEqual(a("10.10.1.23").intel.matches.map((m) => m.address), ["185.220.101.47"]);
+  assert.deepEqual([a("10.10.1.15").analysis.attack_assessment.level, a("10.10.1.15").analysis.attack_assessment.score, a("10.10.1.15").intel], ["possible", 3, undefined]);
+  // the Anomalies chip: the usable listing of each session with a match
+  const chip = run.results.find((r) => r.session_id === a("10.10.1.23").session_id).intel.chip;
+  assert.deepEqual(chip, { listed: true, address: "185.220.101.47", label: "your list (feed-b)", key: "feed-b" });
+  assert.equal(run.results.filter((r) => r.intel?.chip).length, 5);
+  // Threat IPs: tile 7, the Intel rows and 10.10.1.16 as a contact-only row (its hit, with the listing)
+  const sum = await host.call("threatSummary", {});
+  assert.deepEqual(sum.tiles.intel, { value: 6, attempted: 0, listed_sources: 0, common: 0, coverage: "whole_load" });
+  const rows = (await host.call("threatSources", { show: "intel" })).rows;
+  assert.deepEqual(rows.map((r) => r.ip).sort(), ["10.10.1.16", "10.10.1.23", "10.10.1.40", "10.10.1.41", "10.10.1.42", "10.10.1.43"]);
+  const r16 = rows.find((r) => r.ip === "10.10.1.16");
+  assert.deepEqual([r16.contact_only, r16.intel.rank, r16.intel.coverage], [true, 3, "whole_load"]);
+  assert.deepEqual(r16.intel_cell.listed, [{ addr: "203.0.113.77", dir: "out", usable: true, outcome: "permitted", label: "your list (feed-c)", key: "feed-c", notes: [] }]);
+  const p16 = await host.call("threatSource", { ip: "10.10.1.16" });
+  assert.deepEqual(p16.hits.map((h) => [h.addr, h.label, h.key, h.confidence, h.weight, h.window]), [["203.0.113.77", "your list (feed-c)", "feed-c", "normal", null, "range"]]);
+  assert.ok(p16.hits[0].spl.includes("203.0.113.77") && p16.hits[0].spl.includes("10.10.1.16"));
+  // the session panel's Threat intel section: the anomaly's matches, from the session's edges, with Events in Search
+  for (const ip of ["10.10.1.23", "10.10.1.40"]) {
+    const x = a(ip), d = await host.call("sessionDetail", { sessionId: x.session_id });
+    assert.deepEqual(d.intel.lines.map((l) => [l.address, l.role, l.outcome, l.usable]), x.intel.matches.map((m) => [m.address, "contacted", "permitted", true]), ip);
+    assert.equal(d.intel.lines[0].flows, x.intel.matches[0].flows);
+    assert.equal(d.intel.coverage, "whole_load");
+    assert.ok(d.intel.lines[0].spl.includes(ip) && d.intel.lines[0].spl.includes(x.intel.matches[0].address));
+  }
+  // an unflagged session: "not listed" (no lines), with the sources that were on
+  const quiet = run.results.find((r) => !r.types.length);
+  const dq = await host.call("sessionDetail", { sessionId: quiet.session_id });
+  assert.deepEqual([dq.intel.lines, dq.intel.sources], [[], ["CISA ARTEX", "your list"]]);
+  // the run CSV's intel column; Destinations' Intel cells and the word "listed"
+  const csv = parseCsvRows((await host.call("exportRun", { format: "csv" })).text);
+  assert.equal(csv.find((r) => r.session_id === a("10.10.1.23").session_id).intel, "contacted 1");
+  assert.equal(csv.find((r) => r.session_id === quiet.session_id).intel, "");
+  const dst = await host.call("destinations", { kind: "dst", q: "listed" });
+  assert.deepEqual(dst.rows.map((r) => [r.dst, r.intel.state, r.intel.key]).sort(), [["185.220.101.47", "listed", "feed-b"], ["45.77.12.9", "listed", "feed-a"]]);
+  assert.deepEqual(dst.intel, { on: true, reason: null, coverage: "whole_load" });
+  const pair = await host.call("destinations", { kind: "pair", q: "dst:45.77.12.9" });
+  assert.ok(pair.rows.length === 4 && pair.rows.every((r) => r.intel.state === "listed"));
+  assert.equal((await host.call("destinations", { kind: "dst", q: "dst:10.10.0.10" })).rows[0].intel.state, "not_listed");
+  // the graph's listed-node ring: the listed peers (spec 2.9)
+  const g = await host.call("graph", { scope: "anomalies", layout: "columns" });
+  const listedNodes = g.nodes.filter((n) => n.listed).map((n) => [n.ip ?? n.entity, n.listed_by]).sort();
+  assert.deepEqual(listedNodes, [["185.220.101.47", "your list (feed-b)"], ["45.77.12.9", "your list (feed-a)"]]);
+});
+
+test("threat intel (WP8): a re-score without changes gives the same intel and triage; a typed entry removed takes its hits with it; with intel off only the listed sessions' levels change", async () => {
+  const { host, run } = await intelDemo();
+  const again = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual(again.intel, run.intel);
+  assert.deepEqual(again.anomalies.map((a) => [a.session_id, a.analysis, a.intel]), run.anomalies.map((a) => [a.session_id, a.analysis, a.intel]));
+  assert.deepEqual(again.results.map((r) => r.intel ?? null), run.results.map((r) => r.intel ?? null));
+  assert.deepEqual({ ...host.runIntel, at: 0 }, { ...(await host.db.getValue("run_intel")), at: 0 });
+  assert.equal(host.runIntel.at, again.at);
+  // 185.220.101.47 removed: its hit is gone (also from the stored contacts' matches), and 10.10.1.23 has no match
+  await host.call("setConfig", { cfg: { intel_list: typedList("45.77.12.9, feed-a\n203.0.113.77, feed-c") } });
+  const less = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual(less.intel.hits.map(pairOf).sort(), ["10.10.1.16>203.0.113.77", ...[40, 41, 42, 43].map((n) => `10.10.1.${n}>45.77.12.9`)]);
+  assert.equal(less.anomalies.find((a) => a.entity === "10.10.1.23").intel, undefined);
+  assert.equal(less.intel.contacts.status, "ok", "an entry removed: the stored contacts still cover every entry that is on");
+  // intel off: the listed sessions' levels go back to what 0.4.1 gave; no other level changes
+  await host.call("setConfig", { cfg: { intel_builtin: false, intel_list: [] } });
+  const off = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual([off.intel.status, off.intel.v], ["off", 1]);
+  assert.ok(off.anomalies.every((a) => a.intel === undefined) && off.results.every((r) => r.intel === undefined));
+  const on = levelsOf(run), without = levelsOf(off);
+  const changed = Object.keys(on).filter((sid) => JSON.stringify(on[sid]) !== JSON.stringify(without[sid]));
+  // (10.10.1.23 is likely 10 either way: its contact adds a context line, not a level)
+  assert.deepEqual(changed.map((sid) => sid.split("@")[0]).sort(), ["10.10.1.40", "10.10.1.41", "10.10.1.42", "10.10.1.43"]);
+  const intelLine = (r) => r.anomalies.find((a) => a.entity === "10.10.1.23").analysis.context.some((l) => l.startsWith("Threat intel: 185.220.101.47"));
+  assert.deepEqual([intelLine(run), intelLine(off)], [true, false]);
+  assert.deepEqual((await host.call("threatSummary", {})).tiles.intel, { value: null, reason: "off" });
+  // an entry added after the load: matched in analysed sessions only, and the contacts say so
+  await host.call("setConfig", { cfg: { intel_builtin: true, intel_list: typedList(`${TYPED_TEXT}\n198.51.100.250, late`) } });
+  const late = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual([late.intel.contacts.status, late.intel.contacts.reason, late.intel.contacts.not_searched], ["partial", "not_searched", { after_load: 1 }]);
+  assert.deepEqual(late.intel.hits.map(pairOf).sort(), run.intel.hits.map(pairOf).sort(), "the stored contacts of the entries searched still count");
+  await host.call("setConfig", { cfg: { intel_list: typedList() } });
+});
+
+test("threat intel (WP8 acceptance): 52.96.1.10 typed is common (50 baseline source IPs): shown as listed (common), scoring nothing", async () => {
+  const { host, run, live } = await intelDemo();
+  await host.call("setConfig", { cfg: { intel_builtin: true, intel_list: typedList(`${TYPED_TEXT}\n52.96.1.10, feed-d`) } });
+  await host.call("loadFiles", { purpose: "live", files: live });
+  const c52 = (await host.call("detect", {})).run;
+  assert.equal(c52.intel.common["52.96.1.10"][0], 50);
+  assert.equal(c52.intel.counts.common_addresses, 1);
+  assert.deepEqual(levelsOf(c52), levelsOf(run), "no level or score changes");
+  for (const a of run.anomalies) {
+    const b = c52.anomalies.find((x) => x.session_id === a.session_id);
+    assert.deepEqual([b.analysis.attack_assessment.label, b.analysis.attack_assessment.patterns, b.analysis.context], [a.analysis.attack_assessment.label,
+      a.analysis.attack_assessment.patterns, a.analysis.context], a.session_id);
+  }
+  const rows52 = host.runIntel.contacts.filter((r) => r.dst === "52.96.1.10");
+  assert.deepEqual([rows52.length, rows52.reduce((n, r) => n + r.flows, 0)], [42, 596], "42 pairs / 596 flows over the load");
+  const known = new Set(run.intel.session_counts.map((r) => r.session_id));
+  const added = c52.intel.session_counts.filter((r) => !known.has(r.session_id));
+  assert.equal(new Set(added.map((r) => r.entity)).size, 24, "24 analysed source IPs contact it");
+  assert.ok(added.every((r) => r.o === 0 && r.t === 0 && r.s === 0 && r.n === 1 && r.flagged === false));
+  const hits = c52.intel.hits.filter((h) => h.addr === "52.96.1.10");
+  assert.ok(hits.length && hits.every((h) => h.common && !h.usable));
+  // shown grey: "listed (common: 50 hosts)" in Destinations and the Intel cells, never the listed badge
+  const d = (await host.call("destinations", { kind: "dst", q: "dst:52.96.1.10" })).rows[0].intel;
+  assert.deepEqual([d.state, d.notes, d.common], ["grey", ["common"], 50]);
+  const src = (await host.call("threatSources", { show: "all", q: hits[0].peer })).rows.find((r) => r.ip === hits[0].peer);
+  const cell = src.intel_cell.listed.find((x) => x.addr === "52.96.1.10");
+  assert.deepEqual([cell.usable, cell.notes, src.intel_cell.common_hosts], [false, ["common"], 50]);
+  assert.ok(!(c52.run_warnings || []).some((w) => /intel|listed|common/i.test(JSON.stringify(w))));
+});
+
+// A small raw-log world: 12 source IPs (10.30.0.1-12) with a baseline of 4 days (sessions file) and a live day of raw logs at
+// 09:00 (6 flows to their own server and 6 to 52.96.1.10); `extra` adds log lines; `skip`: source numbers (1-12) with no
+// live day of their own
+const MINI_DAY = Date.UTC(2026, 11, 10) / 1000;
+const fgLine = (t, src, dst, port) => {
+  const d = new Date(t * 1000).toISOString();
+  return `date=${d.slice(0, 10)} time=${d.slice(11, 19)} eventtime=${t}000000000 tz="+0000" logid="0000000013" type="traffic" subtype="forward" `
+    + `srcip=${src} srcport=51000 dstip=${dst} dstport=${port} proto=6 action="close" duration=2 sentbyte=1200 rcvdbyte=5400\n`;
+};
+const miniLive = (extra = [], skip = []) => {
+  const lines = [];
+  for (let s = 1; s <= 12; s++) {
+    if (skip.includes(s)) continue;
+    for (let i = 0; i < 6; i++) {
+      lines.push(fgLine(MINI_DAY + 9 * 3600 + s * 60 + i * 40, `10.30.0.${s}`, `10.40.${s}.1`, 445));
+      lines.push(fgLine(MINI_DAY + 9 * 3600 + s * 60 + i * 40 + 5, `10.30.0.${s}`, "52.96.1.10", 443));
+    }
+  }
+  return textFile("live.log", [...lines, ...extra].join(""));
+};
+// 10.30.0.5 contacts 185.220.101.47 in a session of its own (6 flows); 10.30.0.99 contacts 203.0.113.77 twice (no session: contact-only)
+const MINI_C2 = Array.from({ length: 6 }, (_, i) => fgLine(MINI_DAY + 14 * 3600 + i * 30, "10.30.0.5", "185.220.101.47", 443));
+const MINI_ONLY = [0, 1].map((i) => fgLine(MINI_DAY + 15 * 3600 + i * 30, "10.30.0.99", "203.0.113.77", 443));
+async function miniIntel(dbName, { backend = new MemoryBackend(), list = TYPED_TEXT, extra = MINI_C2, skip = [] } = {}) {
+  const { aggAt } = await import("./_demo.mjs");
+  const openDb = async () => new VectorDB(backend);
+  const host = new EngineHost(() => {}, { openDb });
+  await host.call("init", { dbName });
+  const base = [];
+  for (let d = 1; d <= 4; d++) for (let s = 1; s <= 12; s++) base.push(aggAt(`10.30.0.${s}`, MINI_DAY - d * 86400 + 9 * 3600 + s * 60, [[`10.40.${s}.1`, "445/tcp"], ["52.96.1.10", "443/tcp"]]));
+  base.sort((x, y) => x.start - y.start || (x.entity < y.entity ? -1 : 1));
+  await host.call("loadFiles", { purpose: "baseline", files: [textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: paramsOf(host.cfg), sessions: base }))] });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("setConfig", { cfg: { intel_list: typedList(list) } });
+  await host.call("loadFiles", { purpose: "live", files: [miniLive(extra, skip)] });
+  return { host, openDb, backend };
+}
+
+// a backend that crashes at the commit of the live collection ("at": its compare-and-set throws) or right after it ("after":
+// every write after it throws), as a tab closed or a disk full would leave the store
+class CrashBackend extends MemoryBackend {
+  constructor() { super(); this.crash = null; this.crashed = false; }
+  guard() { if (this.crashed) throw new Error("crashed"); }
+  async put(...a) { this.guard(); return super.put(...a); }
+  async putMany(...a) { this.guard(); return super.putMany(...a); }
+  async del(...a) { this.guard(); return super.del(...a); }
+  async delPrefix(...a) { this.guard(); return super.delPrefix(...a); }
+  async update(...a) { this.guard(); return super.update(...a); }
+  async cas(key, ...rest) {
+    this.guard();
+    if (this.crash === "at" && key === "collection:live") { this.crashed = true; throw new Error("crashed"); }
+    const ok = await super.cas(key, ...rest);
+    if (this.crash === "after" && key === "collection:live" && ok) this.crashed = true;
+    return ok;
+  }
+}
+
+test("run_intel is written in detection's commit (WP8 crash consistency): a crash at the commit or right after it leaves the run and its contacts of one run", async () => {
+  const backend = new CrashBackend();
+  const { host, openDb } = await miniIntel("intel-crash", { backend });
+  const r1 = (await host.call("detect", {})).run;
+  assert.deepEqual(host.runIntel.contacts.map((c) => `${c.src}>${c.dst}`), ["10.30.0.5>185.220.101.47"]);
+  const reopen = async () => {
+    backend.crash = null; backend.crashed = false;
+    const C = new EngineHost(() => {}, { openDb });
+    await C.call("init", { dbName: "intel-crash" });
+    return C;
+  };
+  // a second load with another contact (the contact-only source), analysed with a crash at the commit: the first run stays,
+  // with its own contacts
+  await host.call("loadFiles", { purpose: "live", files: [miniLive([...MINI_C2, ...MINI_ONLY])] });
+  backend.crash = "at";
+  await assert.rejects(host.call("detect", {}), /crashed/);
+  let C = await reopen();
+  assert.equal(C.run.at, r1.at);
+  assert.ok(C.runIntel, "the first run's contacts are still read with it");
+  assert.equal(C.runIntel.at, r1.at);
+  assert.deepEqual(C.runIntel.contacts.map((c) => `${c.src}>${c.dst}`), ["10.30.0.5>185.220.101.47"]);
+  // the same, crashing right after the commit: the second run, with its contacts
+  const H = await reopen();
+  await H.call("loadFiles", { purpose: "live", files: [miniLive([...MINI_C2, ...MINI_ONLY])] });
+  backend.crash = "after";
+  try { await H.call("detect", {}); } catch { /* a write after the commit (the campaign history) may fail: the run is stored */ }
+  C = await reopen();
+  assert.notEqual(C.run.at, r1.at);
+  assert.ok(C.runIntel, "the second run's contacts are read with it");
+  assert.equal(C.runIntel.at, C.run.at);
+  assert.deepEqual(C.runIntel.contacts.map((c) => `${c.src}>${c.dst}`).sort(), ["10.30.0.5>185.220.101.47", "10.30.0.99>203.0.113.77"]);
+  // and a re-score there uses them: the contact-only source is still found
+  const re = (await C.call("detect", { rescore: true })).run;
+  assert.deepEqual([re.intel.contacts.status, re.intel.counts.contact_only_sources], ["ok", 1]);
+});
+
+test("clear run drops the run's contacts and the intel caches (WP8 stale cache): a run held afterwards is re-scored without the cleared run's contacts", async () => {
+  const { host } = await miniIntel("intel-clear", { extra: [...MINI_C2, ...MINI_ONLY] });
+  await host.call("detect", {});
+  await host.call("destinations", { kind: "dst" }); // fills the listed-address view
+  assert.ok(host.runIntel && host.intelCache);
+  await host.call("clear", { what: "run" });
+  assert.equal(host.runIntel, null);
+  assert.equal(host.intelCache, null);
+  assert.equal(await host.db.getValue("run_intel"), undefined);
+  // a 0.4.1 run held now (as another tab's, read again): re-scored, it has no contacts, never the cleared run's
+  const fx = JSON.parse(readFileSync(new URL("./fixtures/run_041.json", import.meta.url), "utf8"));
+  host.run = fx.run;
+  host.runAggs = new Map(fx.run_aggs.map((a) => [a.session_id, a]));
+  const re = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual([re.intel.contacts.status, re.intel.contacts.reason, re.intel.contacts.rows, re.intel.counts.contact_only_sources], ["none", "not_stored", 0, 0]);
+  assert.ok(!re.intel.hits.some((h) => h.peer === "10.30.0.99"));
+});
+
+test("a run stored by 0.4.1 (fixture) opens: Threat IPs, the session panel, Destinations and the CSV say – with the reason; a re-score gives it intel and no contacts", async () => {
+  const fx = JSON.parse(readFileSync(new URL("./fixtures/run_041.json", import.meta.url), "utf8"));
+  const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  const A = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "run041" });
+  await A.call("loadFiles", { purpose: "baseline", files: [textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: fx.session_params, sessions: fx.baseline_sessions }))] });
+  await A.call("buildBaseline", { mode: "replace" });
+  await A.call("setConfig", { cfg: { intel_list: typedList("185.220.101.47, feed-b\n45.77.12.9, feed-a") } });
+  await A.db.setValue("run", fx.run);
+  await A.db.setValue("run_aggs", fx.run_aggs);
+  const B = new EngineHost(() => {}, { openDb });
+  await B.call("init", { dbName: "run041" });
+  assert.equal(B.run.at, fx.run.at);
+  assert.equal(B.runIntel, null);
+  assert.equal(B.run.intel, undefined);
+  // every intel view: "–" with the reason, never "not listed"
+  const sum = await B.call("threatSummary", {});
+  assert.deepEqual(sum.tiles.intel, { value: null, reason: "before_050" });
+  const rows = (await B.call("threatSources", { show: "all" })).rows;
+  assert.ok(rows.length && rows.every((r) => r.intel.rank === -1 && !r.intel_cell));
+  const sid = fx.run.results.find((r) => r.entity === "10.30.0.5" && r.types.length).session_id;
+  // (the session panel's section, as rpc_sessionDetail computes it: the run's documents were not stored here)
+  assert.deepEqual(sessionIntel(B.run, B.runAggs.get(sid)), { reason: "before_050" });
+  const dst = await B.call("destinations", { kind: "dst" });
+  assert.deepEqual(dst.intel, { on: false, reason: "before_050", coverage: null });
+  assert.ok(dst.rows.every((r) => r.intel === null));
+  assert.ok(!(await B.call("exportRun", { format: "csv" })).text.split("\n")[0].split(",").includes("intel"));
+  // re-scored: intel from the stored sessions, no contacts (none were stored with it)
+  const re = (await B.call("detect", { rescore: true })).run;
+  assert.deepEqual([re.intel.contacts.status, re.intel.contacts.reason, re.intel.contacts.rows], ["none", "not_stored", 0]);
+  assert.deepEqual(re.intel.hits.map((h) => [pairOf(h), h.window]).sort(), [["10.30.0.5>185.220.101.47", "analysed"], ["10.30.0.7>45.77.12.9", "analysed"]]);
+  assert.deepEqual([B.runIntel.at, B.runIntel.contacts, B.runIntel.load.status, B.runIntel.load.reason], [re.at, [], "none", "not_stored"]);
+  assert.equal((await B.call("threatSummary", {})).tiles.intel.coverage, "analysed");
+  assert.equal((await B.call("sessionDetail", { sessionId: sid })).intel.lines[0].address, "185.220.101.47");
+});
+
+test("no intel status in run_warnings (WP8): the warnings and every anomaly's evidence quality are the same with intel on, off, or the built-in table disabled, and with the contacts partial (an entry added after the load) or none (a run stored without them, a 0.4.1 run)", async () => {
+  const { host } = await miniIntel("intel-quality", { extra: [...MINI_C2, ...MINI_ONLY] });
+  const runs = {};
+  for (const [name, cfg] of [["on", { intel_builtin: true, intel_list: typedList() }], ["off", { intel_builtin: false, intel_list: [] }],
+    ["builtin_off", { intel_builtin: false, intel_list: typedList() }],
+    // an entry typed after the load: the contacts become partial (not_searched)
+    ["partial", { intel_builtin: true, intel_list: typedList(`${TYPED_TEXT}\n198.51.100.250, late`) }]]) {
+    await host.call("setConfig", { cfg });
+    runs[name] = (await host.call("detect", { rescore: name !== "on" })).run;
+  }
+  assert.equal(runs.on.intel.hits.length, 2);
+  assert.equal(runs.off.intel.status, "off");
+  assert.ok(runs.builtin_off.intel.sources.find((s) => s.key === "builtin").status === "off" && runs.builtin_off.intel.hits.length === 2);
+  assert.deepEqual([runs.partial.intel.contacts.status, runs.partial.intel.contacts.reason], ["partial", "not_searched"]);
+  // the same run stored without its contacts (another tab's, or one whose run_intel was not kept): re-scored, contacts none
+  await host.call("setConfig", { cfg: { intel_builtin: true, intel_list: typedList() } });
+  await host.db.delValue("run_intel");
+  const again = new EngineHost(() => {}, { openDb: host.openDb });
+  await again.call("init", { dbName: "intel-quality" });
+  assert.equal(again.runIntel, null);
+  runs.none = (await again.call("detect", { rescore: true })).run;
+  assert.deepEqual([runs.none.intel.contacts.status, runs.none.intel.contacts.reason], ["none", "not_stored"]);
+  const quality = (run) => Object.fromEntries(run.anomalies.map((a) => [a.session_id, a.analysis.evidence_quality]));
+  for (const name of ["off", "builtin_off", "partial", "none"]) {
+    assert.deepEqual(runs[name].run_warnings, runs.on.run_warnings, name);
+    assert.deepEqual(quality(runs[name]), quality(runs.on), name);
+  }
+  for (const run of Object.values(runs)) assert.ok(!JSON.stringify(run.run_warnings ?? []).match(/intel|listed|contact|lookup|searched|stored/i), JSON.stringify(run.run_warnings));
+  // a run stored by 0.4.1 (fixture), re-scored with intel on (contacts none: not_stored) and off: the same warnings and
+  // evidence quality
+  const fx = JSON.parse(readFileSync(new URL("./fixtures/run_041.json", import.meta.url), "utf8"));
+  const old = {};
+  for (const [name, cfg] of [["on", { intel_builtin: true, intel_list: typedList("185.220.101.47, feed-b\n45.77.12.9, feed-a") }],
+    ["off", { intel_builtin: false, intel_list: [] }]]) {
+    const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+    const A = new EngineHost(() => {}, { openDb });
+    await A.call("init", { dbName: `quality041-${name}` });
+    await A.call("loadFiles", { purpose: "baseline", files: [textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: fx.session_params, sessions: fx.baseline_sessions }))] });
+    await A.call("buildBaseline", { mode: "replace" });
+    await A.call("setConfig", { cfg });
+    await A.db.setValue("run", fx.run);
+    await A.db.setValue("run_aggs", fx.run_aggs);
+    const B = new EngineHost(() => {}, { openDb });
+    await B.call("init", { dbName: `quality041-${name}` });
+    old[name] = (await B.call("detect", { rescore: true })).run;
+  }
+  assert.deepEqual([old.on.intel.contacts.status, old.on.intel.contacts.reason, old.on.intel.hits.length], ["none", "not_stored", 2]);
+  assert.equal(old.off.intel.status, "off");
+  assert.deepEqual(old.on.run_warnings, old.off.run_warnings);
+  assert.deepEqual(quality(old.on), quality(old.off));
+  assert.ok(!JSON.stringify(old.on.run_warnings ?? []).match(/intel|listed|contact|lookup|searched|stored/i), JSON.stringify(old.on.run_warnings));
+});
+
+test("contact-only peers get their standing in the baseline (WP8 fix R1, spec 3.11): a baseline source IP with no session of its own is returning, others new; tile 3 counts them, also after a re-score", async () => {
+  // 10.30.0.3 is a baseline source IP with no live session of its own; 10.30.0.99 (a known /24) and 10.77.0.9 (another
+  // /24) were never in the baseline: each contacts 203.0.113.77 twice, outside any analysed session
+  const only = ["10.30.0.3", "10.30.0.99", "10.77.0.9"].flatMap((ip, k) => [0, 1].map((i) => fgLine(MINI_DAY + 15 * 3600 + k * 300 + i * 30, ip, "203.0.113.77", 443)));
+  const { host } = await miniIntel("intel-co-baseline", { extra: [...MINI_C2, ...only], skip: [3] });
+  for (const rescore of [false, true]) {
+    const { run } = await host.call("detect", { rescore });
+    assert.equal(run.intel.counts.contact_only_sources, 3, `rescore ${rescore}`);
+    const sb = run.source_baseline;
+    assert.deepEqual([sb["10.30.0.3"]?.[0], sb["10.30.0.3"]?.[1]], [4, 1], "4 baseline sessions, a known /24");
+    assert.deepEqual(sb["10.30.0.99"], [0, 1, null]);
+    assert.deepEqual(sb["10.77.0.9"], [0, 0, null]);
+    const rows = (await host.call("threatSources", { show: "all" })).rows;
+    const cls = (ip) => { const r = rows.find((x) => x.ip === ip); return [r.contact_only, r.baseline?.class ?? null]; };
+    assert.deepEqual(cls("10.30.0.3"), [true, "returning"]);
+    assert.deepEqual(cls("10.30.0.99"), [true, "new_in_known_net"]);
+    assert.deepEqual(cls("10.77.0.9"), [true, "new"]);
+    assert.ok(rows.every((r) => r.baseline !== null), "every row has a Baseline class: none reads 'run made before 0.5.0'");
+    const p = await host.call("threatSource", { ip: "10.30.0.3" });
+    assert.equal(p.row.baseline.class, "returning");
+    // tile 3: the two new contact-only peers; 11 analysed source IPs and 10.30.0.3 returning
+    assert.deepEqual((await host.call("threatSummary", {})).tiles.new, { value: 2, new: 1, new_in_known_net: 1, returning: 12, thin_history: 0, out_of_scope: 0 });
+  }
+});
+
+test("an analysed source IP logged in another spelling (upper case, uncompressed IPv6) is one Threat IPs row with its listed contact (WP8 fix R2): no phantom contact-only row, no false 'not listed'", async () => {
+  const V6_LIST = "2001:db8::77, feed-v6";
+  for (const spelling of ["FD00::5", "fd00:0:0:0:0:0:0:5"]) {
+    const extra = Array.from({ length: 6 }, (_, i) => fgLine(MINI_DAY + 14 * 3600 + i * 30, spelling, "2001:db8::77", 443));
+    const { host } = await miniIntel(`intel-v6-${spelling}`, { list: V6_LIST, extra });
+    const { run } = await host.call("detect", {});
+    // the engine keeps the hit's peer canonical and counts the source once
+    assert.deepEqual(run.intel.hits.map((h) => [h.addr, h.peer, h.dir, h.usable]), [["2001:db8::77", "fd00::5", "out", true]], spelling);
+    assert.equal(run.intel.counts.contact_only_sources, 0);
+    assert.ok(Object.hasOwn(run.source_baseline, spelling) && !Object.hasOwn(run.source_baseline, "fd00::5"), JSON.stringify(Object.keys(run.source_baseline)));
+    const rows = (await host.call("threatSources", { show: "all" })).rows.filter((r) => r.ip.includes(":"));
+    assert.deepEqual(rows.map((r) => [r.ip, r.contact_only, r.sessions, r.intel.rank, r.intel.contacted, r.intel_cell?.listed.map((x) => x.addr)]),
+      [[spelling, false, 1, 3, true, ["2001:db8::77"]]], spelling);
+    const sum = await host.call("threatSummary", {});
+    assert.deepEqual([sum.tiles.sources.value, sum.tiles.sources.contact_only, sum.tiles.intel.value], [13, 0, 1], spelling);
+    // Show Intel lists it; its panel's hit names it as logged (and its Events in Search uses that spelling)
+    assert.deepEqual((await host.call("threatSources", { show: "intel" })).rows.map((r) => r.ip), [spelling]);
+    const p = await host.call("threatSource", { ip: spelling });
+    assert.deepEqual(p.hits.map((h) => [h.addr, h.peer, h.label]), [["2001:db8::77", spelling, "your list (feed-v6)"]]);
+    assert.ok(p.hits[0].spl.includes(spelling), p.hits[0].spl);
+    // the second table: one source IP (flagged when its session was), and the strip's hit opens its row
+    const flagged = run.anomalies.some((a) => a.entity === spelling) ? 1 : 0;
+    const addr = (await host.call("threatAddresses", {})).rows.find((r) => r.address === "2001:db8::77");
+    assert.deepEqual([addr.sources, addr.flagged_sources], [1, flagged], spelling);
+    const strip = await host.call("threatAddress", { address: "2001:db8::77" });
+    assert.deepEqual(strip.hits.map((h) => [h.peer, h.dir, h.window]), [[spelling, "out", "both"]], "the hit once, no analysed pair beside it");
+    // the "contacted" chip keeps its row
+    const chip = await host.call("threatSources", { show: "all", chips: [{ kind: "contacted", address: "2001:db8::77" }] });
+    assert.deepEqual(chip.rows.map((r) => r.ip), [spelling]);
+  }
+});
+
+test("a listed source IP that is ignored, shared or common is not counted as a listed source IP (WP8 fix R6): Threat IPs tile 7 counts usable listed sources, as the Overview tile (run.intel.counts)", async () => {
+  // Sources: all (external source IPs analysed); 203.0.113.50 (listed, ignored) and 203.0.113.60 (listed) each reach 4 hosts on 22/tcp
+  const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  const host = new EngineHost(() => {}, { openDb });
+  await host.call("init", { dbName: "intel-listed-source" });
+  await host.call("setConfig", { cfg: { sources: "all" } });
+  const { aggAt } = await import("./_demo.mjs");
+  const base = [];
+  for (let d = 1; d <= 4; d++) for (let s = 1; s <= 12; s++) base.push(aggAt(`10.30.0.${s}`, MINI_DAY - d * 86400 + 9 * 3600 + s * 60, [[`10.40.${s}.1`, "445/tcp"], ["52.96.1.10", "443/tcp"]]));
+  base.sort((x, y) => x.start - y.start || (x.entity < y.entity ? -1 : 1));
+  await host.call("loadFiles", { purpose: "baseline", files: [textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: paramsOf(host.cfg), sessions: base }))] });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("setConfig", { cfg: { intel_list: typedList("203.0.113.50, feed-x\n203.0.113.60, feed-y"), intel_ignore: parseIntelIgnore("203.0.113.50, our scanner").entries } });
+  const extra = [];
+  for (const [k, src] of ["203.0.113.50", "203.0.113.60"].entries()) {
+    for (let i = 0; i < 8; i++) extra.push(fgLine(MINI_DAY + (11 + k) * 3600 + i * 20, src, `10.30.0.${1 + (i % 4)}`, 22));
+  }
+  await host.call("loadFiles", { purpose: "live", files: [miniLive(extra)] });
+  const { run } = await host.call("detect", {});
+  const hit = (addr) => run.intel.hits.filter((h) => h.addr === addr && h.dir === "in");
+  assert.ok(hit("203.0.113.50").length && hit("203.0.113.50").every((h) => h.ignored && !h.usable));
+  assert.ok(hit("203.0.113.60").length && hit("203.0.113.60").every((h) => h.usable));
+  assert.equal(run.intel.counts.listed_sources, 1);
+  const sum = await host.call("threatSummary", {});
+  assert.equal(sum.tiles.intel.listed_sources, run.intel.counts.listed_sources, "tile 7 and the Overview tile give one number");
+  const rows = (await host.call("threatSources", { show: "all" })).rows;
+  const r50 = rows.find((r) => r.ip === "203.0.113.50"), r60 = rows.find((r) => r.ip === "203.0.113.60");
+  assert.deepEqual([r50.intel.listed_source, r50.intel.rank], [false, 1], "ignored: listed, not usable");
+  assert.deepEqual([r60.intel.listed_source, r60.intel.rank], [true, 3]);
+});
+
+test("run.intel.matched_over names parsed flows only when the whole load's contacts were matched (WP8 fix R5): a re-score of a run stored without its contacts says 0", async () => {
+  const { host, openDb } = await miniIntel("intel-matched-over", { extra: [...MINI_C2, ...MINI_ONLY] });
+  const { run } = await host.call("detect", {});
+  assert.deepEqual([run.intel.contacts.status, run.intel.matched_over], ["ok", { flows: 12 * 12 + 6 + 2, session_files: false }]);
+  const kept = (await host.call("detect", { rescore: true })).run;
+  assert.deepEqual(kept.intel.matched_over, run.intel.matched_over, "a re-score with the stored contacts: the load's flows");
+  await host.db.delValue("run_intel");
+  const B = new EngineHost(() => {}, { openDb });
+  await B.call("init", { dbName: "intel-matched-over" });
+  const re = (await B.call("detect", { rescore: true })).run;
+  assert.deepEqual([re.source.kind, re.source.flows], ["files", 152], "the run's source still names the load's flows");
+  assert.deepEqual([re.intel.contacts.status, re.intel.contacts.reason, re.intel.matched_over], ["none", "not_stored", { flows: 0, session_files: false }]);
+});
+
+test("imports keep this browser's threat-intel lists (LOCAL_LISTS): the bundle's indicators and ignore entries are not imported, and the log says so", async () => {
+  const { host: src } = await miniIntel("intel-import-src");
+  const parts = decodeBundle((await src.call("exportBundle", {})).data);
+  const theirs = typedList("198.51.100.77, their feed, 90"), theirIgnore = [{ entry: "45.77.12.9", reason: "theirs", expires: "" }];
+  parts.meta.cfg = { ...parts.meta.cfg, intel_list: theirs, intel_ignore: theirIgnore, approved_sources: [], asset_roles: [] };
+  const logs = [];
+  const host = new EngineHost((e) => e.type === "log" && logs.push(e));
+  await host.call("init", { dbName: "intel-import" });
+  const mine = typedList("203.0.113.77, mine"), myIgnore = [{ entry: "185.220.101.47", reason: "mine", expires: "2027-01-01" }];
+  await host.call("setConfig", { cfg: { intel_list: mine, intel_ignore: myIgnore, intel_min_weight: 3 } });
+  await host.call("importBundle", { data: encodeBundle(parts) });
+  assert.deepEqual([host.cfg.intel_list, host.cfg.intel_ignore], [mine, myIgnore]);
+  assert.ok(logs.some((l) => l.level === "info" && /threat-intel lists \(your indicators, ignore\) were not imported/.test(l.message)
+    && l.message.includes("Threat intelligence")), logs.map((l) => l.message).join(" | "));
+  // a bundle with no intel lists of its own: nothing to say
+  logs.length = 0;
+  parts.meta.cfg = { ...parts.meta.cfg, intel_list: [], intel_ignore: [] };
+  await host.call("importBundle", { data: encodeBundle(parts) });
+  assert.deepEqual([host.cfg.intel_list, host.cfg.intel_ignore], [mine, myIgnore]);
+  assert.ok(!logs.some((l) => /were not imported/.test(l.message)));
 });

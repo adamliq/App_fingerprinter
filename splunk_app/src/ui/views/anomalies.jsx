@@ -1,6 +1,6 @@
 import { useContext, useMemo, useState, useEffect } from "preact/hooks";
 import { Ctx } from "../app.jsx";
-import { Card, Empty, DataTable, Seg, TypeBadges, Verdict, Level, Score, SessionPanel, EXEC_SHORT, QUALITY, analystActions, useSplitPanel } from "../components.jsx";
+import { Card, Empty, DataTable, Seg, TypeBadges, Verdict, Level, Score, SessionPanel, IntelBadge, EXEC_SHORT, QUALITY, analystActions, useSplitPanel } from "../components.jsx";
 import { fmtScore, fmtTime, fmtNum, download } from "../format.js";
 import { patternMeta, NOT_FLAGGED_TITLE, sigLabel } from "../triage.js";
 import { LEGACY_RUN_BANNER, QUALITY_SHORT, DISPOSITION_SHORT, isLegacyRun, isLegacyAnalysis, assessmentOf, labelAfterLevel, rankKey, capitalise, futureText,
@@ -11,6 +11,9 @@ const SUB = "Only sessions flagged OUTLIER or CLUSTER are triaged. Sorted by att
   + "firewall-only assessment computed in your browser from attack-type signals: OUTLIER and CLUSTER say a session is unusual, not "
   + "that it is an attack. Copy the LLM prompt from a session for an optional second opinion.";
 const Dash = () => <span class="fp-muted">–</span>;
+// what the filter text finds of a session's listing (spec 2.5: the word "listed", the listing's label, key and address)
+const listedWords = (chip) => (chip ? ["listed", chip.label, chip.key, chip.address, ...(chip.notes || [])]
+  .filter((t) => typeof t === "string" && t).map((t) => t.toLowerCase()) : []);
 /**
  * A row's pattern keys (spec 2.5): a result's own (results[].patterns: every session's matches, flagged or not) and an
  * anomaly's triage patterns.
@@ -73,6 +76,8 @@ export function AnomaliesView() {
     return () => { alive = false; };
   }, [selected, run?.at, reload]);
 
+  // each session's threat-intel listing (spec 2.5; results[].intel.chip, recorded at detection): the Source IP cell's chip
+  const chipById = useMemo(() => new Map((run?.results || []).filter((r) => r.intel?.chip && typeof r.intel.chip === "object").map((r) => [r.session_id, r.intel.chip])), [run]);
   // the campaign chip's member sessions (run.campaigns; a run made before 0.5.0 has none: the chip shows no rows)
   const campaignMembers = useMemo(() => new Set(campaign ? (run?.campaigns?.campaigns || []).find((c) => c.id === campaign)?.sids || [] : []), [run, campaign]);
   const rows = useMemo(() => {
@@ -88,8 +93,9 @@ export function AnomaliesView() {
       && (!needle || r.entity.toLowerCase().includes(needle) || r.session_id.toLowerCase().includes(needle)
           || (r.signals || []).some((sg) => (typeof sg === "string" ? sg : `${sg.kind} ${sg.text}`).toLowerCase().includes(needle))
           || patternKeysOf(r).some((k) => k.includes(needle) || patternMeta(k).name.includes(needle))
-          || (typeof r.campaign?.id === "string" && r.campaign.id.toLowerCase().includes(needle))));
-  }, [run, scope, type, q, minScore, level, pattern, campaign, campaignMembers]);
+          || (typeof r.campaign?.id === "string" && r.campaign.id.toLowerCase().includes(needle))
+          || listedWords(chipById.get(r.session_id)).some((t) => t.includes(needle))));
+  }, [run, scope, type, q, minScore, level, pattern, campaign, campaignMembers, chipById]);
 
   if (!run) return <Empty title="No detection run yet">Analyse recent traffic on <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button>.</Empty>;
 
@@ -126,8 +132,11 @@ export function AnomaliesView() {
     } },
     { key: "types", label: "Type", sort: (r) => r.types.join(","), render: (r) => <TypeBadges types={r.types} /> },
     { key: "entity", label: "Source IP", render: (r) => {
-      const ap = r.annotations?.approved_source;
-      return <span class="fp-mono">{r.entity}{ap && !ap.expired && <span class="fp-tag" title={`Approved source: ${ap.purpose}, owner ${ap.owner}. Still scored.`}>approved (still scored)</span>}</span>;
+      const ap = r.annotations?.approved_source, chip = chipById.get(r.session_id);
+      // the listing under the address (spec 2.5: no new column, and the column no wider)
+      return <span class="fp-mono">{r.entity}{ap && !ap.expired && <span class="fp-tag" title={`Approved source: ${ap.purpose}, owner ${ap.owner}. Still scored.`}>approved (still scored)</span>}
+        {chip && <span class="fp-block">{chip.listed ? <IntelBadge state="listed" label={chip.label} refKey={chip.key} />
+          : <IntelBadge state="grey" label={chip.label} refKey={chip.key} notes={chip.notes} />}</span>}</span>;
     } },
     // the date and the time each kept whole, one over the other: the column is 60 px narrower than on one line
     { key: "start", label: "Start (UTC)", render: (r) => <DateTime text={fmtTime(r.start)} /> },
@@ -165,7 +174,7 @@ export function AnomaliesView() {
           {campaign && <span class="fp-chip">campaign {campaign}
             <button type="button" aria-label={`Remove the filter campaign ${campaign}`} title="Remove" onClick={() => setCampaign(null)}>×</button></span>}
           <Seg value={type} options={[["all", "Any type"], ["OUTLIER", "OUTLIER"], ["CLUSTER", "CLUSTER"]]} onChange={setType} />
-          <input class="fp-input" type="search" placeholder="Filter source IP, session, signal, pattern or campaign" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter" />
+          <input class="fp-input" type="search" placeholder="Filter source IP, session, signal, pattern, campaign or listed" value={q} onInput={(e) => setQ(e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Filter" />
           <select class="fp-input" value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Level">
             {LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>

@@ -2,9 +2,10 @@ import { useContext, useState, useEffect, useMemo } from "preact/hooks";
 import { Ctx } from "../app.jsx";
 import { Card } from "../components.jsx";
 import { dmFilterWarnings, DEFAULT_DATA_MODEL } from "../../splunk/spl.js";
-import { p99Help, optionsWith, CAP_OUTLIER_OFF } from "../triage.js";
+import { p99Help, optionsWith, CAP_OUTLIER_OFF, INTEL_CARD_SUB, builtinTableText, INTEL_LIST_HELP, INTEL_IGNORE_HELP, INTEL_LOOKUP_LATER,
+  INTEL_GUARD_TEXT, INTEL_COMMON_TEXT, openRunIntelLines } from "../triage.js";
 import { GROUPS, checkSettingsForm, refusedText, engineRefusal, settingsFields, savedElsewhereNote, SAVED_ELSEWHERE_ID, SETTINGS_SAME,
-  settingsToSave, pendingFields, sourceErrors, CAMPAIGN_FIELDS, formCfg, clearHistoryQuestion } from "../settingsform.js";
+  settingsToSave, pendingFields, sourceErrors, CAMPAIGN_FIELDS, INTEL_FIELDS, formCfg, clearHistoryQuestion } from "../settingsform.js";
 import { savedElsewhere } from "../drafts.js";
 import { useDraft } from "../usedraft.js";
 
@@ -19,7 +20,7 @@ const SOURCES = [
 ];
 
 export function SettingsView() {
-  const { engine, env, status, setStatus, refresh, refuseBusy, toast, drafts, focus, setFocus } = useContext(Ctx);
+  const { engine, env, status, setStatus, refresh, refuseBusy, toast, drafts, focus, setFocus, run } = useContext(Ctx);
   // The fields, filled from the stored config and settings (settingsform.js settingsFields): a field not edited follows them
   // (a refresh, another tab's save the engine took over); an edited one keeps what was typed until Save or Reset to
   // defaults (drafts.js), also while another view is shown: the draft is kept in drafts.current.settings (app.jsx unmounts
@@ -43,7 +44,14 @@ export function SettingsView() {
   // checks again or the form is filled again (its save, Reset to defaults); the note follows the value as it is edited
   const [refused, setRefused] = useState({});
 
-  const form = { cfg, nets, sliceEvents, approved, roles };
+  const form = { cfg, nets, sliceEvents, approved, roles, intelList: v.intel_list, intelIgnore: v.intel_ignore };
+  // Show indicators: the built-in table's indicators, decoded by the engine when the disclosure is first opened
+  const [indicators, setIndicators] = useState(null);
+  const showIndicators = (e) => {
+    const el = e.currentTarget;
+    if (!(el.open ?? el.hasAttribute("open")) || indicators) return;
+    engine.call("intelIndicators").then((d) => setIndicators(d.indicators), (err) => toast(err.message || String(err), "error"));
+  };
   const live = useMemo(() => (Object.keys(refused).length ? checkSettingsForm(form, status.cfg).problems : []),
     [refused, draft.values, status.cfg]);
   const marks = Object.fromEntries(live.filter((p) => refused[p.key]).map((p) => [p.key, p]));
@@ -215,6 +223,45 @@ export function SettingsView() {
             <span id="fp-set-asset_roles-help" class="fp-small" style={{ color: "var(--text-tertiary)" }}>One entry per line: CIDR, role, e.g. <span class="fp-mono">10.30.0.0/16, server</span>. The most specific range wins.</span>
           </div>
         </div>
+      </Card>
+      <Card title="Threat intelligence" sub={INTEL_CARD_SUB}>
+        <div class="fp-field" title={builtinTableText(status.intelTable, status.intelTableVersions)}>
+          <label class="fp-check"><input type="checkbox" checked={!!cfg.intel_builtin} onChange={(e) => edit("intel_builtin", e.target.checked)} {...field("intel_builtin")} /> {INTEL_FIELDS[0][1]}</label>
+          <span id="fp-set-intel_builtin-help" class="fp-small" style={{ color: "var(--text-tertiary)" }}>{builtinTableText(status.intelTable, status.intelTableVersions)}</span>
+          {!status.intelTable?.error && <details class="fp-small" onToggle={showIndicators}>
+            <summary>Show indicators</summary>
+            {!indicators ? <div class="fp-muted" role="status">Loading…</div> : (
+              <div style={{ maxHeight: "240px", overflow: "auto" }}>
+                <table class="fp-table" aria-label="Built-in indicators">
+                  <thead><tr><th>Id</th><th>Address</th><th>Shared</th></tr></thead>
+                  <tbody>{indicators.map((x) => <tr key={x.id}><td class="fp-mono">{x.id}</td><td class="fp-mono">{x.value}</td><td>{x.shared ? "shared egress" : ""}</td></tr>)}</tbody>
+                </table>
+              </div>)}
+          </details>}
+        </div>
+        <div class="fp-grid cols-2" style={{ marginTop: "10px" }}>
+          <div class="fp-field">
+            <label for="fp-set-intel_list">Your indicators</label>
+            <textarea rows="5" value={v.intel_list} onInput={(e) => edit("intel_list", e.target.value)} spellcheck={false}
+                      placeholder="203.0.113.7, partner feed, 80" {...field("intel_list")} />
+            {markNote("intel_list")}
+            <span id="fp-set-intel_list-help" class="fp-small" style={{ color: "var(--text-tertiary)" }}>{INTEL_LIST_HELP}</span>
+          </div>
+          <div class="fp-field">
+            <label for="fp-set-intel_ignore">Ignore</label>
+            <textarea rows="5" value={v.intel_ignore} onInput={(e) => edit("intel_ignore", e.target.value)} spellcheck={false}
+                      placeholder="203.0.113.7, known partner, 2027-06-30" {...field("intel_ignore")} />
+            {markNote("intel_ignore")}
+            <span id="fp-set-intel_ignore-help" class="fp-small" style={{ color: "var(--text-tertiary)" }}>{INTEL_IGNORE_HELP}</span>
+          </div>
+        </div>
+        <div class="fp-grid cols-2" style={{ marginTop: "10px" }}>{INTEL_FIELDS.slice(1).map(fieldBox)}</div>
+        <p class="fp-small" style={{ color: "var(--text-tertiary)", margin: "10px 0 0" }}>{INTEL_LOOKUP_LATER}</p>
+        <p class="fp-small" style={{ color: "var(--text-tertiary)", margin: "6px 0 0" }}>{INTEL_GUARD_TEXT} {INTEL_COMMON_TEXT}</p>
+        {run?.intel && <div class="fp-small" style={{ marginTop: "6px" }} data-intel-open-run>
+          <b>The open run</b>{run.intel.status === "off" ? <div class="fp-muted">threat intel was off</div>
+            : openRunIntelLines(run.intel).map((l) => <div key={l} class="fp-muted">{l}</div>)}
+        </div>}
       </Card>
       <Card title="Campaigns" sub="Campaigns link flagged sessions within a run and, with the history kept, across days. Display only: they change no assessment.">
         <div class="fp-grid cols-3">{CAMPAIGN_FIELDS.map(fieldBox)}</div>

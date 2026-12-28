@@ -5,14 +5,15 @@
 // page only shows them. Each answer carries the run's time (`at`): an answer of another run is dropped.
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { Ctx } from "../app.jsx";
-import { Card, Empty, DataTable, Seg, Tile, Level, Score, TypeBadges, useSplitPanel, BLOCKED_HELP } from "../components.jsx";
+import { Card, Empty, DataTable, Seg, Tile, Level, Score, TypeBadges, IntelBadge, useSplitPanel, BLOCKED_HELP } from "../components.jsx";
 import { Chart, threatActivityOption, sourceActivityOption } from "../charts.jsx";
 import { campaignPhrase } from "../../engine/campaigns.js";
 import { fmtNum, fmtTime, fmtBytes, fmtDur, download } from "../format.js";
 import {
   threatsLimits, THREAT_SHOW, THREAT_SCOPES, THREATS_EMPTY, ADDRESSES_SUB, AI_UNKNOWN, SOURCES_INTERNAL_NOTE, SOURCES_MIXED_NOTE,
-  BASELINE_INTERNAL_NOTE, contactOnlyText, filteredNote, learnedNote, baselineText, threatReasonText, changeText, changeRuleText,
+  BASELINE_INTERNAL_NOTE, contactOnlyText, filteredNote, learnedNote, learnedListedNote, baselineText, threatReasonText, changeText, changeRuleText,
   sharePct, patternMeta, attackOf, ceilingText, runAge, NOT_FLAGGED_TITLE, EXEC_SHORT, DISPOSITION_LABEL, LEVEL_ORDER,
+  notListedText, intelCoverage, listingText, strengthText, greyNotesText,
 } from "../triage.js";
 
 const PAGE = 500;
@@ -148,12 +149,38 @@ function SourceTags({ r }) {
   );
 }
 
-function sourceColumns({ external, age }) {
+/**
+ * The Intel cell (spec 2.2 States, 3.10): the listed addresses of the row's hits (the worker's intel_cell: at most 3, usable
+ * first) with their badge ("listed", "listed, blocked", grey "listed (shared | common: {n} hosts | ignored | range)"), then
+ * "+N more"; "not listed" (whole load) or "not listed (analysed sessions)"; "–" with the reason when not looked up.
+ */
+function IntelCell({ r, age, intelReason }) {
+  const i = r.intel;
+  if (!i || !(i.rank >= 0)) return <Dash title={threatReasonText(age === "before_040" ? age : intelReason || "before_050")} />;
+  if (i.rank === 0 || !r.intel_cell?.listed?.length) return <span class="fp-muted">{notListedText(i.coverage)}</span>;
+  const c = r.intel_cell;
+  return (
+    <span>
+      {c.listed.map((x) => (
+        <span class="fp-block fp-nw" key={x.addr}>
+          <IntelBadge state={x.usable ? (x.outcome === "permitted" ? "listed" : "listed_blocked") : "grey"} label={x.label} refKey={x.key} notes={x.notes}
+                      common={x.notes.includes("common") ? c.common_hosts : null} />
+          {" "}<span class="fp-mono fp-small">{x.addr}</span>
+        </span>))}
+      {c.more > 0 && <span class="fp-block fp-small fp-muted">+{fmtNum(c.more)} more</span>}
+    </span>
+  );
+}
+
+function sourceColumns({ external, age, intelOn = true, intelReason = null }) {
   // (External: eleven columns beside the panel at 1600 px, so a long level such as "Unknown: insufficient evidence" wraps)
   const level = { key: "level", label: "Level", render: (r) => (r.contact_only ? <span class="fp-muted">no analysed session</span>
     : r.anomalies > 0 ? (r.level ? <span class={external ? undefined : "fp-nw"}><Level level={r.level} /></span> : <Dash title={threatReasonText(age || "before_040")} />) : <NotFlagged />) };
   const score = { key: "score", label: "Score", num: true, render: (r) => (r.anomalies > 0 && Number.isFinite(r.score) ? <Score score={r.score} /> : "") };
-  const ip = { key: "ip", label: "Source IP", render: (r) => <span><span class="fp-mono">{r.ip}</span><SourceTags r={r} /></span> };
+  // External: no Intel column (twelve columns beside the panel were 57 px wider than the table's box at 1600 px, measured by
+  // npm run check:layout); a listed contact shows under the address instead, and the coverage line says what was matched
+  const ip = { key: "ip", label: "Source IP", render: (r) => <span><span class="fp-mono">{r.ip}</span><SourceTags r={r} />
+    {external && intelOn && r.intel?.rank > 0 && r.intel_cell?.listed?.length > 0 && <span class="fp-block" data-intel-in-ip><IntelCell r={r} age={age} intelReason={intelReason} /></span>}</span> };
   // a contact-only row has no analysed session: no pattern match and no flagged session (words: "–" is for what was not
   // looked up or is not available, spec 2.1)
   const noSession = <span class="fp-muted" title="no analysed session">none</span>;
@@ -165,8 +192,10 @@ function sourceColumns({ external, age }) {
     </span>) };
   const baseline = { key: "baseline", label: "Baseline", render: (r) => (r.baseline ? <span title={`${pl(r.baseline.sessions, "session")} in the baseline at detection`}>{baselineText(r.baseline.class, r.ip)}</span>
     : <Dash title={threatReasonText(age || "before_050")} />) };
+  // the Intel column (spec 2.2): hidden when every intel source is off (tile 7 reads "off")
+  const intel = intelOn ? [{ key: "intel", label: "Intel", render: (r) => <IntelCell r={r} age={age} intelReason={intelReason} /> }] : [];
   if (!external) {
-    return [level, score, ip, patterns, flagged,
+    return [level, score, ip, patterns, ...intel, flagged,
       { key: "flows", label: "Flows", num: true, render: (r) => (r.contact_only ? <span class="fp-muted">0 analysed</span>
         : <span>{fmtNum(r.flows)}{r.after_window > 0 && <span class="fp-block fp-small fp-muted">+{fmtNum(r.after_window)} after</span>}</span>) },
       { key: "blocked_share", label: "Blocked share", num: true, title: BLOCKED_HELP,
@@ -204,13 +233,14 @@ const outcomeText = (h) => (h.outcome === "permitted" ? (h.rcvd > 0 ? `permitted
 const windowText = (w) => (w === "both" ? "analysed sessions and whole load" : w === "range" ? "whole load" : "analysed sessions");
 
 function HitLine({ h, env }) {
-  const grey = ["shared", "common", "range", "ignored"].filter((k) => h[k]);
+  const grey = greyNotesText(["shared", "common", "ignored", "range"].filter((k) => h[k]), h.common_sources);
+  const listing = listingText(h.label, h.key), strength = strengthText(h);
   return (
     <div class="fp-small" style={{ margin: "2px 0" }}>
       <span class="fp-mono">{h.addr}</span> <span class="fp-muted">({roleText(h)}, peer <span class="fp-mono">{h.peer}</span>)</span>: {outcomeText(h)},
       {" "}{pl(h.flows || 0, "flow")}, {fmtNum(h.blocked || 0)} blocked, {fmtTime(h.first)} – {fmtTime(h.last)}, {windowText(h.window)}
-      {h.label && <span> · {h.label}{h.key ? ` ${h.key}` : ""}</span>}
-      {grey.length > 0 && <span class="fp-muted"> ({grey.join(", ")})</span>}
+      {listing && <span> · {listing}{strength && ` (${strength})`}</span>}
+      {grey && <span class="fp-muted"> ({grey}: not scored)</span>}
       {" "}{searchLink(env, h.spl, Number.isFinite(h.first) ? Math.floor(h.first) - 60 : undefined, Number.isFinite(h.last) ? Math.ceil(h.last) + 60 : undefined, "Events in Search", `Raw events between ${h.peer} and ${h.addr}`)}
     </div>
   );
@@ -335,9 +365,12 @@ function ThreatPanel({ d, age, intelTile }) {
           { key: "level", label: "Level", sort: (s) => (s.flagged ? LEVEL_ORDER.length - LEVEL_ORDER.indexOf(s.level) : -1), render: (s) => (s.flagged
             ? <span>{s.level ? <Level level={s.level} /> : "–"}{Number.isFinite(s.score) && <span class="fp-small fp-muted"> {s.score}</span>}
               <span class="fp-block"><TypeBadges types={s.types} /></span></span> : <NotFlagged />) },
-          { key: "patterns", label: "Patterns", sort: (s) => s.patterns.length, render: (s) => (s.patterns.length
+          { key: "patterns", label: "Patterns", sort: (s) => s.patterns.length, render: (s) => <span>{s.patterns.length
             ? (s.not_flagged ? <NotFlagged>{s.patterns.map((k) => patternMeta(k).name).join(", ")}</NotFlagged> : <span>{s.patterns.map((k) => patternMeta(k).name).join(", ")}</span>)
-            : <span class="fp-muted">none</span>) },
+            : <span class="fp-muted">none</span>}
+            {/* the session's listing (spec 2.2: the sessions' "listed") under its patterns */}
+            {s.intel?.chip && <span class="fp-block">{s.intel.chip.listed ? <IntelBadge state="listed" label={s.intel.chip.label} refKey={s.intel.chip.key} />
+              : <IntelBadge state="grey" notes={s.intel.chip.notes} />}</span>}</span> },
         ]} />
         <ActivityPanel d={d} />
       </>}
@@ -554,6 +587,9 @@ export function ThreatsView() {
       : <Empty title="No baseline yet">Build a baseline first. Open <button class="fp-link" type="button" onClick={() => setTab("data")}>Data &amp; baseline</button>.</Empty>;
   }
   const age = runAge(run);
+  const coverage = intelCoverage(run.intel);
+  const intelTile = summary?.tiles?.intel;
+  const intelOn = intelTile?.reason !== "off";
   const shown = page && page.base === base ? page : null;
   const rows = shown?.rows || [], total = shown?.total ?? 0;
   const notes = summary?.notes;
@@ -591,10 +627,13 @@ export function ThreatsView() {
       <Card title="Threat IPs" sub={threatsLimits(run, status.cfg)}>
         {notes?.filtered && <p class="fp-small fp-muted" style={{ margin: "0 0 6px" }}>{filteredNote(notes.filtered)}</p>}
         {notes?.learned > 0 && <p class="fp-small fp-muted" style={{ margin: "0 0 6px" }}>{learnedNote(notes.learned)}</p>}
+        {/* the learned sessions with a listed contact (spec 3.3, 4.6: shown, never acted on) */}
+        {run.intel?.learned_with_listed > 0 && <p class="fp-small fp-muted" data-intel-learned style={{ margin: "0 0 6px" }}>{learnedListedNote(run.intel.learned_with_listed)}</p>}
         {notes?.sources === "internal" && <p class="fp-small fp-note" role="note" style={{ margin: "0 0 6px" }}>{SOURCES_INTERNAL_NOTE}</p>}
         {notes?.sources_mixed && <p class="fp-small fp-warntext" style={{ margin: "0 0 6px" }}>{SOURCES_MIXED_NOTE}</p>}
         {notes?.has_external && notes.baseline_sources === "internal" && <p class="fp-small fp-muted" style={{ margin: "0 0 6px" }}>{BASELINE_INTERNAL_NOTE}</p>}
         {age && <p class="fp-small fp-warntext" role="status" style={{ margin: "0 0 6px" }}>New vs baseline and patterns not flagged: – ({threatReasonText(age)}).</p>}
+        {coverage && <p class="fp-small fp-muted" data-intel-coverage style={{ margin: "0 0 6px" }}>{coverage.text}</p>}
         {notes?.has_external && (
           <div class="fp-row" style={{ margin: "6px 0 0" }} role="group" aria-label="Source IPs counted">
             <span class="fp-small fp-muted">Source IPs:</span>
@@ -633,7 +672,7 @@ export function ThreatsView() {
           ) : (
             // the External scope's headers may wrap at spaces (fp-ext-cols): its eleven columns fit beside the panel at 1600 px
             <div class={external ? "fp-ext-cols" : undefined}>
-              <DataTable rows={rows} rowKey={(r) => r.ip} columns={sourceColumns({ external, age })} selectedKey={selected} maxHeight={640}
+              <DataTable rows={rows} rowKey={(r) => r.ip} columns={sourceColumns({ external, age, intelOn, intelReason: intelTile?.reason })} selectedKey={selected} maxHeight={640}
                          sort={sort} onSort={setSort} label="Source IPs" steadyWidth={`threats@${run.at}@${scope}`}
                          onRowClick={(r) => setSelected(r.ip)} />
             </div>

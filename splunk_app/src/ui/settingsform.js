@@ -1,9 +1,11 @@
 // The Settings page's form (views/settings.jsx): its detection fields, and the checks a save runs before it asks the engine,
 // worded with the labels the form shows. The engine (config.js) words its own refusals with the config keys, as the CLI
 // does; the page shows the labels instead and marks the refused fields.
-import { makeConfig, keyProblems, crossProblems, parseApprovedSources, parseAssetRoles, formatApprovedSources, formatAssetRoles } from "../engine/config.js";
+import { makeConfig, keyProblems, crossProblems, parseApprovedSources, parseAssetRoles, formatApprovedSources, formatAssetRoles,
+  parseIntelList, parseIntelIgnore, formatIntelList, formatIntelIgnore } from "../engine/config.js";
 import { internalNet } from "../engine/net.js";
-import { BLOCKED_HELP, SESSION_CAP_HELP, SESSION_CAP_OPTIONS, RARE_PEER_HELP, AUTH_REPEAT_HELP, CAP_OUTLIER_HELP, capName } from "./triage.js";
+import { BLOCKED_HELP, SESSION_CAP_HELP, SESSION_CAP_OPTIONS, RARE_PEER_HELP, AUTH_REPEAT_HELP, CAP_OUTLIER_HELP, capName,
+  INTEL_MIN_WEIGHT_HELP, INTEL_CONTACTS_HELP } from "./triage.js";
 import { sameNumber, followStored } from "./drafts.js";
 import { validateSource, DEFAULT_DATA_MODEL } from "../splunk/spl.js";
 import { fmtNum } from "./format.js";
@@ -66,6 +68,18 @@ export function clearHistoryQuestion(h) {
 /** The Campaigns card's config keys (numbers), as the form's detection fields are read and saved. */
 export const CAMPAIGN_CFG_KEYS = CAMPAIGN_FIELDS.filter(([, , , , o]) => !o.setting).map(([k]) => k);
 
+// The Threat intelligence card (spec 2.11; the Splunk lookup is 0.5.1): its checkbox and number fields, as CAMPAIGN_FIELDS. The
+// built-in table's checkbox has the table's own text (views/settings.jsx), and the two lists are text areas (intel_list,
+// intel_ignore). Search all traffic of a Splunk load is a setting (only Splunk loads read it: a file load always matches
+// every parsed flow)
+export const INTEL_FIELDS = [
+  ["intel_builtin", "CISA ARTEX IP indicators (built-in)", "", "checkbox", {}],
+  ["intel_min_weight", "Minimum weight", INTEL_MIN_WEIGHT_HELP, "number", { min: 0, max: 100, step: 1 }],
+  ["intelContacts", "Search all traffic of a Splunk load for listed addresses", INTEL_CONTACTS_HELP, "checkbox", { setting: true }],
+];
+/** The Threat intelligence card's config keys of INTEL_FIELDS (the two lists are read from their text areas). */
+export const INTEL_CFG_KEYS = INTEL_FIELDS.filter(([, , , , o]) => !o.setting).map(([k]) => k);
+
 /** Every field the form shows, by key, with the label it shows (the Data source card's and the lists' fields included). */
 export const FIELD_LABEL = Object.freeze({
   sliceEvents: "Events per Splunk search job",
@@ -73,11 +87,14 @@ export const FIELD_LABEL = Object.freeze({
   ...Object.fromEntries(GROUPS.flatMap(([, , fields]) => fields.map(([k, label]) => [k, label]))),
   approved_sources: "Approved sources",
   asset_roles: "Asset roles",
+  // (the labels the engine's list texts start with: "Your indicators, line 3: …", "Ignore, line 2: …")
+  intel_builtin: INTEL_FIELDS[0][1], intel_list: "Your indicators", intel_ignore: "Ignore", intel_min_weight: INTEL_FIELDS[1][1],
+  intelContacts: INTEL_FIELDS[2][1],
   ...Object.fromEntries(CAMPAIGN_FIELDS.map(([k, label]) => [k, label])),
 });
 
 /** The config fields of the form's values ({key: value}): the detection fields' and the Campaigns card's numbers. */
-export const formCfg = (values) => Object.fromEntries([...GROUPS.flatMap(([, , fields]) => fields.map(([k]) => k)), ...CAMPAIGN_CFG_KEYS]
+export const formCfg = (values) => Object.fromEntries([...GROUPS.flatMap(([, , fields]) => fields.map(([k]) => k)), ...CAMPAIGN_CFG_KEYS, ...INTEL_CFG_KEYS]
   .map((k) => [k, values[k]]));
 const ORDER = Object.keys(FIELD_LABEL);
 const blank = (v) => String(v ?? "").trim() === "";
@@ -109,14 +126,14 @@ function problem(key, text) {
  * empty is a problem (Number("") would save 0); an empty optional number saves null. The engine's own checks run on the
  * result, so a save the engine would refuse is refused here first, with the field's label.
  */
-export function checkSettingsForm({ cfg = {}, nets = "", sliceEvents, approved = "", roles = "" }, base = {}) {
+export function checkSettingsForm({ cfg = {}, nets = "", sliceEvents, approved = "", roles = "", intelList, intelIgnore }, base = {}) {
   const problems = [];
   const out = {};
-  for (const [, , fields] of [...GROUPS, [null, null, CAMPAIGN_FIELDS.filter(([, , , , o]) => !o.setting)]]) {
+  for (const [, , fields] of [...GROUPS, [null, null, [...CAMPAIGN_FIELDS, ...INTEL_FIELDS].filter(([, , , , o]) => !o.setting)]]) {
     for (const [k, label, , type, o] of fields) {
       const v = cfg[k];
       // (a form given only some fields, a test's: the others keep the stored values)
-      if (v === undefined && CAMPAIGN_CFG_KEYS.includes(k)) { out[k] = base[k]; continue; }
+      if (v === undefined && (CAMPAIGN_CFG_KEYS.includes(k) || INTEL_CFG_KEYS.includes(k))) { out[k] = base[k]; continue; }
       if (type === "optional") out[k] = blank(v) ? null : Number(v);
       else if (type === "number" || o?.numeric) {
         if (blank(v)) { problems.push(problem(k, `${label} must be filled in`)); out[k] = base[k]; } else out[k] = Number(v);
@@ -138,6 +155,14 @@ export function checkSettingsForm({ cfg = {}, nets = "", sliceEvents, approved =
   }
   out.approved_sources = ap.entries;
   out.asset_roles = ar.entries;
+  // the threat-intel lists (spec 2.11), with the engine's texts ("Your indicators, line 3: …"); a form without them (a test's)
+  // keeps the stored lists
+  for (const [k, text, parse] of [["intel_list", intelList, parseIntelList], ["intel_ignore", intelIgnore, parseIntelIgnore]]) {
+    if (text === undefined) { if (base[k] !== undefined) out[k] = base[k]; continue; }
+    const r = parse(text);
+    if (r.errors.length) problems.push(problem(k, r.errors.length > 1 ? `${r.errors[0]} (and ${r.errors.length - 1} more)` : r.errors[0]));
+    out[k] = r.errors.length ? (base[k] ?? []) : r.entries;
+  }
   // the engine's checks (rpc_setConfig), on what it would store: the fields already refused above are not reported twice
   const next = makeConfig({ ...base, ...out });
   const seen = new Set(problems.map((p) => p.key));
@@ -228,7 +253,7 @@ export function sourceErrors(x, only = null) {
 export function settingsToSave(values, st) {
   const cfg = formCfg(values);
   const checked = checkSettingsForm({ cfg, nets: values.internal_nets, sliceEvents: values.sliceEvents, approved: values.approved_sources,
-    roles: values.asset_roles }, st.cfg);
+    roles: values.asset_roles, intelList: values.intel_list, intelIgnore: values.intel_ignore }, st.cfg);
   const raw = values.source === "raw", stored = pickSource(st.settings);
   const dm = raw ? stored : { source: values.source, dataModel: String(values.dataModel ?? "").trim() || DEFAULT_DATA_MODEL,
     dmFilter: String(values.dmFilter ?? "").trim(), dmSummariesOnly: values.source === "tstats" ? !!values.dmSummariesOnly : stored.dmSummariesOnly };
@@ -240,6 +265,9 @@ export function settingsToSave(values, st) {
       source: values.source, dataModel: dm.dataModel, dmFilter: dm.dmFilter, dmSummariesOnly: !!dm.dmSummariesOnly,
       // Keep a campaign history: on unless turned off (a stored record from before 0.5.0 has no such key, and reads as on)
       ...((values.campaignHistory !== false) === (st.settings.campaignHistory !== false) ? {} : { campaignHistory: values.campaignHistory !== false }),
+      // Search all traffic of a Splunk load: on unless turned off (as Keep a campaign history)
+      ...(values.intelContacts === undefined || (values.intelContacts !== false) === (st.settings.intelContacts !== false) ? {}
+        : { intelContacts: values.intelContacts !== false }),
     }, st.settings),
   };
 }
@@ -272,7 +300,9 @@ export function settingsFields(cfg, settings) {
   for (const [, , fields] of GROUPS) for (const [k] of fields) f[k] = cfg[k];
   return { ...f, internal_nets: (cfg.internal_nets || []).join("\n"), sliceEvents: settings.sliceEvents, baseSearch: settings.baseSearch,
            ...pickSource(settings), approved_sources: formatApprovedSources(cfg.approved_sources), asset_roles: formatAssetRoles(cfg.asset_roles),
-           campaignHistory: settings.campaignHistory !== false, campaign_history_days: cfg.campaign_history_days, campaign_similarity: cfg.campaign_similarity };
+           campaignHistory: settings.campaignHistory !== false, campaign_history_days: cfg.campaign_history_days, campaign_similarity: cfg.campaign_similarity,
+           intel_builtin: cfg.intel_builtin !== false, intel_list: formatIntelList(cfg.intel_list), intel_ignore: formatIntelIgnore(cfg.intel_ignore),
+           intel_min_weight: cfg.intel_min_weight, intelContacts: settings.intelContacts !== false };
 }
 
 /**
@@ -281,7 +311,7 @@ export function settingsFields(cfg, settings) {
  */
 export const SETTINGS_SAME = Object.freeze(Object.fromEntries([
   ...GROUPS.flatMap(([, , fields]) => fields.filter(([, , , type, o]) => type === "number" || type === "optional" || o?.numeric).map(([k]) => k)),
-  "sliceEvents", ...CAMPAIGN_CFG_KEYS,
+  "sliceEvents", ...CAMPAIGN_CFG_KEYS, "intel_min_weight",
 ].map((k) => [k, sameNumber])));
 
 /** The labels of every field of the form, the data source card's included. */

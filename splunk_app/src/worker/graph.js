@@ -13,12 +13,14 @@ const peerKey = (p) => `p:${p}`;
  * run: {results: [{session_id, entity, nn_score, types, cluster, signals}], anomalies, clusters}
  * aggs: Map(session id -> SessionAgg)
  * opts: {scope: "anomalies"|"all"|"entity"|"entities", entity, entities (scope "entities": at most ENTITIES_MAX source IPs,
- * the first ones by the list's order), maxSessions, peerPopularity(dst) -> int, minFlows}
+ * the first ones by the list's order), maxSessions, peerPopularity(dst) -> int, minFlows, listedOf(address) -> {label, key}
+ * or null: an address listed by threat intel with a usable permitted or attempted match, whose node gets listed: true and
+ * listed_by "{label} {key}", the key once (the ring, spec 2.9)}
  */
 export const ENTITIES_MAX = 50;
 export function buildGraph(run, aggs, opts = {}) {
   const { scope = "anomalies", entity = null, entities = null, maxSessions = 3000, peerPopularity = null, minFlows = 1,
-          includeSimilarity = true } = opts;
+          includeSimilarity = true, listedOf = null } = opts;
   let picked = run.results;
   if (scope === "anomalies") {
     const hosts = new Set(run.results.filter((r) => r.types.length).map((r) => r.entity));
@@ -70,6 +72,14 @@ export function buildGraph(run, aggs, opts = {}) {
       for (let i = 0; i < sids.length; i++) for (let j = i + 1; j < sids.length; j++) {
         edges.push({ source: sessionKey(sids[i]), target: sessionKey(sids[j]), kind: "similar", cluster: cid, weight: 2 });
       }
+    }
+  }
+  if (listedOf) {
+    for (const n of nodes.values()) {
+      if (n.kind === "session") continue;
+      const l = listedOf(n.kind === "host" ? n.entity : n.ip);
+      // (a typed entry's label already names its key: "your list (feed-b)")
+      if (l) { n.listed = true; n.listed_by = l.key && !String(l.label || "").includes(`(${l.key})`) ? [l.label, l.key].filter(Boolean).join(" ") : l.label || ""; }
     }
   }
   return { nodes: [...nodes.values()], edges, dropped, sessions: picked.length };

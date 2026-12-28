@@ -60,6 +60,7 @@ function NodeInfo({ graph, node, onOpen, onHost, onClose }) {
           {a.cluster && <><dt>Cluster</dt><dd>{a.cluster}</dd></>}
           {a.signals?.length > 0 && <><dt>Signals</dt><dd>{a.signals.filter((s) => s !== "new_host").map(sigLabel).join(", ") || "–"}</dd></>}
         </>}
+        {a.listed && <><dt>Threat intel</dt><dd>Listed: {a.listed_by || "listed by threat intel"}</dd></>}
         {a.kind === "peer" && <>
           <dt>Sessions here</dt><dd>{a.fanIn}</dd>
           <dt>Baseline sources</dt><dd>{a.popularity === null || a.popularity === undefined ? "–" : `${a.popularity} source IP${a.popularity === 1 ? "" : "s"} talked to it in the baseline`}</dd>
@@ -238,6 +239,39 @@ export function GraphView() {
       placeTimer = setTimeout(placeOwnLabels, 200);
     });
     placeTimer = setTimeout(placeOwnLabels, 0); // the first frame was drawn before the listener was added
+    // the listed-node ring (spec 2.9): an outer ring in --fp-intel around each address listed by threat intel with a usable
+    // match, drawn on a canvas over the graph after each frame (sigma.js draws node shapes as fills only); no layout change
+    const ringCanvas = g.someNode((k, a) => a.data?.listed) ? document.createElement("canvas") : null;
+    if (ringCanvas) {
+      ringCanvas.className = "fp-graph-rings";
+      ringCanvas.setAttribute("aria-hidden", "true");
+      // over sigma.js's canvases, under the node details box (z-index 2 there); clicks go to the graph
+      Object.assign(ringCanvas.style, { position: "absolute", left: "0", top: "0", pointerEvents: "none", zIndex: "1" });
+      container.current.appendChild(ringCanvas);
+      const ringColor = getComputedStyle(container.current).getPropertyValue("--fp-intel").trim() || "#7b3fb5";
+      const drawRings = () => {
+        const { width, height } = s.getDimensions(), dpr = window.devicePixelRatio || 1;
+        if (ringCanvas.width !== Math.round(width * dpr) || ringCanvas.height !== Math.round(height * dpr)) {
+          ringCanvas.width = Math.round(width * dpr); ringCanvas.height = Math.round(height * dpr);
+          ringCanvas.style.width = `${width}px`; ringCanvas.style.height = `${height}px`;
+        }
+        const ctx = ringCanvas.getContext("2d");
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 2;
+        g.forEachNode((k, a) => {
+          if (!a.data?.listed) return;
+          const d = s.getNodeDisplayData(k);
+          if (!d || d.hidden) return;
+          const p = s.framedGraphToViewport(d), r = s.scaleSize(d.size) + 3;
+          ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 2 * Math.PI); ctx.stroke();
+        });
+      };
+      s.on("afterRender", drawRings);
+      drawRings();
+    }
     const highlight = (node) => {
       s.setNodesState(g.nodes(), { isHighlighted: false });
       s.setEdgesState(g.edges(), { isHighlighted: false });
@@ -253,7 +287,7 @@ export function GraphView() {
     s.on("doubleClickNode", ({ node }) => { const d = g.getNodeAttribute(node, "data"); if (d.kind === "session") openSession(d.session_id); });
     s.on("clickStage", () => { selectedRef.current = null; setSelected(null); highlight(null); });
     highlightRef.current = highlight;
-    return () => { clearTimeout(placeTimer); s.kill(); sigma.current = null; };
+    return () => { clearTimeout(placeTimer); s.kill(); ringCanvas?.remove(); sigma.current = null; };
   }, [data, theme]);
 
   const findNode = (text) => {
@@ -311,6 +345,7 @@ export function GraphView() {
           <span class="k"><span class="sw" style={{ background: "var(--peer-int)", width: "8px", height: "8px" }} />Internal peer</span>
           <span class="k"><span class="sw" style={{ background: "var(--peer-ext)", width: "8px", height: "8px" }} />External peer</span>
           <span class="k"><span class="sw line" style={{ background: "var(--series-3)" }} />Same cluster</span>
+          {data?.nodes.some((n) => n.listed) && <span class="k"><span class="sw" aria-hidden="true" style={{ background: "transparent", border: "2px solid var(--fp-intel)", boxSizing: "border-box" }} />listed by threat intel</span>}
         </div>
         {data && <span class="fp-small fp-muted">{fmtNum(counts.host || 0)} source IPs · {fmtNum(counts.session || 0)} sessions · {fmtNum(counts.peer || 0)} peers · {fmtNum(data.edges.length)} edges</span>}
       </div>

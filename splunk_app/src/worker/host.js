@@ -14,6 +14,7 @@ import {
   runCampaigns, popularitySnapshot, linkedBy, routineOnly, addrCompare, utcDay, linkWords, isFlagged, CAMPAIGN_SIMILAR_MAX,
   linkHistory, relinkHistory, cleanHistory, historyStale, historyCampaigns, historyDays, historyLinkedBy, basisOf, runKey, sha12, analysedDays,
   historyNewer, emptyHistory, runDays, sourceSelector,
+  intelSources, intelOn, intelPopularity, contactsFromFlows, runIntel, attachIntel, typedEntries, canonAddr, Matcher,
 } from "../engine/index.js";
 import { VectorDB, ConflictError } from "../vdb/db.js";
 import { SparseVectorStore, toSparse } from "../vdb/sparse.js";
@@ -34,7 +35,7 @@ import {
   DISPOSITION_LABELS, DISPOSITION_NOTE_MAX, PERCENTILE_FEATURES, readSessionsFile, isSessionsFile,
 } from "./formats.js";
 // the built-in indicator table (WP6): imported here only, so it is bundled into engine.host.mjs and never into the page
-import { builtinTableInfo } from "../engine/intel_table.js";
+import { builtinTableInfo, builtinEntries, builtinTable, egressRanges } from "../engine/intel_table.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 // Peak dispatch disk of one edge search per million events scanned (sort spill files).
@@ -69,6 +70,9 @@ const DEFAULT_SETTINGS = Object.freeze({
   // Settings → Campaigns: keep the flagged sessions of each analysis in this browser (campaign_history), for campaigns
   // across days (spec 3.15)
   campaignHistory: true,
+  // Settings → Threat intelligence: search all traffic of a live Splunk load for the listed addresses (the contacts search,
+  // spec 3.4.1; the Splunk load fills it). File loads always match every parsed flow: nothing leaves the browser.
+  intelContacts: true,
 });
 
 // The OUTLIER thresholds as a config holds them, and whether they were set at all (not the defaults): what an imported
@@ -234,7 +238,7 @@ function cutsDiffer(cuts) {
 }
 const sameParam = (a, b) => (Array.isArray(a) || Array.isArray(b) ? JSON.stringify(a) === JSON.stringify(b) : a === b);
 // user lists that are site policy: an imported bundle or Python state never replaces them (Settings)
-const LOCAL_LISTS = ["approved_sources", "asset_roles"];
+const LOCAL_LISTS = ["approved_sources", "asset_roles", "intel_list", "intel_ignore"];
 
 const LEGACY_BASELINE = "The stored baseline was built by an older version (fingerprint format 1). This version cuts sessions at the session cap "
   + "and uses new signals, so old and new fingerprints cannot be compared. Rebuild the baseline (Data & baseline → Build baseline) before running detection.";
@@ -622,19 +626,21 @@ const PYTHON_PERCENTILES_NOTE = "Not available for imported Python baselines: th
 
 // The run export's CSV columns (one row per analysed session; the triage columns only for anomalies). patterns: the triage
 // pattern names of an anomaly; patterns_not_flagged: the pattern names of an unflagged session (listed, not assessed);
-// campaign: the id of the anomaly's campaign in this run (R1, ...).
+// campaign: the id of the anomaly's campaign in this run (R1, ...); intel: the session's usable threat-intel matches
+// ("contacted N · attempted N · listed source", spec 5.1).
 export const RUN_CSV_COLUMNS = ["session_id", "entity", "start", "end", "types", "nn_score", "own_history_score", "cluster", "level", "score",
   "attack_label", "patterns", "execution", "execution_reasons", "evidence_quality", "impact", "ai_involvement", "disposition",
-  "disposition_note", "signals", "patterns_not_flagged", "campaign"];
+  "disposition_note", "signals", "intel", "patterns_not_flagged", "campaign"];
 
 /**
  * The CSV columns of `run`'s export: RUN_CSV_COLUMNS, without patterns_not_flagged for a run that has no pattern data
  * (made before 0.5.0, no run.patterns), as the JSON export leaves its pattern_matches out: an empty cell in that column
  * always means "no pattern", never "not computed" (re-score the run to compute them). Likewise without campaign for a run
- * that has no campaigns (run.campaigns).
+ * that has no campaigns (run.campaigns), and without intel for a run that has no threat-intel record (run.intel).
  */
 export function runCsvColumns(run) {
-  return RUN_CSV_COLUMNS.filter((c) => (c !== "patterns_not_flagged" || run?.patterns) && (c !== "campaign" || run?.campaigns));
+  return RUN_CSV_COLUMNS.filter((c) => (c !== "patterns_not_flagged" || run?.patterns) && (c !== "campaign" || run?.campaigns)
+    && (c !== "intel" || run?.intel));
 }
 
 /**
@@ -652,10 +658,310 @@ function runCsvRow(r, a, d, camp = null) {
     patterns: five ? (aa.patterns || []).map((p) => p.name) : null,
     execution: ex?.label, execution_reasons: ex ? (ex.reasons || []).join(" | ") : null,
     evidence_quality: five?.evidence_quality?.rating, impact: five?.impact, ai_involvement: five?.ai_involvement,
-    disposition: d?.label, disposition_note: d?.note, signals: r.signals,
+    disposition: d?.label, disposition_note: d?.note, signals: r.signals, intel: intelCsvCell(r.intel),
     patterns_not_flagged: !r.types?.length && r.patterns?.length ? r.patterns.map((k) => PATTERNS[k]?.[0] ?? k) : null,
     campaign: camp,
   };
+}
+
+// ------------------------------------------------------------------ threat intel of a run (spec 3.3, 3.4, 3.7, 5.1; WP8)
+// the shared egress ranges of the built-in table (typed entries inside them are shared); none when the table cannot be read
+const egressSafe = () => { try { return egressRanges(); } catch { return []; } };
+
+/**
+ * The entries a live file load's contacts are matched with (spec 3.4.2): the built-in list, on or not, and every valid
+ * typed entry whatever its weight, so that turning the built-in list on or lowering the minimum weight later needs no new
+ * load (the rows of entries that are off are left out when the run is matched, contactsFor). Entries typed after the load
+ * were not searched: their addresses are matched in analysed sessions only, and the coverage line says so.
+ */
+export function loadEntries(cfg) {
+  let builtin = [];
+  try { builtin = builtinEntries(); } catch { builtin = []; }
+  return [...builtin, ...typedEntries(cfg.intel_list, 0, egressSafe()).entries];
+}
+
+/** The intel sources and entries of a run with the settings `cfg` (intel.js intelSources): the built-in list when it is on. */
+export function intelPrep(cfg) {
+  let builtin = null;
+  if (cfg.intel_builtin) { try { builtin = builtinEntries(); } catch { builtin = null; } }
+  return intelSources(cfg, { builtin, builtinInfo: builtinTableInfo(), egress: egressSafe() });
+}
+
+/**
+ * The built-in table's IPv4 and IPv6 indicator counts, as Settings shows them beside status.intelTable (spec 2.11):
+ * {ipv4, ipv6}, or null when the bundled copy cannot be decoded.
+ */
+let tableVersions;
+export function intelTableVersions() {
+  if (tableVersions === undefined) {
+    try {
+      const t = builtinTable(), ipv6 = t.indicators.filter((i) => i.version === 6).length;
+      tableVersions = Object.freeze({ ipv4: t.indicators.length - ipv6, ipv6 });
+    } catch { tableVersions = null; }
+  }
+  return tableVersions;
+}
+
+/** A load's contacts as kept with a dataset and stored with a run (run_intel.load): {status, reason, truncated, not_searched, scope}. */
+const loadMeta = (c) => ({ status: c.status, reason: c.reason ?? null, truncated: [...(c.truncated || [])], not_searched: { ...(c.not_searched || {}) },
+                           scope: c.scope ?? null });
+/** Contacts of no load: status "none" and why (no_flows: session files; not_stored: a run stored without them; ...). */
+export const noContacts = (reason) => ({ status: "none", reason, rows: [], truncated: [], searched: [], not_searched: {}, scope: null });
+
+/**
+ * The contacts a run's intel is matched with (runIntel's `contacts` and `contactsNote`), from the load's (or, on a
+ * re-score, those stored with the run): the rows whose listed side an entry that is on lists, as the CLI's, which searches
+ * with those entries only; `searched` narrowed to them. Entries that are on and were not searched (typed after the load)
+ * are counted in not_searched.after_load, and an "ok" search becomes "partial" (reason not_searched): their addresses
+ * are matched in analysed sessions only. A load without contacts gives {contacts: null, note: {reason}}.
+ */
+export function contactsFor(load, prep) {
+  if (!load || load.status === "none" || !Array.isArray(load.rows)) return { contacts: null, note: { reason: load?.reason || "no_flows" } };
+  const m = new Matcher(prep.entries);
+  const rows = load.rows.filter((r) => m.refs(r.dir === "out" ? r.dst : r.src).length > 0);
+  const on = new Set(prep.entries.map((e) => e.entry)), searched = new Set(load.searched || []);
+  const c = { ...loadMeta(load), rows, searched: [...searched].filter((e) => on.has(e)).sort(cmpStr) };
+  const missing = [...on].filter((e) => !searched.has(e)).length;
+  if (missing) {
+    c.not_searched.after_load = missing;
+    if (c.status === "ok") { c.status = "partial"; c.reason = "not_searched"; }
+  }
+  return { contacts: c, note: null };
+}
+
+/**
+ * The stored hits (run.intel.hits) with what the views show of them (threats.js addressRows reads these): range (listed
+ * by ranges only), shared (its exact entries are all shared egress addresses) and service (the pair's service with the
+ * most flows, in the analysed sessions and the contact rows). Changes `intel` in place.
+ */
+export function enrichHits(intel, aggs, contacts) {
+  const listed = intel.listed || {}, refs = intel.refs || [];
+  const keys = new Set(intel.hits.map((h) => `${h.addr}|${h.peer}|${h.dir}`)), tallies = new Map();
+  const memo = new Map();
+  const canon = (s) => { let c = memo.get(s); if (c === undefined) { c = canonAddr(s) ?? s; memo.set(s, c); } return c; };
+  const tally = (k, service, flows) => {
+    if (!keys.has(k)) return;
+    if (!tallies.has(k)) tallies.set(k, new Map());
+    const t = tallies.get(k);
+    t.set(service, (t.get(service) || 0) + (Number(flows) || 0));
+  };
+  for (const a of aggs) {
+    const ent = canon(a.entity);
+    for (const e of a.edges) {
+      const d = canon(e.dst);
+      tally(`${d}|${ent}|out`, e.service, e.flows);
+      tally(`${ent}|${d}|in`, e.service, e.flows);
+    }
+  }
+  for (const r of contacts?.rows || []) {
+    if (r.dir === "out") tally(`${r.dst}|${r.src}|out`, r.service, r.flows);
+    else tally(`${r.src}|${r.dst}|in`, r.service, r.flows);
+  }
+  for (const h of intel.hits) {
+    const rs = (listed[h.addr] || []).map((i) => refs[i]).filter(Boolean), exact = rs.filter((r) => r.kind === "exact");
+    h.range = rs.length > 0 && !exact.length;
+    h.shared = exact.length > 0 && exact.every((r) => r.shared === true);
+    const t = tallies.get(`${h.addr}|${h.peer}|${h.dir}`);
+    if (t?.size) h.service = [...t].sort((x, y) => y[1] - x[1] || cmpStr(x[0], y[0]))[0][0];
+  }
+  return intel;
+}
+
+const GREY_ORDER = ["shared", "common", "ignored", "range"];
+/**
+ * What the Anomalies table shows of a session's threat-intel matches (spec 2.5): {listed: true, address, label, key} for a
+ * usable match (the first, and its first usable entry), else {listed: false, address, notes} with why none is usable
+ * (shared, common, ignored, range); null without a match.
+ */
+export function listedChip(matches) {
+  if (!Array.isArray(matches) || !matches.length) return null;
+  const u = matches.find((m) => m?.usable);
+  if (u) {
+    const ref = (u.refs || []).find((r) => r.kind === "exact" && !r.shared && !r.ignored) || (u.refs || [])[0] || {};
+    return { listed: true, address: u.address, label: ref.label ?? "", key: ref.key ?? "" };
+  }
+  const notes = new Set();
+  for (const m of matches) {
+    if (m.common) notes.add("common");
+    if (m.ignored) notes.add("ignored");
+    const exact = (m.refs || []).filter((r) => r.kind === "exact");
+    if (!exact.length) notes.add("range");
+    else if (exact.every((r) => r.shared)) notes.add("shared");
+  }
+  return { listed: false, address: matches[0].address, notes: GREY_ORDER.filter((k) => notes.has(k)) };
+}
+
+const SESSION_INTEL_LINES = 16;
+const ROLE_RANK = { source: 0, contacted: 1, attempted: 2 };
+const ignoreActive = (ig, day) => !!ig && !(ig.expires && day !== null && day > ig.expires);
+/**
+ * The session panel's Threat intel section (spec 2.6): a session's matches, computed from its edges (`agg`, run_aggs) and
+ * run.intel's listed addresses and their entries, for flagged and unflagged sessions alike: {lines (at most 16, usable
+ * first, then source, contacted, attempted, flows, address), more, sources (the labels of the sources that were on)}, or
+ * {reason} ("off": every source off; "before_050": a run made before 0.5.0). Each line: {address, role, outcome
+ * (permitted/attempted), flows, blocked, sent, rcvd, first, last, services (top 5), refs (with ignored on the session's
+ * day), usable, common (baseline and run source IPs), ignored, shared, range}.
+ */
+export function sessionIntel(run, agg) {
+  const intel = run?.intel;
+  if (!intel || typeof intel !== "object") return { reason: "before_050" };
+  const sources = (Array.isArray(intel.sources) ? intel.sources : []).filter((x) => x && x.status !== "off");
+  if (intel.status === "off" || !sources.length) return { reason: "off" };
+  const listed = intel.listed && typeof intel.listed === "object" ? intel.listed : {}, refs = Array.isArray(intel.refs) ? intel.refs : [];
+  const common = intel.common && typeof intel.common === "object" ? intel.common : {};
+  const day = utcDay(agg.start), memo = new Map();
+  const canon = (s) => { let c = memo.get(s); if (c === undefined) { c = canonAddr(s); memo.set(s, c); } return c; };
+  const isListed = (x) => x !== null && Object.hasOwn(listed, x) && Array.isArray(listed[x]);
+  const groups = new Map();
+  const groupOf = (addr, role) => {
+    const k = `${role === "source" ? "s" : "d"}|${addr}`;
+    if (!groups.has(k)) groups.set(k, { address: addr, source: role === "source", flows: 0, blocked: 0, sent: 0, rcvd: 0, first: null, last: null, services: new Map() });
+    return groups.get(k);
+  };
+  const add = (g, e) => {
+    const fl = Number(e.flows) || 0;
+    g.flows += fl; g.blocked += Number(e.blocked) || 0; g.sent += Number(e.sent) || 0; g.rcvd += Number(e.rcvd) || 0;
+    if (Number.isFinite(e.first) && (g.first === null || e.first < g.first)) g.first = e.first;
+    if (Number.isFinite(e.last) && (g.last === null || e.last > g.last)) g.last = e.last;
+    g.services.set(e.service, (g.services.get(e.service) || 0) + fl);
+  };
+  const ent = canon(agg.entity);
+  for (const e of agg.edges || []) {
+    if (isListed(ent)) add(groupOf(ent, "source"), e);
+    const d = canon(e.dst);
+    if (isListed(d)) add(groupOf(d, "dst"), e);
+  }
+  const lines = [...groups.values()].map((g) => {
+    const rs = listed[g.address].map((i) => refs[i]).filter(Boolean).map((r) => ({ ...r, ignored: ignoreActive(r.ignore, day) }));
+    const isCommon = Object.hasOwn(common, g.address), exact = rs.filter((r) => r.kind === "exact");
+    const usable = !isCommon && exact.some((r) => !r.shared && !r.ignored);
+    const role = g.source ? "source" : g.flows > g.blocked ? "contacted" : "attempted";
+    return { address: g.address, role, outcome: g.flows > g.blocked ? "permitted" : "attempted", flows: g.flows, blocked: g.blocked, sent: g.sent,
+             rcvd: g.rcvd, first: g.source ? agg.start : g.first, last: g.source ? agg.end : g.last,
+             services: [...g.services].sort((x, y) => y[1] - x[1] || cmpStr(x[0], y[0])).slice(0, 5).map(([sv]) => sv),
+             refs: rs, usable, common: isCommon ? common[g.address] : null, ignored: rs.some((r) => r.ignored),
+             shared: exact.length > 0 && exact.every((r) => r.shared === true), range: rs.length > 0 && !exact.length };
+  });
+  lines.sort((x, y) => Number(y.usable) - Number(x.usable) || ROLE_RANK[x.role] - ROLE_RANK[y.role] || y.flows - x.flows || addrCompare(x.address, y.address));
+  return { lines: lines.slice(0, SESSION_INTEL_LINES), more: Math.max(0, lines.length - SESSION_INTEL_LINES), sources: sources.map((x) => x.label) };
+}
+
+/**
+ * The run's listed-address view for the Destinations Intel column and the graph's ring (spec 2.8, 2.9): {on, reason,
+ * coverage, state(addr)} where state gives {state: "listed" (a usable permitted contact), "listed_blocked" (usable, attempted
+ * only), "grey" (listed, not usable: notes), "not_listed"}, with the first entry's label and key. Off or a run made before
+ * 0.5.0: {on: false, reason}.
+ */
+export function intelView(run) {
+  const intel = run?.intel;
+  if (!intel || typeof intel !== "object") return { on: false, reason: "before_050", state: () => null };
+  const sources = (Array.isArray(intel.sources) ? intel.sources : []).filter((x) => x && x.status !== "off");
+  if (intel.status === "off" || !sources.length) return { on: false, reason: "off", state: () => null };
+  const listed = intel.listed && typeof intel.listed === "object" ? intel.listed : {}, refs = Array.isArray(intel.refs) ? intel.refs : [];
+  const common = intel.common && typeof intel.common === "object" ? intel.common : {};
+  const byAddr = new Map();
+  for (const h of Array.isArray(intel.hits) ? intel.hits : []) {
+    if (!h || typeof h.addr !== "string") continue;
+    const x = byAddr.get(h.addr) || { permitted: false, attempted: false, notes: new Set() };
+    if (h.usable) { if (h.outcome === "permitted") x.permitted = true; else x.attempted = true; }
+    for (const k of GREY_ORDER) if (h[k]) x.notes.add(k);
+    byAddr.set(h.addr, x);
+  }
+  const memo = new Map();
+  const state = (raw) => {
+    if (memo.has(raw)) return memo.get(raw);
+    const addr = canonAddr(raw);
+    let out = { state: "not_listed" };
+    if (addr !== null && Object.hasOwn(listed, addr) && Array.isArray(listed[addr])) {
+      const rs = listed[addr].map((i) => refs[i]).filter(Boolean), x = byAddr.get(addr);
+      const ref = rs.find((r) => r.kind === "exact" && !r.shared) || rs[0] || {};
+      const notes = new Set(x ? x.notes : []);
+      if (Object.hasOwn(common, addr)) notes.add("common");
+      if (rs.length && !rs.some((r) => r.kind === "exact")) notes.add("range");
+      out = { state: x?.permitted ? "listed" : x?.attempted ? "listed_blocked" : "grey", label: ref.label ?? "", key: ref.key ?? "",
+              notes: GREY_ORDER.filter((k) => notes.has(k)), common: Object.hasOwn(common, addr) ? common[addr][0] : null };
+    }
+    memo.set(raw, out);
+    return out;
+  };
+  return { on: true, reason: null, coverage: intel.contacts?.status === "ok" ? "whole_load" : "analysed", state };
+}
+
+/**
+ * What a hit shows of its listing (spec 2.2: the panel's hit line): the entries that list its address ({label, key, kind,
+ * shared, weight, confidence}, the run's refs), the first usable one's label, key, confidence and weight, and the common
+ * address's baseline source IPs; {} for an address the run does not list.
+ */
+export function hitRefs(run, addr) {
+  const intel = run?.intel, listed = intel?.listed;
+  if (!listed || typeof listed !== "object" || !Object.hasOwn(listed, addr) || !Array.isArray(listed[addr])) return {};
+  const refs = listed[addr].map((i) => intel.refs?.[i]).filter(Boolean)
+    .map((r) => ({ label: r.label, key: r.key, kind: r.kind, shared: r.shared === true, weight: r.weight ?? null, confidence: r.confidence }));
+  const first = refs.find((r) => r.kind === "exact" && !r.shared) || refs[0] || {};
+  const common = intel.common && Object.hasOwn(intel.common, addr) ? intel.common[addr][0] : null;
+  return { refs, label: first.label ?? "", key: first.key ?? "", confidence: first.confidence ?? null, weight: first.weight ?? null, common_sources: common };
+}
+
+/**
+ * The source table's Intel cell (spec 2.2, 3.10) from a source IP's hits: up to 3 listed addresses ({addr, dir, usable,
+ * outcome, label, key, notes}) usable first, how many more, and the notes of the listings that are not usable (shared,
+ * common: {n} hosts, ignored, range).
+ */
+export function intelCellOf(run, hits) {
+  const byAddr = new Map();
+  for (const h of hits || []) {
+    const x = byAddr.get(h.addr) || { addr: h.addr, dir: h.dir, usable: false, permitted: false, notes: new Set() };
+    if (h.usable) { x.usable = true; if (h.outcome === "permitted") x.permitted = true; }
+    for (const k of GREY_ORDER) if (h[k]) x.notes.add(k);
+    byAddr.set(h.addr, x);
+  }
+  const all = [...byAddr.values()].sort((x, y) => Number(y.usable) - Number(x.usable) || Number(y.permitted) - Number(x.permitted) || addrCompare(x.addr, y.addr));
+  const common = run?.intel?.common || {};
+  const notes = new Set();
+  for (const x of all) if (!x.usable) for (const k of x.notes) notes.add(k);
+  const commonHosts = all.filter((x) => !x.usable && x.notes.has("common")).map((x) => (Object.hasOwn(common, x.addr) ? common[x.addr][0] : null))
+    .filter((n) => Number.isFinite(n));
+  return {
+    listed: all.slice(0, 3).map((x) => {
+      const r = hitRefs(run, x.addr);
+      return { addr: x.addr, dir: x.dir, usable: x.usable, outcome: x.permitted ? "permitted" : "attempted", label: r.label ?? "", key: r.key ?? "",
+               notes: GREY_ORDER.filter((k) => x.notes.has(k)) };
+    }),
+    more: Math.max(0, all.length - 3), notes: GREY_ORDER.filter((k) => notes.has(k)), common_hosts: commonHosts.length ? Math.max(...commonHosts) : null,
+  };
+}
+
+/**
+ * The contact-only peers of a run's intel (spec 3.4): the peers of its outbound hits that are no analysed source IP, compared
+ * canonically (the hits' peers are canonical, the sessions' entities as logged), in hit order; the rows Threat IPs makes
+ * of them (threats.js threatRollup) get a run.source_baseline record too (spec 3.11). None without intel.
+ */
+export function contactOnlyPeers(intel, aggs) {
+  const hits = Array.isArray(intel?.hits) ? intel.hits : [];
+  if (!hits.length) return [];
+  const entities = new Set();
+  for (const a of aggs) entities.add(canonAddr(a.entity) ?? a.entity);
+  const out = new Set();
+  for (const h of hits) if (h?.dir === "out" && typeof h.peer === "string" && !entities.has(h.peer)) out.add(h.peer);
+  return [...out];
+}
+
+/** The run CSV's intel cell (spec 5.1): "contacted N · attempted N · listed source" from results[].intel, or empty. */
+export function intelCsvCell(x) {
+  if (!x || typeof x !== "object") return null;
+  const parts = [x.o > 0 && `contacted ${x.o}`, x.t > 0 && `attempted ${x.t}`, x.s > 0 && "listed source"].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+/**
+ * The stored contacts of a run (IndexedDB value run_intel, spec 5.1), as init reads them: only those stored with this run
+ * (their `at` is the run's: a run another version stored keeps none) and of the shape written here; else null.
+ */
+export function cleanRunIntel(v, run) {
+  if (!v || typeof v !== "object" || !run || v.at !== run.at) return null;
+  if (!Array.isArray(v.contacts) || !Array.isArray(v.searched) || !v.load || typeof v.load !== "object" || typeof v.load.status !== "string") return null;
+  if (v.contacts.some((r) => !r || typeof r !== "object" || typeof r.src !== "string" || typeof r.dst !== "string")) return null;
+  return v;
 }
 
 // ------------------------------------------------------------------ campaigns in a run (spec 2.4, 3.14)
@@ -1175,12 +1481,15 @@ export class EngineHost {
     this.baselineInfo = (await this.db.getValue("baseline_info")) || null;
     this.run = (await this.db.getValue("run")) || null;
     this.runAggs = new Map(((await this.db.getValue("run_aggs")) || []).map((a) => [a.session_id, a]));
+    // the contacts stored with the run (spec 5.1), for its re-score: only those of this run
+    this.runIntel = cleanRunIntel(await this.db.getValue("run_intel"), this.run);
     this.tuneResult = (await this.db.getValue("tune")) || null;
     // analyst dispositions per session id, kept across runs (session ids are stable for the same data)
     this.dispositions = cleanDispositions(await this.db.getValue("dispositions"));
     this.destCache = new Map(); // the Destinations view's sorted rows of the last run (rpc_destinations)
     this.threatCache = null; // Threat IPs: the last run's per-source rollup and its sorted rows (threatState)
     this.patternCache = null; // Patterns: the last run's pattern index and its drill-down lists (patternState)
+    this.intelCache = null; // the last run's listed-address view (runIntelView: Destinations, the graph)
     if (splunk) this.splunk = new SplunkClient(splunk);
     const future = this.futureFormat();
     if (future) {
@@ -1270,7 +1579,7 @@ export class EngineHost {
       run: this.run ? this.runSummary() : null,
       tune: this.tuneResult,
       // the built-in indicator table this engine carries ({tag, prefix, digest, incident, tlp, retrieved, indicators, shared}; {error} when damaged)
-      intelTable: builtinTableInfo(),
+      intelTable: builtinTableInfo(), intelTableVersions: intelTableVersions(),
       busy: this.busy,
       corrupt: this.corrupt, stale: this.stale, baselineChanged,
     };
@@ -1791,7 +2100,7 @@ export class EngineHost {
     const aggs = [];
     const flowsAll = [];
     const notes = [];
-    let legacy = false;
+    let legacy = false, sessionFiles = 0;
     // the session settings each file's sessions were cut with: logs and edge-row CSVs here, with cfg; cutOfAgg: each
     // session's, so a session is judged by its own file's cut when files cut in different ways are loaded together
     const cur = sessionParams(this.cfg), cuts = [], cutOfAgg = new Map();
@@ -1819,16 +2128,30 @@ export class EngineHost {
         cuts.push(cut);
         for (const a of sessions) cutOfAgg.set(a, cut);
         pushAll(aggs, sessions);
+        sessionFiles++;
         continue;
       }
       const firstLine = head.split(/\r?\n/, 1)[0];
       if (/\bs_start\b/.test(firstLine) && /\bservice\b/.test(firstLine)) {
         pushAll(aggs, new EdgeRowAssembler(this.cfg).addAll(parseCsvRows(text)).aggs());
         cuts.push(cur);
+        sessionFiles++;
         continue;
       }
       pushAll(flowsAll, parseText(text));
       cuts.push(cur); // in file order, as the Python CLI lists them
+      this.checkAbort();
+    }
+    // threat intel over the whole load (spec 3.4.2): every parsed flow, before sessionising, for a live load; session and
+    // edge-row files hold no flows, so their sessions are matched in analysed sessions only (status none, or partial with
+    // raw logs beside them)
+    let contacts = null;
+    if (purpose === "live") {
+      if (!flowsAll.length) contacts = noContacts("no_flows");
+      else {
+        contacts = contactsFromFlows(flowsAll, loadEntries(this.cfg), this.cfg);
+        if (sessionFiles && contacts.status === "ok") { contacts.status = "partial"; contacts.reason = "session_files"; }
+      }
       this.checkAbort();
     }
     if (flowsAll.length) {
@@ -1836,7 +2159,8 @@ export class EngineHost {
       pushAll(aggs, sessionize(flowsAll, this.cfg).map((s) => aggregate(s, this.cfg, nets)));
     }
     sortAggs(aggs);
-    const source = { kind: "files", files: files.map((f) => f.name), flows: flowsAll.length, notes, ...(legacy ? { legacy_sessions: true } : {}) };
+    const source = { kind: "files", files: files.map((f) => f.name), flows: flowsAll.length, notes, ...(legacy ? { legacy_sessions: true } : {}),
+                     ...(sessionFiles ? { session_files: true } : {}) };
     // each way the files were cut, once: files cut in different ways have no one setting, so the current ones stand for them
     // in params (each file's differences are noted above), and cuts keeps every way for detection, learning and builds
     const distinct = [];
@@ -1849,7 +2173,8 @@ export class EngineHost {
       return wayOfCut.get(c);
     };
     const cutIndex = distinct.length > 1 ? aggs.map((a) => wayOf(cutOfAgg.get(a) ?? cur)) : null;
-    this.datasets[purpose] = { aggs, summary: summarize(aggs, source), params, cuts: distinct.length ? distinct : [cur], ...(cutIndex ? { cutIndex } : {}) };
+    this.datasets[purpose] = { aggs, summary: summarize(aggs, source), params, cuts: distinct.length ? distinct : [cur], ...(cutIndex ? { cutIndex } : {}),
+                               ...(contacts ? { contacts } : {}) };
     this.log(`Loaded ${aggs.length} sessions from ${files.length} file(s)`);
     for (const n of notes) this.log(n, "warn");
     return this.datasets[purpose].summary;
@@ -1924,7 +2249,9 @@ export class EngineHost {
     for (const n of notes) this.log(n, "warn");
     const dropped = LOCAL_LISTS.filter((k) => Array.isArray(raw[k]) && raw[k].length && JSON.stringify(raw[k]) !== JSON.stringify(base[k]));
     if (dropped.length) {
-      this.log("The bundle's approved sources and asset roles were not imported: this browser keeps its own (Settings → Approved sources and asset roles).", "info");
+      const annotations = dropped.some((k) => k === "approved_sources" || k === "asset_roles"), intel = dropped.some((k) => k.startsWith("intel_"));
+      this.log(`The bundle's ${[annotations && "approved sources and asset roles", intel && "threat-intel lists (your indicators, ignore)"].filter(Boolean).join(" and ")} `
+        + `were not imported: this browser keeps its own (Settings → ${[annotations && "Approved sources and asset roles", intel && "Threat intelligence"].filter(Boolean).join(", ")}).`, "info");
     }
     return cfg;
   }
@@ -2089,11 +2416,14 @@ export class EngineHost {
     // params: the settings the sessions were cut with (the last run's, or the loaded data's), which the current ones need not be;
     // cuts: every way they were cut (more than one for files cut in different ways, when params holds the current settings);
     // cutIndex: then each session's way (its index in cuts), which decides whether it is a cap-boundary session
-    let aggs, source, params, cuts, cutIndex = null;
+    // load: the contacts of the whole load (spec 3.4), the loaded data's, or on a re-score those stored with the run (none
+    // for a run stored without them: a run made before 0.5.0 or by a tab of an older version)
+    let aggs, source, params, cuts, cutIndex = null, load;
     if (rescore) {
       if (!this.runAggs.size) throw new Error("no previous run to re-score");
       aggs = sortAggs([...this.runAggs.values()]);
       source = { ...(this.run?.source || {}), rescored: true };
+      load = this.runIntel ? { ...this.runIntel.load, rows: this.runIntel.contacts, searched: this.runIntel.searched } : noContacts("not_stored");
       params = cutWith(this.run?.session_params, this.cfg);
       cuts = runCuts(this.run, this.cfg);
       if (cuts.length > 1) {
@@ -2105,6 +2435,8 @@ export class EngineHost {
       const ds = this.datasets.live;
       if (!ds?.aggs.length) throw new Error("load data to analyse first (Splunk search or files)");
       aggs = ds.aggs; source = ds.summary.source;
+      // a Splunk load whose contacts search did not run (or this version has none for it) keeps none
+      load = ds.contacts ?? noContacts(source?.kind === "splunk" ? "no_contacts" : "no_flows");
       params = ds.params ?? sessionParams(this.cfg);
       cuts = cutsOf(ds, this.cfg);
       if (cuts.length > 1 && Array.isArray(ds.cutIndex)) cutIndex = ds.cutIndex;
@@ -2141,6 +2473,11 @@ export class EngineHost {
     });
     // from here on: triage, the learned sessions' save and the run's save, which run to their end (lastStep)
     this.lastStep("detect", report.sessions, report.sessions, "triage and saving the run");
+    // threat intel (spec 3.3, 4.1): after detection, before triage and campaigns; the clean sessions learning will add, for
+    // run.intel.learned_with_listed (learning itself is unchanged by intel, spec 4.6)
+    const learnable = learn && !paramDiffs.length
+      ? report.results.filter((r) => !r.types.length && this.baseline.rowOf(r.session_id) === undefined).map((r) => r.session_id) : [];
+    const runIntelValue = this.intelStep(aggs, report, { load, learned: learnable, source });
     analyseAll(report, { cfg: this.cfg, runWarnings });
     const fpById = new Map(report.fingerprints.map((fp) => [fp.session_id, fp]));
     const aggById = new Map(aggs.map((a) => [a.session_id, a]));
@@ -2148,7 +2485,8 @@ export class EngineHost {
     // new vs baseline (Threat IPs): each source IP's standing in the baseline as detection compared it, taken before learning
     // replaces the profiles; with the baseline's Sources setting (none recorded: internal) and min_history, so the classes stay
     // those of detection whatever the baseline or Settings become
-    const sourceBaseline = sourceBaselineOf(aggs.map((a) => a.entity), this.profiles);
+    // (spec 3.11: for every entity and every contact-only peer, the Threat IPs rows threats.js makes of the intel hits)
+    const sourceBaseline = sourceBaselineOf([...aggs.map((a) => a.entity), ...contactOnlyPeers(report.intel, aggs)], this.profiles);
     const sourceBaselineParams = { sources: this.baselineInfo?.session_params?.sources === "all" ? "all" : "internal", min_history: this.cfg.min_history };
     // campaigns in this run (display only: after the analyses, which never read them): each member anomaly gets campaign
     const flaggedVectors = {};
@@ -2186,6 +2524,8 @@ export class EngineHost {
         }
       }
     }
+    // none were learned after all (another tab changed the baseline): none were learned with a listed contact either
+    if (!learned && report.intel?.learned_with_listed) report.intel.learned_with_listed = 0;
 
     const scores = report.results.map((r) => r.nn_score);
     // the unflagged sessions with a pattern that detect found from an approved source on their day: kept on their results
@@ -2212,6 +2552,8 @@ export class EngineHost {
       patterns: report.patterns,
       source_baseline: sourceBaseline, source_baseline_params: sourceBaselineParams,
       campaigns,
+      // threat intel (spec 5.1): the sources, the matches of the run and its contacts' status and count (the rows: run_intel)
+      intel: report.intel,
     };
     // live collection: every analysed session, for neighbour search and the
     // embedding map; saved together with the run (the last run wins across tabs)
@@ -2222,17 +2564,62 @@ export class EngineHost {
       ...(r.cap_boundary ? { cap_boundary: true } : {}),
       edges: edgeTable(aggById.get(r.session_id), 60, this.cfg.min_timing_intervals), analysis: anomalyById.get(r.session_id)?.analysis || null,
     }));
-    await this.db.commit("live", live, { replace: true, docs: liveDocs, values: { run, run_aggs: aggs }, force: true });
+    // run_intel: the load's contacts, stored with the run in the same commit (a re-score matches them again), tied to it by `at`
+    const runIntelStored = { ...runIntelValue, at: run.at };
+    await this.db.commit("live", live, { replace: true, docs: liveDocs, values: { run, run_aggs: aggs, run_intel: runIntelStored }, force: true });
     this.run = run;
     this.live = live;
     this.runAggs = aggById;
+    this.runIntel = runIntelStored;
     this.destCache = new Map();
     this.threatCache = null;
     this.patternCache = null;
+    this.intelCache = null;
     this.log(`Detection: ${report.sessions} sessions, ${report.anomalies.length} anomalies${learned ? `, ${learned} clean sessions learned` : ""}`);
     // the campaign history (spec 3.15): after the run is stored; a failed write keeps the run
     await this.writeHistory(run);
     return { summary: this.runSummary(), run: this.run };
+  }
+
+  /**
+   * Threat intel of a detection (spec 3.3, 4.1; WP8): after detect, before triage and campaigns. With a source on, matches
+   * the run's sessions and the load's contacts (attachIntel: anomaly.intel, results[].intel with the Anomalies chip, and
+   * report.intel, whose contacts keep only their count: the rows are stored beside the run, run_intel); with every source
+   * off, records so ({v, sources, status: "off"}, as the CLI). Never adds to run_warnings: intel does not change evidence
+   * quality. Returns the run_intel value to store with the run: the load's contacts, also with intel off, for a re-score.
+   */
+  intelStep(aggs, report, { load, learned = [], source = null }) {
+    const prep = intelPrep(this.cfg);
+    const none = load.status === "none" || !Array.isArray(load.rows);
+    const stored = { v: 1, contacts: none ? [] : load.rows, searched: none ? [] : [...(load.searched || [])], load: loadMeta(load), lookup_input: null };
+    for (const r of report.results || []) delete r.intel;
+    if (!intelOn(prep)) {
+      report.intel = { v: 1, sources: prep.sources, status: "off" };
+      return stored;
+    }
+    const { contacts, note } = contactsFor(load, prep);
+    // the baseline popularity of the addresses (keyed canonical, spec 3.3.2), read before learning changes the profiles
+    const addrs = new Set();
+    for (const a of aggs) for (const e of a.edges) addrs.add(e.dst);
+    for (const r of contacts?.rows || []) { addrs.add(r.src); addrs.add(r.dst); }
+    const built = runIntel(aggs, report, prep, this.cfg, { contacts, pop: intelPopularity(this.profiles, addrs), learned, contactsNote: note });
+    // the parsed flows of a file load the contacts were matched over (as the CLI records them); 0 when no contacts were
+    // matched over the whole load (none stored with a re-scored run, a load without flows, a Splunk load)
+    const wholeLoad = source?.kind === "files" && (contacts?.status === "ok" || contacts?.status === "partial");
+    built.intel.matched_over = { flows: wholeLoad ? Number(source?.flows) || 0 : 0, session_files: !!source?.session_files };
+    enrichHits(built.intel, aggs, contacts);
+    built.intel.contacts = { ...built.intel.contacts, rows: built.intel.contacts.rows.length };
+    attachIntel(report, built);
+    for (const r of report.results || []) if (r.intel) r.intel.chip = listedChip(built.sessions.get(r.session_id));
+    return stored;
+  }
+
+  /** Settings → Threat intelligence → Show indicators (spec 2.11): the built-in table's indicators, decoded here, in id order. */
+  async rpc_intelIndicators() {
+    const t = builtinTable();
+    const num = (id) => Number(String(id).split(":").pop()) || 0;
+    return { tag: builtinTableInfo().tag ?? null,
+             indicators: t.indicators.map((i) => ({ id: i.id, value: i.value, shared: !!i.shared_egress })).sort((x, y) => num(x.id) - num(y.id)) };
   }
 
   async rpc_getRun() { return this.run; }
@@ -2383,7 +2770,16 @@ export class EngineHost {
     const hit = destinationFilter(q, { listed: listedSetOf(this.run) });
     const matched = hit ? rows.filter(hit) : rows;
     const n = Number.isInteger(limit) && limit > 0 ? limit : 500;
-    return { rows: matched.slice(0, n), total: matched.length, kind, scope };
+    // the Intel column (spec 2.8): a destination's listing, for kinds dst and pair; null with the reason when not looked up
+    const view = this.runIntelView();
+    const page = kind === "dst_service" ? matched.slice(0, n) : matched.slice(0, n).map((r) => ({ ...r, intel: view.on ? view.state(r.dst) : null }));
+    return { rows: page, total: matched.length, kind, scope, intel: { on: view.on, reason: view.reason, coverage: view.coverage ?? null } };
+  }
+
+  /** The run's listed-address view (intelView), built once per run: dropped with the run, a new run and a reload. */
+  runIntelView(run = this.run) {
+    if (this.intelCache?.run !== run) this.intelCache = { run, view: intelView(run) };
+    return this.intelCache.view;
   }
 
   // ------------------------------------------------------------------ Threat IPs
@@ -2431,7 +2827,10 @@ export class EngineHost {
 
   /** A row as served: with its current tags (Settings: approved sources, asset roles) and its sessions' dispositions. */
   servedThreatRow(st, row, dispositions) {
-    return { ...row, tags: tagsOf(row, this.cfg, st.roll), dispositions: dispositionCounts(st.roll, row.ip, dispositions) };
+    // the Intel cell's listed addresses (spec 2.2) for a source IP with hits
+    const hits = row.intel?.rank > 0 ? st.roll.intel.per.get(row.ip)?.hits : null;
+    return { ...row, tags: tagsOf(row, this.cfg, st.roll), dispositions: dispositionCounts(st.roll, row.ip, dispositions),
+             ...(hits?.length ? { intel_cell: intelCellOf(st.run, hits) } : {}) };
   }
 
   /** Threat IPs: the tiles, the activity series, the change line and the notes of the last run, for a scope. */
@@ -2462,7 +2861,7 @@ export class EngineHost {
     const disp = await this.readDispositions();
     const p = sourcePanel(st.roll, ip, disp);
     // each threat-intel hit with the SPL of the raw events between its two addresses (its "Events in Search")
-    const hits = p.hits.map((h) => ({ ...h, spl: buildPairEventsSpl(this.cfg, h.peer, h.addr, drill) }));
+    const hits = p.hits.map((h) => ({ ...h, ...hitRefs(st.run, h.addr), spl: buildPairEventsSpl(this.cfg, h.peer, h.addr, drill) }));
     return { ...p, hits, row: this.servedThreatRow(st, p.row, disp), rescored, spl, at: st.at };
   }
 
@@ -2487,7 +2886,7 @@ export class EngineHost {
     if (typeof address !== "string" || !address) throw new Error("no address");
     const sc = this.threatScope(st, scope);
     const drill = this.drillSource("live");
-    const hits = addressHits(st.roll, st.run, address, sc).map((h) => ({ ...h, spl: buildPairEventsSpl(this.cfg, h.peer, h.addr, drill) }));
+    const hits = addressHits(st.roll, st.run, address, sc).map((h) => ({ ...h, ...hitRefs(st.run, h.addr), spl: buildPairEventsSpl(this.cfg, h.peer, h.addr, drill) }));
     return { address, hits, scope: sc, at: st.at };
   }
 
@@ -2638,8 +3037,25 @@ export class EngineHost {
     // from an approved source (recorded on the result, as run.patterns counted it)
     const result = name === "live" && this.run?.patterns ? this.run.results.find((r) => r.session_id === sessionId) : null;
     const listed = result && !result.types?.length && result.patterns?.length ? { patterns: [...result.patterns], approved: result.approved === true } : null;
-    return { collection: name, doc, anomaly, neighbours, clusterEvidence, accepted, thresholds, listed,
+    return { collection: name, doc, anomaly, neighbours, clusterEvidence, accepted, thresholds, listed, intel: this.sessionIntelOf(name, sessionId),
              spl: buildRawEventsSpl(this.cfg, doc?.entity || sessionId.split("@")[0], this.drillSource(name)) };
+  }
+
+  /**
+   * The session panel's Threat intel section of a session of the last run (sessionIntel), each line with the SPL of its
+   * Events in Search (the raw events between the session's source IP and the address; a listed source IP: its own), the
+   * coverage of the run's contacts and, for a run made before 0.5.0, its reason; null for a baseline session.
+   */
+  sessionIntelOf(name, sessionId) {
+    const agg = name === "live" ? this.runAggs.get(sessionId) : null;
+    if (!agg || !this.run) return null;
+    if (this.runLegacy()) return { reason: "before_040" };
+    const si = sessionIntel(this.run, agg);
+    if (!si.lines) return si;
+    const drill = this.drillSource("live");
+    return { ...si, coverage: this.run.intel?.contacts?.status === "ok" ? "whole_load" : "analysed",
+             lines: si.lines.map((l) => ({ ...l, spl: l.role === "source" ? buildRawEventsSpl(this.cfg, agg.entity, drill)
+               : buildPairEventsSpl(this.cfg, agg.entity, l.address, drill) })) };
   }
 
   /** The source settings a collection's sessions were read with (else the current ones), for drill-down. */
@@ -2735,8 +3151,11 @@ export class EngineHost {
   // ------------------------------------------------------------------ visual data
   async rpc_graph({ scope = "anomalies", entity = null, entities = null, maxSessions = 2500, layout = "force", iterations = 300 }) {
     if (!this.run) throw new Error("run a detection first");
+    const view = this.runIntelView();
     const data = buildGraph(this.run, this.runAggs, {
       scope, entity, entities, maxSessions, peerPopularity: (dst) => this.profiles.peerPopularity(dst, null),
+      // the listed-node ring (spec 2.9): addresses with a usable permitted or attempted match
+      listedOf: view.on ? (addr) => { const st = view.state(addr); return st && (st.state === "listed" || st.state === "listed_blocked") ? st : null; } : null,
     });
     data.pos = layout === "columns" ? columnsLayout(data)
       : forceLayout(data, { iterations, onProgress: (d, n, p) => this.progress("graph", d, n, p) });
@@ -2900,7 +3319,8 @@ export class EngineHost {
       await this.db.drop("live");
       this.live = new SparseVectorStore({ name: "live" });
       this.run = null; this.runAggs = new Map(); this.destCache = new Map(); this.threatCache = null; this.patternCache = null;
-      await this.db.delValue("run"); await this.db.delValue("run_aggs");
+      this.runIntel = null; this.intelCache = null;
+      await this.db.delValue("run"); await this.db.delValue("run_aggs"); await this.db.delValue("run_intel");
     } else {
       await this.db.clearAll();
       this.datasets = { baseline: null, live: null };

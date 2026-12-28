@@ -6,6 +6,7 @@ import {
   DISPOSITION_OPTIONS, DISPOSITION_LABEL, NOTE_PLACEHOLDER, ACCEPT_HELP, UNDO_ACCEPT_TOAST, NO_SIGNALS, textsOf, analysisOf, capBoundaryLine,
   textOf, numberOf, labelIn, panelDoc, neighbourView, triageView, legacyTriageView,
   listedView, NOT_FLAGGED_SESSION,
+  listingText, listedAria, listedGreyText, strengthText, greyNotesText, reasonText, coverageWords,
 } from "./triage.js";
 import { campaignPhrase } from "../engine/campaigns.js";
 
@@ -543,6 +544,64 @@ export function ListedPatterns({ listed, doc }) {
   );
 }
 
+// ---- threat intel (spec 2.2, 2.5, 2.6, 2.8; WP8) ----
+const INTEL_TAG = { color: "var(--fp-intel)", border: "1px solid var(--fp-intel)", background: "transparent", marginLeft: 0 };
+/**
+ * A threat-intel listing: the "listed" badge (a usable listing, permitted contact), "listed, blocked" (usable, attempted
+ * only), or grey "listed (shared | common: {n} hosts | ignored | range)" (listed, not usable). state: "listed",
+ * "listed_blocked" or "grey"; label and refKey: the listing's; notes: why it is not usable; common: its baseline hosts.
+ */
+export function IntelBadge({ state, label = "", refKey = "", notes = [], common = null }) {
+  const what = listingText(label, refKey);
+  if (state === "listed" || state === "listed_blocked") {
+    const text = state === "listed" ? "listed" : "listed, blocked";
+    return <span class="fp-tag" style={INTEL_TAG} role="img" title={`Listed: ${what}`} aria-label={state === "listed" ? listedAria(label, refKey) : `listed by threat intel, blocked: ${what}`}>{text}</span>;
+  }
+  return <span class="fp-muted fp-small" title={what ? `Listed: ${what}; not scored` : "Listed; not scored"}>{listedGreyText(notes, common)}</span>;
+}
+
+const ROLE_WORDS = { source: "listed source", contacted: "contacted", attempted: "attempted" };
+const outcomeWords = (l) => (l.role === "source" ? (l.flows > l.blocked ? "permitted traffic" : "blocked")
+  : l.outcome === "permitted" ? (l.rcvd > 0 ? `permitted, ${fmtBytes(l.rcvd)} received` : "permitted, nothing received") : "blocked");
+
+/**
+ * The session panel's Threat intel section (spec 2.6): the session's listed addresses (rpc_sessionDetail's intel: at most
+ * 16 lines, then "and N more"), each with its role, outcome, flows and blocked, services, the listing, its strength, a grey
+ * note for one that is not usable, and Events in Search between the session's source IP and the address; "not listed"
+ * with the sources that were matched; "–" and the reason (off, a run made before 0.5.0).
+ */
+export function SessionIntel({ intel, env }) {
+  if (!intel) return null;
+  let body;
+  if (!intel.lines) body = <div class="fp-small">– <span class="fp-muted">({reasonText(intel.reason)})</span></div>;
+  else if (!intel.lines.length) {
+    body = <div class="fp-small">not listed <span class="fp-muted">(checked in this session's flows: {(intel.sources || []).join(", ") || "threat intel"})</span></div>;
+  } else {
+    body = <>
+      {intel.lines.map((l) => {
+        const ref = (l.refs || []).find((r) => r.kind === "exact" && !r.shared && !r.ignored) || (l.refs || [])[0] || {};
+        const grey = greyNotesText([l.shared && "shared", l.common && "common", l.ignored && "ignored", l.range && "range"].filter(Boolean),
+          Array.isArray(l.common) ? l.common[0] : null);
+        const strength = strengthText(ref);
+        return (
+          <div class="fp-small fp-intel-line" key={`${l.role}|${l.address}`} style={{ margin: "3px 0" }}>
+            <span class="fp-mono">{l.address}</span> <span class="fp-muted">({ROLE_WORDS[l.role] || l.role})</span>: {outcomeWords(l)}, {fmtNum(l.flows)} flows
+            {l.blocked > 0 && `, ${fmtNum(l.blocked)} blocked`}{l.services?.length > 0 && <>, <span class="fp-mono">{l.services.join(", ")}</span></>}
+            {" · "}{listingText(ref.label, ref.key) || "listed"}{strength && ` (${strength})`}
+            {(l.refs || []).length > 1 && <span class="fp-muted"> +{fmtNum(l.refs.length - 1)} more {l.refs.length === 2 ? "entry" : "entries"}</span>}
+            {!l.usable && <span class="fp-muted"> · {grey ? `${grey}: ` : ""}not scored</span>}
+            {env?.inSplunk && l.spl && Number.isFinite(l.first) && <>{" "}<a class="fp-btn sm" href={env.searchUrl(l.spl, Math.floor(l.first) - 60, Math.ceil(l.last ?? l.first) + 60)}
+              target="_blank" rel="noopener" title={`Raw events between the session's source IP and ${l.address}`}>Events in Search</a></>}
+          </div>
+        );
+      })}
+      {intel.more > 0 && <div class="fp-small fp-muted">and {fmtNum(intel.more)} more</div>}
+      <div class="fp-small fp-muted">Matched in this session's flows ({(intel.sources || []).join(", ")}); the run's contacts: {coverageWords(intel.coverage)}. A listing is reputation, not behaviour.</div>
+    </>;
+  }
+  return <div class="fp-intel" role="group" aria-label="Threat intel"><h3>Threat intel</h3>{body}</div>;
+}
+
 /** The session panel's Campaign line (spec 2.6, WP4): "Part of R2: 4 source IPs share 185.220.101.47"; null without one. */
 export function campaignLine(c) {
   return c && typeof c.id === "string" && c.id ? `Part of ${c.id}: ${campaignPhrase(c)}` : null;
@@ -588,6 +647,7 @@ export function SessionPanel({ detail, onOpen, env, toast, engine, onShowGraph, 
           ? <button type="button" class="fp-link" onClick={() => onShowCampaign(anomaly.campaign.id)}>{campLine}</button> : campLine}</dd></>}
       </dl>
       {a && (isLegacyAnalysis(a) ? <LegacyTriage a={a} /> : <Triage a={a} />)}
+      {collection === "live" && <SessionIntel intel={detail.intel} env={env} />}
       {!anomaly && collection === "live" && <ListedPatterns listed={detail.listed} doc={doc} />}
       {actions && (anomaly && !old
         ? <Disposition sid={sid} entry={dispositions?.entries?.[sid] || null} accepted={detail.accepted || null} actions={actions} future={future} />

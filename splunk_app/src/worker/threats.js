@@ -10,7 +10,7 @@
 //  * addressRows / addressHits: the second table (listed and rare addresses) and one address's hits
 //  * sourcesCsv / addressesCsv: the exports
 import {
-  CATALOGUE, LEVEL_RANK, PATTERNS, NetClassifier, subnetOf, parseIP, cidrEntry, annotateAnomaly, formatOf, FORMAT_VERSION, pyRound,
+  CATALOGUE, LEVEL_RANK, PATTERNS, NetClassifier, subnetOf, parseIP, cidrEntry, annotateAnomaly, formatOf, FORMAT_VERSION, pyRound, canonAddr,
 } from "../engine/index.js";
 
 const DAY = 86400;
@@ -195,19 +195,38 @@ function classifierOf(run, cfg) {
 }
 
 /**
+ * The row a canonical hit address belongs to (spec 3.2.2: run.intel keeps addresses canonical, the sessions their
+ * entities as logged, such as an upper-case or uncompressed IPv6 address): the entity of `entities` with that canonical
+ * address (an entity logged canonically first, else the first seen), else the address itself (a contact-only peer, an
+ * address of no row).
+ */
+export function rowKeyOf(entities) {
+  const all = new Set(entities), byCanon = new Map();
+  for (const e of all) {
+    const c = typeof e === "string" ? canonAddr(e) : null;
+    if (c !== null && c !== e && !all.has(c) && !byCanon.has(c)) byCanon.set(c, e);
+  }
+  return (addr) => byCanon.get(addr) ?? addr;
+}
+
+/**
  * The run's threat-intel hits per source IP (spec 3.3, run.intel): each source's best rank - 3 a usable permitted contact
  * (or a usable listed source with a permitted flow), 2 usable attempts only, 1 listed but not usable (shared, common,
  * ignored, range), 0 looked up and not listed, -1 not looked up - with its hits; and the peers of outbound hits that are
  * no analysed source (contact-only rows). Hits: {addr, peer, dir "out"|"in", usable, outcome "permitted"|"attempted",
- * flows, blocked, sent, rcvd, first, last, window, sessions, common, shared, ignored, range}.
+ * flows, blocked, sent, rcvd, first, last, window, sessions, common, shared, ignored, range}. The hits' addresses are
+ * canonical (spec 3.2.2) and the sessions' entities as logged: `rowKey` (rowKeyOf) gives the row a hit address belongs to,
+ * so per is keyed by the rows' own spelling. listed_source: a usable listed source (an "in" hit that may score), as
+ * run.intel.counts.listed_sources counts them.
  */
-function intelOf(run) {
+function intelOf(run, rowKey = (a) => a) {
   const intel = run?.intel;
   const hits = Array.isArray(intel?.hits) ? intel.hits : [];
   const per = new Map();
   const of = (ip) => {
-    let x = per.get(ip);
-    if (!x) { x = { rank: 0, hits: [], contacted: false, attempted: false, listed_source: false }; per.set(ip, x); }
+    const k = rowKey(ip);
+    let x = per.get(k);
+    if (!x) { x = { rank: 0, hits: [], contacted: false, attempted: false, listed_source: false }; per.set(k, x); }
     return x;
   };
   for (const h of hits) {
@@ -219,7 +238,7 @@ function intelOf(run) {
     x.hits.push(h);
     if (rank > x.rank) x.rank = rank;
     if (h.dir === "out" && h.usable) { if (permitted) x.contacted = true; else x.attempted = true; }
-    if (h.dir === "in") x.listed_source = true;
+    if (h.dir === "in" && h.usable) x.listed_source = true;
   }
   const sources = Array.isArray(intel?.sources) ? intel.sources : [];
   const on = sources.filter((s) => s && s.status !== "off");
@@ -249,7 +268,6 @@ export function threatRollup(run, aggs, cfg) {
   const sb = run?.source_baseline && typeof run.source_baseline === "object" ? run.source_baseline : null;
   const sbParams = run?.source_baseline_params || {};
   const baselineInternalOnly = sbParams.sources !== "all";
-  const intel = intelOf(run);
   const sessionsOf = new Map();
   let from = Infinity, to = -Infinity;
   for (const a of aggs) {
@@ -258,6 +276,8 @@ export function threatRollup(run, aggs, cfg) {
     if (a.start < from) from = a.start;
     if (a.end > to) to = a.end;
   }
+  const rowKey = rowKeyOf(sessionsOf.keys());
+  const intel = intelOf(run, rowKey);
   const baselineOf = (ip, external) => {
     if (!sb) return null;
     const rec = Object.hasOwn(sb, ip) ? sb[ip] : null;
@@ -345,9 +365,10 @@ export function threatRollup(run, aggs, cfg) {
       baseline: baselineOf(ip, external), intel: intelRow(ip), campaigns: [...campaigns].sort(cmpStr),
     });
   }
-  // contact-only rows: hosts that contacted a listed address outside an analysed session (outbound hits only)
+  // contact-only rows: hosts that contacted a listed address outside an analysed session (outbound hits only; a peer that
+  // is an analysed source in another spelling is that source's row, rowKey)
   for (const ip of intel.per.keys()) {
-    if (sessionsOf.has(ip) || !intel.per.get(ip).hits.some((h) => h.dir === "out" && h.peer === ip)) continue;
+    if (sessionsOf.has(ip) || !intel.per.get(ip).hits.some((h) => h.dir === "out" && rowKey(h.peer) === ip)) continue;
     const external = !nets.isInternal(ip);
     rows.push({ ip, external, contact_only: true, sessions: 0, anomalies: 0, outliers: 0, clusters: 0, cluster_ids: [], level: null, score: null,
       patterns: [], patterns_not_flagged: withPatterns ? [] : null, routine_only: false, approved: false, exec: null, flows: 0, after_window: null,
@@ -357,7 +378,7 @@ export function threatRollup(run, aggs, cfg) {
       rare_peer_flagged: false, signals: [], baseline: baselineOf(ip, external), intel: intelRow(ip), campaigns: [] });
   }
   const byIp = new Map(rows.map((r) => [r.ip, r]));
-  return { rows: rows.sort(defaultOrder), byIp, sessionsOf, anomalyById, resultById, intel,
+  return { rows: rows.sort(defaultOrder), byIp, sessionsOf, anomalyById, resultById, intel, rowKey,
            window: from <= to ? { from, to } : null, slack: changeSlack(run, cfg), hasExternal, withPatterns, withBaseline: !!sb,
            legacy: formatOf(run) < FORMAT_VERSION };
 }
@@ -635,7 +656,8 @@ export function sourcePanel(roll, ip, dispositions = {}) {
     const d = Object.hasOwn(dispositions, g.session_id) ? dispositions[g.session_id] : null;
     if (d && Object.hasOwn(counts, d.label)) counts[d.label]++;
   }
-  const hits = roll.intel.per.get(ip)?.hits || [];
+  // an outbound hit's peer is this row's source IP: as the row spells it (the hits keep it canonical, rowKeyOf)
+  const hits = (roll.intel.per.get(ip)?.hits || []).map((h) => (h.dir === "out" && h.peer !== ip ? { ...h, peer: ip } : h));
   let firstListed = null;
   for (const h of hits) if (Number.isFinite(h.first) && (firstListed === null || h.first < firstListed)) firstListed = h.first;
   return {
@@ -698,6 +720,7 @@ export function addressRows(roll, run, scope = "all") {
   const ok = inScope(scope);
   const external = (ip) => roll.byIp.get(ip)?.external ?? false;
   const srcOk = (ip) => ok({ external: external(ip) });
+  const key = roll.rowKey ?? ((a) => a); // a hit's peer (canonical) as its row spells it
   const rows = new Map();
   const rowOf = (addr) => {
     let x = rows.get(addr);
@@ -711,15 +734,16 @@ export function addressRows(roll, run, scope = "all") {
   // (a) listed addresses: the sum of their hits
   for (const h of Array.isArray(run?.intel?.hits) ? run.intel.hits : []) {
     if (!h || typeof h.addr !== "string") continue;
-    if (h.dir === "out" && !srcOk(h.peer)) continue;
+    const peer = key(h.peer);
+    if (h.dir === "out" && !srcOk(peer)) continue;
     const x = rowOf(h.addr);
     x.listed = true;
     x.reasons.add("listed");
     for (const f of ["shared", "common", "ignored", "range"]) if (h[f]) x.reasons.add(f);
     if (h.usable) x.usable = true;
     x.dirs.add(h.dir);
-    x.sources.add(h.peer);
-    if (roll.byIp.get(h.peer)?.anomalies > 0) x.flagged.add(h.peer);
+    x.sources.add(peer);
+    if (roll.byIp.get(peer)?.anomalies > 0) x.flagged.add(peer);
     x.flows += Number(h.flows) || 0; x.blocked += Number(h.blocked) || 0; x.sent += Number(h.sent) || 0; x.rcvd += Number(h.rcvd) || 0;
     if (h.service) x.services.set(h.service, (x.services.get(h.service) || 0) + (Number(h.flows) || 0));
     if (Number.isFinite(h.first) && (x.first === null || h.first < x.first)) x.first = h.first;
@@ -791,8 +815,9 @@ export function addressSearch(q) {
 export function addressHits(roll, run, address, scope = "all") {
   const ok = inScope(scope);
   const srcOk = (ip) => ok({ external: roll.byIp.get(ip)?.external ?? false });
-  const hits = (Array.isArray(run?.intel?.hits) ? run.intel.hits : []).filter((h) => h?.addr === address && (h.dir !== "out" || srcOk(h.peer)));
-  const have = new Set(hits.map((h) => h.peer));
+  const key = roll.rowKey ?? ((a) => a); // a hit's peer (canonical) as its row spells it
+  const hits = (Array.isArray(run?.intel?.hits) ? run.intel.hits : []).filter((h) => h?.addr === address && (h.dir !== "out" || srcOk(key(h.peer))));
+  const have = new Set(hits.map((h) => key(h.peer)));
   const pairs = new Map();
   for (const [ip, list] of roll.sessionsOf) {
     if (have.has(ip) || !srcOk(ip)) continue;
@@ -811,14 +836,16 @@ export function addressHits(roll, run, address, scope = "all") {
   }
   const analysed = [...pairs.values()].map((p) => ({ ...p, outcome: p.flows > p.blocked ? "permitted" : "attempted" }))
     .sort((x, y) => y.flows - x.flows || ipCompare(x.peer, y.peer));
-  return [...hits, ...analysed];
+  // each hit's peer as its row spells it, so "Source IP in this tab" opens that row
+  return [...hits.map((h) => (key(h.peer) !== h.peer ? { ...h, peer: key(h.peer) } : h)), ...analysed];
 }
 
 /** The source IPs that contacted `address`: in an analysed session, through a threat-intel hit, or the address itself. */
 export function contactedBy(roll, run, address) {
   const out = new Set();
   if (roll.byIp.has(address)) out.add(address);
-  for (const h of Array.isArray(run?.intel?.hits) ? run.intel.hits : []) if (h?.addr === address && h.dir === "out") out.add(h.peer);
+  const key = roll.rowKey ?? ((a) => a); // a hit's peer (canonical) as its row spells it
+  for (const h of Array.isArray(run?.intel?.hits) ? run.intel.hits : []) if (h?.addr === address && h.dir === "out") out.add(key(h.peer));
   for (const [ip, list] of roll.sessionsOf) {
     if (out.has(ip)) continue;
     if (list.some((g) => (g.edges || []).some((e) => e.dst === address))) out.add(ip);

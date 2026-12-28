@@ -15,11 +15,13 @@ import assert from "node:assert/strict";
 import { newPage, loadUi, settle, microtasks, click, type, leave, toggle, choose, chooseFiles, byText, fieldIn, find, findAll, accessibleName, closePages,
          tabOrder, press } from "./_dom.mjs";
 import { startWatchdog } from "./_watchdog.mjs";
-import { makeConfig, parseApprovedSources, parseAssetRoles } from "../src/engine/config.js";
+import { makeConfig, parseApprovedSources, parseAssetRoles, parseIntelList, parseIntelIgnore } from "../src/engine/config.js";
 import { dataFields, DATA_SAME, draftOf, editDraft, followStored, savedElsewhere, sameNumber } from "../src/ui/drafts.js";
 import { settingsFields, SETTINGS_SAME, SAVED_ELSEWHERE_ID, savedElsewhereNote, UNSAVED_SETTINGS, FORM_LABEL } from "../src/ui/settingsform.js";
 import { tuneParams, DISPOSITION_SHORT, REASON, NOT_FLAGGED_TITLE, ROUTINE_HELP, NOT_FLAGGED_SESSION, patternMeta, CATALOGUE, EVIDENCE_REASON,
-         threatsLimits, THREATS_EMPTY, SOURCES_INTERNAL_NOTE, ADDRESSES_SUB, contactOnlyText, BASELINE_INTERNAL_NOTE } from "../src/ui/triage.js";
+         threatsLimits, THREATS_EMPTY, SOURCES_INTERNAL_NOTE, ADDRESSES_SUB, contactOnlyText, BASELINE_INTERNAL_NOTE, INTEL_LIST_HELP, INTEL_IGNORE_HELP,
+         INTEL_LOOKUP_LATER, INTEL_CARD_SUB, INTEL_CONTACTS_HELP, INTEL_OFF_LINE, learnedNote, learnedListedNote } from "../src/ui/triage.js";
+import { readFileSync } from "node:fs";
 import { buildRawEventsSpl, buildPairEventsSpl } from "../src/splunk/spl.js";
 import { splunkEnv } from "../src/ui/env.js";
 import { PATTERNS } from "../src/engine/analyst.js";
@@ -859,6 +861,7 @@ test("page: each field of the Settings form changed alone marks the Settings tab
   const markedAway = async () => { await page.open("Overview"); const m = marked(); await page.open("Settings"); return m; };
   const f = (k) => page.field(`fp-set-${k}`);
   const APPROVED = "10.30.5.10/32, vulnerability scanner, SecOps, 2027-06-30", ROLES = "10.30.0.0/16, server";
+  const INTEL = "203.0.113.7, partner feed, 80\n203.0.113.8, feed a, b,", IGNORE = "203.0.113.7, ticket 7, 2027-06-30\n203.0.113.9, ticket 8, 2026-01-01,";
   // { k: the field, change, sent: [the part of what Save sends, the value sent], other: the value another tab saves meanwhile,
   //   same: other spellings of the value saved }
   const typed = (k, text, sent, other, same = []) => ({ k, change: () => type(f(k), text), sent, other, same: same.map((t) => () => type(f(k), t)) });
@@ -896,6 +899,13 @@ test("page: each field of the Settings form changed alone marks the Settings tab
     // the Campaigns card (spec 2.11): the history box (a setting), the days and the similarity (config)
     { k: "campaignHistory", change: () => toggle(f("campaignHistory")), sent: ["settings", false] },
     number("campaign_history_days", "45", 60, ["45.0"]), number("campaign_similarity", "0.97", 0.98, ["0.970"]),
+    // the Threat intelligence card (spec 2.11): the built-in box, the two lists (a comment or blank line is not an entry),
+    // the minimum weight, and Search all traffic of a Splunk load (a setting)
+    { k: "intel_builtin", change: () => toggle(f("intel_builtin")), sent: ["cfg", false] },
+    typed("intel_list", INTEL, ["cfg", parseIntelList(INTEL).entries], parseIntelList("198.51.100.9, other feed").entries, [`# partner\n${INTEL}`]),
+    typed("intel_ignore", IGNORE, ["cfg", parseIntelIgnore(IGNORE).entries], parseIntelIgnore("198.51.100.9, other, 2027-01-01").entries, [`${IGNORE}\n\n`]),
+    number("intel_min_weight", "5", 6, ["5.0"]),
+    { k: "intelContacts", change: () => toggle(f("intelContacts")), sent: ["settings", false] },
   ];
   // every field of the form is changed
   assert.deepEqual([...new Set(CHANGES.map((c) => c.k))].sort(), Object.keys(settingsFields(CFG0, SETTINGS0)).sort());
@@ -2680,7 +2690,8 @@ async function patternTabs({ outlier = 0.5 } = {}) {
   await A.call("init", { dbName: "patterns" });
   await A.call("loadFiles", { purpose: "baseline", files: [sessionsFile(capAggs({ servers: 60, days: 3 }))] });
   await A.call("buildBaseline", { mode: "replace" });
-  await A.call("setConfig", { cfg: { outlier_threshold: outlier, cluster_min_hosts: 1000, approved_sources: PAT_APPROVED } });
+  // no intel source on (the built-in list off): no listed_contact row
+  await A.call("setConfig", { cfg: { outlier_threshold: outlier, cluster_min_hosts: 1000, approved_sources: PAT_APPROVED, intel_builtin: false } });
   await A.call("loadFiles", { purpose: "live", files: [sessionsFile(PAT_LIVE)] });
   await A.call("detect", {});
   return A;
@@ -4036,11 +4047,13 @@ test("Threat IPs scope (user answer 4): Internal / External / All, All by defaul
   await settle(6);
   assert.deepEqual(srcIps(page), ["198.51.100.7", QSRC]);
   const head = findAll(srcTable(page), (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼?]/g, "").trim());
+  // (no Intel column in External, WP8: a listed contact shows in the Source IP cell; this row has none)
   assert.deepEqual(head, ["Level", "Score", "Source IP", "Patterns", "Flagged", "Permitted / blocked", "After a block", "Internal targets", "Services", "Seen (UTC)", "Baseline"]);
   const cells = cellsOf(srcRow(page, "198.51.100.7")).map((td) => td.textContent);
   assert.deepEqual(cells.slice(5, 9), ["7 / 3", "0", "2", "2"]);
   assert.equal(cells[10], "outside the baseline's scope");
   assert.ok(cells[2].includes("external"));
+  assert.ok(!find(cellsOf(srcRow(page, "198.51.100.7"))[2], (el) => el.hasAttribute?.("data-intel-in-ip")));
   // Seen: first and last date-time, each one unbreakable line (WP3c-R1: beside the panel the table is drawn at its
   // narrowest, and a date-time broken at every space made each row five lines tall; npm run check:layout measures it)
   const seenParts = findAll(cellsOf(srcRow(page, "198.51.100.7"))[9], (el) => el.localName === "span" && hasClass(el, "fp-block"));
@@ -4270,5 +4283,335 @@ test("page: a toast already pushed out by newer ones does not render the page ag
     delete globalThis.fpPageCtx;
     globalThis.fpPageCtx = ctx;
   }
+  page.close();
+});
+
+// ---------------------------------------------------------------- threat intel on the page (WP8)
+// A raw-log run with contacts: 12 source IPs (10.30.0.1-12) with a 4-day baseline (sessions file) and a live day of logs at
+// 09:00; 10.30.0.5 contacts 185.220.101.47 in a session of its own (flagged), 10.30.0.99 contacts 203.0.113.77 twice and has
+// no analysed session (contact-only). The typed list holds both, 185.220.101.47 with weight 80.
+const INTEL_DAY = Date.UTC(2026, 11, 10) / 1000;
+const INTEL_TYPED = "45.77.12.9, feed-a\n185.220.101.47, feed-b, 80\n203.0.113.77, feed-c";
+const fgLine = (t, src, dst, port) => {
+  const d = new Date(t * 1000).toISOString();
+  return `date=${d.slice(0, 10)} time=${d.slice(11, 19)} eventtime=${t}000000000 tz="+0000" logid="0000000013" type="traffic" subtype="forward" `
+    + `srcip=${src} srcport=51000 dstip=${dst} dstport=${port} proto=6 action="close" duration=2 sentbyte=1200 rcvdbyte=5400\n`;
+};
+function intelLog(extra = []) {
+  const lines = [...extra];
+  for (let s = 1; s <= 12; s++) {
+    for (let i = 0; i < 6; i++) {
+      lines.push(fgLine(INTEL_DAY + 9 * 3600 + s * 60 + i * 40, `10.30.0.${s}`, `10.40.${s}.1`, 445));
+      lines.push(fgLine(INTEL_DAY + 9 * 3600 + s * 60 + i * 40 + 5, `10.30.0.${s}`, "52.96.1.10", 443));
+    }
+  }
+  for (let i = 0; i < 6; i++) lines.push(fgLine(INTEL_DAY + 14 * 3600 + i * 30, "10.30.0.5", "185.220.101.47", 443));
+  for (let i = 0; i < 2; i++) lines.push(fgLine(INTEL_DAY + 15 * 3600 + i * 30, "10.30.0.99", "203.0.113.77", 443));
+  return textFile("live.log", lines.join(""));
+}
+// learn: Analyse with learning on; extra: more log lines
+async function intelHost({ learn = false, extra = [] } = {}) {
+  const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  const A = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: `intel-page-${threatDb++}` });
+  const base = [];
+  for (let d = 1; d <= 4; d++) for (let s = 1; s <= 12; s++) base.push(aggAt(`10.30.0.${s}`, INTEL_DAY - d * 86400 + 9 * 3600 + s * 60, [[`10.40.${s}.1`, "445/tcp"], ["52.96.1.10", "443/tcp"]]));
+  base.sort((x, y) => x.start - y.start || (x.entity < y.entity ? -1 : 1));
+  await A.call("loadFiles", { purpose: "baseline", files: [sessionsFile(base)] });
+  await A.call("buildBaseline", { mode: "replace" });
+  await A.call("setConfig", { cfg: { intel_list: parseIntelList(INTEL_TYPED).entries } });
+  await A.call("loadFiles", { purpose: "live", files: [intelLog(extra)] });
+  await A.call("detect", { learn });
+  return A;
+}
+const intelBadges = (node) => findAll(node, (el) => el.getAttribute?.("role") === "img" && (el.getAttribute("aria-label") || "").startsWith("listed by threat intel"));
+
+test("page: Threat IPs with threat intel (WP8): tile 7, the coverage line, the Intel column (listed badge, not listed), the contact-only row, the panel's hit line with the listing and its weight", LIMIT_SLOW, async () => {
+  const A = await intelHost();
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  await settle(10);
+  assert.deepEqual(tileParts(page, "Threat intel"), { value: "2", note: "0 attempted only · 0 listed source IPs · 0 common addresses not counted · whole load", button: true, pressed: "false" });
+  const cov = find(page.root, (el) => el.hasAttribute?.("data-intel-coverage"));
+  assert.equal(cov?.textContent, "Threat intel: the built-in list and your indicators were matched against all traffic of the loaded range (2 contact rows).");
+  const head = findAll(srcTable(page), (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼?]/g, "").trim());
+  assert.deepEqual(head, ["Level", "Score", "Source IP", "Patterns", "Intel", "Flagged", "Flows", "Blocked share", "Baseline"]);
+  assert.deepEqual(srcIps(page).sort(), ["10.30.0.5", "10.30.0.99"]);
+  const c5 = cellsOf(srcRow(page, "10.30.0.5"));
+  const [badge] = intelBadges(c5[4]);
+  assert.equal(badge?.textContent, "listed");
+  assert.equal(badge.getAttribute("aria-label"), "listed by threat intel: your list (feed-b)");
+  assert.ok(c5[4].textContent.includes("185.220.101.47"));
+  // the contact-only row: no analysed session, its listing in the Intel cell
+  const c99 = cellsOf(srcRow(page, "10.30.0.99")).map((td) => td.textContent);
+  assert.deepEqual([c99[0], c99[4].includes("203.0.113.77"), c99[6]], ["no analysed session", true, "0 analysed"]);
+  // its standing in the baseline, recorded at detection like every analysed source IP's (WP8 fix R1, spec 3.11): never
+  // "run made before 0.5.0"
+  assert.equal(c99[8], "new in a known /24");
+  // no clean session was learned: no learned-with-listed note
+  assert.ok(!find(page.root, (el) => el.hasAttribute?.("data-intel-learned")));
+  // every row: a source IP without a listed contact reads "not listed" (whole load)
+  await choose(showSelect(page), "all");
+  await settle(6);
+  assert.equal(cellsOf(srcRow(page, "10.30.0.1"))[4].textContent, "not listed");
+  // the contact-only row's panel: its Baseline line names its class
+  await click(srcRow(page, "10.30.0.99"));
+  await settle(10);
+  const base99 = find(page.root, (el) => el.localName === "dd" && el.previousSibling?.textContent === "Baseline");
+  assert.ok(base99?.textContent.startsWith("new in a known /24; 0 sessions in the baseline"), base99?.textContent);
+  assert.ok(!base99.textContent.includes("before 0.5.0"));
+  // the panel: one line per hit, with the listing, its weight and Events in Search
+  await click(srcRow(page, "10.30.0.5"));
+  await settle(10);
+  const dd = find(page.root, (el) => el.localName === "dd" && el.previousSibling?.textContent === "Threat intel");
+  assert.ok(dd.textContent.includes("185.220.101.47 (listed destination, peer 10.30.0.5): permitted, "), dd.textContent);
+  assert.ok(dd.textContent.includes("6 flows, 0 blocked") && dd.textContent.includes("analysed sessions and whole load · your list (feed-b) (weight 80)"), dd.textContent);
+  assert.ok(find(dd, (el) => el.localName === "a" && el.textContent === "Events in Search"));
+  page.close();
+});
+
+test("page: Anomalies' listed chip (aria-label with the listing) and the filter word listed; the session panel's Threat intel section", LIMIT_SLOW, async () => {
+  const A = await intelHost();
+  const page = await appPage(A, "anomalies", { ui: threatsUi });
+  await settle(8);
+  const [chip] = intelBadges(page.root);
+  assert.equal(chip?.getAttribute("aria-label"), "listed by threat intel: your list (feed-b)");
+  assert.equal(chip.getAttribute("title"), "Listed: your list (feed-b)");
+  const rows = () => findAll(tableIn(page.root, "Anomalies") || page.root, (el) => el.localName === "tr" && el.hasAttribute("data-row-key")).map((tr) => tr.getAttribute("data-row-key"));
+  const filter = find(page.root, (el) => el.localName === "input" && (el.getAttribute("placeholder") || "").startsWith("Filter source IP"));
+  assert.ok(filter.getAttribute("placeholder").includes("listed"));
+  const sid = A.run.anomalies.find((a) => a.entity === "10.30.0.5").session_id;
+  await type(filter, "listed");
+  await settle(8);
+  assert.deepEqual(rows(), [sid]);
+  await type(filter, "feed-b");
+  await settle(8);
+  assert.deepEqual(rows(), [sid]);
+  await type(filter, "");
+  await settle(8);
+  // the session panel: its listed address, role, outcome, flows, service, listing and weight, and Events in Search
+  await click(find(page.root, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === sid));
+  await settle(10);
+  const sec = find(page.root, (el) => el.getAttribute?.("role") === "group" && el.getAttribute("aria-label") === "Threat intel");
+  assert.ok(sec, "the Threat intel section");
+  const line = find(sec, (el) => (el.getAttribute?.("class") || "").includes("fp-intel-line"));
+  assert.ok(line.textContent.startsWith("185.220.101.47 (contacted): permitted, "), line.textContent);
+  assert.ok(line.textContent.includes("6 flows, 443/tcp · your list (feed-b) (weight 80)"), line.textContent);
+  assert.ok(find(line, (el) => el.localName === "a" && el.textContent === "Events in Search"));
+  assert.ok(sec.textContent.includes("the run's contacts: whole load"));
+  page.close();
+});
+
+test("page: the Overview's Threat intel tile opens Threat IPs on Show Intel; the Data tab's line for a file load; Destinations' Intel column", LIMIT_SLOW, async () => {
+  const A = await intelHost();
+  const page = await appPage(A, "overview", { ui: threatsUi });
+  await settle(8);
+  const t = tileParts(page, "Threat intel");
+  assert.deepEqual([t.value, t.note, t.button], ["2", "0 attempted only · 0 listed source IPs · 0 common addresses not counted · whole load", true]);
+  assert.ok(!find(page.root, (el) => el.hasAttribute?.("data-intel-coverage")), "whole load: no coverage note on the Overview");
+  await click(tileOf(page, "Threat intel"));
+  await settle(10);
+  assert.equal(page.selected(), "Threat IPs");
+  assert.equal(showSelect(page).value, "intel");
+  await page.open("Data & baseline");
+  const line = find(page.root, (el) => el.hasAttribute?.("data-intel-line"));
+  assert.equal(line?.textContent, "Listed addresses matched over all 152 parsed flows"); // 12 x 12 + 6 + 2
+  await page.open("Destinations");
+  await settle(8);
+  const table = find(page.root, (el) => el.localName === "table");
+  assert.ok(findAll(table, (el) => el.localName === "th").some((th) => th.textContent.startsWith("Intel")));
+  const row = (dst) => find(table, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === dst);
+  const ths = findAll(table, (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼?]/g, "").trim());
+  const at = ths.indexOf("Intel");
+  assert.equal(cellsOf(row("185.220.101.47"))[at].textContent, "listed");
+  assert.equal(cellsOf(row("10.40.1.1"))[at].textContent, "not listed");
+  page.close();
+  // every intel source off in Settings (WP8 fix R5): the Data tab's line says so instead of claiming the flows were matched
+  await A.call("setConfig", { cfg: { intel_builtin: false, intel_list: [] } });
+  const off = await appPage(A, "data", { ui: threatsUi });
+  await settle(6);
+  assert.equal(find(off.root, (el) => el.hasAttribute?.("data-intel-line"))?.textContent, INTEL_OFF_LINE);
+  off.close();
+});
+
+test("page: Threat IPs notes the learned sessions with a listed contact (WP8 fix R3, spec 3.3, 4.6: shown, never acted on)", LIMIT_SLOW, async () => {
+  // 10.30.0.6 contacts 203.0.113.77 once inside its clean 09:00 session; Analyse with learning on learns it
+  const A = await intelHost({ learn: true, extra: [fgLine(INTEL_DAY + 9 * 3600 + 6 * 60 + 100, "10.30.0.6", "203.0.113.77", 443)] });
+  const r6 = A.run.results.find((r) => r.entity === "10.30.0.6");
+  assert.deepEqual([r6.types, r6.intel?.o], [[], 1], "a clean session with a usable permitted listed contact");
+  assert.ok(A.run.learned > 0);
+  assert.equal(A.run.intel.learned_with_listed, 1);
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  await settle(10);
+  const note = find(page.root, (el) => el.hasAttribute?.("data-intel-learned"));
+  assert.equal(note?.textContent, learnedListedNote(1));
+  // beside the learned note
+  assert.ok(find(page.root, (el) => el.localName === "p" && el.textContent === learnedNote(A.run.learned)));
+  page.close();
+});
+
+test("page: Settings → Threat intelligence (WP8): the fields with their help, the engine's texts for a refused entry, Save through setConfig, the built-in table and its indicators, the 0.5.1 line, the open run's record", LIMIT_SLOW, async () => {
+  const A = await intelHost();
+  const page = await appPage(A, "settings", { ui: threatsUi });
+  const card = page.card("Threat intelligence");
+  assert.ok(card, "the card");
+  assert.ok(card.textContent.includes(INTEL_CARD_SUB));
+  const f = (k) => page.field(`fp-set-${k}`);
+  for (const k of ["intel_builtin", "intel_list", "intel_ignore", "intel_min_weight", "intelContacts"]) {
+    assert.ok(f(k), k);
+    assert.ok((f(k).getAttribute("aria-describedby") || "").includes(`fp-set-${k}-help`), k);
+  }
+  // each field's label names it alone (label for=), as the other cards' fields
+  for (const [k, text] of [["intel_list", "Your indicators"], ["intel_ignore", "Ignore"], ["intel_min_weight", "Minimum weight"]]) {
+    assert.equal(find(card, (el) => el.localName === "label" && el.getAttribute("for") === `fp-set-${k}`)?.textContent, text, k);
+  }
+  assert.equal(page.field("fp-set-intel_list-help").textContent, INTEL_LIST_HELP);
+  assert.ok(INTEL_LIST_HELP.includes("A label with a comma and no weight ends with a comma (203.0.113.7, feed a, b,)"));
+  assert.equal(page.field("fp-set-intel_ignore-help").textContent, INTEL_IGNORE_HELP);
+  assert.ok(INTEL_IGNORE_HELP.includes("A reason with no expiry whose last comma part reads as an expiry"));
+  assert.equal(page.field("fp-set-intelContacts-help").textContent, INTEL_CONTACTS_HELP);
+  assert.equal(f("intel_list").value, "45.77.12.9, feed-a\n185.220.101.47, feed-b, 80\n203.0.113.77, feed-c");
+  assert.equal(f("intel_builtin").checked, true);
+  const builtin = page.field("fp-set-intel_builtin-help").textContent;
+  assert.ok(builtin.startsWith("CISA Sigma rule 261455 r1 v1 (TLP:CLEAR), retrieved 2026-12-18; 209 IP indicators (207 IPv4, 2 IPv6), all low confidence: "
+    + "a contact can make a session at most suspected; 4 are shared egress addresses and never score. Table c261455@"), builtin);
+  assert.ok(card.textContent.includes(INTEL_LOOKUP_LATER));
+  assert.ok(!/ip_intel|Check now|lookup field/i.test(card.textContent.replace(INTEL_LOOKUP_LATER, "")), "no lookup fields (0.5.1)");
+  const openRun = find(card, (el) => el.hasAttribute?.("data-intel-open-run"));
+  assert.ok(openRun.textContent.includes("your list: ok, 3 entries, 2 listed addresses in this run"), openRun.textContent);
+  // Show indicators: decoded by the engine when opened
+  const details = find(card, (el) => el.localName === "details");
+  details.setAttribute("open", "");
+  details.dispatchEvent({ type: "toggle", bubbles: false, defaultPrevented: false, cancelBubble: false, preventDefault() {}, stopPropagation() {} });
+  await settle(8);
+  assert.equal(page.sent("intelIndicators") !== undefined, true);
+  const ind = tableIn(card, "Built-in indicators");
+  assert.equal(bodyRows(ind).length, 209);
+  assert.equal(bodyRows(ind).filter((tr) => tr.textContent.includes("shared egress")).length, 4);
+  // a refused entry: the engine's own text, the field marked, nothing sent
+  const bad = "10.1.2.3, private";
+  await type(f("intel_list"), bad);
+  const n = page.calls.filter((c) => c.method === "setConfig").length;
+  await click(page.button("Save settings"));
+  assert.ok(page.toasts().some((t) => t === `Settings not saved: ${parseIntelList(bad).errors[0]}`), page.toasts().join(" | "));
+  assert.equal(f("intel_list").getAttribute("aria-invalid"), "true");
+  assert.equal(page.calls.filter((c) => c.method === "setConfig").length, n);
+  await type(f("intel_min_weight"), "101");
+  await click(page.button("Save settings"));
+  assert.ok(page.toasts().some((t) => t.includes("Minimum weight must be a whole number between 0 and 100 (got 101)")), page.toasts().join(" | "));
+  assert.equal(f("intel_min_weight").getAttribute("aria-invalid"), "true");
+  // valid values: saved through setConfig, the changed ones only
+  await type(f("intel_min_weight"), "5");
+  await type(f("intel_list"), "198.51.100.9, partner, 70");
+  await type(f("intel_ignore"), "45.77.12.9, ticket 7,");
+  await toggle(f("intelContacts"));
+  await click(page.button("Save settings"));
+  assert.deepEqual(page.sent("setConfig"), { cfg: { intel_min_weight: 5, intel_list: [{ entry: "198.51.100.9", label: "partner", weight: 70 }],
+    intel_ignore: [{ entry: "45.77.12.9", reason: "ticket 7", expires: "" }] }, settings: { intelContacts: false } });
+  assert.deepEqual([A.cfg.intel_min_weight, A.cfg.intel_list.length, A.settings.intelContacts], [5, 1, false]);
+  page.close();
+});
+
+test("page: a run stored by 0.4.1 (fixture): Threat IPs' Intel cells and tile 7 and the Overview's tile say – with the reason", LIMIT_SLOW, async () => {
+  const fx = JSON.parse(readFileSync(new URL("./fixtures/run_041.json", import.meta.url), "utf8"));
+  const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  const A = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "run041-page" });
+  await A.call("loadFiles", { purpose: "baseline", files: [textFile("sessions.json", JSON.stringify({ format_version: 2, session_params: fx.session_params, sessions: fx.baseline_sessions }))] });
+  await A.call("buildBaseline", { mode: "replace" });
+  await A.db.setValue("run", fx.run);
+  await A.db.setValue("run_aggs", fx.run_aggs);
+  const B = new EngineHost(() => {}, { openDb });
+  await B.call("init", { dbName: "run041-page" });
+  const page = await appPage(B, "threats", { ui: threatsUi });
+  await settle(10);
+  const t = tileParts(page, "Threat intel");
+  assert.deepEqual([t.value, t.note], ["–", REASON.before_050]);
+  await choose(showSelect(page), "all");
+  await settle(6);
+  const head = findAll(srcTable(page), (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼?]/g, "").trim());
+  const dash = find(cellsOf(srcRow(page, "10.30.0.5"))[head.indexOf("Intel")], (el) => el.localName === "span" && el.textContent === "–");
+  assert.equal(dash?.getAttribute("title"), REASON.before_050);
+  await page.open("Overview");
+  await settle(6);
+  assert.deepEqual([tileParts(page, "Threat intel").value, tileParts(page, "Threat intel").note], ["–", REASON.before_050]);
+  page.close();
+});
+
+test("page: Settings → Threat intelligence and the unsaved-changes dot (0.4.1 rules): an edit of the lists or the setting marks the tab while another is shown, is kept, and goes once saved or typed back; another tab's save of the same list clears it", LIMIT_SLOW, async () => {
+  const backend = new MemoryBackend(), openDb = async () => new VectorDB(backend);
+  const A = new EngineHost(() => {}, { openDb }), B = new EngineHost(() => {}, { openDb });
+  await A.call("init", { dbName: "intel-dot" });
+  await B.call("init", { dbName: "intel-dot" });
+  const page = await appPage(A, "settings");
+  const marked = () => !!find(page.tab("Settings"), (el) => el.getAttribute("class") === "fp-tabdot");
+  const list = () => page.field("fp-set-intel_list"), ignore = () => page.field("fp-set-intel_ignore"), contacts = () => page.field("fp-set-intelContacts");
+  assert.equal(list().value, "");
+  await type(list(), "203.0.113.7, partner, 80");
+  await page.open("Overview");
+  assert.ok(marked());
+  assert.equal(page.tab("Settings").textContent, "Settings (unsaved changes)");
+  await page.open("Settings");
+  assert.equal(list().value, "203.0.113.7, partner, 80");
+  assert.ok(!marked(), "no mark on the tab shown");
+  // typed back: nothing unsaved
+  await type(list(), "");
+  await page.open("Overview");
+  assert.ok(!marked());
+  // the setting and the ignore list mark the tab too
+  await page.open("Settings");
+  await toggle(contacts());
+  await page.open("Overview");
+  assert.ok(marked());
+  await page.open("Settings");
+  await toggle(contacts());
+  await type(ignore(), "198.51.100.4, ticket 7,");
+  await page.open("Overview");
+  assert.ok(marked());
+  // saved: the mark goes, and the list reads back as typed
+  await page.open("Settings");
+  await type(list(), "203.0.113.7, partner, 80");
+  await click(page.button("Save settings"));
+  await settle(6);
+  assert.deepEqual(page.sent("setConfig"), { cfg: { intel_list: [{ entry: "203.0.113.7", label: "partner", weight: 80 }],
+    intel_ignore: [{ entry: "198.51.100.4", reason: "ticket 7", expires: "" }] }, settings: {} });
+  // (the saved lists as the engine formats them: "ticket 7" does not read as an expiry, so it needs no closing comma)
+  assert.deepEqual([list().value, ignore().value], ["203.0.113.7, partner, 80", "198.51.100.4, ticket 7"]);
+  await page.open("Overview");
+  assert.ok(!marked(), "nothing unsaved after Save");
+  // an edit another tab then saves with the same list: no longer unsaved
+  await page.open("Settings");
+  await type(list(), "203.0.113.7, partner, 80\n203.0.113.8, feed a, b,");
+  await page.open("Overview");
+  assert.ok(marked());
+  await B.call("setConfig", { cfg: { intel_list: parseIntelList("203.0.113.7, partner, 80\n203.0.113.8, feed a, b,").entries } });
+  await page.open("Data & baseline");
+  assert.ok(!marked());
+  page.close();
+});
+
+test("page: Threat IPs' External scope has no Intel column (WP8, measured too wide at 1600 px): a listed external source shows its listing under its address", LIMIT_SLOW, async () => {
+  const TD = threatRun().run.results.find((r) => r.entity === "198.51.100.7").start;
+  const A = await threatHost({ over: { intel: { sources: [{ id: "builtin", status: "ok" }], contacts: { status: "ok" }, listed: { "198.51.100.7": [0] }, common: {},
+    hits: [{ addr: "198.51.100.7", peer: "10.0.0.24", dir: "in", usable: true, outcome: "permitted", flows: 6, blocked: 0, sent: 100, rcvd: 0,
+             first: TD, last: TD + 40, window: "range", service: "22/tcp" }] } } });
+  const page = await appPage(A, "threats", { ui: threatsUi });
+  await click(find(page.root, (el) => el.localName === "button" && el.textContent === "External" && el.parentNode?.getAttribute("role") === "group"));
+  await settle(10);
+  await choose(showSelect(page), "all");
+  await settle(6);
+  const head = findAll(srcTable(page), (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼?]/g, "").trim());
+  assert.ok(!head.includes("Intel"));
+  const ipCell = cellsOf(srcRow(page, "198.51.100.7"))[2];
+  const inIp = find(ipCell, (el) => el.hasAttribute?.("data-intel-in-ip"));
+  assert.ok(inIp, "the listing under the address");
+  assert.equal(intelBadges(inIp).length, 1);
+  assert.ok(inIp.textContent.startsWith("listed") && inIp.textContent.includes("198.51.100.7"), inIp.textContent);
+  // the other scopes keep the column, the same row's cell there
+  await click(find(page.root, (el) => el.localName === "button" && el.textContent === "All" && el.parentNode?.getAttribute("role") === "group"));
+  await settle(10);
+  const all = findAll(srcTable(page), (el) => el.localName === "th").map((th) => th.textContent.replace(/[▲▼?]/g, "").trim());
+  assert.equal(all[4], "Intel");
+  assert.equal(intelBadges(cellsOf(srcRow(page, "198.51.100.7"))[4]).length, 1);
+  assert.ok(!find(cellsOf(srcRow(page, "198.51.100.7"))[2], (el) => el.hasAttribute?.("data-intel-in-ip")));
   page.close();
 });

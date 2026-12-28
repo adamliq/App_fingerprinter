@@ -4,7 +4,7 @@ import { Card, Tile, Empty, DataTable, Seg, TypeBadges } from "../components.jsx
 import { Chart, timelineOption, histogramOption, rankedBarsOption, heatmapOption } from "../charts.jsx";
 import { fmtNum, fmtScore, fmtTime, fmtWhen, fmtDur } from "../format.js";
 import { LEGACY_RUN_BANNER, isLegacyRun, runMarkPhrase, analystValidation, ratePct, outlierTileNote, runCapThreshold, timelineThresholdKeys, sigLabel } from "../triage.js";
-import { reasonText, runAge } from "../triage.js";
+import { reasonText, runAge, intelCoverage, coverageWords } from "../triage.js";
 
 const CLUSTER_SUB = "Near-identical sessions from different source IPs: consistent with automation, sanctioned or not (deployment, "
   + "backup, monitoring, or a worm or bot); the operator cannot be determined from firewall logs.";
@@ -21,6 +21,24 @@ export function campaignTile(run) {
   if (!list) return { value: "–", note: reasonText(runAge(run) || "before_050") };
   const clusterOnly = list.filter((c) => c?.cluster_only === true).length;
   return { value: fmtNum(list.length - clusterOnly), note: clusterOnly ? `+${fmtNum(clusterOnly)} cluster only` : "in this run" };
+}
+
+/**
+ * The Threat intel tile (spec 2.2 tile 7, 2.7): source IPs with a permitted contact to a usable listed address (the run's
+ * counts, which tile 7 counts in its default scope: every source IP of the run) and its note; "off" with the way to
+ * Settings; "–" and the reason for a run made before 0.5.0.
+ */
+export function intelTile(run) {
+  const age = runAge(run);
+  const i = run?.intel;
+  if (age === "before_040" || !i || typeof i !== "object") return { value: "–", note: reasonText(age || "before_050"), off: false };
+  if (i.status === "off") return { value: "off", note: "threat intel is off", off: true };
+  const c = i.counts && typeof i.counts === "object" ? i.counts : {};
+  const n = (v) => fmtNum(Number.isFinite(v) ? v : 0);
+  const coverage = i.contacts?.status === "ok" ? "whole_load" : "analysed";
+  return { value: n(c.sources_permitted), off: false,
+           note: [`${n(c.sources_attempted_only)} attempted only`, `${n(c.listed_sources)} listed source IPs`,
+             `${n(c.common_addresses)} common addresses not counted`, coverageWords(coverage)].join(" · ") };
 }
 
 /** One "Analyst validation" table: first column {name}, then the disposition counts and the two rates. */
@@ -44,7 +62,7 @@ function ValidationTable({ name, rows }) {
 }
 
 export function OverviewView() {
-  const { status, run, dispositions, openSession, showGraph, showSource, setTab } = useContext(Ctx);
+  const { status, run, dispositions, openSession, showGraph, showSource, showThreats, setTab } = useContext(Ctx);
   const [hostMetric, setHostMetric] = useState("anomalies");
   const [showTable, setShowTable] = useState(false);
 
@@ -112,6 +130,8 @@ export function OverviewView() {
       {future}
       {legacy && <p class="fp-warntext fp-small" role="status" style={{ margin: "0 0 10px" }}>{LEGACY_RUN_BANNER}</p>}
       {s.warnings?.map((w) => <p key={w} class="fp-warntext fp-small" role="status" style={{ margin: "0 0 10px" }}>{w}</p>)}
+      {/* the intel coverage line when a source was matched in analysed sessions only (spec 2.7); never a run warning */}
+      {(() => { const cov = intelCoverage(run.intel); return cov?.partial ? <p class="fp-muted fp-small" data-intel-coverage style={{ margin: "0 0 10px" }}>{cov.text}</p> : null; })()}
       {s.sourceIps?.length > 0 && <p class="fp-muted fp-small" style={{ margin: "0 0 10px" }}>
         This run analysed only source IP{s.sourceIps.length > 1 ? "s" : ""} {s.sourceIps.length > 5 ? `${s.sourceIps.slice(0, 5).join(", ")} and ${s.sourceIps.length - 5} more` : s.sourceIps.join(", ")}.
         CLUSTER only groups sessions from {status.cfg.cluster_min_hosts} or more of the source IPs searched.</p>}
@@ -123,6 +143,13 @@ export function OverviewView() {
         <Tile label="OUTLIER" value={fmtNum(s.outliers)} note={outlierTileNote(run)} />
         <Tile label="CLUSTER groups" value={fmtNum(s.clusters)} note={`≥ ${status.cfg.cluster_min_hosts} source IPs at ≥ ${s.thresholds.cluster}`} />
         <Tile label="Source IPs affected" value={fmtNum(s.hosts)} note={`of ${fmtNum(derived.hosts.length)} active`} />
+        {(() => {
+          const it = intelTile(run);
+          return it.off
+            ? <Tile label="Threat intel" value="off" note={<>threat intel is off: <button type="button" class="fp-link" onClick={() => setTab("settings")}>Settings</button></>} />
+            : <Tile label="Threat intel" value={it.value} note={it.note} title="Source IPs with a permitted contact to a listed address: open Threat IPs, Show Intel"
+                    onClick={it.value === "–" || !showThreats ? undefined : () => showThreats({ show: "intel" })} />;
+        })()}
         <Tile label="Campaigns" {...campaignTile(run)} title="Flagged sessions of this run linked into campaigns: open the Campaigns tab" onClick={() => setTab("campaigns")} />
         <Tile label="Baseline" value={fmtNum(status.baseline.sessions)} note={`${fmtNum(status.baseline.hosts)} source IP profiles${s.learned ? ` · +${s.learned} learned` : ""}`} />
       </div>

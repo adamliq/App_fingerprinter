@@ -258,7 +258,8 @@ test("campaigns RPC (This run): the list's row, the timeline's three cell states
   assert.deepEqual([d.similar_skipped, d.similar_max], [0, 2000]); // the similarity links ran (the demo has 6 flagged sessions)
   const [row] = d.rows;
   assert.deepEqual([row.id, row.max_level, row.sources, row.sessions, row.days, row.linked_by, row.intel, row.dimmed, row.cluster_only, row.routine_only],
-    ["R1", "suspected", R1_SOURCES, 4, ["2026-12-10"], ["same CLUSTER C1", "shared 45.77.12.9"], { keys: [], reason: "off" }, false, false, false]);
+    // (the built-in intel list is on by default and lists none of the demo's addresses: no keys, and no reason)
+    ["R1", "suspected", R1_SOURCES, 4, ["2026-12-10"], ["same CLUSTER C1", "shared 45.77.12.9"], { keys: [], reason: null }, false, false, false]);
   assert.deepEqual(row.reviewed, { true_positive: 0, false_positive: 0, expected: 0, unknown: 0, not_reviewed: 4 });
   // the timeline: hours (the run lies on one UTC day), a lane for R1 with its 4 sessions in the first hour, hours with
   // sessions of its source IPs that were not flagged, and hours with none
@@ -584,7 +585,7 @@ test("page: the Campaigns tab lists R1 in 9 columns, draws the timeline's three 
     const [tr] = bodyRows(list);
     const cells = findAll(tr, (el) => el.localName === "td").map((td) => td.textContent);
     assert.deepEqual([cells[0], cells[2], cells[3], cells[4], cells[6], cells[8]], ["R1", "4", "4", "1", "same CLUSTER C1; shared 45.77.12.9", "4 not reviewed"]);
-    assert.ok(cells[7].startsWith("–") && cells[7].includes("off"), cells[7]);
+    assert.equal(cells[7], "none"); // the built-in intel list is on and lists none of its addresses
     // the reviewed checkbox is off by default
     const hide = find(page.root, (el) => el.localName === "input" && el.parentNode?.textContent.includes("Hide campaigns reviewed as expected or false positive"));
     assert.equal(hide.checked, false);

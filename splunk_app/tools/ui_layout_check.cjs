@@ -46,6 +46,15 @@
 //      written into the page's storage as value:campaign_history once the demo is analysed): the list (its 40 campaigns,
 //      nine columns), the timeline over its 30 UTC days with the baseline rebuild of 2026-11-16 marked under its day, and
 //      the first campaign's detail (its member sessions and addresses, its source IPs over the days), by the rules of 7.
+//   9. threat intel (0.5.0, WP8): in a third page (its own storage), a raw-log run: the demo's baseline sessions, Build, then
+//      the typed list of the acceptance entered in Settings → Threat intelligence and saved, then the demo's raw live log and
+//      three planted lines (permitted 443/tcp flows from 10.10.1.16, which has no live session, to 203.0.113.77; written at
+//      run time beside the log) loaded together, and Analyse; on Threat IPs, Show All: tile 7 (Threat intel) with a count,
+//      the coverage of the whole load, no text cut; the Intel column drawn with a value in every row and at least one listed
+//      badge; the contact-only row 10.10.1.16 (no analysed session, its listing in the Intel cell) with its panel open beside
+//      the table; the tiles, the table and the panel by the rules of 2 and 5; then the Network graph: the listed peers'
+//      nodes with their ring drawn (pixels on the ring canvas) and the legend's "listed by threat intel" key; at the same
+//      three widths and themes.
 // Exits 0 when every case passes, 1 when one fails, 2 when it cannot run.
 //
 // usage: node tools/ui_layout_check.cjs [pages folder] [--json result.json] [--shots folder] [--scale 2]
@@ -71,11 +80,12 @@ const SPIN_FALLBACK = 15, ARROW = 24; // px: Chromium's number spin buttons (cal
 function patchBundle(text) {
   let charts = 0, sigma = 0;
   const out = text
-    .replace(/let (\w+)=(\w+)\((\w+)\.current,null,\{renderer:"canvas"\}\);/g, (m, v, f, r) => {
+    // (minified names: letters, digits, _ and $)
+    .replace(/let ([\w$]+)=([\w$]+)\(([\w$]+)\.current,null,\{renderer:"canvas"\}\);/g, (m, v, f, r) => {
       charts++;
       return `let ${v}=${f}(${r}.current,null,{renderer:"canvas"});(window.__fpCharts||(window.__fpCharts=[])).push(${v});`;
     })
-    .replace(/(\w+)=new (\w+)\((\w+),(\w+)\.current,\{primitives:/g, (m, v, c, g, r) => {
+    .replace(/([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\.current,\{primitives:/g, (m, v, c, g, r) => {
       sigma++;
       return `${v}=window.__fpSigma=new ${c}(${g},${r}.current,{primitives:`;
     });
@@ -543,6 +553,34 @@ function judge(m) {
       else if (!ex.panel.inbound) f.push(`${at}: the panel of ${ex.panel.title} has no Inbound line`);
     }
   }
+  // threat intel (WP8): tile 7 with a count, the whole load covered, the Intel column drawn with a value in every row and a
+  // listed badge, the contact-only row with its listing
+  const it = m.intel;
+  if (it) {
+    const at = `Threat IPs (threat intel) at ${m.width} px`;
+    if (!it.tile) f.push(`${at}: no Threat intel tile`);
+    else if (!/^\d[\d,]*$/.test(it.tile.value || "")) f.push(`${at}: the Threat intel tile shows ${JSON.stringify(it.tile.value)}, not a count`);
+    else if (!/whole load$/.test(it.tile.note || "")) f.push(`${at}: the Threat intel tile's note is ${JSON.stringify(it.tile.note)}`);
+    if (!/^Threat intel: .* matched against all traffic of the loaded range/.test(it.coverage || "")) f.push(`${at}: the coverage line is ${JSON.stringify(it.coverage)}`);
+    if (!it.present) f.push(`${at}: no source table`);
+    else {
+      if (it.intel_at < 0) f.push(`${at}: no Intel column (headers: ${it.heads.join(", ")})`);
+      else {
+        if (!(it.intel_width > 0)) f.push(`${at}: the Intel column is not drawn`);
+        if (it.empty_rows.length) f.push(`${at}: the Intel column is empty in ${it.empty_rows.length} row(s) (${it.empty_rows.slice(0, 3).join(", ")})`);
+        if (!it.listed_rows.length) f.push(`${at}: no row with a listed badge`);
+      }
+      if (!it.contact_only) f.push(`${at}: no contact-only row`);
+      else if (it.contact_only.first !== "no analysed session" || !(it.contact_only.intel || "").includes("203.0.113.77")) f.push(`${at}: the contact-only row reads ${JSON.stringify(it.contact_only)}`);
+    }
+  }
+  const ig = m.intel_graph;
+  if (ig) {
+    const at = `Network graph (threat intel) at ${m.width} px`;
+    if (!ig.listed.length) f.push(`${at}: no listed node`);
+    else if (!ig.rings || !(ig.ring_px > 0)) f.push(`${at}: ${ig.listed.length} listed node(s) and no ring drawn`);
+    if (ig.listed.length && !ig.legend) f.push(`${at}: the legend has no "listed by threat intel" key`);
+  }
   // the screenshot of a Threat IPs panel begins at its heading and buttons (WP3c-R4): measured just before the screenshot
   const ph = m.threat_panel_top;
   if (ph?.present && !ph.in_view) f.push(`Threat IPs${m.step === "external" ? " External" : ""} at ${m.width} px: the panel of ${ph.title} is scrolled ${ph.scroll_top} px past its heading in the screenshot`);
@@ -732,6 +770,119 @@ async function prepare(page, files) {
   await page.click('.fp-main button.primary:has-text("Analyse")');
   steps.analyse = await toastThen(page, /anomalies in [\d,]+ sessions/);
   return steps;
+}
+
+// the typed list of the WP8 acceptance (as test/host.test.mjs) and the planted lines: 10.10.1.16 has no live session
+const INTEL_TYPED = "45.77.12.9, feed-a\n185.220.101.47, feed-b\n203.0.113.77, feed-c";
+const CONTACT_ONLY = "10.10.1.16";
+function plantedLog(dir) {
+  const t0 = 1796860800 + 12 * 3600; // 2026-12-10 12:00 UTC, in the demo's live day
+  const text = [0, 1, 2].map((i) => `date=2026-12-10 time=12:0${i}:00 eventtime=${t0 + 60 * i}000000000 tz="+0000" logid="0000000013" type="traffic" `
+    + `subtype="forward" srcip=${CONTACT_ONLY} srcport=51000 dstip=203.0.113.77 dstport=443 proto=6 action="close" duration=2 sentbyte=1200 rcvdbyte=5400\n`).join("");
+  const file = path.join(dir, "planted.log");
+  fs.writeFileSync(file, text);
+  return file;
+}
+
+/**
+ * The raw-log variant (WP8): baseline sessions and Build, the typed list entered in Settings and saved, then the raw live log
+ * and the planted lines in one load, and Analyse (no auto-tune: the thresholds play no part in what is measured).
+ */
+async function prepareRaw(page, files, raw) {
+  const steps = {};
+  await page.evaluate(() => document.querySelectorAll(".fp-toast").forEach((x) => x.setAttribute("data-lc-seen", "")));
+  await tab(page, "Data & baseline");
+  const inputs = page.locator('.fp-main input[type="file"]');
+  await inputs.nth(0).setInputFiles(files.baseline);
+  steps.baseline = await toastThen(page, /Loaded [\d,]+ sessions/);
+  await page.click('.fp-main button:has-text("Build baseline")');
+  steps.build = await toastThen(page, /Baseline built/);
+  await tab(page, "Settings");
+  await page.waitForSelector("#fp-set-intel_list", { timeout: 60000 });
+  await page.fill("#fp-set-intel_list", INTEL_TYPED);
+  await page.click('.fp-main button:has-text("Save settings")');
+  steps.settings = await toastThen(page, /Settings saved/);
+  await tab(page, "Data & baseline");
+  await page.locator('.fp-main input[type="file"]').nth(1).setInputFiles(raw);
+  steps.live = await toastThen(page, /Loaded [\d,]+ sessions/);
+  await page.click('.fp-main button.primary:has-text("Analyse")');
+  steps.analyse = await toastThen(page, /anomalies in [\d,]+ sessions/);
+  return steps;
+}
+
+/**
+ * Threat intel on Threat IPs (WP8): tile 7's value and note, the coverage line, the source table's Intel column (a value in
+ * every row, the listed badges), the contact-only row (its first cell, its Intel cell).
+ */
+const intelCells = (page, contactOnly) => page.evaluate(({ table, contactOnly }) => {
+  const wrap = document.querySelector(table);
+  const tile = [...document.querySelectorAll(".fp-threat-tiles > .fp-tile")].find((t) => t.querySelector(":scope > .label")?.innerText.trim() === "Threat intel");
+  const out = { tile: tile ? { value: tile.querySelector(":scope > .value")?.innerText.trim() ?? null, note: tile.querySelector(":scope > .note")?.innerText.trim() ?? null } : null,
+    coverage: document.querySelector("[data-intel-coverage]")?.innerText.trim() || null };
+  if (!wrap) return { ...out, present: false };
+  const heads = [...wrap.querySelectorAll("thead th")].map((th) => th.innerText.replace(/[\u25b2\u25bc?]/g, "").trim());
+  const at = heads.indexOf("Intel");
+  const rows = [...wrap.querySelectorAll("tbody tr[data-row-key]")];
+  const cell = (tr) => tr.children[at];
+  const one = rows.find((tr) => tr.getAttribute("data-row-key") === contactOnly);
+  return { ...out, present: true, heads, intel_at: at, rows: rows.length,
+    intel_width: at < 0 ? 0 : Math.round(wrap.querySelector(`thead th:nth-child(${at + 1})`).getBoundingClientRect().width),
+    empty_rows: at < 0 ? [] : rows.filter((tr) => !cell(tr)?.innerText.trim()).map((tr) => tr.getAttribute("data-row-key")),
+    listed_rows: at < 0 ? [] : rows.filter((tr) => cell(tr)?.querySelector('[role="img"][aria-label^="listed by threat intel"]')).map((tr) => tr.getAttribute("data-row-key")),
+    contact_only: one ? { first: one.children[0]?.innerText.trim(), intel: at < 0 ? null : cell(one)?.innerText.trim() } : null };
+}, { table: SOURCE_TABLE, contactOnly });
+
+/** One window width of the threat-intel step (WP8), on the page prepared with prepareRaw. */
+async function measureIntel(page, width, { shots = null, tag = "" } = {}) {
+  const m = { width, step: "intel", theme: await page.evaluate(() => document.querySelector(".fp-root").getAttribute("data-theme")) };
+  await tab(page, "Threat IPs");
+  await page.waitForSelector(".fp-threat-tiles .fp-tile", { timeout: 60000 });
+  await page.selectOption('.fp-main select[aria-label="Show"]', "all");
+  await page.waitForFunction((ip) => document.querySelector('.fp-threat-tiles button.fp-tile[aria-pressed="true"] .label')?.textContent === "Source IPs"
+    && !!document.querySelector(`table[aria-label="Source IPs"] tbody tr[data-row-key="${ip}"]`), CONTACT_ONLY, { timeout: 60000 });
+  await settle(page);
+  await page.locator(`table[aria-label="Source IPs"] tbody tr[data-row-key="${CONTACT_ONLY}"]`).click();
+  await page.waitForFunction((ip) => document.querySelector("[data-split-panel] h2")?.textContent === ip, CONTACT_ONLY, { timeout: 60000 });
+  await panelToTop(page);
+  await settle(page);
+  m.intel = await intelCells(page, CONTACT_ONLY);
+  m.threat_tiles = await threatTiles(page);
+  m.threat_panel = await panelBox(page, "[data-split-panel]");
+  m.tables = [{ name: "Threat IPs source table (threat intel)", key: "threats_sources_intel", panel: true, table: await tableAt(page, SOURCE_TABLE, { panel: "[data-split-panel]" }) }];
+  m.threat_panel_top = await panelHeading(page);
+  if (shots) {
+    fs.mkdirSync(shots, { recursive: true });
+    await page.mouse.move(1, 1);
+    await page.waitForFunction(() => !document.querySelector(".fp-toast"), null, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(shots, `${tag}threats-intel.png`), fullPage: true });
+  }
+  // the Network graph (spec 2.9): the listed peers' nodes, their ring drawn over the graph, the legend's key
+  await tab(page, "Network graph");
+  await page.waitForFunction(() => !!window.__fpSigma && !!document.querySelector(".fp-graph canvas")
+    && /source IPs · [\d,]+ sessions/.test(document.querySelector(".fp-main").innerText) && !/Laying out/.test(document.querySelector(".fp-main").innerText), null, { timeout: 120000 });
+  await settle(page, ".fp-graph canvas");
+  await page.waitForTimeout(800);
+  m.intel_graph = await page.evaluate(() => {
+    const g = window.__fpSigma.getGraph();
+    const listed = g.filterNodes((k, a) => a.data?.listed).map((k) => g.getNodeAttribute(k, "data").ip || k);
+    const rings = document.querySelector(".fp-graph-rings");
+    let px = 0;
+    if (rings && rings.width && rings.height) {
+      const d = rings.getContext("2d").getImageData(0, 0, rings.width, rings.height).data;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 0) px++;
+    }
+    const legend = [...document.querySelectorAll(".fp-main .k")].some((el) => el.textContent.trim() === "listed by threat intel");
+    return { listed, rings: !!rings, ring_px: px, legend };
+  });
+  if (shots) {
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(shots, `${tag}graph-intel.png`) });
+  }
+  m.failures = judge(m);
+  m.pass = !m.failures.length;
+  return m;
 }
 
 /** One window width: every measurement, with the theme as it is. */
@@ -963,16 +1114,21 @@ async function main() {
     console.error(`ui_layout_check: no fortiprint.js in ${PAGES} (run npm run build first, or name a built pages folder)`);
     process.exit(2);
   }
-  let files, inbound, server;
-  try { files = demoSessions(); inbound = inboundSessions(); server = await serve(PAGES); } catch (e) { console.error(`ui_layout_check: cannot start: ${e.message}`); process.exit(2); }
+  let files, inbound, server, raw, plantDir;
+  try {
+    files = demoSessions(); inbound = inboundSessions(); server = await serve(PAGES);
+    // the raw-log variant (WP8): the demo's live log (written by demoSessions) and the planted lines, in a folder of their own
+    plantDir = fs.mkdtempSync(path.join(os.tmpdir(), "fortiprint-layout-intel-"));
+    raw = [path.join(process.env.FORTIPRINT_DEMO || path.join(os.tmpdir(), "fortiprint-demo-seed7"), "live.log"), plantedLog(plantDir)];
+  } catch (e) { console.error(`ui_layout_check: cannot start: ${e.message}`); process.exit(2); }
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch();
   const out = { pages: PAGES, fortiprint_js_sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(PAGES, "fortiprint.js"))).digest("hex"), demo: files,
-                inbound_demo: inbound, cases: [], external_cases: [] };
+                inbound_demo: inbound, intel_live: raw, cases: [], external_cases: [], intel_cases: [] };
   const CASES = [[1600, "light"], [1280, "light"], [1600, "dark"]];
   const errors = [];
   // a page with its own storage (a fresh database), prepared with `sessions`
-  const newPage = async (sessions) => {
+  const newPage = async (sessions, how = prepare) => {
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: SCALE, colorScheme: "light" });
     await ctx.addInitScript(() => {
       window.$C = { LOCALE: "en-US", USERNAME: "layout-check", APP: "fortiprint", MRSPARKLE_ROOT_PATH: "", MRSPARKLE_PORT_NUMBER: location.port };
@@ -982,7 +1138,7 @@ async function main() {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(`${base}/#data`);
     await page.waitForSelector(".fp-tab", { timeout: 60000 });
-    return { ctx, page, prepare: await prepare(page, sessions) };
+    return { ctx, page, prepare: await how(page, sessions) };
   };
   const setCase = async (page, width, theme) => {
     await page.setViewportSize({ width, height: 1000 });
@@ -1008,15 +1164,24 @@ async function main() {
       out.external_cases.push(await measureExternal(ex.page, width, { shots: SHOTS, tag: `${theme}-${width}-` }));
     }
     await ex.ctx.close();
+    // threat intel (WP8), on a raw-log run with the typed list
+    const ri = await newPage(files, (page) => prepareRaw(page, files, raw));
+    out.intel_prepare = ri.prepare;
+    for (const [width, theme] of CASES) {
+      await setCase(ri.page, width, theme);
+      out.intel_cases.push(await measureIntel(ri.page, width, { shots: SHOTS, tag: `${theme}-${width}-` }));
+    }
+    await ri.ctx.close();
   } catch (e) {
     out.error = String(e.stack || e).slice(0, 2000);
   } finally {
     await browser.close();
     server.close();
+    fs.rmSync(plantDir, { recursive: true, force: true });
   }
   out.page_errors = errors;
   out.pass = !out.error && !errors.length && !!out.history_seeded && out.cases.length === 3 && out.cases.every((c) => c.pass && c.campaigns_days)
-    && out.external_cases.length === 3 && out.external_cases.every((c) => c.pass);
+    && out.external_cases.length === 3 && out.external_cases.every((c) => c.pass) && out.intel_cases.length === 3 && out.intel_cases.every((c) => c.pass);
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(out, null, 1));
   for (const c of out.cases) {
     const h = c.histograms.map((x) => `${x.min_nonempty_px ?? "-"} px`).join("/");
@@ -1037,14 +1202,24 @@ async function main() {
       + `tiles ${c.threat_tiles?.per_row?.join("+") ?? "-"}; charts ${(c.threat_charts || []).map((x) => `${x.width} px ${x.cut.length} cut ${x.overlaps.length} overlapping`).join(" / ")}`);
     for (const f of c.failures) console.log(`      ${f}`);
   }
+  for (const c of out.intel_cases) {
+    const it = c.intel || {};
+    console.log(`${c.pass ? "pass" : "FAIL"}  ${c.theme} ${c.width} px  Threat IPs threat intel: tile ${it.tile?.value ?? "-"} (${it.tile?.note ?? "-"}); Intel column ${it.intel_width ?? "-"} px, `
+      + `${it.rows ?? 0} rows, ${(it.listed_rows || []).length} listed (${(it.listed_rows || []).slice(0, 6).join(", ")}); contact-only ${CONTACT_ONLY}: ${it.contact_only ? `${it.contact_only.first} / ${it.contact_only.intel}` : "missing"}; `
+      + `${(c.tables || []).map((x) => `${x.name} ${x.table?.scrollWidth}/${x.table?.clientWidth} px${x.table?.hint?.shown ? " (hint)" : ""}`).join(", ")}; `
+      + `tiles ${c.threat_tiles?.per_row?.join("+") ?? "-"}, panel ${c.threat_panel?.width ?? "-"} px; `
+      + `graph: ${c.intel_graph?.listed?.length ?? 0} listed node(s) (${(c.intel_graph?.listed || []).join(", ")}), ring ${c.intel_graph?.ring_px ?? 0} px, legend ${c.intel_graph?.legend ? "yes" : "no"}`);
+    for (const f of c.failures) console.log(`      ${f}`);
+  }
   if (out.error) console.log(`      could not check: ${out.error.split("\n")[0]}`);
   if (errors.length) console.log(`      page errors: ${errors.join("; ")}`);
   if (!out.history_seeded) console.log("      the campaign history could not be seeded (no database holding the run)");
   console.log(`${out.pass ? "pass" : "FAIL"}: histograms, Anomalies, Patterns, Campaigns (This run, Across days) and Threat IPs tables, Campaigns timelines, Threat IPs tiles, panel and chart texts, Settings fields and labels, ${out.cases.filter((c) => c.pass).length} of 3 cases; `
-    + `Threat IPs External scope ${out.external_cases.filter((c) => c.pass).length} of 3 cases (fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
+    + `Threat IPs External scope ${out.external_cases.filter((c) => c.pass).length} of 3 cases; threat intel (raw logs) ${out.intel_cases.filter((c) => c.pass).length} of 3 cases `
+    + `(fortiprint.js ${out.fortiprint_js_sha256.slice(0, 8)})`);
   process.exit(out.error ? 2 : out.pass ? 0 : 1);
 }
 
 module.exports = { patchBundle, stored, seedHistory, DAYS_TABLES, DAYS_CHARTS, histograms, timeline, tableAt, anomaliesTable, PATTERN_TABLES, CAMPAIGN_TABLES, CAMPAIGN_CHARTS, THREAT_TABLES, THREAT_CHARTS, threatTiles, panelBox, chartTexts, spinWidth, settingsFields, graphLabels, judge, measureAll, prepare, serve, demoSessions,
-  EXTERNAL_COLUMNS, externalScope, measureExternal, inboundSessions, HIST, MIN_BAR };
+  EXTERNAL_COLUMNS, externalScope, measureExternal, inboundSessions, HIST, MIN_BAR, prepareRaw, intelCells, measureIntel, plantedLog, INTEL_TYPED };
 if (require.main === module) main();

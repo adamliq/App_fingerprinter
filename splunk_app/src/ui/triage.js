@@ -957,6 +957,12 @@ export function filteredNote(ips) {
   return `Only these source IPs were loaded (${list}): no change over time is shown, and CLUSTER compares only them.`;
 }
 export const learnedNote = (n) => `${pl(n, "clean session")} ${n === 1 ? "was" : "were"} learned after this run; Baseline shows the state at detection.`;
+/**
+ * The learned sessions with a usable permitted listed contact (run.intel.learned_with_listed, spec 3.3, 4.6), shown beside
+ * learnedNote: learning is unchanged by threat intel (skipping them would change later detection), so the analyst reviews them.
+ */
+export const learnedListedNote = (n) => `Learned sessions with a listed contact: ${fmtNum(n)} (learning is unchanged by threat intel; `
+  + "review them: Show Intel lists their source IPs).";
 
 /** A baseline class (spec 3.11) in words; "new in a known /64" for an IPv6 address. */
 export function baselineText(cls, ip = "") {
@@ -1000,3 +1006,145 @@ export function changeRuleText(change) {
 }
 /** A blocked share (0-1) as a percentage; null: "–". */
 export const sharePct = (x) => pct(x, 1);
+
+// ---- Threat intel (spec 2.2, 2.5, 2.6, 2.10, 2.11, 3.7; WP8): coverage words, the listing's words, the Settings card ----
+/** Where an address was matched: every flow of the load (the contacts), or the analysed sessions only. */
+export const COVERAGE_WORDS = Object.freeze({ whole_load: "whole load", analysed: "analysed sessions" });
+export const coverageWords = (c) => COVERAGE_WORDS[c] || COVERAGE_WORDS.analysed;
+/** "not listed" over the whole load, else "not listed (analysed sessions)" (spec 2.2 States). */
+export const notListedText = (coverage) => (coverage === "whole_load" ? "not listed" : "not listed (analysed sessions)");
+const GREY_WORDS = Object.freeze({ shared: "shared", common: "common", ignored: "ignored", range: "range" });
+/** Why a listing is not usable, in words: "shared", "common: 50 hosts", "ignored", "range" (in that order, comma-separated). */
+export function greyNotesText(notes, commonHosts = null) {
+  return (Array.isArray(notes) ? notes : []).filter((k) => Object.hasOwn(GREY_WORDS, k))
+    .map((k) => (k === "common" && numberOf(commonHosts) !== null ? `common: ${pl(commonHosts, "host")}` : GREY_WORDS[k])).join(", ");
+}
+/** The grey listing: "listed (shared)", "listed (common: 50 hosts)", ... */
+export const listedGreyText = (notes, commonHosts = null) => `listed (${greyNotesText(notes, commonHosts) || "not usable"})`;
+/** A listing's label and key as one text ("your list (feed-a) feed-a" reads "your list (feed-a)"; a built-in id is kept). */
+export function listingText(label, key) {
+  const l = textOf(label) || "", k = textOf(key) || "";
+  return !k || l.includes(`(${k})`) ? l || k : l ? `${l} ${k}` : k;
+}
+/** The aria-label of the Anomalies chip (spec 2.5). */
+export const listedAria = (label, key) => `listed by threat intel: ${listingText(label, key)}`;
+/** The strength of a listing: a typed or lookup weight, or the built-in list's confidence. */
+export function strengthText(x) {
+  if (numberOf(x?.weight) !== null) return `weight ${fmtNum(x.weight)}`;
+  return x?.confidence ? `${x.confidence} confidence` : "";
+}
+
+// why a run's contacts do not cover the whole load (run.intel.contacts.reason; spec 3.4, 3.7)
+const CONTACTS_REASON = Object.freeze({
+  no_flows: "session files hold no flows",
+  session_files: "session files hold no flows: their sessions are matched in analysed sessions only",
+  not_stored: "no contacts are stored with this run: load the data again to match every flow",
+  no_contacts: "the contacts search did not run for this load",
+  not_searched: "entries added after the load are matched in analysed sessions only: load the data again",
+  truncated: "contact rows were cut",
+});
+export const contactsReasonText = (code) => (Object.hasOwn(CONTACTS_REASON, code) ? CONTACTS_REASON[code] : reasonText(code));
+// a truncated contacts class (spec 3.4 caps)
+const TRUNCATED = ["outbound rows cut at 20,000", "inbound rows cut at 5,000", "outbound range-only rows cut at 5,000", "inbound range-only rows cut at 2,000"];
+
+/**
+ * The run's intel coverage line (spec 3.7; Threat IPs' notes and the Overview's run notes): which sources were matched
+ * against all traffic of the load and how many contact rows that gave, with what was not; or that they were matched in
+ * analysed sessions only, and why. Null with intel off or for a run made before 0.5.0. Built-in and typed never warn:
+ * `partial` is true when the coverage is not the whole load (the Overview shows the line then).
+ */
+export function intelCoverage(intel) {
+  if (!intel || typeof intel !== "object" || intel.status === "off") return null;
+  const on = (Array.isArray(intel.sources) ? intel.sources : []).filter((s) => s && s.status !== "off")
+    .map((s) => (s.key === "builtin" ? "the built-in list" : s.key === "typed" ? "your indicators" : textOf(s.label) || "a lookup"));
+  if (!on.length) return null;
+  const who = on.join(" and "), were = on.length > 1 ? "were" : "was";
+  const c = intel.contacts && typeof intel.contacts === "object" ? intel.contacts : {};
+  if (c.status === "ok" || c.status === "partial") {
+    const extra = [];
+    for (const k of Array.isArray(c.truncated) ? c.truncated : []) if (TRUNCATED[k]) extra.push(TRUNCATED[k]);
+    const late = numberOf(c.not_searched?.after_load);
+    if (late) extra.push(`${pl(late, "entry", "entries")} added after the load matched in analysed sessions only: load the data again`);
+    if (c.reason === "session_files") extra.push(CONTACTS_REASON.session_files);
+    const rows = numberOf(c.rows) ?? (Array.isArray(c.rows) ? c.rows.length : 0);
+    return { partial: c.status !== "ok", text: `Threat intel: ${who} ${were} matched against all traffic of the loaded range (${pl(rows, "contact row")}`
+      + `${extra.length ? `; ${extra.join("; ")}` : ""}).` };
+  }
+  return { partial: true, text: `Threat intel: ${who} ${were} matched in analysed sessions only (${contactsReasonText(c.reason || "no_flows")}).` };
+}
+
+/** The Data tab's line for a file load while every intel source is off (Settings: built-in list off, no indicator typed). */
+export const INTEL_OFF_LINE = "Threat intel is off (Settings → Threat intelligence): no listed address is matched";
+/**
+ * The Data tab's line for a file load (spec 2.10): matched over all parsed flows (raw logs), or not (session files);
+ * INTEL_OFF_LINE while every intel source is off (`intelOn` false: cfg.intel_builtin off and cfg.intel_list empty, as
+ * the engine's intelOn). source: the dataset's source ({kind: "files", flows, session_files}); null for other loads.
+ */
+export function fileContactsLine(source, intelOn = true) {
+  if (source?.kind !== "files") return null;
+  // every intel source off (Settings): nothing is matched, whatever the load computed
+  if (!intelOn) return INTEL_OFF_LINE;
+  const flows = numberOf(source.flows) || 0;
+  if (!flows) return "Session files hold no flows: listed addresses are matched in analysed sessions only";
+  return `Listed addresses matched over all ${fmtNum(flows)} parsed flows`
+    + (source.session_files ? "; session files hold no flows: their sessions are matched in analysed sessions only" : "");
+}
+
+/** The Threat intelligence card (spec 2.11; WP10's Splunk lookup is 0.5.1). */
+export const INTEL_CARD_SUB = "Matching runs on the next analysis or re-score. Nothing is sent to or fetched from a listed address.";
+/**
+ * The built-in table's text, from status.intelTable ({tag, incident, tlp, retrieved, indicators, shared}) and
+ * status.intelTableVersions ({ipv4, ipv6}).
+ */
+export function builtinTableText(t, versions = null) {
+  if (!t || t.error) return `The built-in table cannot be read${t?.error ? ` (${t.error})` : ""}: it is not used.`;
+  const rule = String(t.incident || "").split(".");
+  return `CISA Sigma rule ${rule[0]}${rule.length > 2 ? ` ${rule[1]} ${rule[2]}` : ""} (TLP:${t.tlp}), retrieved ${t.retrieved}; ${fmtNum(t.indicators)} IP indicators `
+    + `${versions ? `(${fmtNum(versions.ipv4)} IPv4, ${fmtNum(versions.ipv6)} IPv6), ` : ""}all low confidence: a contact can make a session at most suspected; ${fmtNum(t.shared)} are shared `
+    + `egress addresses and never score. Table ${t.tag}. CISA: listed cloud and VPS infrastructure may be historical; do not block on a single match.`;
+}
+export const INTEL_LIST_HELP = "One per line: address or CIDR range, label (optional), weight 0–100 (optional; no weight counts as 1). Public "
+  + "addresses only; ranges at least /16 (IPv4) or /32 (IPv6); a /32 or /128 is an address. Lines starting with # are ignored. A label "
+  + "with a comma and no weight ends with a comma (203.0.113.7, feed a, b,). On a live Splunk load these entries are written into the "
+  + "contacts search, so they appear in your Splunk search history and the _audit index.";
+export const INTEL_IGNORE_HELP = "One per line: address, CIDR range or built-in id (c261455:142), reason, expiry (YYYY-MM-DD, optional; applies "
+  + "through that UTC day of the session). A reason with no expiry whose last comma part reads as an expiry (a date, or nothing) ends with a "
+  + "comma (203.0.113.7, ticket 7, 2026-01-01,). Ignored matches are shown greyed and never score.";
+export const INTEL_MIN_WEIGHT_HELP = "Your indicators with a lower weight are not used (an indicator without a weight counts as 1).";
+export const INTEL_CONTACTS_HELP = "One more Splunk search per live load finds the built-in list and your indicators in every flow of the range, "
+  + "not only in the analysed sessions, which see about a quarter of the contacts (measured on generated data). Raw events and tstats: "
+  + "narrowed by the addresses; on a 5.4 million-event day 3–4 s with the built-in list and about 12–13 s with 500 of your indicators. "
+  + "The data model source cannot be narrowed and reads the whole range (an unnarrowed raw read of the same day took 31 s; the data model "
+  + "was not measured here). Your indicators appear in Splunk search history and _audit. Log files loaded here are always matched in "
+  + "every flow: nothing leaves the browser.";
+export const INTEL_LOOKUP_LATER = "A Splunk lookup source (CSV, KV store or Enterprise Security ip_intel) is planned for 0.5.1.";
+export const INTEL_GUARD_TEXT = "A range is used only when it matches at most 256 of the run's addresses, or 1 % when that is more; all ranges "
+  + "are dropped when together they would add 500 or more addresses and more than 5 %. Exact addresses are always used.";
+export const INTEL_COMMON_TEXT = "An address that 3 or more baseline source IPs used, or more than 20 (or 2 %) of this run's source IPs, is "
+  + "common: it is shown, never scored.";
+const REJECT_WORDS = Object.freeze({ invalid: "invalid", mapped: "IPv4-mapped IPv6", non_global: "not a public address", too_broad: "range too broad",
+  too_many_cidrs: "too many ranges", disabled: "disabled", expired: "expired", low_weight: "below the minimum weight", duplicate: "duplicate" });
+/**
+ * The open run's threat-intel record for the Settings card (spec 2.11 item 8): per source "{label}: {status}" with its
+ * entries, listed addresses and rejected entries by reason; dropped ranges; common addresses. [] without a record.
+ */
+export function openRunIntelLines(intel) {
+  if (!intel || typeof intel !== "object") return [];
+  const lines = [];
+  for (const s of Array.isArray(intel.sources) ? intel.sources : []) {
+    if (!s || typeof s !== "object") continue;
+    if (s.status === "off") { lines.push(`${textOf(s.label) || s.key}: off`); continue; }
+    const rej = Object.entries(s.rejected && typeof s.rejected === "object" ? s.rejected : {}).filter(([, n]) => numberOf(n) > 0)
+      .map(([k, n]) => `${fmtNum(n)} ${REJECT_WORDS[k] || k.replace(/_/g, " ")}`);
+    lines.push(`${textOf(s.label) || s.key}: ${s.status}, ${pl(numberOf(s.entries) || 0, "entry", "entries")}, ${pl(numberOf(s.listed) || 0, "listed address", "listed addresses")} in this run`
+      + `${rej.length ? `; not used: ${rej.join(", ")}` : ""}`);
+  }
+  const g = intel.guard;
+  if (g && numberOf(g.total_dropped) > 0) {
+    const shown = (Array.isArray(g.dropped) ? g.dropped : []).map((d) => `${textOf(d[0])} (${fmtNum(d[1])} addresses)`).join(", ");
+    lines.push(`Ranges dropped by the guard: ${fmtNum(g.total_dropped)}${shown ? `: ${shown}` : ""}`);
+  }
+  const common = intel.common && typeof intel.common === "object" ? Object.keys(intel.common) : [];
+  if (common.length) lines.push(`Common addresses (shown, never scored): ${common.slice(0, 5).join(", ")}${common.length > 5 ? ` and ${fmtNum(common.length - 5)} more` : ""}`);
+  return lines;
+}

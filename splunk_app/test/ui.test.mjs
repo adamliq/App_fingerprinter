@@ -23,12 +23,15 @@ import {
 import { SHOW as WORKER_SHOW, SCOPES as WORKER_SCOPES } from "../src/worker/threats.js";
 import { PATTERNS } from "../src/engine/analyst.js";
 import { GROUPS, FIELD_LABEL, checkSettingsForm, refusedText, engineRefusal, labelled, changedOnly, settingsFields, pickSource, FORM_LABEL,
-  shownValue, savedElsewhereNote, UNSAVED_SETTINGS, CAMPAIGN_FIELDS } from "../src/ui/settingsform.js";
+  shownValue, savedElsewhereNote, UNSAVED_SETTINGS, CAMPAIGN_FIELDS, INTEL_FIELDS, settingsToSave } from "../src/ui/settingsform.js";
 import { sameValue, draftOf, editDraft, followStored, savedElsewhere, takeStored, dataFields, DATA_SAME } from "../src/ui/drafts.js";
 import { CAP_TUNE_MIN } from "../src/engine/detect.js";
 import { PERCENTILE_FEATURES } from "../src/worker/formats.js";
 import { fmtBytes, fmtNum, fmtScore, fmtDur } from "../src/ui/format.js";
-import { makeConfig, validateConfig } from "../src/engine/config.js";
+import { makeConfig, validateConfig, parseIntelList, parseIntelIgnore } from "../src/engine/config.js";
+import { intelCoverage, coverageWords, notListedText, listingText, listedAria, listedGreyText, greyNotesText, strengthText, fileContactsLine,
+  builtinTableText, INTEL_LIST_HELP, INTEL_IGNORE_HELP, INTEL_LOOKUP_LATER, INTEL_MIN_WEIGHT_HELP, openRunIntelLines, learnedListedNote,
+  INTEL_OFF_LINE } from "../src/ui/triage.js";
 import { pyFixed } from "../src/engine/pyfmt.js";
 import { readFileSync } from "node:fs";
 import { FINISHING, lateCancelText } from "../src/ui/busy.js";
@@ -1220,7 +1223,9 @@ test("Settings form: unsaved edits survive a late refresh and another tab's save
   const fields0 = settingsFields(cfg0, SETTINGS0);
   // every field the form shows, by its key (the data source card's, the lists' as text)
   assert.deepEqual(Object.keys(fields0).sort(), [...GROUPS.flatMap(([, , f]) => f.map(([k]) => k)), "internal_nets", "sliceEvents", "baseSearch",
-    "source", "dataModel", "dmFilter", "dmSummariesOnly", "approved_sources", "asset_roles", ...CAMPAIGN_FIELDS.map(([k]) => k)].sort());
+    "source", "dataModel", "dmFilter", "dmSummariesOnly", "approved_sources", "asset_roles", ...CAMPAIGN_FIELDS.map(([k]) => k),
+    // the Threat intelligence card (spec 2.11): its box, number and setting, and the two lists as text
+    ...INTEL_FIELDS.map(([k]) => k), "intel_list", "intel_ignore"].sort());
   assert.equal(fields0.internal_nets, "10.0.0.0/8\n192.168.0.0/16");
   assert.deepEqual(pickSource(SETTINGS0), { source: "raw", dataModel: "Network_Traffic.All_Traffic", dmFilter: "`fortiprint_dm_filter`", dmSummariesOnly: false });
   for (const k of Object.keys(fields0)) assert.ok(FORM_LABEL[k], k);
@@ -1565,4 +1570,99 @@ test("Threat IPs change: \"+12 (+4%) second half vs first half\", a fall with a 
   assert.equal(changeRuleText({ shown: false, reason: "no_sessions" }), "No analysed session in this run.");
   assert.equal(sharePct(0.1584), "15.8%");
   assert.equal(sharePct(null), "–");
+});
+
+// ---------------------------------------------------------------- threat intel words (WP8)
+test("intel coverage line (spec 3.7): whole load with its contact rows, what was not searched, session files; analysed sessions only with the reason; nothing with intel off or before 0.5.0", () => {
+  const on = [{ key: "builtin", label: "CISA ARTEX", status: "ok" }, { key: "typed", label: "your list", status: "ok" }];
+  assert.equal(intelCoverage(undefined), null);
+  assert.equal(intelCoverage({ status: "off", sources: on }), null);
+  assert.equal(intelCoverage({ sources: on.map((s) => ({ ...s, status: "off" })), contacts: { status: "ok", rows: 3 } }), null);
+  assert.deepEqual(intelCoverage({ sources: on, contacts: { status: "ok", rows: 6, truncated: [], not_searched: {} } }),
+    { partial: false, text: "Threat intel: the built-in list and your indicators were matched against all traffic of the loaded range (6 contact rows)." });
+  assert.deepEqual(intelCoverage({ sources: [on[1], { ...on[0], status: "off" }], contacts: { status: "partial", reason: "not_searched", rows: 1, not_searched: { after_load: 2 } } }),
+    { partial: true, text: "Threat intel: your indicators was matched against all traffic of the loaded range (1 contact row; 2 entries added after the load matched "
+      + "in analysed sessions only: load the data again)." });
+  assert.ok(intelCoverage({ sources: on, contacts: { status: "partial", reason: "session_files", rows: 0 } }).text.endsWith(
+    "(0 contact rows; session files hold no flows: their sessions are matched in analysed sessions only)."));
+  assert.deepEqual(intelCoverage({ sources: on, contacts: { status: "none", reason: "not_stored", rows: 0 } }), { partial: true,
+    text: "Threat intel: the built-in list and your indicators were matched in analysed sessions only (no contacts are stored with this run: load the data again to match every flow)." });
+  assert.ok(intelCoverage({ sources: on, contacts: { status: "none", reason: "no_flows" } }).text.endsWith("(session files hold no flows)."));
+  assert.equal(coverageWords("whole_load"), "whole load");
+  assert.equal(coverageWords("analysed"), "analysed sessions");
+  assert.equal(notListedText("whole_load"), "not listed");
+  assert.equal(notListedText("analysed"), "not listed (analysed sessions)");
+});
+
+test("intel words: the listing (label and key once), the chip's aria-label, a grey listing's notes, the strength; the Data tab's line for a file load", () => {
+  assert.equal(listingText("your list (feed-b)", "feed-b"), "your list (feed-b)");
+  assert.equal(listingText("CISA ARTEX", "c261455:87"), "CISA ARTEX c261455:87");
+  assert.equal(listingText("", "x"), "x");
+  assert.equal(listedAria("CISA ARTEX", "c261455:87"), "listed by threat intel: CISA ARTEX c261455:87");
+  assert.equal(listedGreyText(["common"], 50), "listed (common: 50 hosts)");
+  assert.equal(listedGreyText(["shared", "range"]), "listed (shared, range)");
+  assert.equal(greyNotesText(["ignored", "nonsense"]), "ignored");
+  assert.equal(strengthText({ weight: 80, confidence: "normal" }), "weight 80");
+  assert.equal(strengthText({ weight: null, confidence: "low" }), "low confidence");
+  assert.equal(fileContactsLine({ kind: "files", flows: 47524 }), "Listed addresses matched over all 47,524 parsed flows");
+  assert.equal(fileContactsLine({ kind: "files", flows: 10, session_files: true }),
+    "Listed addresses matched over all 10 parsed flows; session files hold no flows: their sessions are matched in analysed sessions only");
+  assert.equal(fileContactsLine({ kind: "files", flows: 0 }), "Session files hold no flows: listed addresses are matched in analysed sessions only");
+  assert.equal(fileContactsLine({ kind: "splunk", flows: 10 }), null);
+  // every intel source off (WP8 fix R5): no claim of matching, for raw logs and session files alike; other loads: nothing
+  assert.equal(INTEL_OFF_LINE, "Threat intel is off (Settings → Threat intelligence): no listed address is matched");
+  assert.equal(fileContactsLine({ kind: "files", flows: 47524 }, false), INTEL_OFF_LINE);
+  assert.equal(fileContactsLine({ kind: "files", flows: 0 }, false), INTEL_OFF_LINE);
+  assert.equal(fileContactsLine({ kind: "splunk", flows: 10 }, false), null);
+  assert.equal(fileContactsLine({ kind: "files", flows: 47524 }, true), "Listed addresses matched over all 47,524 parsed flows");
+  // the learned sessions with a listed contact (WP8 fix R3, spec 4.6), as the CLI's line
+  assert.equal(learnedListedNote(1), "Learned sessions with a listed contact: 1 (learning is unchanged by threat intel; review them: Show Intel lists their source IPs).");
+  assert.equal(learnedListedNote(1200), "Learned sessions with a listed contact: 1,200 (learning is unchanged by threat intel; review them: Show Intel lists their source IPs).");
+});
+
+test("Settings → Threat intelligence texts (spec 2.11): the built-in table, the comma rule, the 0.5.1 line, the open run's record", () => {
+  const t = { tag: "c261455@81000ccfe0d9", incident: "261455.r1.v1", tlp: "CLEAR", retrieved: "2026-12-18", indicators: 209, shared: 4 };
+  assert.equal(builtinTableText(t, { ipv4: 207, ipv6: 2 }), "CISA Sigma rule 261455 r1 v1 (TLP:CLEAR), retrieved 2026-12-18; 209 IP indicators (207 IPv4, 2 IPv6), "
+    + "all low confidence: a contact can make a session at most suspected; 4 are shared egress addresses and never score. Table c261455@81000ccfe0d9. "
+    + "CISA: listed cloud and VPS infrastructure may be historical; do not block on a single match.");
+  assert.equal(builtinTableText({ error: "digest mismatch" }), "The built-in table cannot be read (digest mismatch): it is not used.");
+  assert.ok(INTEL_LIST_HELP.includes("A label with a comma and no weight ends with a comma (203.0.113.7, feed a, b,)."));
+  assert.ok(INTEL_IGNORE_HELP.includes("A reason with no expiry whose last comma part reads as an expiry (a date, or nothing) ends with a comma"));
+  assert.equal(INTEL_LOOKUP_LATER, "A Splunk lookup source (CSV, KV store or Enterprise Security ip_intel) is planned for 0.5.1.");
+  assert.ok(!/[Ll]ookup rows/.test(INTEL_MIN_WEIGHT_HELP));
+  assert.deepEqual(openRunIntelLines({ sources: [{ key: "builtin", label: "CISA ARTEX", status: "ok", entries: 209, listed: 0, rejected: {} },
+    { key: "typed", label: "your list", status: "ok", entries: 2, listed: 1, rejected: { non_global: 1, too_broad: 2 } }],
+  guard: { total_dropped: 1, dropped: [["198.51.0.0/16", 900]] }, common: { "52.96.1.10": [50, 0] } }), [
+    "CISA ARTEX: ok, 209 entries, 0 listed addresses in this run",
+    "your list: ok, 2 entries, 1 listed address in this run; not used: 1 not a public address, 2 range too broad",
+    "Ranges dropped by the guard: 1: 198.51.0.0/16 (900 addresses)",
+    "Common addresses (shown, never scored): 52.96.1.10"]);
+  assert.deepEqual(openRunIntelLines(null), []);
+});
+
+test("Settings form: the threat-intel lists read with the engine's texts, round-trip with the comma rule, and Search all traffic of a Splunk load is a setting", () => {
+  const cfg = makeConfig({ intel_list: [{ entry: "203.0.113.8", label: "feed a, b", weight: null }, { entry: "203.0.113.7", label: "partner", weight: 80 }],
+    intel_ignore: [{ entry: "203.0.113.9", reason: "ticket 8, 2026-01-01", expires: "" }] });
+  const settings = { ...SETTINGS0, ...pickSource(SETTINGS0) };
+  const fields = settingsFields(cfg, settings);
+  assert.equal(fields.intel_list, "203.0.113.8, feed a, b,\n203.0.113.7, partner, 80");
+  assert.equal(fields.intel_ignore, "203.0.113.9, ticket 8, 2026-01-01,");
+  assert.deepEqual([fields.intel_builtin, fields.intel_min_weight, fields.intelContacts], [true, 1, true]);
+  // read back: the same lists, so Save sends nothing
+  const st = { cfg, settings };
+  assert.deepEqual(settingsToSave(fields, st), { problems: [], sourceErrors: [], cfg: {}, settings: {} });
+  // a refused line: the engine's text, under the field's key
+  const bad = settingsToSave({ ...fields, intel_list: "10.1.2.3, private\n203.0.113.0/8, x" }, st);
+  assert.deepEqual(bad.problems.map((p) => [p.key, p.text]), [["intel_list", `${parseIntelList("10.1.2.3").errors[0]} (and 1 more)`]]);
+  assert.ok(bad.problems[0].note.startsWith("Line 1: 10.1.2.3"), bad.problems[0].note);
+  const badIgnore = settingsToSave({ ...fields, intel_ignore: "not an address, x" }, st);
+  assert.deepEqual(badIgnore.problems.map((p) => p.key), ["intel_ignore"]);
+  assert.equal(badIgnore.problems[0].text, parseIntelIgnore("not an address, x").errors[0]);
+  // the setting: sent only when it changes
+  assert.deepEqual(settingsToSave({ ...fields, intelContacts: false }, st).settings, { intelContacts: false });
+  assert.deepEqual(settingsToSave({ ...fields, intelContacts: true }, { cfg, settings: { ...settings, intelContacts: false } }).settings, { intelContacts: true });
+  assert.deepEqual(settingsToSave({ ...fields, intel_builtin: false, intel_min_weight: "5" }, st).cfg, { intel_builtin: false, intel_min_weight: 5 });
+  assert.equal(FIELD_LABEL.intel_list, "Your indicators");
+  assert.equal(FIELD_LABEL.intel_ignore, "Ignore");
+  assert.deepEqual(INTEL_FIELDS.map(([k]) => k), ["intel_builtin", "intel_min_weight", "intelContacts"]);
 });

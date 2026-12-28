@@ -5,7 +5,7 @@ import { fmtNum, fmtTime, fmtWhen, fmtBytes, download } from "../format.js";
 import { csrfFromCookie } from "../../splunk/rest.js";
 import { parseHosts } from "../../splunk/spl.js";
 import { pressHold, attachPressHold } from "../presshold.js";
-import { cutPhrase, percentileRows, percentilesNote, futureText, capSuggestion, LEGACY_BASELINE, dataBlocks, blockedNote, thresholdsNotice,
+import { cutPhrase, fileContactsLine, percentileRows, percentilesNote, futureText, capSuggestion, LEGACY_BASELINE, dataBlocks, blockedNote, thresholdsNotice,
   hostHint, KEEP_THRESHOLDS, KEEP_THRESHOLDS_HELP, RESCORE_HELP, applyBlock } from "../triage.js";
 import { appliedThresholds } from "../../engine/config.js";
 import { CAP_TUNE_MIN } from "../../engine/detect.js";
@@ -91,9 +91,12 @@ const NO_SESSIONS = {
 const SOURCE_NAME = { raw: "raw events", datamodel: "data model events", tstats: "accelerated data model (tstats)" };
 const READERS = { events: "events (raw or data model)", tstats: "accelerated data model (tstats)" };
 
-function DatasetSummary({ ds }) {
+function DatasetSummary({ ds, live = false, intelOn = true }) {
   if (!ds) return null;
   const src = ds.source || {};
+  // a live file load: listed addresses are matched over every parsed flow (spec 2.10), session files only in their sessions;
+  // nothing while every intel source is off in Settings
+  const intelLine = live ? fileContactsLine(src, intelOn) : null;
   return (
     <dl class="fp-kv" style={{ margin: "10px 0" }}>
       <dt>Loaded</dt><dd><b>{fmtNum(ds.sessions)}</b> sessions from <b>{fmtNum(ds.hosts)}</b> source IPs{ds.edges ? ` · ${fmtNum(ds.edges)} edges` : ""}</dd>
@@ -102,6 +105,7 @@ function DatasetSummary({ ds }) {
       {src.sourceIps?.length > 0 && <><dt>Source IPs</dt><dd>only {listHosts(src.sourceIps)}</dd></>}
       {src.warnings?.length > 0 && <><dt>Warnings</dt><dd class="fp-warntext">{src.warnings.map((w) => <div key={w}>⚠ {w}</div>)}</dd></>}
       {src.notes?.length > 0 && <><dt>Notes</dt><dd>{src.notes.map((n) => <div key={n} class="fp-muted">{n}</div>)}</dd></>}
+      {intelLine && <><dt>Threat intel</dt><dd class="fp-muted" data-intel-line>{intelLine}</dd></>}
     </dl>
   );
 }
@@ -320,7 +324,7 @@ export function DataView() {
             <DropZone label="FortiGate logs, an SPL edge export (CSV) or a fortiprint export (JSON)" onFiles={(f) => loadFiles("live", f)} />
           </div>
         </div>
-        <DatasetSummary ds={dsL} />
+        <DatasetSummary ds={dsL} live intelOn={!!status.cfg.intel_builtin || (Array.isArray(status.cfg.intel_list) && status.cfg.intel_list.length > 0)} />
         <div class="fp-row" style={{ marginTop: "8px" }}>
           <button class="fp-btn primary" type="button" disabled={!!blocks.analyse} title={blocks.analyse || undefined} onClick={async () => {
             // another operation runs (detection itself, a load...): the engine would refuse the save of the box and detection
