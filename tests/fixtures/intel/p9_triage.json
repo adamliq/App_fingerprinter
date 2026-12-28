@@ -1,0 +1,2930 @@
+{
+ "about": "P9 (spec 4.2-4.4): heuristic_analysis / heuristicAnalysis of anomalies with intel matches (annotations as given, not re-annotated). Expected outputs written by hand from the 4.2 rules and table: attack_assessment (partial: the fields named; patterns in full length), context_intel (the context lines from the first \"Threat intel:\" line on, and the AI line), intel_action (the \"Check what\" action or null), and context in full where given. Signal texts are short stand-ins (S:...). A case with match ({entries, aggs}) has no intel in its anomaly: it is matched and attached from the session's edges first (match_run, attach_intel / matchRun, attachIntel), as the CLI and the worker do.",
+ "cases": [
+  {
+   "name": "no pattern, allowed contact",
+   "why": "4.2 table: no indication / 0 becomes possible / 2 (listed_contact alone)",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "score": 2,
+     "label": "possible contact with a listed address",
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Allowed contact with 203.0.113.7 (your list 203.0.113.7): 4 flows, 0 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 4 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "no pattern, blocked attempts only",
+   "why": "4.2 table: possible / 1",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "attempted",
+       "flows": 3,
+       "blocked": 3,
+       "sent": 0,
+       "rcvd": 0,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "score": 1,
+     "label": "possible contact with a listed address",
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Blocked attempts to 203.0.113.7 (your list 203.0.113.7): 3 flows, 3 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); attempted: 3 flows, 3 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "listed source",
+   "why": "a listed source with flows > blocked gives 2 points",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.9",
+       "role": "source",
+       "flows": 6,
+       "blocked": 2,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.9",
+         "entry": "203.0.113.9",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "score": 2,
+     "label": "possible contact with a listed address",
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Traffic from listed source 203.0.113.9 (your list 203.0.113.9): 6 flows, 2 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.9 is listed by your list (203.0.113.9); listed source: 6 flows, 2 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.9 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "new host, allowed contact",
+   "why": "a contact gives possible, not unknown, even for a new host",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "new_host",
+      "severity": "high",
+      "text": "S:new",
+      "details": []
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 0
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "score": 2,
+     "label": "possible contact with a listed address",
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Allowed contact with 203.0.113.7 (your list 203.0.113.7): 4 flows, 0 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 4 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "nothing received",
+   "why": "a permitted contact that got no bytes back says so",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 0,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "score": 2,
+     "label": "possible contact with a listed address",
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Allowed contact with 203.0.113.7 (your list 203.0.113.7): 4 flows, 0 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted, nothing received: 4 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "C2 without rare peer + unrelated contact",
+   "why": "4.2 table: possible / 3 stays possible / 3 (band and cap unchanged; score capped)",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 198.51.100.50",
+      "details": [
+       "198.51.100.50"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "198.51.100.50"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "score": 3,
+     "label": "possible command-and-control",
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "qualifier": "possible",
+       "evidence": [
+        "S:beacon 198.51.100.50"
+       ]
+      },
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Allowed contact with 203.0.113.7 (your list 203.0.113.7): 4 flows, 0 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 4 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "horizontal scanning + unrelated contact",
+   "why": "4.2 table: suspected / 5 becomes suspected / 6",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "horizontal_sweep",
+      "severity": "high",
+      "text": "S:hsweep",
+      "details": []
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 6,
+     "label": "suspected horizontal scanning",
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "qualifier": "suspected"
+      },
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Allowed contact with 203.0.113.7 (your list 203.0.113.7): 4 flows, 0 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 4 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "broad discovery + restricted + contact",
+   "why": "4.2 table: suspected / 6 stays suspected / 6: the contact never crosses a band",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "broad_discovery",
+      "severity": "high",
+      "text": "S:broad",
+      "details": []
+     },
+     {
+      "pillar": "attack",
+      "kind": "blocked_admin_fanout",
+      "severity": "high",
+      "text": "S:restricted",
+      "details": []
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 6,
+     "label": "suspected: suspected broad network discovery and possible restricted-service targeting",
+     "patterns": [
+      {
+       "key": "broad_discovery"
+      },
+      {
+       "key": "restricted_service_targeting"
+      },
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Allowed contact with 203.0.113.7 (your list 203.0.113.7): 4 flows, 0 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 4 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "broad discovery + C2 + contact",
+   "why": "4.2 table: likely / 7 becomes likely / 9",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "broad_discovery",
+      "severity": "high",
+      "text": "S:broad",
+      "details": []
+     },
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 198.51.100.50",
+      "details": [
+       "198.51.100.50"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "198.51.100.50"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "likely",
+     "score": 9,
+     "label": "likely (firewall-only): suspected broad network discovery and possible command-and-control",
+     "patterns": [
+      {
+       "key": "broad_discovery"
+      },
+      {
+       "key": "command_and_control",
+       "qualifier": "possible"
+      },
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Allowed contact with 203.0.113.7 (your list 203.0.113.7): 4 flows, 0 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 4 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "C2 with rare peer, beacon on your list",
+   "why": "4.2 table: possible / 3 becomes suspected / 5 (lift +1, normal confidence)",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "rare_external_peer",
+      "severity": "high",
+      "text": "S:rare 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "203.0.113.7"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 5,
+     "label": "suspected command-and-control",
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "qualifier": "suspected",
+       "name": "suspected command-and-control",
+       "evidence": [
+        "S:beacon 203.0.113.7",
+        "S:rare 203.0.113.7",
+        "Beacon destination 203.0.113.7 is listed by your list (203.0.113.7): 12 allowed flows in the analysed window."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 13 flows, 1 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "C2 with rare peer, beacon on the built-in list",
+   "why": "4.2 table: suspected / 5 with a low-confidence lift too (one pattern)",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "rare_external_peer",
+      "severity": "high",
+      "text": "S:rare 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "203.0.113.7"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:142",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "low"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 5,
+     "label": "suspected command-and-control",
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "qualifier": "suspected",
+       "evidence": [
+        "S:beacon 203.0.113.7",
+        "S:rare 203.0.113.7",
+        "Beacon destination 203.0.113.7 is listed by CISA ARTEX (c261455:142, low confidence): 12 allowed flows in the analysed window."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by CISA ARTEX (c261455:142, low confidence); contacted: 13 flows, 1 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned.",
+     "The CISA ARTEX list names infrastructure linked to an AI-driven penetration-testing framework; a contact does not show who operated the activity or whether AI was involved."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "C2 without rare peer, beacon listed",
+   "why": "4.2 table: possible / 3 becomes suspected / 4",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "203.0.113.7"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 4,
+     "label": "suspected command-and-control",
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "qualifier": "suspected",
+       "evidence": [
+        "S:beacon 203.0.113.7",
+        "Beacon destination 203.0.113.7 is listed by your list (203.0.113.7): 12 allowed flows in the analysed window."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 13 flows, 1 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "exfiltration, upload destination listed",
+   "why": "4.2 table: possible / 3 becomes suspected / 6; 800,000,000 bytes is 763MB",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "large_upload",
+      "severity": "high",
+      "text": "S:upload",
+      "details": []
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "upload_dsts": [
+      "203.0.113.8"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.8",
+       "role": "contacted",
+       "flows": 2,
+       "blocked": 0,
+       "sent": 800000000,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list (feed)",
+         "key": "feed",
+         "entry": "203.0.113.8",
+         "kind": "exact",
+         "shared": false,
+         "weight": 80,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": true,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 6,
+     "label": "suspected exfiltration",
+     "patterns": [
+      {
+       "key": "exfiltration",
+       "qualifier": "suspected",
+       "evidence": [
+        "S:upload",
+        "Upload destination 203.0.113.8 is listed by your list (feed) (feed, weight 80): 763MB sent."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.8 is listed by your list (feed) (feed, weight 80); contacted: 2 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.8 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "C2 + rare + management, beacon on your list",
+   "why": "4.2 table, demo 10.10.1.40-43: suspected / 6 becomes likely (firewall-only) / 8",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "rare_external_peer",
+      "severity": "high",
+      "text": "S:rare 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "novel_service",
+      "severity": "high",
+      "text": "S:novel",
+      "details": [
+       "22/tcp"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "203.0.113.7"
+     ],
+     "novel_admin_services": [
+      "22/tcp"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "likely",
+     "score": 8,
+     "label": "likely (firewall-only): suspected command-and-control and possible new management-service access",
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "qualifier": "suspected"
+      },
+      {
+       "key": "management_service_access",
+       "qualifier": "possible"
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 13 flows, 1 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "C2 + rare + management, beacon on the built-in list only",
+   "why": "4.2 table: a low-confidence lift never makes a session likely: suspected / 6",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "rare_external_peer",
+      "severity": "high",
+      "text": "S:rare 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "novel_service",
+      "severity": "high",
+      "text": "S:novel",
+      "details": [
+       "22/tcp"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "203.0.113.7"
+     ],
+     "novel_admin_services": [
+      "22/tcp"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:142",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "low"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 6,
+     "label": "suspected: suspected command-and-control and possible new management-service access",
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "qualifier": "suspected"
+      },
+      {
+       "key": "management_service_access",
+       "qualifier": "possible"
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by CISA ARTEX (c261455:142, low confidence); contacted: 13 flows, 1 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned.",
+     "The CISA ARTEX list names infrastructure linked to an AI-driven penetration-testing framework; a contact does not show who operated the activity or whether AI was involved."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "scan + lateral + management + exfiltration, upload listed",
+   "why": "4.2 table, demo 10.10.1.23: likely / 10 stays likely / 10",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "horizontal_sweep",
+      "severity": "high",
+      "text": "S:hsweep",
+      "details": []
+     },
+     {
+      "pillar": "attack",
+      "kind": "lateral_admin_fanout",
+      "severity": "high",
+      "text": "S:lateral",
+      "details": []
+     },
+     {
+      "pillar": "attack",
+      "kind": "novel_service",
+      "severity": "high",
+      "text": "S:novel",
+      "details": [
+       "22/tcp"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "large_upload",
+      "severity": "high",
+      "text": "S:upload",
+      "details": []
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "novel_admin_services": [
+      "22/tcp"
+     ],
+     "upload_dsts": [
+      "203.0.113.8"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.8",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 1000,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.8",
+         "entry": "203.0.113.8",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": true,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "likely",
+     "score": 10,
+     "label": "likely (firewall-only): suspected exfiltration, suspected horizontal scanning, possible lateral movement and 1 more pattern",
+     "patterns": [
+      {
+       "key": "exfiltration",
+       "qualifier": "suspected"
+      },
+      {
+       "key": "horizontal_scanning"
+      },
+      {
+       "key": "lateral_movement"
+      },
+      {
+       "key": "management_service_access"
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.8 is listed by your list (203.0.113.8); contacted: 4 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.8 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "lift ref choice",
+   "why": "the shown ref is the first usable normal ref (your list, weight 60), not the first ref (built-in); the lift is normal: likely",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "rare_external_peer",
+      "severity": "high",
+      "text": "S:rare 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "novel_service",
+      "severity": "high",
+      "text": "S:novel",
+      "details": [
+       "22/tcp"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "203.0.113.7"
+     ],
+     "novel_admin_services": [
+      "22/tcp"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:142",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": false
+        },
+        {
+         "source": "typed",
+         "label": "your list (feed)",
+         "key": "feed",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": 60,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "likely",
+     "score": 8,
+     "label": "likely (firewall-only): suspected command-and-control and possible new management-service access",
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "evidence": [
+        "S:beacon 203.0.113.7",
+        "S:rare 203.0.113.7",
+        "Beacon destination 203.0.113.7 is listed by your list (feed) (feed, weight 60): 12 allowed flows in the analysed window."
+       ]
+      },
+      {
+       "key": "management_service_access"
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (feed) (feed, weight 60); contacted: 13 flows, 1 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned.",
+     "The CISA ARTEX list names infrastructure linked to an AI-driven penetration-testing framework; a contact does not show who operated the activity or whether AI was involved."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "lift match choice",
+   "why": "two listed beacon destinations: the normal-confidence one lifts, the other gives listed_contact 2 points: suspected / 6",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "rare_external_peer",
+      "severity": "high",
+      "text": "S:rare 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "203.0.113.7",
+      "203.0.113.8"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 20,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:142",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "low"
+      },
+      {
+       "address": "203.0.113.8",
+       "role": "contacted",
+       "flows": 10,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.8",
+         "entry": "203.0.113.8",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 6,
+     "label": "suspected command-and-control",
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "qualifier": "suspected",
+       "evidence": [
+        "S:beacon 203.0.113.7",
+        "S:rare 203.0.113.7",
+        "Beacon destination 203.0.113.8 is listed by your list (203.0.113.8): 10 allowed flows in the analysed window."
+       ]
+      },
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Allowed contact with 203.0.113.7 (CISA ARTEX c261455:142, low confidence): 20 flows, 0 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by CISA ARTEX (c261455:142, low confidence); contacted: 20 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned.",
+     "Threat intel: 203.0.113.8 is listed by your list (203.0.113.8); contacted: 10 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned.",
+     "The CISA ARTEX list names infrastructure linked to an AI-driven penetration-testing framework; a contact does not show who operated the activity or whether AI was involved."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 and 203.0.113.8 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "more than three listed addresses",
+   "why": "evidence and context show 3 and count the rest (context adds the anomaly's 2 unkept matches); the action names 3",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.1",
+       "role": "contacted",
+       "flows": 9,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.1",
+         "entry": "203.0.113.1",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      },
+      {
+       "address": "203.0.113.2",
+       "role": "contacted",
+       "flows": 8,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.2",
+         "entry": "203.0.113.2",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      },
+      {
+       "address": "203.0.113.3",
+       "role": "contacted",
+       "flows": 7,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.3",
+         "entry": "203.0.113.3",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      },
+      {
+       "address": "203.0.113.4",
+       "role": "contacted",
+       "flows": 6,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.4",
+         "entry": "203.0.113.4",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 2
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "score": 2,
+     "label": "possible contact with a listed address",
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Allowed contact with 203.0.113.1 (your list 203.0.113.1): 9 flows, 0 blocked.",
+        "Allowed contact with 203.0.113.2 (your list 203.0.113.2): 8 flows, 0 blocked.",
+        "Allowed contact with 203.0.113.3 (your list 203.0.113.3): 7 flows, 0 blocked.",
+        "and 1 more listed address"
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.1 is listed by your list (203.0.113.1); contacted: 9 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned.",
+     "Threat intel: 203.0.113.2 is listed by your list (203.0.113.2); contacted: 8 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned.",
+     "Threat intel: 203.0.113.3 is listed by your list (203.0.113.3); contacted: 7 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned.",
+     "Threat intel: and 3 more listed addresses."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.1, 203.0.113.2 and 203.0.113.3 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "shared egress only",
+   "why": "a shared match is shown, never scored: no indication / 0 as in 0.4.1",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.21",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.21",
+         "entry": "203.0.113.21",
+         "kind": "exact",
+         "shared": true,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": false,
+       "confidence": "low"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "no_indication",
+     "score": 0,
+     "label": "no indication of attack-type activity",
+     "patterns": []
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.21 is a shared egress address on your list (203.0.113.21): many unrelated users share it; do not block on this match."
+    ],
+    "intel_action": null
+   }
+  },
+  {
+   "name": "common only",
+   "why": "a common listed beacon destination neither lifts nor gets a context line: possible / 3 as in 0.4.1",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "rare_external_peer",
+      "severity": "high",
+      "text": "S:rare 203.0.113.7",
+      "details": [
+       "203.0.113.7"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "203.0.113.7"
+     ]
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:142",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": true,
+       "common_sources": [
+        50,
+        42
+       ],
+       "ignored": false,
+       "ignore": null,
+       "usable": false,
+       "confidence": "low"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "score": 3,
+     "label": "possible command-and-control",
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "qualifier": "possible",
+       "evidence": [
+        "S:beacon 203.0.113.7",
+        "S:rare 203.0.113.7"
+       ]
+      }
+     ]
+    },
+    "context_intel": [],
+    "intel_action": null
+   }
+  },
+  {
+   "name": "range only",
+   "why": "a range match is shown, not scored",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "horizontal_sweep",
+      "severity": "high",
+      "text": "S:hsweep",
+      "details": []
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "198.51.100.5",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "198.51.100.0/24",
+         "entry": "198.51.100.0/24",
+         "kind": "range",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": false,
+       "confidence": "low"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 5,
+     "label": "suspected horizontal scanning",
+     "patterns": [
+      {
+       "key": "horizontal_scanning"
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 198.51.100.5 is inside 198.51.100.0/24 on your list (range match: shown, not scored)."
+    ],
+    "intel_action": null
+   }
+  },
+  {
+   "name": "ignored only",
+   "why": "an ignored match is shown with its reason, not scored",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.22",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.22",
+         "entry": "203.0.113.22",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": true
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": true,
+       "ignore": {
+        "entry": "203.0.113.22/31",
+        "reason": "lab",
+        "expires": ""
+       },
+       "usable": false,
+       "confidence": "low"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "no_indication",
+     "score": 0,
+     "label": "no indication of attack-type activity",
+     "patterns": []
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.22 matches your list (203.0.113.22) but is ignored (lab)."
+    ],
+    "intel_action": null
+   }
+  },
+  {
+   "name": "ignored built-in id",
+   "why": "an ignored built-in match still gives the AI context line",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.20",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:142",
+         "entry": "203.0.113.20",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": true
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": true,
+       "ignore": {
+        "entry": "c261455:142",
+        "reason": "cdn",
+        "expires": ""
+       },
+       "usable": false,
+       "confidence": "low"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "no_indication",
+     "score": 0,
+     "label": "no indication of attack-type activity",
+     "patterns": []
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.20 matches CISA ARTEX (c261455:142) but is ignored (cdn).",
+     "The CISA ARTEX list names infrastructure linked to an AI-driven penetration-testing framework; a contact does not show who operated the activity or whether AI was involved."
+    ],
+    "intel_action": null
+   }
+  },
+  {
+   "name": "approved source with a listed contact",
+   "why": "approval never changes the assessment; its line comes before the intel line",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {
+     "approved_source": {
+      "cidr": "10.10.1.5/32",
+      "purpose": "scanner",
+      "owner": "SecOps",
+      "expires": "",
+      "expired": false
+     },
+     "approved_list_in_use": true
+    },
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "score": 2,
+     "label": "possible contact with a listed address",
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "qualifier": "possible",
+       "name": "possible contact with a listed address",
+       "evidence": [
+        "Allowed contact with 203.0.113.7 (your list 203.0.113.7): 4 flows, 0 blocked."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 4 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened.",
+    "context": [
+     "OUTLIER: nearest baseline similarity 0.500; unusual is not the same as malicious.",
+     "Approved source (scanner, owner SecOps): still scored; an approved source can still be compromised.",
+     "Threat intel: 203.0.113.7 is listed by your list (203.0.113.7); contacted: 4 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ]
+   }
+  },
+  {
+   "name": "no intel",
+   "why": "an anomaly without intel is triaged as in 0.4.1",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "horizontal_sweep",
+      "severity": "high",
+      "text": "S:hsweep",
+      "details": []
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {}
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 5,
+     "label": "suspected horizontal scanning",
+     "patterns": [
+      {
+       "key": "horizontal_scanning"
+      }
+     ]
+    },
+    "context_intel": [],
+    "intel_action": null
+   }
+  },
+  {
+   "name": "empty intel",
+   "why": "intel with no match changes nothing",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "horizontal_sweep",
+      "severity": "high",
+      "text": "S:hsweep",
+      "details": []
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10
+    },
+    "annotations": {},
+    "intel": {
+     "matches": [],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 5,
+     "label": "suspected horizontal scanning",
+     "patterns": [
+      {
+       "key": "horizontal_scanning"
+      }
+     ]
+    },
+    "context_intel": [],
+    "intel_action": null
+   }
+  },
+  {
+   "name": "C2 with rare peer, beacon logged upper-case IPv6",
+   "why": "4.2 table row 'C2 with rare peer alone, beacon destination listed': possible / 3 becomes suspected / 5 when the beacon destination is logged 2001:DB8::7 and listed 2001:db8::7 (canonical before every comparison, spec 3.2.2); matched and attached from the session's edges",
+   "match": {
+    "entries": [
+     {
+      "entry": "2001:db8::7"
+     }
+    ],
+    "aggs": [
+     {
+      "session_id": "s1",
+      "entity": "10.10.1.5",
+      "start": 1796860800,
+      "end": 1796861400,
+      "edges": [
+       [
+        "2001:DB8::7",
+        "443/tcp",
+        13,
+        1,
+        100,
+        100,
+        1796860800,
+        1796860860
+       ]
+      ]
+     }
+    ]
+   },
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "periodic_beacon",
+      "severity": "high",
+      "text": "S:beacon 2001:DB8::7",
+      "details": [
+       "2001:DB8::7"
+      ]
+     },
+     {
+      "pillar": "attack",
+      "kind": "rare_external_peer",
+      "severity": "high",
+      "text": "S:rare 2001:DB8::7",
+      "details": [
+       "2001:DB8::7"
+      ]
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "external_beacon_dsts": [
+      "2001:DB8::7"
+     ]
+    },
+    "annotations": {}
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 5,
+     "label": "suspected command-and-control",
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "qualifier": "suspected",
+       "name": "suspected command-and-control",
+       "evidence": [
+        "S:beacon 2001:DB8::7",
+        "S:rare 2001:DB8::7",
+        "Beacon destination 2001:db8::7 is listed by your list (2001:db8::7): 12 allowed flows in the analysed window."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 2001:db8::7 is listed by your list (2001:db8::7); contacted: 13 flows, 1 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 2001:db8::7 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  },
+  {
+   "name": "exfiltration, upload destination logged IPv4-mapped",
+   "why": "4.2 table row 'exfiltration alone, upload destination listed': possible / 3 becomes suspected / 6 when the upload destination is logged ::ffff:203.0.113.8 and listed 203.0.113.8; 800,000,000 bytes is 763MB",
+   "match": {
+    "entries": [
+     {
+      "entry": "203.0.113.8",
+      "label": "your list (feed)",
+      "key": "feed",
+      "weight": 80
+     }
+    ],
+    "aggs": [
+     {
+      "session_id": "s1",
+      "entity": "10.10.1.5",
+      "start": 1796860800,
+      "end": 1796861400,
+      "edges": [
+       [
+        "::ffff:203.0.113.8",
+        "443/tcp",
+        2,
+        0,
+        800000000,
+        100,
+        1796860800,
+        1796860860
+       ]
+      ]
+     }
+    ]
+   },
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "end": 1796861400,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [
+     {
+      "pillar": "attack",
+      "kind": "large_upload",
+      "severity": "high",
+      "text": "S:upload",
+      "details": []
+     }
+    ],
+    "features": {
+     "flows": 50,
+     "blocked_flows": 5,
+     "distinct_peers": 4,
+     "distinct_services": 2,
+     "host_history_sessions": 10,
+     "upload_dsts": [
+      "::ffff:203.0.113.8"
+     ]
+    },
+    "annotations": {}
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "score": 6,
+     "label": "suspected exfiltration",
+     "patterns": [
+      {
+       "key": "exfiltration",
+       "qualifier": "suspected",
+       "evidence": [
+        "S:upload",
+        "Upload destination 203.0.113.8 is listed by your list (feed) (feed, weight 80): 763MB sent."
+       ]
+      }
+     ]
+    },
+    "context_intel": [
+     "Threat intel: 203.0.113.8 is listed by your list (feed) (feed, weight 80); contacted: 2 flows, 0 blocked. A listing is reputation, not behaviour; listed cloud and VPS addresses are often reassigned."
+    ],
+    "intel_action": "Check what 10.10.1.5 exchanged with 203.0.113.8 (proxy, DNS, EDR) before blocking: a listing alone does not establish what happened."
+   }
+  }
+ ]
+}

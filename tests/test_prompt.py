@@ -1,11 +1,12 @@
 """The LLM prompt (spec §5.9): a snapshot of build_prompt for the F1 probe with F1_approved's
 annotations and one minor run warning. Regenerate after an intended change with
 FORTIPRINT_UPDATE_SNAPSHOTS=1 python3 -m pytest tests/test_prompt.py, then review the diff."""
+import copy
 import json
 import os
 from pathlib import Path
 
-from fortiprint.analyst import CONTEXT, annotate_anomaly, build_prompt
+from fortiprint.analyst import CONTEXT, annotate_anomaly, build_prompt, heuristic_analysis
 from analyst_cases import MAJOR, MINOR, case_cfg, probe_case
 
 SNAPSHOT = Path(__file__).parent / "fixtures" / "prompt_F1.py.txt"
@@ -24,6 +25,17 @@ def test_prompt_snapshot(demo6):
         SNAPSHOT.parent.mkdir(exist_ok=True)
         SNAPSHOT.write_text(prompt)
     assert prompt == SNAPSHOT.read_text()
+
+
+def test_prompt_snapshot_with_empty_intel(demo6):
+    """Threat intel attached with no match (spec 4.5): the prompt is the 0.4.1 snapshot, byte for byte, and the triage is
+    unchanged."""
+    prompt, a = _f1_prompt(demo6.state)
+    before = heuristic_analysis(copy.deepcopy(a))
+    for intel in ({"matches": [], "more": 0}, {"matches": [], "more": 3}):
+        b = {**copy.deepcopy(a), "intel": intel}
+        assert build_prompt(b, "OUTLIER") == SNAPSHOT.read_text(), intel
+        assert heuristic_analysis(b) == before
 
 
 def test_prompt_parts(demo6):

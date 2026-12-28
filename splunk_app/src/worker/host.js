@@ -33,6 +33,8 @@ import {
   parseNpy, encodeBundle, decodeBundle, cleanBaselineInfo, cleanSessionParams, cleanTune, cleanDispositions, trimDispositions, mergeDispositions,
   DISPOSITION_LABELS, DISPOSITION_NOTE_MAX, PERCENTILE_FEATURES, readSessionsFile, isSessionsFile,
 } from "./formats.js";
+// the built-in indicator table (WP6): imported here only, so it is bundled into engine.host.mjs and never into the page
+import { builtinTableInfo } from "../engine/intel_table.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 // Peak dispatch disk of one edge search per million events scanned (sort spill files).
@@ -1267,6 +1269,8 @@ export class EngineHost {
       datasets: Object.fromEntries(Object.entries(this.datasets).map(([k, v]) => [k, v ? v.summary : null])),
       run: this.run ? this.runSummary() : null,
       tune: this.tuneResult,
+      // the built-in indicator table this engine carries ({tag, prefix, digest, incident, tlp, retrieved, indicators, shared}; {error} when damaged)
+      intelTable: builtinTableInfo(),
       busy: this.busy,
       corrupt: this.corrupt, stale: this.stale, baselineChanged,
     };

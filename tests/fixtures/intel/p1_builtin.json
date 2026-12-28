@@ -1,0 +1,9 @@
+{
+  "about": "P1 (spec 3.1): the built-in entries both engines build from their copy of the table (fortiprint/intel/compiled, splunk_app/src/engine/generated). Expected outputs written by hand from the CISA rule 261455 r1 v1 (209 IP indicators, 2 IPv6, 4 shared egress). Addresses are left out on purpose: no listed address is written in a test file.",
+  "cases": [
+    {"name": "ids", "why": "209 frozen ids c261455:87 to :295, two IPv6, all exact", "fn": "ids", "expected": {"count": 209, "first": "c261455:87", "last": "c261455:295", "v6": 2, "kinds": ["exact"]}},
+    {"name": "shared", "why": "the four shared egress indicators, in id order", "fn": "shared", "expected": ["c261455:131", "c261455:138", "c261455:139", "c261455:140"]},
+    {"name": "first entry", "why": "built-in entries are low confidence, unweighted, without description", "fn": "fields", "key": "c261455:87", "expected": {"source": "builtin", "label": "CISA ARTEX", "key": "c261455:87", "v": 4, "kind": "exact", "weight": null, "confidence": "low", "shared": false, "description": null}},
+    {"name": "a shared entry", "why": "c261455:131 is a shared egress address", "fn": "fields", "key": "c261455:131", "expected": {"source": "builtin", "label": "CISA ARTEX", "key": "c261455:131", "v": 4, "kind": "exact", "weight": null, "confidence": "low", "shared": true, "description": null}}
+  ]
+}

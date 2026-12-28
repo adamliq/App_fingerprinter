@@ -1,0 +1,736 @@
+{
+ "about": "P4 (spec 3.2.4): lookup and CSV rows as entries (build_lookup_entries / buildLookupEntries with rows, lookup_name, fetched_at, max_age_days, min_weight, egress and an optional label). Expected outputs written by hand. With `project`, the expected entries list only those fields of each entry, in order.",
+ "cases": [
+  {
+   "name": "weights at minimum 1",
+   "why": "0 and -5 (clamped to 0) are below 1; 250 is clamped to 100; empty, 0.8 and high count as 1 (0.8 and high unreadable)",
+   "rows": [
+    {
+     "ip": "203.0.113.1",
+     "weight": "0"
+    },
+    {
+     "ip": "203.0.113.2",
+     "weight": "1"
+    },
+    {
+     "ip": "203.0.113.3",
+     "weight": "49"
+    },
+    {
+     "ip": "203.0.113.4",
+     "weight": "50"
+    },
+    {
+     "ip": "203.0.113.5",
+     "weight": ""
+    },
+    {
+     "ip": "203.0.113.6",
+     "weight": "0.8"
+    },
+    {
+     "ip": "203.0.113.7",
+     "weight": "high"
+    },
+    {
+     "ip": "203.0.113.8",
+     "weight": "100.0"
+    },
+    {
+     "ip": "203.0.113.9",
+     "weight": "-5"
+    },
+    {
+     "ip": "203.0.113.10",
+     "weight": "250"
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 0,
+   "min_weight": 1,
+   "egress": [],
+   "project": [
+    "entry",
+    "weight"
+   ],
+   "expected": {
+    "entries": [
+     [
+      "203.0.113.2",
+      1
+     ],
+     [
+      "203.0.113.3",
+      49
+     ],
+     [
+      "203.0.113.4",
+      50
+     ],
+     [
+      "203.0.113.5",
+      null
+     ],
+     [
+      "203.0.113.6",
+      null
+     ],
+     [
+      "203.0.113.7",
+      null
+     ],
+     [
+      "203.0.113.8",
+      100
+     ],
+     [
+      "203.0.113.10",
+      100
+     ]
+    ],
+    "rejected": {
+     "low_weight": 2
+    },
+    "weight_unreadable": 2,
+    "time_unreadable": 0,
+    "rows": 10
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "weights at minimum 50",
+   "why": "only 50, 100.0 and 250 (as 100) reach 50; unreadable weights count as 1",
+   "rows": [
+    {
+     "ip": "203.0.113.1",
+     "weight": "0"
+    },
+    {
+     "ip": "203.0.113.2",
+     "weight": "1"
+    },
+    {
+     "ip": "203.0.113.3",
+     "weight": "49"
+    },
+    {
+     "ip": "203.0.113.4",
+     "weight": "50"
+    },
+    {
+     "ip": "203.0.113.5",
+     "weight": ""
+    },
+    {
+     "ip": "203.0.113.6",
+     "weight": "0.8"
+    },
+    {
+     "ip": "203.0.113.7",
+     "weight": "high"
+    },
+    {
+     "ip": "203.0.113.8",
+     "weight": "100.0"
+    },
+    {
+     "ip": "203.0.113.9",
+     "weight": "-5"
+    },
+    {
+     "ip": "203.0.113.10",
+     "weight": "250"
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 0,
+   "min_weight": 50,
+   "egress": [],
+   "project": [
+    "entry",
+    "weight"
+   ],
+   "expected": {
+    "entries": [
+     [
+      "203.0.113.4",
+      50
+     ],
+     [
+      "203.0.113.8",
+      100
+     ],
+     [
+      "203.0.113.10",
+      100
+     ]
+    ],
+    "rejected": {
+     "low_weight": 7
+    },
+    "weight_unreadable": 2,
+    "time_unreadable": 0,
+    "rows": 10
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "a number weight",
+   "why": "a lookup weight is text; a number is unreadable (counts as 1)",
+   "rows": [
+    {
+     "ip": "203.0.113.40",
+     "weight": 50
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 0,
+   "min_weight": 1,
+   "egress": [],
+   "project": [
+    "entry",
+    "weight"
+   ],
+   "expected": {
+    "entries": [
+     [
+      "203.0.113.40",
+      null
+     ]
+    ],
+    "rejected": {},
+    "weight_unreadable": 1,
+    "time_unreadable": 0,
+    "rows": 1
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "age boundary at 30 days",
+   "why": "fetched_at - 30 days = 1794408000: that time is kept, a second (or half a second) older expires; unreadable times pass",
+   "rows": [
+    {
+     "ip": "203.0.113.1",
+     "time": "1794408000"
+    },
+    {
+     "ip": "203.0.113.2",
+     "time": "1794407999"
+    },
+    {
+     "ip": "203.0.113.3",
+     "time": "1794407999.5"
+    },
+    {
+     "ip": "203.0.113.4",
+     "time": "1794408000.000001"
+    },
+    {
+     "ip": "203.0.113.5",
+     "time": ""
+    },
+    {
+     "ip": "203.0.113.6",
+     "time": "yesterday"
+    },
+    {
+     "ip": "203.0.113.7",
+     "time": "-5"
+    },
+    {
+     "ip": "203.0.113.8",
+     "time": "1234567890123"
+    },
+    {
+     "ip": "203.0.113.9",
+     "time": " 1 "
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 30,
+   "min_weight": 1,
+   "egress": [],
+   "project": [
+    "entry"
+   ],
+   "expected": {
+    "entries": [
+     [
+      "203.0.113.1"
+     ],
+     [
+      "203.0.113.4"
+     ],
+     [
+      "203.0.113.5"
+     ],
+     [
+      "203.0.113.6"
+     ],
+     [
+      "203.0.113.7"
+     ],
+     [
+      "203.0.113.8"
+     ]
+    ],
+    "rejected": {
+     "expired": 3
+    },
+    "weight_unreadable": 0,
+    "time_unreadable": 3,
+    "rows": 9
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "no age limit",
+   "why": "max_age_days 0 keeps every time; unreadable ones are still counted",
+   "rows": [
+    {
+     "ip": "203.0.113.2",
+     "time": "1794407999"
+    },
+    {
+     "ip": "203.0.113.6",
+     "time": "yesterday"
+    },
+    {
+     "ip": "203.0.113.9",
+     "time": "1"
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 0,
+   "min_weight": 1,
+   "egress": [],
+   "project": [
+    "entry"
+   ],
+   "expected": {
+    "entries": [
+     [
+      "203.0.113.2"
+     ],
+     [
+      "203.0.113.6"
+     ],
+     [
+      "203.0.113.9"
+     ]
+    ],
+    "rejected": {},
+    "weight_unreadable": 0,
+    "time_unreadable": 1,
+    "rows": 3
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "rejection order",
+   "why": "invalid before disabled, disabled before expired, expired before low weight",
+   "rows": [
+    {
+     "ip": "10.0.0.1",
+     "disabled": "1"
+    },
+    {
+     "ip": "203.0.113.30",
+     "disabled": "1",
+     "weight": "0",
+     "time": "1"
+    },
+    {
+     "ip": "203.0.113.31",
+     "weight": "0",
+     "time": "1"
+    },
+    {
+     "ip": "203.0.113.32",
+     "weight": "0"
+    },
+    {
+     "ip": "198.0.0.0/8"
+    },
+    {
+     "ip": "::ffff:203.0.113.1"
+    },
+    {
+     "ip": "2001:db8::1-2001:db8::ffff:ffff:ffff:fffe"
+    },
+    {
+     "ip": "x"
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 30,
+   "min_weight": 1,
+   "egress": [],
+   "project": [
+    "entry"
+   ],
+   "expected": {
+    "entries": [],
+    "rejected": {
+     "invalid": 1,
+     "mapped": 1,
+     "non_global": 1,
+     "too_broad": 1,
+     "too_many_cidrs": 1,
+     "disabled": 1,
+     "expired": 1,
+     "low_weight": 1
+    },
+    "weight_unreadable": 0,
+    "time_unreadable": 0,
+    "rows": 8
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "disabled values",
+   "why": "1 and true in any case and padding disable a row; 0 and yes do not",
+   "rows": [
+    {
+     "ip": "203.0.113.1",
+     "disabled": "1"
+    },
+    {
+     "ip": "203.0.113.2",
+     "disabled": " TRUE "
+    },
+    {
+     "ip": "203.0.113.3",
+     "disabled": "0"
+    },
+    {
+     "ip": "203.0.113.4",
+     "disabled": "yes"
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 0,
+   "min_weight": 1,
+   "egress": [],
+   "project": [
+    "entry"
+   ],
+   "expected": {
+    "entries": [
+     [
+      "203.0.113.3"
+     ],
+     [
+      "203.0.113.4"
+     ]
+    ],
+    "rejected": {
+     "disabled": 2
+    },
+    "weight_unreadable": 0,
+    "time_unreadable": 0,
+    "rows": 4
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "fp_ip first",
+   "why": "the fp_ip column wins over ip when present, even empty; a row that is no object has no address",
+   "rows": [
+    {
+     "fp_ip": "203.0.113.20",
+     "ip": "x"
+    },
+    {
+     "fp_ip": "",
+     "ip": "203.0.113.21"
+    },
+    "not a row",
+    {
+     "other": "203.0.113.22"
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 0,
+   "min_weight": 1,
+   "egress": [],
+   "project": [
+    "entry"
+   ],
+   "expected": {
+    "entries": [
+     [
+      "203.0.113.20"
+     ]
+    ],
+    "rejected": {
+     "invalid": 3
+    },
+    "weight_unreadable": 0,
+    "time_unreadable": 0,
+    "rows": 4
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "duplicates",
+   "why": "the same entry and key twice is a duplicate; another key is not; no key is the lookup name",
+   "rows": [
+    {
+     "ip": "203.0.113.1",
+     "threat_key": "k1"
+    },
+    {
+     "ip": "203.0.113.1",
+     "threat_key": "k1"
+    },
+    {
+     "ip": "203.0.113.1",
+     "threat_key": "k2"
+    },
+    {
+     "ip": "203.0.113.1"
+    },
+    {
+     "ip": "203.0.113.1/32",
+     "threat_key": "k1"
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 0,
+   "min_weight": 1,
+   "egress": [],
+   "project": [
+    "entry",
+    "key"
+   ],
+   "expected": {
+    "entries": [
+     [
+      "203.0.113.1",
+      "k1"
+     ],
+     [
+      "203.0.113.1",
+      "k2"
+     ],
+     [
+      "203.0.113.1",
+      "feed"
+     ]
+    ],
+    "rejected": {
+     "duplicate": 2
+    },
+    "weight_unreadable": 0,
+    "time_unreadable": 0,
+    "rows": 5
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "dash rows and duplicates",
+   "why": ".6-.9 is two /31s; .8-.9 adds nothing (duplicate); .7-.9 adds .7 only",
+   "rows": [
+    {
+     "ip": "203.0.113.6-203.0.113.9",
+     "threat_key": "k"
+    },
+    {
+     "ip": "203.0.113.8-203.0.113.9",
+     "threat_key": "k"
+    },
+    {
+     "ip": "203.0.113.7-203.0.113.9",
+     "threat_key": "k"
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 0,
+   "min_weight": 1,
+   "egress": [],
+   "project": [
+    "entry",
+    "kind"
+   ],
+   "expected": {
+    "entries": [
+     [
+      "203.0.113.6/31",
+      "range"
+     ],
+     [
+      "203.0.113.8/31",
+      "range"
+     ],
+     [
+      "203.0.113.7",
+      "exact"
+     ]
+    ],
+    "rejected": {
+     "duplicate": 1
+    },
+    "weight_unreadable": 0,
+    "time_unreadable": 0,
+    "rows": 3
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "keys and descriptions cleaned",
+   "why": "control, zero-width and bidi characters removed, spaces collapsed; key cut at 128 and description at 256 with an ellipsis; a key left empty is the lookup name",
+   "rows": [
+    {
+     "ip": "203.0.113.1",
+     "threat_key": "  evil\u200b feed\n2 ",
+     "description": "a\u202eb"
+    },
+    {
+     "ip": "203.0.113.2",
+     "threat_key": "\u0001\u0002",
+     "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    {
+     "ip": "203.0.113.3",
+     "threat_key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+     "description": "  "
+    },
+    {
+     "ip": "203.0.113.4",
+     "threat_key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yyyyyyyyyy"
+    }
+   ],
+   "fetched_at": 1797000000,
+   "max_age_days": 0,
+   "min_weight": 1,
+   "egress": [],
+   "expected": {
+    "entries": [
+     {
+      "source": "lookup",
+      "label": "lookup feed",
+      "key": "evil feed 2",
+      "entry": "203.0.113.1",
+      "v": 4,
+      "kind": "exact",
+      "weight": null,
+      "confidence": "normal",
+      "shared": false,
+      "description": "ab"
+     },
+     {
+      "source": "lookup",
+      "label": "lookup feed",
+      "key": "feed",
+      "entry": "203.0.113.2",
+      "v": 4,
+      "kind": "exact",
+      "weight": null,
+      "confidence": "normal",
+      "shared": false,
+      "description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\u2026"
+     },
+     {
+      "source": "lookup",
+      "label": "lookup feed",
+      "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\u2026",
+      "entry": "203.0.113.3",
+      "v": 4,
+      "kind": "exact",
+      "weight": null,
+      "confidence": "normal",
+      "shared": false,
+      "description": null
+     },
+     {
+      "source": "lookup",
+      "label": "lookup feed",
+      "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026",
+      "entry": "203.0.113.4",
+      "v": 4,
+      "kind": "exact",
+      "weight": null,
+      "confidence": "normal",
+      "shared": false,
+      "description": null
+     }
+    ],
+    "rejected": {},
+    "weight_unreadable": 0,
+    "time_unreadable": 0,
+    "rows": 4
+   },
+   "lookup_name": "feed"
+  },
+  {
+   "name": "label and shared egress",
+   "why": "a CLI file's label; an exact entry inside an egress range is shared, a range entry never",
+   "rows": [
+    {
+     "ip": "203.0.113.1",
+     "weight": "70"
+    },
+    {
+     "ip": "203.0.113.6-203.0.113.7"
+    },
+    {
+     "ip": "2001:DB8::1"
+    }
+   ],
+   "label": "intel.csv",
+   "fetched_at": 1797000000,
+   "max_age_days": 0,
+   "min_weight": 1,
+   "egress": [
+    "203.0.113.0/24"
+   ],
+   "expected": {
+    "entries": [
+     {
+      "source": "lookup",
+      "label": "intel.csv",
+      "key": "intel.csv",
+      "entry": "203.0.113.1",
+      "v": 4,
+      "kind": "exact",
+      "weight": 70,
+      "confidence": "normal",
+      "shared": true,
+      "description": null
+     },
+     {
+      "source": "lookup",
+      "label": "intel.csv",
+      "key": "intel.csv",
+      "entry": "203.0.113.6/31",
+      "v": 4,
+      "kind": "range",
+      "weight": null,
+      "confidence": "normal",
+      "shared": false,
+      "description": null
+     },
+     {
+      "source": "lookup",
+      "label": "intel.csv",
+      "key": "intel.csv",
+      "entry": "2001:db8::1",
+      "v": 6,
+      "kind": "exact",
+      "weight": null,
+      "confidence": "normal",
+      "shared": false,
+      "description": null
+     }
+    ],
+    "rejected": {},
+    "weight_unreadable": 0,
+    "time_unreadable": 0,
+    "rows": 3
+   },
+   "lookup_name": "intel.csv"
+  }
+ ]
+}

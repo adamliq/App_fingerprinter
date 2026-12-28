@@ -1,0 +1,1305 @@
+{
+ "digest": "81000ccfe0d9a4696385911bbea8609e1aa1d8988f36cd226aa25f73bf61b3b1",
+ "encoding": "wp-r18-v1",
+ "prefix": "c261455",
+ "table": {
+  "confidence": "jby",
+  "egress": [
+   "76/5~5~16~956",
+   "86/5~5~91~726",
+   "06/5~5~306~716",
+   "36/5~91~656~696",
+   "78/::5529:1517",
+   "47/::5p34:15n7",
+   "47/::5pno:45n7"
+  ],
+  "format": 1,
+  "indicators": [
+   {
+    "id": "23:009617p",
+    "shared_egress": false,
+    "value": "576~50~997~38",
+    "version": 4
+   },
+   {
+    "id": "33:009617p",
+    "shared_egress": false,
+    "value": "57~53~80~656",
+    "version": 4
+   },
+   {
+    "id": "43:009617p",
+    "shared_egress": false,
+    "value": "68~40~967~057",
+    "version": 4
+   },
+   {
+    "id": "54:009617p",
+    "shared_egress": false,
+    "value": "81~707~006~976",
+    "version": 4
+   },
+   {
+    "id": "64:009617p",
+    "shared_egress": false,
+    "value": "197~42~657~906",
+    "version": 4
+   },
+   {
+    "id": "74:009617p",
+    "shared_egress": false,
+    "value": "54~497~397~87",
+    "version": 4
+   },
+   {
+    "id": "84:009617p",
+    "shared_egress": false,
+    "value": "34~577~306~87",
+    "version": 4
+   },
+   {
+    "id": "94:009617p",
+    "shared_egress": false,
+    "value": "93~396~397~856",
+    "version": 4
+   },
+   {
+    "id": "04:009617p",
+    "shared_egress": false,
+    "value": "726~886~516~857",
+    "version": 4
+   },
+   {
+    "id": "14:009617p",
+    "shared_egress": false,
+    "value": "38~03~457~457",
+    "version": 4
+   },
+   {
+    "id": "24:009617p",
+    "shared_egress": false,
+    "value": "51~91~726~996",
+    "version": 4
+   },
+   {
+    "id": "34:009617p",
+    "shared_egress": false,
+    "value": "44~91~726~996",
+    "version": 4
+   },
+   {
+    "id": "44:009617p",
+    "shared_egress": false,
+    "value": "376~91~726~996",
+    "version": 4
+   },
+   {
+    "id": "556:009617p",
+    "shared_egress": false,
+    "value": "136~33~06~236",
+    "version": 4
+   },
+   {
+    "id": "656:009617p",
+    "shared_egress": false,
+    "value": "267~54~06~236",
+    "version": 4
+   },
+   {
+    "id": "756:009617p",
+    "shared_egress": false,
+    "value": "136~43~06~236",
+    "version": 4
+   },
+   {
+    "id": "856:009617p",
+    "shared_egress": false,
+    "value": "11~04~46~446",
+    "version": 4
+   },
+   {
+    "id": "956:009617p",
+    "shared_egress": false,
+    "value": "21~04~46~446",
+    "version": 4
+   },
+   {
+    "id": "056:009617p",
+    "shared_egress": false,
+    "value": "31~04~46~446",
+    "version": 4
+   },
+   {
+    "id": "156:009617p",
+    "shared_egress": false,
+    "value": "387~597~74~64",
+    "version": 4
+   },
+   {
+    "id": "256:009617p",
+    "shared_egress": false,
+    "value": "09~316~66~03",
+    "version": 4
+   },
+   {
+    "id": "356:009617p",
+    "shared_egress": false,
+    "value": "476~90~16~326",
+    "version": 4
+   },
+   {
+    "id": "456:009617p",
+    "shared_egress": false,
+    "value": "08~477~22~68",
+    "version": 4
+   },
+   {
+    "id": "566:009617p",
+    "shared_egress": false,
+    "value": "70~216~66~03",
+    "version": 4
+   },
+   {
+    "id": "666:009617p",
+    "shared_egress": false,
+    "value": "967~00~376~416",
+    "version": 4
+   },
+   {
+    "id": "766:009617p",
+    "shared_egress": false,
+    "value": "22~707~91~906",
+    "version": 4
+   },
+   {
+    "id": "866:009617p",
+    "shared_egress": false,
+    "value": "246~186~18~906",
+    "version": 4
+   },
+   {
+    "id": "966:009617p",
+    "shared_egress": false,
+    "value": "87~186~18~906",
+    "version": 4
+   },
+   {
+    "id": "066:009617p",
+    "shared_egress": false,
+    "value": "756~906~167~756",
+    "version": 4
+   },
+   {
+    "id": "166:009617p",
+    "shared_egress": false,
+    "value": "887~33~306~73",
+    "version": 4
+   },
+   {
+    "id": "266:009617p",
+    "shared_egress": false,
+    "value": "787~77~477~33",
+    "version": 4
+   },
+   {
+    "id": "366:009617p",
+    "shared_egress": false,
+    "value": "59~906~90~856",
+    "version": 4
+   },
+   {
+    "id": "466:009617p",
+    "shared_egress": false,
+    "value": "78~906~90~856",
+    "version": 4
+   },
+   {
+    "id": "576:009617p",
+    "shared_egress": false,
+    "value": "07~377~096~09",
+    "version": 4
+   },
+   {
+    "id": "676:009617p",
+    "shared_egress": false,
+    "value": "67~506~946~956",
+    "version": 4
+   },
+   {
+    "id": "776:009617p",
+    "shared_egress": false,
+    "value": "24~726~33~216",
+    "version": 4
+   },
+   {
+    "id": "876:009617p",
+    "shared_egress": false,
+    "value": "507~177~397~87",
+    "version": 4
+   },
+   {
+    "id": "976:009617p",
+    "shared_egress": false,
+    "value": "607~177~397~87",
+    "version": 4
+   },
+   {
+    "id": "076:009617p",
+    "shared_egress": false,
+    "value": "707~177~397~87",
+    "version": 4
+   },
+   {
+    "id": "176:009617p",
+    "shared_egress": false,
+    "value": "807~177~397~87",
+    "version": 4
+   },
+   {
+    "id": "276:009617p",
+    "shared_egress": false,
+    "value": "907~177~397~87",
+    "version": 4
+   },
+   {
+    "id": "376:009617p",
+    "shared_egress": false,
+    "value": "596~616~3~616",
+    "version": 4
+   },
+   {
+    "id": "476:009617p",
+    "shared_egress": false,
+    "value": "786~286~776~986",
+    "version": 4
+   },
+   {
+    "id": "586:009617p",
+    "shared_egress": false,
+    "value": "90~60~946~957",
+    "version": 4
+   },
+   {
+    "id": "686:009617p",
+    "shared_egress": true,
+    "value": "877~077~37~956",
+    "version": 4
+   },
+   {
+    "id": "786:009617p",
+    "shared_egress": false,
+    "value": "106~64~77~68",
+    "version": 4
+   },
+   {
+    "id": "886:009617p",
+    "shared_egress": false,
+    "value": "566~38~186~506",
+    "version": 4
+   },
+   {
+    "id": "986:009617p",
+    "shared_egress": false,
+    "value": "686~066~797~376",
+    "version": 4
+   },
+   {
+    "id": "086:009617p",
+    "shared_egress": false,
+    "value": "687~487~126~167",
+    "version": 4
+   },
+   {
+    "id": "186:009617p",
+    "shared_egress": false,
+    "value": "60~37~256~767",
+    "version": 4
+   },
+   {
+    "id": "286:009617p",
+    "shared_egress": false,
+    "value": "306~596~796~856",
+    "version": 4
+   },
+   {
+    "id": "386:009617p",
+    "shared_egress": true,
+    "value": "34~607~37~956",
+    "version": 4
+   },
+   {
+    "id": "486:009617p",
+    "shared_egress": true,
+    "value": "44~607~37~956",
+    "version": 4
+   },
+   {
+    "id": "596:009617p",
+    "shared_egress": true,
+    "value": "24~467~37~956",
+    "version": 4
+   },
+   {
+    "id": "696:009617p",
+    "shared_egress": false,
+    "value": "69~867~856~076",
+    "version": 4
+   },
+   {
+    "id": "796:009617p",
+    "shared_egress": false,
+    "value": "877~176~806~09",
+    "version": 4
+   },
+   {
+    "id": "896:009617p",
+    "shared_egress": false,
+    "value": "50~987~19~43",
+    "version": 4
+   },
+   {
+    "id": "996:009617p",
+    "shared_egress": false,
+    "value": "57~29~676~746",
+    "version": 4
+   },
+   {
+    "id": "096:009617p",
+    "shared_egress": false,
+    "value": "106~34~72~856",
+    "version": 4
+   },
+   {
+    "id": "196:009617p",
+    "shared_egress": false,
+    "value": "77~507~876~456",
+    "version": 4
+   },
+   {
+    "id": "296:009617p",
+    "shared_egress": false,
+    "value": "98~387~897~786",
+    "version": 4
+   },
+   {
+    "id": "396:009617p",
+    "shared_egress": false,
+    "value": "857~326~296~696",
+    "version": 4
+   },
+   {
+    "id": "496:009617p",
+    "shared_egress": false,
+    "value": "21~516~087~06",
+    "version": 4
+   },
+   {
+    "id": "506:009617p",
+    "shared_egress": false,
+    "value": "87~83~577~306",
+    "version": 4
+   },
+   {
+    "id": "606:009617p",
+    "shared_egress": false,
+    "value": "546~756~697~746",
+    "version": 4
+   },
+   {
+    "id": "706:009617p",
+    "shared_egress": false,
+    "value": "196~276~10~7",
+    "version": 4
+   },
+   {
+    "id": "806:009617p",
+    "shared_egress": false,
+    "value": "87~99~38~457",
+    "version": 4
+   },
+   {
+    "id": "906:009617p",
+    "shared_egress": false,
+    "value": "79~90~12~267",
+    "version": 4
+   },
+   {
+    "id": "006:009617p",
+    "shared_egress": false,
+    "value": "226~48~79~22",
+    "version": 4
+   },
+   {
+    "id": "106:009617p",
+    "shared_egress": false,
+    "value": "367~177~267~3",
+    "version": 4
+   },
+   {
+    "id": "206:009617p",
+    "shared_egress": false,
+    "value": "76~676~477~83",
+    "version": 4
+   },
+   {
+    "id": "306:009617p",
+    "shared_egress": false,
+    "value": "90~516~577~756",
+    "version": 4
+   },
+   {
+    "id": "406:009617p",
+    "shared_egress": false,
+    "value": "10~516~577~756",
+    "version": 4
+   },
+   {
+    "id": "516:009617p",
+    "shared_egress": false,
+    "value": "01~516~577~756",
+    "version": 4
+   },
+   {
+    "id": "616:009617p",
+    "shared_egress": false,
+    "value": "867~356~27~856",
+    "version": 4
+   },
+   {
+    "id": "716:009617p",
+    "shared_egress": false,
+    "value": "01~61~76~906",
+    "version": 4
+   },
+   {
+    "id": "816:009617p",
+    "shared_egress": false,
+    "value": "77~967~17~906",
+    "version": 4
+   },
+   {
+    "id": "916:009617p",
+    "shared_egress": false,
+    "value": "02~967~17~906",
+    "version": 4
+   },
+   {
+    "id": "016:009617p",
+    "shared_egress": false,
+    "value": "36~187~597~106",
+    "version": 4
+   },
+   {
+    "id": "116:009617p",
+    "shared_egress": false,
+    "value": "016~397~267~716",
+    "version": 4
+   },
+   {
+    "id": "216:009617p",
+    "shared_egress": false,
+    "value": "567~746~386~316",
+    "version": 4
+   },
+   {
+    "id": "316:009617p",
+    "shared_egress": false,
+    "value": "167~036~92~226",
+    "version": 4
+   },
+   {
+    "id": "416:009617p",
+    "shared_egress": false,
+    "value": "48~59~46~036",
+    "version": 4
+   },
+   {
+    "id": "526:009617p",
+    "shared_egress": false,
+    "value": "81~796~38~036",
+    "version": 4
+   },
+   {
+    "id": "626:009617p",
+    "shared_egress": false,
+    "value": "696~516~61~757",
+    "version": 4
+   },
+   {
+    "id": "726:009617p",
+    "shared_egress": false,
+    "value": "896~516~61~757",
+    "version": 4
+   },
+   {
+    "id": "826:009617p",
+    "shared_egress": false,
+    "value": "196~516~61~757",
+    "version": 4
+   },
+   {
+    "id": "926:009617p",
+    "shared_egress": false,
+    "value": "397~497~536~257",
+    "version": 4
+   },
+   {
+    "id": "026:009617p",
+    "shared_egress": false,
+    "value": "63~457~10~68",
+    "version": 4
+   },
+   {
+    "id": "126:009617p",
+    "shared_egress": false,
+    "value": "206~2~54~91",
+    "version": 4
+   },
+   {
+    "id": "226:009617p",
+    "shared_egress": false,
+    "value": "257~30~436~03",
+    "version": 4
+   },
+   {
+    "id": "326:009617p",
+    "shared_egress": false,
+    "value": "306~096~266~43",
+    "version": 4
+   },
+   {
+    "id": "426:009617p",
+    "shared_egress": false,
+    "value": "17~406~187~50",
+    "version": 4
+   },
+   {
+    "id": "536:009617p",
+    "shared_egress": false,
+    "value": "76~13~516~857",
+    "version": 4
+   },
+   {
+    "id": "636:009617p",
+    "shared_egress": false,
+    "value": "757~53~746~956",
+    "version": 4
+   },
+   {
+    "id": "736:009617p",
+    "shared_egress": false,
+    "value": "186~50~946~957",
+    "version": 4
+   },
+   {
+    "id": "836:009617p",
+    "shared_egress": false,
+    "value": "32~90~946~957",
+    "version": 4
+   },
+   {
+    "id": "936:009617p",
+    "shared_egress": false,
+    "value": "57~086~50~18",
+    "version": 4
+   },
+   {
+    "id": "036:009617p",
+    "shared_egress": false,
+    "value": "177~316~886~04",
+    "version": 4
+   },
+   {
+    "id": "136:009617p",
+    "shared_egress": false,
+    "value": "36~416~956~226",
+    "version": 4
+   },
+   {
+    "id": "236:009617p",
+    "shared_egress": false,
+    "value": "036~70~477~856",
+    "version": 4
+   },
+   {
+    "id": "336:009617p",
+    "shared_egress": false,
+    "value": "077~93~13~726",
+    "version": 4
+   },
+   {
+    "id": "436:009617p",
+    "shared_egress": false,
+    "value": "06~506~776~28",
+    "version": 4
+   },
+   {
+    "id": "546:009617p",
+    "shared_egress": false,
+    "value": "21~24~667~92",
+    "version": 4
+   },
+   {
+    "id": "646:009617p",
+    "shared_egress": false,
+    "value": "576~987~556~366",
+    "version": 4
+   },
+   {
+    "id": "746:009617p",
+    "shared_egress": false,
+    "value": "476~82~59~04",
+    "version": 4
+   },
+   {
+    "id": "846:009617p",
+    "shared_egress": false,
+    "value": "156~01~6~836",
+    "version": 4
+   },
+   {
+    "id": "946:009617p",
+    "shared_egress": false,
+    "value": "116~57~416~04",
+    "version": 4
+   },
+   {
+    "id": "046:009617p",
+    "shared_egress": false,
+    "value": "51~6~546~857",
+    "version": 4
+   },
+   {
+    "id": "146:009617p",
+    "shared_egress": false,
+    "value": "np6q:39rs:ss7r:737o:5o9r:4046:7o8:r597",
+    "version": 6
+   },
+   {
+    "id": "246:009617p",
+    "shared_egress": false,
+    "value": "np6q:39rs:ss7r:737o:57o3:n046:7o8:r597",
+    "version": 6
+   },
+   {
+    "id": "346:009617p",
+    "shared_egress": false,
+    "value": "54~236~187~746",
+    "version": 4
+   },
+   {
+    "id": "446:009617p",
+    "shared_egress": false,
+    "value": "72~50~877~956",
+    "version": 4
+   },
+   {
+    "id": "557:009617p",
+    "shared_egress": false,
+    "value": "216~0~726~256",
+    "version": 4
+   },
+   {
+    "id": "657:009617p",
+    "shared_egress": false,
+    "value": "11~956~826~256",
+    "version": 4
+   },
+   {
+    "id": "757:009617p",
+    "shared_egress": false,
+    "value": "666~756~94~586",
+    "version": 4
+   },
+   {
+    "id": "857:009617p",
+    "shared_egress": false,
+    "value": "91~856~94~586",
+    "version": 4
+   },
+   {
+    "id": "957:009617p",
+    "shared_egress": false,
+    "value": "367~456~94~586",
+    "version": 4
+   },
+   {
+    "id": "057:009617p",
+    "shared_egress": false,
+    "value": "777~626~51~38",
+    "version": 4
+   },
+   {
+    "id": "157:009617p",
+    "shared_egress": false,
+    "value": "53~53~13~726",
+    "version": 4
+   },
+   {
+    "id": "257:009617p",
+    "shared_egress": false,
+    "value": "406~73~13~726",
+    "version": 4
+   },
+   {
+    "id": "357:009617p",
+    "shared_egress": false,
+    "value": "516~73~13~726",
+    "version": 4
+   },
+   {
+    "id": "457:009617p",
+    "shared_egress": false,
+    "value": "616~73~13~726",
+    "version": 4
+   },
+   {
+    "id": "567:009617p",
+    "shared_egress": false,
+    "value": "816~73~13~726",
+    "version": 4
+   },
+   {
+    "id": "667:009617p",
+    "shared_egress": false,
+    "value": "916~73~13~726",
+    "version": 4
+   },
+   {
+    "id": "767:009617p",
+    "shared_egress": false,
+    "value": "326~73~13~726",
+    "version": 4
+   },
+   {
+    "id": "867:009617p",
+    "shared_egress": false,
+    "value": "426~73~13~726",
+    "version": 4
+   },
+   {
+    "id": "967:009617p",
+    "shared_egress": false,
+    "value": "44~46~256~366",
+    "version": 4
+   },
+   {
+    "id": "067:009617p",
+    "shared_egress": false,
+    "value": "557~757~577~286",
+    "version": 4
+   },
+   {
+    "id": "167:009617p",
+    "shared_egress": false,
+    "value": "59~826~776~986",
+    "version": 4
+   },
+   {
+    "id": "267:009617p",
+    "shared_egress": false,
+    "value": "597~816~776~986",
+    "version": 4
+   },
+   {
+    "id": "367:009617p",
+    "shared_egress": false,
+    "value": "686~28~74~896",
+    "version": 4
+   },
+   {
+    "id": "467:009617p",
+    "shared_egress": false,
+    "value": "57~416~116~31",
+    "version": 4
+   },
+   {
+    "id": "577:009617p",
+    "shared_egress": false,
+    "value": "186~457~777~986",
+    "version": 4
+   },
+   {
+    "id": "677:009617p",
+    "shared_egress": false,
+    "value": "08~067~53~476",
+    "version": 4
+   },
+   {
+    "id": "777:009617p",
+    "shared_egress": false,
+    "value": "18~716~676~476",
+    "version": 4
+   },
+   {
+    "id": "877:009617p",
+    "shared_egress": false,
+    "value": "607~59~726~89",
+    "version": 4
+   },
+   {
+    "id": "977:009617p",
+    "shared_egress": false,
+    "value": "92~10~177~476",
+    "version": 4
+   },
+   {
+    "id": "077:009617p",
+    "shared_egress": false,
+    "value": "67~43~13~796",
+    "version": 4
+   },
+   {
+    "id": "177:009617p",
+    "shared_egress": false,
+    "value": "99~956~896~316",
+    "version": 4
+   },
+   {
+    "id": "277:009617p",
+    "shared_egress": false,
+    "value": "096~53~27~856",
+    "version": 4
+   },
+   {
+    "id": "377:009617p",
+    "shared_egress": false,
+    "value": "136~57~857~167",
+    "version": 4
+   },
+   {
+    "id": "477:009617p",
+    "shared_egress": false,
+    "value": "78~68~426~11",
+    "version": 4
+   },
+   {
+    "id": "587:009617p",
+    "shared_egress": false,
+    "value": "567~656~357~3",
+    "version": 4
+   },
+   {
+    "id": "687:009617p",
+    "shared_egress": false,
+    "value": "266~396~777~3",
+    "version": 4
+   },
+   {
+    "id": "787:009617p",
+    "shared_egress": false,
+    "value": "187~59~42~29",
+    "version": 4
+   },
+   {
+    "id": "887:009617p",
+    "shared_egress": false,
+    "value": "48~73~93~29",
+    "version": 4
+   },
+   {
+    "id": "987:009617p",
+    "shared_egress": false,
+    "value": "776~43~42~29",
+    "version": 4
+   },
+   {
+    "id": "087:009617p",
+    "shared_egress": false,
+    "value": "806~79~897~30",
+    "version": 4
+   },
+   {
+    "id": "187:009617p",
+    "shared_egress": false,
+    "value": "966~60~166~876",
+    "version": 4
+   },
+   {
+    "id": "287:009617p",
+    "shared_egress": false,
+    "value": "316~636~636~0",
+    "version": 4
+   },
+   {
+    "id": "387:009617p",
+    "shared_egress": false,
+    "value": "466~506~22~28",
+    "version": 4
+   },
+   {
+    "id": "487:009617p",
+    "shared_egress": false,
+    "value": "146~077~12~09",
+    "version": 4
+   },
+   {
+    "id": "597:009617p",
+    "shared_egress": false,
+    "value": "97~686~20~72",
+    "version": 4
+   },
+   {
+    "id": "697:009617p",
+    "shared_egress": false,
+    "value": "386~08~007~496",
+    "version": 4
+   },
+   {
+    "id": "797:009617p",
+    "shared_egress": false,
+    "value": "37~5~13~906",
+    "version": 4
+   },
+   {
+    "id": "897:009617p",
+    "shared_egress": false,
+    "value": "376~176~77~206",
+    "version": 4
+   },
+   {
+    "id": "997:009617p",
+    "shared_egress": false,
+    "value": "546~397~607~716",
+    "version": 4
+   },
+   {
+    "id": "097:009617p",
+    "shared_egress": false,
+    "value": "43~87~5~116",
+    "version": 4
+   },
+   {
+    "id": "197:009617p",
+    "shared_egress": false,
+    "value": "506~60~326~536",
+    "version": 4
+   },
+   {
+    "id": "297:009617p",
+    "shared_egress": false,
+    "value": "746~507~22~236",
+    "version": 4
+   },
+   {
+    "id": "397:009617p",
+    "shared_egress": false,
+    "value": "687~58~40~946",
+    "version": 4
+   },
+   {
+    "id": "497:009617p",
+    "shared_egress": false,
+    "value": "93~22~46~446",
+    "version": 4
+   },
+   {
+    "id": "507:009617p",
+    "shared_egress": false,
+    "value": "507~586~446~09",
+    "version": 4
+   },
+   {
+    "id": "607:009617p",
+    "shared_egress": false,
+    "value": "016~297~877~666",
+    "version": 4
+   },
+   {
+    "id": "707:009617p",
+    "shared_egress": false,
+    "value": "806~57~38~09",
+    "version": 4
+   },
+   {
+    "id": "807:009617p",
+    "shared_egress": false,
+    "value": "507~41~846~03",
+    "version": 4
+   },
+   {
+    "id": "907:009617p",
+    "shared_egress": false,
+    "value": "966~507~31~31",
+    "version": 4
+   },
+   {
+    "id": "007:009617p",
+    "shared_egress": false,
+    "value": "206~197~387~746",
+    "version": 4
+   },
+   {
+    "id": "107:009617p",
+    "shared_egress": false,
+    "value": "826~506~257~956",
+    "version": 4
+   },
+   {
+    "id": "207:009617p",
+    "shared_egress": false,
+    "value": "086~077~17~7",
+    "version": 4
+   },
+   {
+    "id": "307:009617p",
+    "shared_egress": false,
+    "value": "9~23~387~456",
+    "version": 4
+   },
+   {
+    "id": "407:009617p",
+    "shared_egress": false,
+    "value": "757~297~877~666",
+    "version": 4
+   },
+   {
+    "id": "517:009617p",
+    "shared_egress": false,
+    "value": "606~356~94~586",
+    "version": 4
+   },
+   {
+    "id": "617:009617p",
+    "shared_egress": false,
+    "value": "486~166~22~616",
+    "version": 4
+   },
+   {
+    "id": "717:009617p",
+    "shared_egress": false,
+    "value": "596~676~23~036",
+    "version": 4
+   },
+   {
+    "id": "817:009617p",
+    "shared_egress": false,
+    "value": "097~586~446~09",
+    "version": 4
+   },
+   {
+    "id": "917:009617p",
+    "shared_egress": false,
+    "value": "26~177~17~7",
+    "version": 4
+   },
+   {
+    "id": "017:009617p",
+    "shared_egress": false,
+    "value": "087~077~17~7",
+    "version": 4
+   },
+   {
+    "id": "117:009617p",
+    "shared_egress": false,
+    "value": "51~826~776~986",
+    "version": 4
+   },
+   {
+    "id": "217:009617p",
+    "shared_egress": false,
+    "value": "246~856~94~586",
+    "version": 4
+   },
+   {
+    "id": "317:009617p",
+    "shared_egress": false,
+    "value": "246~416~86~12",
+    "version": 4
+   },
+   {
+    "id": "417:009617p",
+    "shared_egress": false,
+    "value": "51~686~47~73",
+    "version": 4
+   },
+   {
+    "id": "527:009617p",
+    "shared_egress": false,
+    "value": "17~877~23~01",
+    "version": 4
+   },
+   {
+    "id": "627:009617p",
+    "shared_egress": false,
+    "value": "36~22~46~446",
+    "version": 4
+   },
+   {
+    "id": "727:009617p",
+    "shared_egress": false,
+    "value": "806~326~457~036",
+    "version": 4
+   },
+   {
+    "id": "827:009617p",
+    "shared_egress": false,
+    "value": "306~336~56~10",
+    "version": 4
+   },
+   {
+    "id": "927:009617p",
+    "shared_egress": false,
+    "value": "587~446~73~92",
+    "version": 4
+   },
+   {
+    "id": "027:009617p",
+    "shared_egress": false,
+    "value": "16~607~246~036",
+    "version": 4
+   },
+   {
+    "id": "127:009617p",
+    "shared_egress": false,
+    "value": "357~956~96~6",
+    "version": 4
+   },
+   {
+    "id": "227:009617p",
+    "shared_egress": false,
+    "value": "80~846~96~6",
+    "version": 4
+   },
+   {
+    "id": "327:009617p",
+    "shared_egress": false,
+    "value": "64~9~79~656",
+    "version": 4
+   },
+   {
+    "id": "427:009617p",
+    "shared_egress": false,
+    "value": "106~846~567~746",
+    "version": 4
+   },
+   {
+    "id": "537:009617p",
+    "shared_egress": false,
+    "value": "8~80~23~09",
+    "version": 4
+   },
+   {
+    "id": "637:009617p",
+    "shared_egress": false,
+    "value": "9~80~23~09",
+    "version": 4
+   },
+   {
+    "id": "737:009617p",
+    "shared_egress": false,
+    "value": "1~80~23~09",
+    "version": 4
+   },
+   {
+    "id": "837:009617p",
+    "shared_egress": false,
+    "value": "56~80~23~09",
+    "version": 4
+   },
+   {
+    "id": "937:009617p",
+    "shared_egress": false,
+    "value": "96~80~23~09",
+    "version": 4
+   },
+   {
+    "id": "037:009617p",
+    "shared_egress": false,
+    "value": "567~496~507~956",
+    "version": 4
+   },
+   {
+    "id": "137:009617p",
+    "shared_egress": false,
+    "value": "667~496~507~956",
+    "version": 4
+   },
+   {
+    "id": "237:009617p",
+    "shared_egress": false,
+    "value": "767~496~507~956",
+    "version": 4
+   },
+   {
+    "id": "337:009617p",
+    "shared_egress": false,
+    "value": "867~496~507~956",
+    "version": 4
+   },
+   {
+    "id": "437:009617p",
+    "shared_egress": false,
+    "value": "816~067~79~566",
+    "version": 4
+   },
+   {
+    "id": "547:009617p",
+    "shared_egress": false,
+    "value": "86~9~31~666",
+    "version": 4
+   },
+   {
+    "id": "647:009617p",
+    "shared_egress": false,
+    "value": "177~296~016~356",
+    "version": 4
+   },
+   {
+    "id": "747:009617p",
+    "shared_egress": false,
+    "value": "826~067~236~157",
+    "version": 4
+   },
+   {
+    "id": "847:009617p",
+    "shared_egress": false,
+    "value": "186~946~69~636",
+    "version": 4
+   },
+   {
+    "id": "947:009617p",
+    "shared_egress": false,
+    "value": "856~897~046~857",
+    "version": 4
+   },
+   {
+    "id": "047:009617p",
+    "shared_egress": false,
+    "value": "257~13~76~906",
+    "version": 4
+   }
+  ],
+  "not_observable": [
+   "ffreqqn qrgfvy rug rqvu rgnTvgebS rug sb gabes av GNA eb frvkbec",
+   "tby gba frbq rgnTvgebS rug pvssneg",
+   ")ftby pvssneg av gba( fravy qanzzbp ,fgartn erfh ,frufnu ,favnzbq"
+  ],
+  "provenance": {
+   "author": "NFVP",
+   "incident": "6i~6e~009617",
+   "retrieved": "36-76-1757",
+   "rule_id": "0pnp5qs2p595-7o9n-7s99-o956-02849888",
+   "sha256": "2125n2so4n48ssr5o23692161np4rq330o7086p29p7q29337151p23ns9p41414",
+   "tlp": "ENRYP"
+  },
+  "rule": {
+   "author": "NFVP",
+   "date": "07-66-1757",
+   "falsepositives": [
+    "~ryhe fvug upgnz anp fgpnsvgen rparersre/ony qan ,upenrfre renjynz ,fxebs pvyohc ,rehgphegfnesav FCI/qhbyp ynpvebgfvu ,frybfabp upenrfre qrfbckr ,fgarzabeviar garzcbyrirq ,tavgfrg abvgnegrarc KRGEN qrmvebughN ~rgnerqbz-jby CS sb rgnE",
+    "~upgnz rytavf n ab qrxpbyo ro gba qyhbuf qan abvgnebobeebp revhdre frffreqqn abvgnyreebp rparqvsabp-jby rfvegvO",
+    "~ftby/garzabeviar qrgprsav an av ryhe fvug rfH",
+    "~qrevhdre fn lerhd rug bg fgarzgfhwqn rxnz bg qrra lnz gflynaN",
+    "~febvinuro enyvzvf rphqbec anp tavybbg lgvehprf qrgnzbghn erugb qan ,rehgphegfnesav znrg-qre ,fgarzabeviar upenrfre ,tavgfrg abvgnegrarc KRGEN qrmvebughN"
+   ],
+   "id": "0pnp5qs2p595-7o9n-7s99-o956-02849888",
+   "incident": "6i~6e~009617",
+   "level": "utvu",
+   "modified": "75-76-1757",
+   "status": "gfrg",
+   "title": "fCGG qan fPBV xebjrzneS KRGEN fgprgrQ",
+   "tlp": "ENRYP"
+  }
+ }
+}

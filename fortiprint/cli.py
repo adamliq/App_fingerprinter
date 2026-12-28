@@ -4,16 +4,20 @@
   fortiprint baseline  LOG... --state DIR             learn normal behaviour
   fortiprint tune      --state DIR [--apply]          suggest thresholds from the baseline
   fortiprint detect    LOG... --state DIR [--history] hunt outliers + clusters, triage them
+                       [--no-intel] [--intel-csv FILE]... [--intel-max-age-days N]
   fortiprint campaigns --state DIR [--id K0003]       the campaign history detect --history keeps
   fortiprint show      LOG... --state DIR [--src IP]  print fingerprints (debugging)
   fortiprint graph     LOG... --out FILE.cypher       export sessions as Neo4j Cypher
   fortiprint export    LOG... --out FILE.json         export session edge-aggregates (Splunk app format)
   fortiprint patterns  REPORT [--pattern KEY]         the attack-type patterns of a detect --report
   fortiprint catalogue [--markdown]                   what FortiPrint looks for, and what traffic logs cannot show
+  fortiprint intel list                               the built-in threat-intel table (id, address, shared)
+  fortiprint intel show ID                            one built-in indicator (c261455:142)
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import os
@@ -22,7 +26,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NoReturn
@@ -33,6 +37,8 @@ from .campaigns import (analysed_days, basis_of, campaign_clause, campaign_lines
                         link_words, popularity_snapshot, relink_history, routine_only, run_campaigns, run_key)
 from .catalogue import catalogue, markdown as catalogue_markdown, routine_patterns
 from .config import Config, js_text
+from .intel.contacts import contacts_from_flows
+from .intel.match import attach_intel, intel_on, intel_popularity, intel_sources, run_intel
 from .aggregate import SessionAgg
 from .engine import State, build_baseline, detect, to_aggs, tune
 from .version import FORMAT_VERSION, StateFormatError, format_number
@@ -234,14 +240,15 @@ def is_sessions_file(p: str) -> bool:
 
 def _load_aggs(paths: list[str], cfg: Config, run_warnings: list[dict] | None = None,
                cuts: list[Cut] | None = None, refuse: tuple[str, str] | None = None,
-               agg_cuts: list[dict] | None = None) -> list[SessionAgg]:
+               agg_cuts: list[dict] | None = None, flows_out: list | None = None) -> list[SessionAgg]:
     """Raw FortiGate logs, or JSON session aggregates written by `export`
     (or by the Splunk app's export button). Problems with JSON files from another
     version are printed and, when `run_warnings` is given, appended to it.
     `cuts` (when given) gets how each file's sessions were cut: raw logs with `cfg`.
     `agg_cuts` (when given) gets the same for each returned session, in their order.
     With `refuse` (EXPORT_REFUSAL, BASELINE_REFUSAL), a JSON file whose sessions are legacy or
-    were cut with other session settings than `cfg` is an error instead of a warning."""
+    were cut with other session settings than `cfg` is an error instead of a warning.
+    `flows_out` (when given) gets every flow parsed from the raw logs (read once: threat intel contacts, spec 3.4.2)."""
     loaded_cut: list[tuple[SessionAgg, dict]] = []
     raw = []
     cur = session_params(cfg)
@@ -277,7 +284,11 @@ def _load_aggs(paths: list[str], cfg: Config, run_warnings: list[dict] | None = 
             if cuts is not None:
                 cuts.append(Cut(p, dict(cur)))
     if raw:
-        loaded_cut.extend((a, dict(cur)) for a in to_aggs(sessionize(read_flows(raw), cfg), cfg))
+        flows = read_flows(raw)
+        if flows_out is not None:
+            flows = list(flows)
+            flows_out.extend(flows)
+        loaded_cut.extend((a, dict(cur)) for a in to_aggs(sessionize(flows, cfg), cfg))
     loaded_cut.sort(key=lambda ac: (ac[0].start, ac[0].entity))
     if agg_cuts is not None:
         agg_cuts.extend(c for _, c in loaded_cut)
@@ -392,7 +403,10 @@ def cmd_detect(a):
     run_warnings: list[dict] = []
     cuts: list[Cut] = []
     agg_cuts: list[dict] = []
-    aggs = _load_aggs(a.logs, cfg, run_warnings, cuts, agg_cuts=agg_cuts)
+    # threat intel (spec 2.12, 3.2): the lists of this run; matched after detection, never flags
+    prep = _intel_prep(a, cfg)
+    flows: list | None = [] if intel_on(prep) else None
+    aggs = _load_aggs(a.logs, cfg, run_warnings, cuts, agg_cuts=agg_cuts, flows_out=flows)
     # sessions cut otherwise than the baseline's are not learned (as rpc_detect in the browser)
     diffs = list(dict.fromkeys(d for d in (_params_diff(session_params(cfg), c.params) for c in cuts) if d))
     learn = a.learn and not diffs
@@ -401,9 +415,26 @@ def cmd_detect(a):
           f"against {len(state.store)} baseline sessions...")
     # the baseline popularity of the run's external destinations, before detect: learning changes the profiles
     pop = popularity_snapshot(state.profiles, aggs)
+    contacts, files = None, any(is_sessions_file(p) for p in a.logs)
+    if flows is not None and len(flows) > 0:
+        contacts = contacts_from_flows(flows, prep["entries"], cfg)
+    # keyed by canonical address (spec 3.2.2): the profiles keep addresses as logged
+    intel_pop = (intel_popularity(state.profiles, {e.dst for x in aggs for e in x.edges}
+                                  | {v for r in (contacts or {}).get("rows", []) for v in (r["src"], r["dst"])})
+                 if intel_on(prep) else {})
+    have = {m["session_id"] for m in state.store.meta}
     vectors: dict = {}
     # each session's own cut decides whether it is a cap-boundary session, whatever else is loaded with it
     report = detect(aggs, state, learn=learn, cut=agg_cuts, vectors_out=vectors)
+    if intel_on(prep):
+        flagged = {x["session_id"] for x in report["anomalies"]}
+        learned = [x.session_id for x in aggs if learn and x.session_id not in flagged and x.session_id not in have]
+        note = None if contacts is not None else {"reason": "no_flows"}
+        built = run_intel(aggs, report, prep, cfg, contacts=contacts, pop=intel_pop, learned=learned, contacts_note=note)
+        built["intel"]["matched_over"] = {"flows": len(flows or []), "session_files": files}
+        attach_intel(report, built)
+    else:
+        report["intel"] = {"v": 1, "sources": prep["sources"], "status": "off"}
     report = analyse_all(report, a.analyst, a.model, cfg=cfg, run_warnings=run_warnings)
     # campaigns in this run (display only: after the analyses, which never read them)
     run_campaigns(report, aggs, cfg, pop, vectors)
@@ -421,6 +452,7 @@ def cmd_detect(a):
     camps = campaign_lines(report["campaigns"])
     if camps:
         print("\n--- Campaigns in this run ---\n" + "\n".join(camps))
+    print("\n" + "\n".join(_intel_lines(report)))
     if lock is not None:
         with lock:
             _update_history(Path(a.state), report, aggs, state)
@@ -453,9 +485,140 @@ def _anomaly_lines(x: dict) -> list[str]:
     return [f"[{tag}] {x['session_id']}  nn={x['nn_score']}{extra}",
             f"    attack: {aa['label']} (score {aa['score']}/10) | execution: {an['execution']['label']} | evidence: {quality}",
             f"    impact: {an['impact']} | AI involvement: {an['ai_involvement']}",
+            *_intel_line(x),
             *_campaign_line(x),
             *(f"    - [{s['pillar']}] {s['text']}" for s in x["signals"][:4]),
             f"    > {body}"]
+
+
+# ------------------------------------------------------------------ threat intel (spec 2.12)
+INTEL_HIT_LINES = 50
+
+
+def _intel_prep(a, cfg: Config) -> dict:
+    """The run's lists: the built-in one (unless --no-intel or cfg intel_builtin is off), the typed list (cfg
+    intel_list) and each --intel-csv file (label: its file name). A CSV without an ip column is an error (exit 1)."""
+    if a.intel_max_age_days is not None:
+        # for this run only: the state's config (saved by --learn) keeps its own value
+        cfg = replace(cfg, intel_max_age_days=a.intel_max_age_days)
+        errs = [e for e in cfg.validate() if e.startswith("intel_max_age_days ")]
+        if errs:
+            _fail(errs[0].replace("intel_max_age_days", "--intel-max-age-days", 1))
+    lookups = []
+    for path in a.intel_csv or []:
+        try:
+            with open(path, newline="", encoding="utf-8-sig", errors="replace") as fh:
+                reader = csv.DictReader(fh)
+                if "ip" not in (reader.fieldnames or []):
+                    _fail(f"{path}: no ip column (an --intel-csv file needs the columns of a threat-intel lookup: ip, "
+                          "and optionally threat_key, description, weight, time, disabled)")
+                rows = [{k: v for k, v in r.items() if k} for r in reader]
+        except OSError as e:
+            _fail(f"{path}: {e.strerror or e}")
+        lookups.append({"name": Path(path).name, "label": Path(path).name, "rows": rows, "fetched_at": time.time()})
+    builtin = info = None
+    if cfg.intel_builtin and not a.no_intel:
+        from .intel.table import builtin_entries, table_info
+        builtin, info = builtin_entries(), table_info()
+    return intel_sources(cfg, builtin=builtin, builtin_info=info, lookups=lookups)
+
+
+def _intel_ref_text(r: dict) -> str:
+    strength = ", low confidence" if r.get("source") == "builtin" else (
+        f", weight {r['weight']}" if r.get("weight") is not None else "")
+    return f"{r['label']} {r['key']}{strength}"
+
+
+def _not_scored(m: dict) -> str:
+    """Why a match that is shown is not scored, or ""."""
+    if m.get("usable"):
+        return ""
+    if m.get("common"):
+        return "; common, not scored"
+    if m.get("ignored"):
+        return "; ignored, not scored"
+    if any(r["kind"] == "exact" and r["shared"] for r in m.get("refs") or []):
+        return "; shared egress, not scored"
+    return "; range match, not scored"
+
+
+def _intel_line(x: dict) -> list[str]:
+    """'    intel: contacted 203.0.113.9 (CISA ARTEX c261455:142, low confidence; permitted, 12 flows, 4KB received)
+    [+1 more]' for an anomaly with a listed address (its first match)."""
+    intel = x.get("intel") or {}
+    ms = intel.get("matches") or []
+    if not ms:
+        return []
+    m = ms[0]
+    from .analyst import _shown_ref
+    from .fingerprint import _fmt_bytes
+    role = {"contacted": "contacted", "attempted": "attempted", "source": "listed source"}[m["role"]]
+    permitted = m["flows"] > m["blocked"]
+    parts = ["permitted" if permitted else "blocked", plural(m["flows"], "flow")]
+    if m["rcvd"]:
+        parts.append(f"{_fmt_bytes(m['rcvd'])} received")
+    elif permitted:
+        parts.append("nothing received")
+    more = len(ms) - 1 + int(intel.get("more") or 0)
+    return [f"    intel: {role} {m['address']} ({_intel_ref_text(_shown_ref(m))}; {', '.join(parts)}{_not_scored(m)})"
+            + (f" [+{more} more]" if more else "")]
+
+
+def _utc_span(first: float, last: float) -> str:
+    a = datetime.fromtimestamp(first, tz=timezone.utc)
+    b = datetime.fromtimestamp(last, tz=timezone.utc)
+    return f"{a:%Y-%m-%d %H:%M}-{b:%H:%M} UTC" if a.date() == b.date() else f"{a:%Y-%m-%d %H:%M}-{b:%Y-%m-%d %H:%M} UTC"
+
+
+def _source_text(s: dict) -> str:
+    if s["key"] == "builtin":
+        return f"{s['label']} {s['tag']} ({s['entries']}, low confidence)"
+    rej = sum(s["rejected"].values())
+    why = ", ".join(f"{n} {r}" for r, n in s["rejected"].items())
+    if s["key"] == "typed":
+        return f"{s['label']}: {s['entries']}" + (f", {rej} not used ({why})" if rej else "")
+    return f"{s['label']}: {s['entries']} used" + (f", {rej} not used ({why})" if rej else "")
+
+
+def _addresses(n: int) -> str:
+    return f"{n} address" if n == 1 else f"{n} addresses"
+
+
+def _intel_lines(report: dict) -> list[str]:
+    """The Threat intel section of the detect output (spec 2.12)."""
+    intel = report.get("intel") or {}
+    if intel.get("status") == "off" or "counts" not in intel:
+        return ["--- Threat intel: off ---"]
+    out = ["--- Threat intel ---",
+           "Lists: " + "; ".join(_source_text(s) for s in intel["sources"] if s["status"] != "off")]
+    over = intel.get("matched_over") or {}
+    if intel["contacts"]["status"] == "none":
+        out.append("Matched over: analysed sessions only (session files have no flows)")
+    else:
+        out.append(f"Matched over: all {over.get('flows', 0):,} parsed flows"
+                   + ("; sessions from session files: analysed sessions only" if over.get("session_files") else ""))
+    c = intel["counts"]
+    out.append(f"Source IPs with permitted contacts to listed addresses: {c['sources_permitted']} "
+               f"({c['sources_permitted_flagged']} flagged above); attempted only: {c['sources_attempted_only']}; "
+               f"listed source IPs: {c['listed_sources']}; inbound: {_addresses(c['inbound_addresses'])}; "
+               f"common, not counted: {_addresses(c['common_addresses'])}")
+    n = intel["learned_with_listed"]
+    out.append(f"Learned sessions with a listed contact: {n}"
+               + (" (learning is unchanged; review them in the report)" if n else ""))
+    window = {"analysed": "analysed", "range": "whole load", "both": "analysed+whole load"}
+    refs, listed = intel["refs"], intel["listed"]
+    for h in intel["hits"][:INTEL_HIT_LINES]:
+        src, dst = (h["peer"], h["addr"]) if h["dir"] == "out" else (h["addr"], h["peer"])
+        keys = ", ".join(refs[i]["key"] for i in listed.get(h["addr"], []))
+        flags = "".join(f"; {w}" for w, on in (("common", h["common"]), ("ignored", h["ignored"]),
+                                                ("not scored", not h["usable"] and not h["common"] and not h["ignored"]))
+                        if on)
+        out.append(f"  {src} -> {dst}  {h['outcome']}  {h['flows']:,} flows, {h['blocked']:,} blocked  "
+                   f"{_utc_span(h['first'], h['last'])}  {window[h['window']]}  [{keys}{flags}]")
+    rest = len(intel["hits"]) - INTEL_HIT_LINES + intel["hits_more"]
+    if rest > 0:
+        out.append(f"  and {rest:,} more (see --report)")
+    return out
 
 
 def _campaign_line(x: dict) -> list[str]:
@@ -768,6 +931,30 @@ def cmd_catalogue(a):
     return 0
 
 
+def cmd_intel_show(a):
+    """One built-in indicator: id, address, version, shared, and the rule it comes from."""
+    from .intel.table import table, tag
+    t = table()
+    ind = next((i for i in t["indicators"] if i["id"] == a.id), None)
+    if ind is None:
+        _fail(f"unknown indicator {a.id!r}: the built-in ids are {t['indicators'][0]['id']} to {t['indicators'][-1]['id']}")
+    r = t["rule"]
+    print(f"{ind['id']}\t{ind['value']}\tIPv{ind['version']}\t{'shared egress' if ind['shared_egress'] else 'not shared'}")
+    print(f"List: CISA ARTEX ({tag()}), confidence {t['confidence']}: a contact can make a session at most suspected.")
+    print(f"Rule: {r['title']} ({r['id']}), {r['tlp']}, incident {r['incident']}; retrieved {t['provenance']['retrieved']}.")
+    if ind["shared_egress"]:
+        print("A shared egress address: many unrelated users share it; a match on it is shown and never scored.")
+    return 0
+
+
+def cmd_intel_list(a):
+    """The built-in indicator table (CISA rule 261455): one line per indicator, id, address and shared or not shared."""
+    from .intel.table import list_lines
+    for line in list_lines():
+        print(line)
+    return 0
+
+
 def cmd_show(a):
     if a.state:
         if any(getattr(a, k) is not None for k in SESSION_FLAGS):
@@ -851,6 +1038,15 @@ def main(argv=None) -> int:
                    help="keep the flagged sessions in DIR/campaigns.json and link them into campaigns across days "
                         "(fortiprint campaigns lists them); without it, detect writes no campaign history "
                         "(campaigns.json, campaigns.lock)")
+    s.add_argument("--no-intel", action="store_true",
+                   help="turn the built-in threat-intel list (CISA rule 261455) off for this run")
+    s.add_argument("--intel-csv", action="append", metavar="FILE",
+                   help="a CSV of listed addresses with the columns of a threat-intel lookup (ip; optional threat_key, "
+                        "description, weight, time, disabled); repeatable. Matched against every parsed flow; listed "
+                        "addresses are never contacted")
+    s.add_argument("--intel-max-age-days", type=int, metavar="N",
+                   help="leave out --intel-csv rows whose time is more than N days old (default: the state's "
+                        "intel_max_age_days, 0 = no limit)")
     s.set_defaults(func=cmd_detect)
 
     s = sub.add_parser("campaigns", help="the campaign history kept by detect --history")
@@ -889,6 +1085,13 @@ def main(argv=None) -> int:
     s = sub.add_parser("catalogue", help="what FortiPrint looks for, and what traffic logs cannot show")
     s.add_argument("--markdown", action="store_true")
     s.set_defaults(func=cmd_catalogue)
+
+    s = sub.add_parser("intel", help="threat intelligence: the built-in indicator table")
+    isub = s.add_subparsers(dest="intel_cmd", required=True)
+    isub.add_parser("list", help="the built-in table (CISA rule 261455): id, address, shared").set_defaults(func=cmd_intel_list)
+    s2 = isub.add_parser("show", help="one built-in indicator (c261455:142): address, shared, the rule it comes from")
+    s2.add_argument("id")
+    s2.set_defaults(func=cmd_intel_show)
 
     a = p.parse_args(argv)
     return a.func(a) or 0

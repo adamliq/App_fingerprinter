@@ -631,3 +631,37 @@ def test_pattern_matches_approved_identical(tmp_path):
     # the worker keeps the approval on the run's results, only where it holds
     assert sorted(r["entity"] for r in js["run"]["results"] if "approved" in r) == ["10.30.0.1", "10.30.0.3"]
     assert all(r["approved"] is True for r in js["run"]["results"] if "approved" in r)
+
+
+def test_threat_intel_identical(tmp_path):
+    """Threat intel on the demo with the planted contacts and an --intel-csv list (WP7): the CLI's report["intel"], each
+    anomaly's intel and its triage equal the JS engine's (parity_dump.mjs --intel: the worker's run, then the run's intel
+    as the CLI computes it). The list's fetch time and the CLI's matched_over are left out."""
+    import contextlib
+    import io
+    from test_intel import CSV3, PLANTED
+    base, live = generate(tmp_path)
+    planted, csv = tmp_path / "planted.log", tmp_path / "intel.csv"
+    planted.write_text(PLANTED)
+    csv.write_text(CSV3 + "52.96.1.10,feed-d,\n")
+    st, rep = tmp_path / "state", tmp_path / "report.json"
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert cli.main(["baseline", str(base), "--state", str(st)]) == 0
+        assert cli.main(["detect", str(live), str(planted), "--state", str(st), "--report", str(rep),
+                         "--intel-csv", str(csv)]) == 2
+    py = json.loads(rep.read_text())
+    out = tmp_path / "js.json"
+    subprocess.run([NODE, str(ROOT / "splunk_app/tools/parity_dump.mjs"), "--intel", str(out), "--csv", str(csv),
+                    "--baseline", str(base), "--live", str(live), str(planted)], check=True, cwd=ROOT / "splunk_app")
+    js = json.loads(out.read_text())
+
+    def norm(intel):
+        intel = {k: v for k, v in intel.items() if k != "matched_over"}
+        intel["sources"] = [{k: v for k, v in s.items() if k != "at"} for s in intel["sources"]]
+        return intel
+    assert norm(js["intel"]) == norm(py["intel"])
+    assert py["intel"]["counts"]["sources_permitted"] == 6 and py["intel"]["common"]["52.96.1.10"][0] == 50
+    assert set(js["anomalies"]) == {a["session_id"] for a in py["anomalies"]}
+    for a in py["anomalies"]:
+        assert js["anomalies"][a["session_id"]] == {"intel": a.get("intel"), "analysis": a["analysis"]}, a["session_id"]
+    assert sum(1 for a in py["anomalies"] if a.get("intel")) == 5

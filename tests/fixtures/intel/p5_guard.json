@@ -1,0 +1,591 @@
+{
+ "about": "P5 (spec 3.6): the range guard (guard_ranges / guardRanges) over range entries, the run's global canonical addresses ([first address, count] blocks of consecutive addresses) and the addresses an exact entry lists. Expected outputs written by hand: per_max = max(256, wt // 100), a range holding more than per_max is dropped; only > wt * 5 // 100 and only >= 500 drops every kept range; kept as entry texts.",
+ "cases": [
+  {
+   "name": "a range at per_max is kept",
+   "why": "wt 1,000: per_max = max(256, 10) = 256; 256 addresses in the range is not more than per_max",
+   "ranges": [
+    "198.51.0.0/16"
+   ],
+   "addresses": [
+    [
+     "198.51.0.0",
+     256
+    ],
+    [
+     "20.0.0.0",
+     744
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 1000,
+    "per_max": 256,
+    "range_effect": {
+     "only": 256,
+     "limit": 50,
+     "dropped_all": false
+    },
+    "total_dropped": 0,
+    "dropped": [],
+    "kept": [
+     "198.51.0.0/16"
+    ]
+   }
+  },
+  {
+   "name": "a range at per_max + 1 is dropped",
+   "why": "257 > 256",
+   "ranges": [
+    "198.51.0.0/16"
+   ],
+   "addresses": [
+    [
+     "198.51.0.0",
+     257
+    ],
+    [
+     "20.0.0.0",
+     743
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 1000,
+    "per_max": 256,
+    "range_effect": {
+     "only": 0,
+     "limit": 50,
+     "dropped_all": false
+    },
+    "total_dropped": 1,
+    "dropped": [
+     [
+      "198.51.0.0/16",
+      257
+     ]
+    ],
+    "kept": []
+   }
+  },
+  {
+   "name": "257 at wt 25,600",
+   "why": "per_max = 25,600 // 100 = 256: 257 is dropped",
+   "ranges": [
+    "198.51.0.0/16"
+   ],
+   "addresses": [
+    [
+     "198.51.0.0",
+     257
+    ],
+    [
+     "20.0.0.0",
+     25343
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 25600,
+    "per_max": 256,
+    "range_effect": {
+     "only": 0,
+     "limit": 1280,
+     "dropped_all": false
+    },
+    "total_dropped": 1,
+    "dropped": [
+     [
+      "198.51.0.0/16",
+      257
+     ]
+    ],
+    "kept": []
+   }
+  },
+  {
+   "name": "257 at wt 25,700",
+   "why": "per_max = 25,700 // 100 = 257: 257 is kept",
+   "ranges": [
+    "198.51.0.0/16"
+   ],
+   "addresses": [
+    [
+     "198.51.0.0",
+     257
+    ],
+    [
+     "20.0.0.0",
+     25443
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 25700,
+    "per_max": 257,
+    "range_effect": {
+     "only": 257,
+     "limit": 1285,
+     "dropped_all": false
+    },
+    "total_dropped": 0,
+    "dropped": [],
+    "kept": [
+     "198.51.0.0/16"
+    ]
+   }
+  },
+  {
+   "name": "only 500 at wt 9,999",
+   "why": "limit 9,999 * 5 // 100 = 499; 500 > 499 and 500 >= 500: every kept range is dropped, the top ones recorded",
+   "ranges": [
+    "198.52.0.0/16",
+    "198.51.0.0/16"
+   ],
+   "addresses": [
+    [
+     "198.51.0.0",
+     250
+    ],
+    [
+     "198.52.0.0",
+     250
+    ],
+    [
+     "20.0.0.0",
+     9499
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 9999,
+    "per_max": 256,
+    "range_effect": {
+     "only": 500,
+     "limit": 499,
+     "dropped_all": true
+    },
+    "total_dropped": 2,
+    "dropped": [
+     [
+      "198.51.0.0/16",
+      250
+     ],
+     [
+      "198.52.0.0/16",
+      250
+     ]
+    ],
+    "kept": []
+   }
+  },
+  {
+   "name": "only 500 at wt 10,000",
+   "why": "limit 500: 500 is not more than 500, the ranges are kept",
+   "ranges": [
+    "198.51.0.0/16",
+    "198.52.0.0/16"
+   ],
+   "addresses": [
+    [
+     "198.51.0.0",
+     250
+    ],
+    [
+     "198.52.0.0",
+     250
+    ],
+    [
+     "20.0.0.0",
+     9500
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 10000,
+    "per_max": 256,
+    "range_effect": {
+     "only": 500,
+     "limit": 500,
+     "dropped_all": false
+    },
+    "total_dropped": 0,
+    "dropped": [],
+    "kept": [
+     "198.51.0.0/16",
+     "198.52.0.0/16"
+    ]
+   }
+  },
+  {
+   "name": "only 499 at wt 9,999",
+   "why": "499 is not more than the limit 499",
+   "ranges": [
+    "198.51.0.0/16",
+    "198.52.0.0/16"
+   ],
+   "addresses": [
+    [
+     "198.51.0.0",
+     250
+    ],
+    [
+     "198.52.0.0",
+     249
+    ],
+    [
+     "20.0.0.0",
+     9500
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 9999,
+    "per_max": 256,
+    "range_effect": {
+     "only": 499,
+     "limit": 499,
+     "dropped_all": false
+    },
+    "total_dropped": 0,
+    "dropped": [],
+    "kept": [
+     "198.51.0.0/16",
+     "198.52.0.0/16"
+    ]
+   }
+  },
+  {
+   "name": "exact addresses are not range-only",
+   "why": "one of the 500 is listed by an exact entry: only 499, kept",
+   "ranges": [
+    "198.51.0.0/16",
+    "198.52.0.0/16"
+   ],
+   "addresses": [
+    [
+     "198.51.0.0",
+     250
+    ],
+    [
+     "198.52.0.0",
+     250
+    ],
+    [
+     "20.0.0.0",
+     9499
+    ]
+   ],
+   "exact": [
+    "198.51.0.0"
+   ],
+   "expected": {
+    "window_total": 9999,
+    "per_max": 256,
+    "range_effect": {
+     "only": 499,
+     "limit": 499,
+     "dropped_all": false
+    },
+    "total_dropped": 0,
+    "dropped": [],
+    "kept": [
+     "198.51.0.0/16",
+     "198.52.0.0/16"
+    ]
+   }
+  },
+  {
+   "name": "the 16 largest drops are shown",
+   "why": "17 ranges with 257-273 addresses all dropped; the smallest (257) is not shown",
+   "ranges": [
+    "198.1.0.0/16",
+    "198.2.0.0/16",
+    "198.3.0.0/16",
+    "198.4.0.0/16",
+    "198.5.0.0/16",
+    "198.6.0.0/16",
+    "198.7.0.0/16",
+    "198.8.0.0/16",
+    "198.9.0.0/16",
+    "198.10.0.0/16",
+    "198.11.0.0/16",
+    "198.12.0.0/16",
+    "198.13.0.0/16",
+    "198.14.0.0/16",
+    "198.15.0.0/16",
+    "198.16.0.0/16",
+    "198.17.0.0/16"
+   ],
+   "addresses": [
+    [
+     "198.1.0.0",
+     257
+    ],
+    [
+     "198.2.0.0",
+     258
+    ],
+    [
+     "198.3.0.0",
+     259
+    ],
+    [
+     "198.4.0.0",
+     260
+    ],
+    [
+     "198.5.0.0",
+     261
+    ],
+    [
+     "198.6.0.0",
+     262
+    ],
+    [
+     "198.7.0.0",
+     263
+    ],
+    [
+     "198.8.0.0",
+     264
+    ],
+    [
+     "198.9.0.0",
+     265
+    ],
+    [
+     "198.10.0.0",
+     266
+    ],
+    [
+     "198.11.0.0",
+     267
+    ],
+    [
+     "198.12.0.0",
+     268
+    ],
+    [
+     "198.13.0.0",
+     269
+    ],
+    [
+     "198.14.0.0",
+     270
+    ],
+    [
+     "198.15.0.0",
+     271
+    ],
+    [
+     "198.16.0.0",
+     272
+    ],
+    [
+     "198.17.0.0",
+     273
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 4505,
+    "per_max": 256,
+    "range_effect": {
+     "only": 0,
+     "limit": 225,
+     "dropped_all": false
+    },
+    "total_dropped": 17,
+    "dropped": [
+     [
+      "198.17.0.0/16",
+      273
+     ],
+     [
+      "198.16.0.0/16",
+      272
+     ],
+     [
+      "198.15.0.0/16",
+      271
+     ],
+     [
+      "198.14.0.0/16",
+      270
+     ],
+     [
+      "198.13.0.0/16",
+      269
+     ],
+     [
+      "198.12.0.0/16",
+      268
+     ],
+     [
+      "198.11.0.0/16",
+      267
+     ],
+     [
+      "198.10.0.0/16",
+      266
+     ],
+     [
+      "198.9.0.0/16",
+      265
+     ],
+     [
+      "198.8.0.0/16",
+      264
+     ],
+     [
+      "198.7.0.0/16",
+      263
+     ],
+     [
+      "198.6.0.0/16",
+      262
+     ],
+     [
+      "198.5.0.0/16",
+      261
+     ],
+     [
+      "198.4.0.0/16",
+      260
+     ],
+     [
+      "198.3.0.0/16",
+      259
+     ],
+     [
+      "198.2.0.0/16",
+      258
+     ]
+    ],
+    "kept": []
+   }
+  },
+  {
+   "name": "nested ranges",
+   "why": "the /16 holds 300 (dropped), the /24 inside it 200 (kept, 200 range-only addresses)",
+   "ranges": [
+    "198.51.0.0/16",
+    "198.51.100.0/24"
+   ],
+   "addresses": [
+    [
+     "198.51.100.0",
+     200
+    ],
+    [
+     "198.51.0.0",
+     100
+    ],
+    [
+     "20.0.0.0",
+     700
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 1000,
+    "per_max": 256,
+    "range_effect": {
+     "only": 200,
+     "limit": 50,
+     "dropped_all": false
+    },
+    "total_dropped": 1,
+    "dropped": [
+     [
+      "198.51.0.0/16",
+      300
+     ]
+    ],
+    "kept": [
+     "198.51.100.0/24"
+    ]
+   }
+  },
+  {
+   "name": "an IPv6 range",
+   "why": "300 addresses of 2001:db8::/32 > 256: dropped",
+   "ranges": [
+    "2001:db8::/32"
+   ],
+   "addresses": [
+    [
+     "2001:db8::",
+     300
+    ],
+    [
+     "20.0.0.0",
+     700
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 1000,
+    "per_max": 256,
+    "range_effect": {
+     "only": 0,
+     "limit": 50,
+     "dropped_all": false
+    },
+    "total_dropped": 1,
+    "dropped": [
+     [
+      "2001:db8::/32",
+      300
+     ]
+    ],
+    "kept": []
+   }
+  },
+  {
+   "name": "equal counts by entry",
+   "why": "drops are ordered by count descending, then by entry text",
+   "ranges": [
+    "198.53.0.0/16",
+    "198.51.0.0/16"
+   ],
+   "addresses": [
+    [
+     "198.53.0.0",
+     300
+    ],
+    [
+     "198.51.0.0",
+     300
+    ],
+    [
+     "20.0.0.0",
+     400
+    ]
+   ],
+   "exact": [],
+   "expected": {
+    "window_total": 1000,
+    "per_max": 256,
+    "range_effect": {
+     "only": 0,
+     "limit": 50,
+     "dropped_all": false
+    },
+    "total_dropped": 2,
+    "dropped": [
+     [
+      "198.51.0.0/16",
+      300
+     ],
+     [
+      "198.53.0.0/16",
+      300
+     ]
+    ],
+    "kept": []
+   }
+  }
+ ]
+}

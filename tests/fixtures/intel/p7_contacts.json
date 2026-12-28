@@ -1,0 +1,988 @@
+{
+ "about": "P7 (spec 3.4.2): contacts over every parsed flow (contacts_from_flows / contactsFromFlows). flows: [ts, srcip, dstip, dstport, proto, action, sentbyte, rcvdbyte]; gen: n more flows whose src or dst {from: address} counts up from that address; config overrides; hosts a source-IP filter or null. Expected outputs written by hand and partial (only the fields named; row_count and classes count the rows kept, by class).",
+ "cases": [
+  {
+   "name": "grouping and classes",
+   "why": "outbound by (src, dst, service), inbound by (src, dst) with \"2 services\"; classes 0-3 by exact/range and direction; sorted by class, flows desc, src, dst, service (text order: 10.10.1.16 before 10.10.1.5); an external source is not selected; listed to listed is inbound",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    },
+    {
+     "entry": "203.0.113.9"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [
+    [
+     1796860800,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     100,
+     200
+    ],
+    [
+     1796860810,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "deny",
+     0,
+     0
+    ],
+    [
+     1796860820,
+     "10.10.1.5",
+     "203.0.113.7",
+     80,
+     6,
+     "accept",
+     5,
+     6
+    ],
+    [
+     1796860830,
+     "10.10.1.6",
+     "198.51.100.5",
+     443,
+     6,
+     "accept",
+     7,
+     8
+    ],
+    [
+     1796860840,
+     "203.0.113.9",
+     "10.10.1.5",
+     22,
+     6,
+     "accept",
+     9,
+     10
+    ],
+    [
+     1796860850,
+     "203.0.113.9",
+     "10.10.1.5",
+     3389,
+     6,
+     "deny",
+     0,
+     0
+    ],
+    [
+     1796860860,
+     "198.51.100.7",
+     "10.10.1.6",
+     22,
+     6,
+     "accept",
+     11,
+     12
+    ],
+    [
+     1796860870,
+     "8.8.8.8",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     13,
+     14
+    ],
+    [
+     1796860880,
+     "10.10.1.5",
+     "8.8.8.8",
+     443,
+     6,
+     "accept",
+     15,
+     16
+    ],
+    [
+     1796860890,
+     "10.10.1.16",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     17,
+     18
+    ],
+    [
+     1796860900,
+     "203.0.113.9",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     19,
+     20
+    ]
+   ],
+   "expected": {
+    "status": "ok",
+    "reason": null,
+    "truncated": [],
+    "searched": [
+     "198.51.100.0/24",
+     "203.0.113.7",
+     "203.0.113.9"
+    ],
+    "not_searched": {},
+    "scope": {
+     "sources": "internal",
+     "hosts": null
+    },
+    "rows": [
+     {
+      "src": "10.10.1.5",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 1,
+      "sent": 100,
+      "rcvd": 200,
+      "first": 1796860800,
+      "last": 1796860810
+     },
+     {
+      "src": "10.10.1.16",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 1,
+      "blocked": 0,
+      "sent": 17,
+      "rcvd": 18,
+      "first": 1796860890,
+      "last": 1796860890
+     },
+     {
+      "src": "10.10.1.5",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "80/tcp",
+      "flows": 1,
+      "blocked": 0,
+      "sent": 5,
+      "rcvd": 6,
+      "first": 1796860820,
+      "last": 1796860820
+     },
+     {
+      "src": "203.0.113.9",
+      "dst": "10.10.1.5",
+      "dir": "in",
+      "x": 0,
+      "service": "2 services",
+      "flows": 2,
+      "blocked": 1,
+      "sent": 9,
+      "rcvd": 10,
+      "first": 1796860840,
+      "last": 1796860850
+     },
+     {
+      "src": "203.0.113.9",
+      "dst": "203.0.113.7",
+      "dir": "in",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 1,
+      "blocked": 0,
+      "sent": 19,
+      "rcvd": 20,
+      "first": 1796860900,
+      "last": 1796860900
+     },
+     {
+      "src": "10.10.1.6",
+      "dst": "198.51.100.5",
+      "dir": "out",
+      "x": 1,
+      "service": "443/tcp",
+      "flows": 1,
+      "blocked": 0,
+      "sent": 7,
+      "rcvd": 8,
+      "first": 1796860830,
+      "last": 1796860830
+     },
+     {
+      "src": "198.51.100.7",
+      "dst": "10.10.1.6",
+      "dir": "in",
+      "x": 1,
+      "service": "22/tcp",
+      "flows": 1,
+      "blocked": 0,
+      "sent": 11,
+      "rcvd": 12,
+      "first": 1796860860,
+      "last": 1796860860
+     }
+    ]
+   }
+  },
+  {
+   "name": "a source-IP filter",
+   "why": "hosts [10.10.1.5]: outbound only from it, inbound only to it",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    },
+    {
+     "entry": "203.0.113.9"
+    }
+   ],
+   "config": {},
+   "hosts": [
+    "10.10.1.5"
+   ],
+   "flows": [
+    [
+     1796860800,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     100,
+     200
+    ],
+    [
+     1796860810,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "deny",
+     0,
+     0
+    ],
+    [
+     1796860820,
+     "10.10.1.5",
+     "203.0.113.7",
+     80,
+     6,
+     "accept",
+     5,
+     6
+    ],
+    [
+     1796860830,
+     "10.10.1.6",
+     "198.51.100.5",
+     443,
+     6,
+     "accept",
+     7,
+     8
+    ],
+    [
+     1796860840,
+     "203.0.113.9",
+     "10.10.1.5",
+     22,
+     6,
+     "accept",
+     9,
+     10
+    ],
+    [
+     1796860850,
+     "203.0.113.9",
+     "10.10.1.5",
+     3389,
+     6,
+     "deny",
+     0,
+     0
+    ],
+    [
+     1796860860,
+     "198.51.100.7",
+     "10.10.1.6",
+     22,
+     6,
+     "accept",
+     11,
+     12
+    ],
+    [
+     1796860870,
+     "8.8.8.8",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     13,
+     14
+    ],
+    [
+     1796860880,
+     "10.10.1.5",
+     "8.8.8.8",
+     443,
+     6,
+     "accept",
+     15,
+     16
+    ],
+    [
+     1796860890,
+     "10.10.1.16",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     17,
+     18
+    ],
+    [
+     1796860900,
+     "203.0.113.9",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     19,
+     20
+    ]
+   ],
+   "expected": {
+    "status": "ok",
+    "scope": {
+     "sources": "internal",
+     "hosts": [
+      "10.10.1.5"
+     ]
+    },
+    "rows": [
+     {
+      "src": "10.10.1.5",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 1,
+      "sent": 100,
+      "rcvd": 200,
+      "first": 1796860800,
+      "last": 1796860810
+     },
+     {
+      "src": "10.10.1.5",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "80/tcp",
+      "flows": 1,
+      "blocked": 0,
+      "sent": 5,
+      "rcvd": 6,
+      "first": 1796860820,
+      "last": 1796860820
+     },
+     {
+      "src": "203.0.113.9",
+      "dst": "10.10.1.5",
+      "dir": "in",
+      "x": 0,
+      "service": "2 services",
+      "flows": 2,
+      "blocked": 1,
+      "sent": 9,
+      "rcvd": 10,
+      "first": 1796860840,
+      "last": 1796860850
+     }
+    ]
+   }
+  },
+  {
+   "name": "sources all",
+   "why": "with sources all an external source is selected too",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    }
+   ],
+   "config": {
+    "sources": "all"
+   },
+   "hosts": null,
+   "flows": [
+    [
+     1796860800,
+     "8.8.8.8",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     1,
+     2
+    ],
+    [
+     1796860801,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     3,
+     4
+    ]
+   ],
+   "expected": {
+    "status": "ok",
+    "searched": [
+     "203.0.113.7"
+    ],
+    "scope": {
+     "sources": "all",
+     "hosts": null
+    },
+    "rows": [
+     {
+      "src": "10.10.1.5",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 1,
+      "blocked": 0,
+      "sent": 3,
+      "rcvd": 4,
+      "first": 1796860801,
+      "last": 1796860801
+     },
+     {
+      "src": "8.8.8.8",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 1,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 2,
+      "first": 1796860800,
+      "last": 1796860800
+     }
+    ]
+   }
+  },
+  {
+   "name": "a mapped destination",
+   "why": "::ffff:203.0.113.7 is canonicalised and grouped with 203.0.113.7",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [
+    [
+     1796860800,
+     "10.10.1.5",
+     "::ffff:203.0.113.7",
+     443,
+     6,
+     "accept",
+     1,
+     2
+    ],
+    [
+     1796860805,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     3,
+     4
+    ]
+   ],
+   "expected": {
+    "status": "ok",
+    "rows": [
+     {
+      "src": "10.10.1.5",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 4,
+      "rcvd": 6,
+      "first": 1796860800,
+      "last": 1796860805
+     }
+    ]
+   }
+  },
+  {
+   "name": "exact and range on one address",
+   "why": "an address listed exactly and by a range is class 0 (x 0)",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "203.0.113.0/24"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [
+    [
+     1796860800,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     1,
+     2
+    ],
+    [
+     1796860800,
+     "10.10.1.5",
+     "203.0.113.8",
+     443,
+     6,
+     "accept",
+     1,
+     2
+    ]
+   ],
+   "expected": {
+    "status": "ok",
+    "rows": [
+     {
+      "dst": "203.0.113.7",
+      "x": 0
+     },
+     {
+      "dst": "203.0.113.8",
+      "x": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "class 0 with 20,000 rows",
+   "why": "the cap of class 0 is 20,000: all kept",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [],
+   "gen": [
+    {
+     "src": {
+      "from": "10.0.0.0"
+     },
+     "dst": "203.0.113.7",
+     "n": 20000,
+     "port": 443,
+     "proto": 6,
+     "action": "accept",
+     "sent": 1,
+     "rcvd": 1,
+     "ts": 1796860800
+    }
+   ],
+   "expected": {
+    "status": "ok",
+    "reason": null,
+    "truncated": [],
+    "row_count": 20000,
+    "classes": {
+     "0": 20000
+    }
+   }
+  },
+  {
+   "name": "class 0 with 20,001 rows",
+   "why": "the cap of class 0 is 20,000: one more row is cut and the class is truncated",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [],
+   "gen": [
+    {
+     "src": {
+      "from": "10.0.0.0"
+     },
+     "dst": "203.0.113.7",
+     "n": 20001,
+     "port": 443,
+     "proto": 6,
+     "action": "accept",
+     "sent": 1,
+     "rcvd": 1,
+     "ts": 1796860800
+    }
+   ],
+   "expected": {
+    "status": "partial",
+    "reason": "truncated",
+    "truncated": [
+     0
+    ],
+    "row_count": 20000,
+    "classes": {
+     "0": 20000
+    }
+   }
+  },
+  {
+   "name": "class 1 with 5,000 rows",
+   "why": "the cap of class 1 is 5,000: all kept",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [
+    [
+     1796860800,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     1,
+     1
+    ]
+   ],
+   "gen": [
+    {
+     "src": "203.0.113.7",
+     "dst": {
+      "from": "10.1.0.0"
+     },
+     "n": 5000,
+     "port": 443,
+     "proto": 6,
+     "action": "accept",
+     "sent": 1,
+     "rcvd": 1,
+     "ts": 1796860800
+    }
+   ],
+   "expected": {
+    "status": "ok",
+    "reason": null,
+    "truncated": [],
+    "row_count": 5001,
+    "classes": {
+     "0": 1,
+     "1": 5000
+    }
+   }
+  },
+  {
+   "name": "class 1 with 5,001 rows",
+   "why": "the cap of class 1 is 5,000: one more row is cut and the class is truncated",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [
+    [
+     1796860800,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     1,
+     1
+    ]
+   ],
+   "gen": [
+    {
+     "src": "203.0.113.7",
+     "dst": {
+      "from": "10.1.0.0"
+     },
+     "n": 5001,
+     "port": 443,
+     "proto": 6,
+     "action": "accept",
+     "sent": 1,
+     "rcvd": 1,
+     "ts": 1796860800
+    }
+   ],
+   "expected": {
+    "status": "partial",
+    "reason": "truncated",
+    "truncated": [
+     1
+    ],
+    "row_count": 5001,
+    "classes": {
+     "0": 1,
+     "1": 5000
+    }
+   }
+  },
+  {
+   "name": "class 2 with 5,000 rows",
+   "why": "the cap of class 2 is 5,000: all kept",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [
+    [
+     1796860800,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     1,
+     1
+    ]
+   ],
+   "gen": [
+    {
+     "src": {
+      "from": "10.2.0.0"
+     },
+     "dst": "198.51.100.5",
+     "n": 5000,
+     "port": 443,
+     "proto": 6,
+     "action": "accept",
+     "sent": 1,
+     "rcvd": 1,
+     "ts": 1796860800
+    }
+   ],
+   "expected": {
+    "status": "ok",
+    "reason": null,
+    "truncated": [],
+    "row_count": 5001,
+    "classes": {
+     "0": 1,
+     "2": 5000
+    }
+   }
+  },
+  {
+   "name": "class 2 with 5,001 rows",
+   "why": "the cap of class 2 is 5,000: one more row is cut and the class is truncated",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [
+    [
+     1796860800,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     1,
+     1
+    ]
+   ],
+   "gen": [
+    {
+     "src": {
+      "from": "10.2.0.0"
+     },
+     "dst": "198.51.100.5",
+     "n": 5001,
+     "port": 443,
+     "proto": 6,
+     "action": "accept",
+     "sent": 1,
+     "rcvd": 1,
+     "ts": 1796860800
+    }
+   ],
+   "expected": {
+    "status": "partial",
+    "reason": "truncated",
+    "truncated": [
+     2
+    ],
+    "row_count": 5001,
+    "classes": {
+     "0": 1,
+     "2": 5000
+    }
+   }
+  },
+  {
+   "name": "class 3 with 2,000 rows",
+   "why": "the cap of class 3 is 2,000: all kept",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [
+    [
+     1796860800,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     1,
+     1
+    ]
+   ],
+   "gen": [
+    {
+     "src": "198.51.100.7",
+     "dst": {
+      "from": "10.3.0.0"
+     },
+     "n": 2000,
+     "port": 443,
+     "proto": 6,
+     "action": "accept",
+     "sent": 1,
+     "rcvd": 1,
+     "ts": 1796860800
+    }
+   ],
+   "expected": {
+    "status": "ok",
+    "reason": null,
+    "truncated": [],
+    "row_count": 2001,
+    "classes": {
+     "0": 1,
+     "3": 2000
+    }
+   }
+  },
+  {
+   "name": "class 3 with 2,001 rows",
+   "why": "the cap of class 3 is 2,000: one more row is cut and the class is truncated",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    }
+   ],
+   "config": {},
+   "hosts": null,
+   "flows": [
+    [
+     1796860800,
+     "10.10.1.5",
+     "203.0.113.7",
+     443,
+     6,
+     "accept",
+     1,
+     1
+    ]
+   ],
+   "gen": [
+    {
+     "src": "198.51.100.7",
+     "dst": {
+      "from": "10.3.0.0"
+     },
+     "n": 2001,
+     "port": 443,
+     "proto": 6,
+     "action": "accept",
+     "sent": 1,
+     "rcvd": 1,
+     "ts": 1796860800
+    }
+   ],
+   "expected": {
+    "status": "partial",
+    "reason": "truncated",
+    "truncated": [
+     3
+    ],
+    "row_count": 2001,
+    "classes": {
+     "0": 1,
+     "3": 2000
+    }
+   }
+  }
+ ]
+}

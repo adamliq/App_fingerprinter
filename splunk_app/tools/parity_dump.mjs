@@ -22,6 +22,11 @@
 // buildBaseline, tune with apply when asked, loadFiles, detect without learning) and writes {run, pattern_matches}: the
 // run (anomalies, results with their pattern keys, run.patterns) and the JSON run export's pattern_matches (its unflagged
 // sessions with a pattern in the Python report's shape, with the approval recorded at detection).
+//        node tools/parity_dump.mjs --intel <out.json> [--csv <file>]... --baseline <file>... --live <file>...
+// With --intel, runs the worker as --patterns does (without tune or --cfg), then the run's threat intel with the JS engine
+// as the CLI's detect does (spec 2.12, 3.2-3.6): the built-in list, each --csv file as a lookup labelled with its file name,
+// contacts over every parsed flow of the live files, runIntel, attachIntel and each anomaly triaged again; writes
+// {intel, anomalies: {session_id: {intel, analysis}}}.
 //        node tools/parity_dump.mjs --campaigns <cases.json> <out.json>
 // With --campaigns, runs runCampaigns on each case of a campaigns vector file (tests/fixtures/campaigns: config, pop,
 // aggs, anomalies, vectors, and similar_max when the case sets the similarity cap) and writes per case {campaigns,
@@ -33,7 +38,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { ProfileStore, fingerprintAgg, HashingEmbedder, makeConfig, sessionize, aggregate, parseText, NetClassifier,
          edgeTable, edgeSequence, annotateAnomaly, heuristicAnalysis, SYSTEM_PROMPT, CONTEXT, IMPACT_SENTENCE,
-         AI_SENTENCE, validateKeys, cidrEntry, internalNet, buildBaseline, detect, tune, runCampaigns, linkHistory, relinkHistory, runKey, utcDay } from "../src/engine/index.js";
+         AI_SENTENCE, validateKeys, cidrEntry, internalNet, buildBaseline, detect, tune, runCampaigns, linkHistory, relinkHistory, runKey, utcDay, intelSources, contactsFromFlows,
+         runIntel, attachIntel, intelPopularity } from "../src/engine/index.js";
 import { SparseVectorStore } from "../src/vdb/sparse.js";
 
 if (process.argv[2] === "--cap") {
@@ -93,6 +99,50 @@ if (process.argv[2] === "--patterns") {
   const { run } = await host.call("detect", { learn: false });
   const exported = JSON.parse((await host.call("exportRun", { format: "json" })).text);
   writeFileSync(outPath, JSON.stringify({ run, pattern_matches: exported.pattern_matches }));
+  process.exit(0);
+}
+
+if (process.argv[2] === "--intel") {
+  const [outPath, ...rest] = process.argv.slice(3);
+  const opt = { baseline: [], live: [], csv: [] };
+  let cur = null;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === "--csv") opt.csv.push(rest[++i]);
+    else if (a === "--baseline" || a === "--live") cur = a.slice(2);
+    else if (cur) opt[cur].push(a);
+    else throw new Error(`--intel: ${a} is neither --baseline nor --live`);
+  }
+  const { EngineHost } = await import("../src/worker/host.js");
+  const { builtinEntries, builtinTableInfo, egressRanges } = await import("../src/engine/intel_table.js");
+  const file = (p) => { const b = readFileSync(p); return { name: p.split("/").pop(), data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
+  const host = new EngineHost(() => {});
+  await host.call("init", { dbName: "parity-intel" });
+  await host.call("loadFiles", { purpose: "baseline", files: opt.baseline.map(file) });
+  await host.call("buildBaseline", { mode: "replace" });
+  await host.call("loadFiles", { purpose: "live", files: opt.live.map(file) });
+  const { run } = await host.call("detect", { learn: false });
+  const cfg = host.cfg, aggs = host.datasets.live.aggs;
+  // an --intel-csv file: a header line and comma-separated rows without quotes (the test files)
+  const lookups = opt.csv.map((p) => {
+    const [head, ...lines] = readFileSync(p, "utf8").split(/\r?\n/).filter((l) => l !== "");
+    const cols = head.split(",");
+    const name = p.split("/").pop();
+    return { name, label: name, rows: lines.map((l) => { const v = l.split(","); return Object.fromEntries(cols.map((c, i) => [c, v[i] ?? ""])); }),
+             fetched_at: 0 };
+  });
+  const prep = intelSources(cfg, { builtin: builtinEntries(), builtinInfo: builtinTableInfo(), lookups, egress: egressRanges() });
+  const flows = opt.live.flatMap((p) => parseText(readFileSync(p, "utf8")));
+  const contacts = flows.length ? contactsFromFlows(flows, prep.entries, cfg) : null;
+  const addrs = new Set();
+  for (const a of aggs) for (const e of a.edges) addrs.add(e.dst);
+  for (const r of contacts?.rows || []) { addrs.add(r.src); addrs.add(r.dst); }
+  const pop = intelPopularity(host.profiles, addrs); // keyed by canonical address (spec 3.2.2)
+  const report = { anomalies: run.anomalies };
+  attachIntel(report, runIntel(aggs, report, prep, cfg, { contacts, pop, learned: [], contactsNote: contacts ? null : { reason: "no_flows" } }));
+  const anomalies = {};
+  for (const a of report.anomalies) anomalies[a.session_id] = { intel: a.intel ?? null, analysis: heuristicAnalysis(a, cfg) };
+  writeFileSync(outPath, JSON.stringify({ intel: report.intel, anomalies }));
   process.exit(0);
 }
 

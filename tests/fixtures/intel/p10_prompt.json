@@ -1,0 +1,2186 @@
+{
+ "about": "P10 (spec 4.5): the prompt's copy of intel (prompt_intel / promptIntel), the evidence keys of the prompt, the THREAT INTEL notes, the SYSTEM_PROMPT sentences and post_check / postCheck (a)-(d) with an anomaly (null: none). Expected outputs written by hand.",
+ "cases": [
+  {
+   "name": "prompt copy cleaned",
+   "why": "typed and lookup labels and keys keep only A-Z a-z 0-9 space _ . : | / - and at most 64 characters (a quote, a newline and 80 characters); built-in refs as they are; ignore reasons cleaned",
+   "fn": "prompt_intel",
+   "input": {
+    "matches": [
+     {
+      "address": "203.0.113.7",
+      "role": "contacted",
+      "flows": 4,
+      "blocked": 0,
+      "sent": 100,
+      "rcvd": 100,
+      "first": 1796860800,
+      "last": 1796860860,
+      "services": [
+       "443/tcp"
+      ],
+      "refs": [
+       {
+        "source": "builtin",
+        "label": "CISA ARTEX",
+        "key": "c261455:142",
+        "entry": "203.0.113.7",
+        "kind": "exact",
+        "shared": false,
+        "weight": null,
+        "confidence": "low",
+        "ignored": false
+       },
+       {
+        "source": "typed",
+        "label": "your list (feed \"x\")\n",
+        "key": "ab\"c\ndxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "entry": "203.0.113.7",
+        "kind": "exact",
+        "shared": false,
+        "weight": null,
+        "confidence": "normal",
+        "ignored": false
+       },
+       {
+        "source": "lookup",
+        "label": "lookup threat_intel",
+        "key": "a|b/c:d-e_f.g h",
+        "entry": "203.0.113.7",
+        "kind": "exact",
+        "shared": false,
+        "weight": null,
+        "confidence": "normal",
+        "ignored": false
+       }
+      ],
+      "beacon": false,
+      "upload": false,
+      "common": false,
+      "common_sources": null,
+      "ignored": false,
+      "ignore": null,
+      "usable": true,
+      "confidence": "normal"
+     },
+     {
+      "address": "203.0.113.22",
+      "role": "contacted",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 100,
+      "rcvd": 100,
+      "first": 1796860800,
+      "last": 1796860860,
+      "services": [
+       "443/tcp"
+      ],
+      "refs": [
+       {
+        "source": "typed",
+        "label": "your list",
+        "key": "203.0.113.22",
+        "entry": "203.0.113.22",
+        "kind": "exact",
+        "shared": false,
+        "weight": null,
+        "confidence": "normal",
+        "ignored": true
+       }
+      ],
+      "beacon": false,
+      "upload": false,
+      "common": false,
+      "common_sources": null,
+      "ignored": true,
+      "ignore": {
+       "entry": "203.0.113.22/31",
+       "reason": "lab\u202e<script>",
+       "expires": "2027-01-01"
+      },
+      "usable": false,
+      "confidence": "low"
+     }
+    ],
+    "more": 1
+   },
+   "expected": {
+    "matches": [
+     {
+      "address": "203.0.113.7",
+      "role": "contacted",
+      "flows": 4,
+      "blocked": 0,
+      "sent": 100,
+      "rcvd": 100,
+      "first": 1796860800,
+      "last": 1796860860,
+      "services": [
+       "443/tcp"
+      ],
+      "refs": [
+       {
+        "source": "builtin",
+        "label": "CISA ARTEX",
+        "key": "c261455:142",
+        "entry": "203.0.113.7",
+        "kind": "exact",
+        "shared": false,
+        "weight": null,
+        "confidence": "low",
+        "ignored": false
+       },
+       {
+        "source": "typed",
+        "label": "your list feed x",
+        "key": "abcdxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "entry": "203.0.113.7",
+        "kind": "exact",
+        "shared": false,
+        "weight": null,
+        "confidence": "normal",
+        "ignored": false
+       },
+       {
+        "source": "lookup",
+        "label": "lookup threat_intel",
+        "key": "a|b/c:d-e_f.g h",
+        "entry": "203.0.113.7",
+        "kind": "exact",
+        "shared": false,
+        "weight": null,
+        "confidence": "normal",
+        "ignored": false
+       }
+      ],
+      "beacon": false,
+      "upload": false,
+      "common": false,
+      "common_sources": null,
+      "ignored": false,
+      "ignore": null,
+      "usable": true,
+      "confidence": "normal"
+     },
+     {
+      "address": "203.0.113.22",
+      "role": "contacted",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 100,
+      "rcvd": 100,
+      "first": 1796860800,
+      "last": 1796860860,
+      "services": [
+       "443/tcp"
+      ],
+      "refs": [
+       {
+        "source": "typed",
+        "label": "your list",
+        "key": "203.0.113.22",
+        "entry": "203.0.113.22",
+        "kind": "exact",
+        "shared": false,
+        "weight": null,
+        "confidence": "normal",
+        "ignored": true
+       }
+      ],
+      "beacon": false,
+      "upload": false,
+      "common": false,
+      "common_sources": null,
+      "ignored": true,
+      "ignore": {
+       "entry": "203.0.113.22/31",
+       "reason": "labscript",
+       "expires": "2027-01-01"
+      },
+      "usable": false,
+      "confidence": "low"
+     }
+    ],
+    "more": 1
+   }
+  },
+  {
+   "name": "evidence with a match",
+   "why": "intel is the last evidence key, as the prompt copy",
+   "fn": "evidence",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "fingerprint": "fp",
+    "features": {
+     "flows": 50
+    },
+    "edges_in_time_order": [],
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:142",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": false
+        },
+        {
+         "source": "typed",
+         "label": "your list (feed \"x\")\n",
+         "key": "ab\"c\ndxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        },
+        {
+         "source": "lookup",
+         "label": "lookup threat_intel",
+         "key": "a|b/c:d-e_f.g h",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      },
+      {
+       "address": "203.0.113.22",
+       "role": "contacted",
+       "flows": 2,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.22",
+         "entry": "203.0.113.22",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": true
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": true,
+       "ignore": {
+        "entry": "203.0.113.22/31",
+        "reason": "lab\u202e<script>",
+        "expires": "2027-01-01"
+       },
+       "usable": false,
+       "confidence": "low"
+      }
+     ],
+     "more": 1
+    }
+   },
+   "expected": {
+    "keys": [
+     "session_id",
+     "entity",
+     "start",
+     "types",
+     "nn_score",
+     "own_history_score",
+     "cluster",
+     "signals",
+     "fingerprint",
+     "features",
+     "edges_in_time_order",
+     "annotations",
+     "intel"
+    ],
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:142",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": false
+        },
+        {
+         "source": "typed",
+         "label": "your list feed x",
+         "key": "abcdxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        },
+        {
+         "source": "lookup",
+         "label": "lookup threat_intel",
+         "key": "a|b/c:d-e_f.g h",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      },
+      {
+       "address": "203.0.113.22",
+       "role": "contacted",
+       "flows": 2,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.22",
+         "entry": "203.0.113.22",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": true
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": true,
+       "ignore": {
+        "entry": "203.0.113.22/31",
+        "reason": "labscript",
+        "expires": "2027-01-01"
+       },
+       "usable": false,
+       "confidence": "low"
+      }
+     ],
+     "more": 1
+    }
+   }
+  },
+  {
+   "name": "evidence without a match",
+   "why": "no match: no intel key (the 0.4.1 evidence)",
+   "fn": "evidence",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "fingerprint": "fp",
+    "features": {
+     "flows": 50
+    },
+    "edges_in_time_order": [],
+    "annotations": {},
+    "intel": {
+     "matches": [],
+     "more": 4
+    }
+   },
+   "expected": {
+    "keys": [
+     "session_id",
+     "entity",
+     "start",
+     "types",
+     "nn_score",
+     "own_history_score",
+     "cluster",
+     "signals",
+     "fingerprint",
+     "features",
+     "edges_in_time_order",
+     "annotations"
+    ]
+   }
+  },
+  {
+   "name": "notes",
+   "why": "at most 5 lines with the flags of each match, then the rest with the anomaly's unkept matches (6 - 5 + 1)",
+   "fn": "notes",
+   "anomaly": {
+    "session_id": "s1",
+    "entity": "10.10.1.5",
+    "start": 1796860800,
+    "types": [
+     "OUTLIER"
+    ],
+    "nn_score": 0.5,
+    "own_history_score": null,
+    "cluster": null,
+    "signals": [],
+    "fingerprint": "fp",
+    "features": {
+     "flows": 50
+    },
+    "edges_in_time_order": [],
+    "annotations": {},
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.1",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list (feed)",
+         "key": "fe\"ed",
+         "entry": "203.0.113.1",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      },
+      {
+       "address": "203.0.113.2",
+       "role": "contacted",
+       "flows": 3,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.2",
+         "entry": "203.0.113.2",
+         "kind": "exact",
+         "shared": true,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": false,
+       "confidence": "low"
+      },
+      {
+       "address": "203.0.113.3",
+       "role": "contacted",
+       "flows": 3,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:150",
+         "entry": "203.0.113.3",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": true,
+       "common_sources": [
+        50,
+        42
+       ],
+       "ignored": false,
+       "ignore": null,
+       "usable": false,
+       "confidence": "low"
+      },
+      {
+       "address": "203.0.113.4",
+       "role": "attempted",
+       "flows": 2,
+       "blocked": 2,
+       "sent": 100,
+       "rcvd": 0,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.4",
+         "entry": "203.0.113.4",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": true
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": true,
+       "ignore": {
+        "entry": "203.0.113.4",
+        "reason": "lab; \"test\"",
+        "expires": ""
+       },
+       "usable": false,
+       "confidence": "low"
+      },
+      {
+       "address": "198.51.100.5",
+       "role": "contacted",
+       "flows": 2,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 0,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "198.51.100.0/24",
+         "entry": "198.51.100.0/24",
+         "kind": "range",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": false,
+       "confidence": "low"
+      },
+      {
+       "address": "203.0.113.6",
+       "role": "attempted",
+       "flows": 1,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 0,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:151",
+         "entry": "203.0.113.6",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "low"
+      }
+     ],
+     "more": 1
+    }
+   },
+   "expected": [
+    "THREAT INTEL (reputation, not behaviour): 203.0.113.1 contacted (your list feed feed; 4 flows, 0 blocked).",
+    "THREAT INTEL (reputation, not behaviour): 203.0.113.2 contacted (your list 203.0.113.2; 3 flows, 0 blocked); shared egress: do not block.",
+    "THREAT INTEL (reputation, not behaviour): 203.0.113.3 contacted (CISA ARTEX c261455:150, low confidence; 3 flows, 1 blocked); common: used by 50 source IPs.",
+    "THREAT INTEL (reputation, not behaviour): 203.0.113.4 attempted (your list 203.0.113.4; 2 flows, 2 blocked); ignored: lab test.",
+    "THREAT INTEL (reputation, not behaviour): 198.51.100.5 contacted, nothing received (your list 198.51.100.0/24; 2 flows, 0 blocked); range match: not scored.",
+    "THREAT INTEL: and 2 more listed addresses."
+   ]
+  },
+  {
+   "name": "system prompt",
+   "why": "the two intel sentences of 4.5",
+   "fn": "system_prompt",
+   "expected": [
+    "access, authentication abuse, command-and-control and exfiltration are at most possible from firewall metadata. Command-and-control or exfiltration may be suspected when the notes list its beacon or upload destination on a threat-intelligence list; a low-confidence list never makes a session likely. A contact with a listed address (listed_contact) is at most possible and never counts as a second pattern. The overall level",
+    "Never estimate the probability of AI involvement from rate or timing. A threat-intelligence listing is reputation, not behaviour: it does not show who operated the activity or whether AI was involved.\n"
+   ]
+  },
+  {
+   "name": "(a) no usable match: listed_contact dropped",
+   "why": "a shared match only; the other pattern and the level stay",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 5,
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      },
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.2",
+       "role": "contacted",
+       "flows": 3,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.2",
+         "entry": "203.0.113.2",
+         "kind": "exact",
+         "shared": true,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": false,
+       "confidence": "low"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 5,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(a) no intel: listed_contact dropped",
+   "why": "an anomaly without intel has no usable match",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "possible",
+     "label": "l",
+     "score": 2,
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {},
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "label": "l",
+     "score": 2,
+     "patterns": []
+    }
+   }
+  },
+  {
+   "name": "(a) without the anomaly",
+   "why": "as 0.4.1: the pattern is held to its table qualifier, the level is not capped",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "likely",
+     "label": "l",
+     "score": 9,
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "name": "suspected contact with a listed address",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": null,
+   "expected": {
+    "attack_assessment": {
+     "level": "likely",
+     "label": "l",
+     "score": 9,
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(b) lifted C2 may be suspected",
+   "why": "rule 1 lifts C2 for this anomaly (normal): suspected kept; level capped to suspected by rule 3",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "likely",
+     "label": "l",
+     "score": 9,
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "name": "suspected command-and-control",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 6,
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "name": "suspected command-and-control",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(b) C2 without a lift",
+   "why": "no lift: C2 is held to possible; nothing else raised, the level is as answered",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 5,
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "name": "suspected command-and-control",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 5,
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(b) lifted exfiltration above suspected",
+   "why": "likely is above the lifted ceiling: suspected",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 6,
+     "patterns": [
+      {
+       "key": "exfiltration",
+       "name": "likely exfiltration",
+       "qualifier": "likely",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.8",
+       "role": "contacted",
+       "flows": 2,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.8",
+         "entry": "203.0.113.8",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": true,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 6,
+     "patterns": [
+      {
+       "key": "exfiltration",
+       "name": "suspected exfiltration",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(b) an unknown qualifier",
+   "why": "an unknown qualifier becomes the ceiling",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 4,
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "name": "certain command-and-control",
+       "qualifier": "certain",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 4,
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "name": "suspected command-and-control",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(c) low-confidence lift with management",
+   "why": "cap = max(cap_plain 2, min(cap_lifted 3, 2)) = 2: likely becomes suspected, score 6",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "likely",
+     "label": "l",
+     "score": 8,
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "name": "suspected command-and-control",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      },
+      {
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:142",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "low"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 6,
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "name": "suspected command-and-control",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      },
+      {
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(c) normal lift with management",
+   "why": "cap_lifted 3: likely stays",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "likely",
+     "label": "l",
+     "score": 8,
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "name": "suspected command-and-control",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      },
+      {
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 13,
+       "blocked": 1,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": true,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "likely",
+     "label": "l",
+     "score": 8,
+     "patterns": [
+      {
+       "key": "command_and_control",
+       "name": "suspected command-and-control",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      },
+      {
+       "key": "management_service_access",
+       "name": "possible new management-service access",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(c) listed_contact alone",
+   "why": "at most possible, score at most 2",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 5,
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "label": "l",
+     "score": 2,
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(c) listed_contact never counts as a second pattern",
+   "why": "one behavioural pattern (suspected): likely becomes suspected",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "likely",
+     "label": "l",
+     "score": 9,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      },
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 6,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      },
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(c) listed_contact with no_indication",
+   "why": "a level outside possible-likely is not capped; the band clamps the score",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "no_indication",
+     "label": "l",
+     "score": 3,
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "no_indication",
+     "label": "l",
+     "score": 0,
+     "patterns": [
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(c) an unknown pattern key",
+   "why": "unknown keys are left as they are and are not behavioural",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 5,
+     "patterns": [
+      {
+       "key": "made_up",
+       "name": "x",
+       "qualifier": "likely"
+      },
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "label": "l",
+     "score": 2,
+     "patterns": [
+      {
+       "key": "made_up",
+       "name": "x",
+       "qualifier": "likely"
+      },
+      {
+       "key": "listed_contact",
+       "name": "possible contact with a listed address",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(d) score above 10",
+   "why": "clamped to 10, then to the band",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "likely",
+     "label": "l",
+     "score": 11,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      },
+      {
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "likely",
+     "label": "l",
+     "score": 10,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      },
+      {
+       "key": "command_and_control",
+       "name": "possible command-and-control",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(d) score text",
+   "why": "a score that is no number is 0",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "possible",
+     "label": "l",
+     "score": "7",
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "possible horizontal scanning",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": null,
+   "expected": {
+    "attack_assessment": {
+     "level": "possible",
+     "label": "l",
+     "score": 0,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "possible horizontal scanning",
+       "qualifier": "possible",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(d) fractional score",
+   "why": "whole points, rounded toward zero",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 4.7,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": null,
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 4,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(d) negative score",
+   "why": "at least 0",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": -3,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": null,
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 0,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(d) boolean score",
+   "why": "true is no number",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": true,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": null,
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 0,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(d) unknown level",
+   "why": "no band: only 0-10",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "bogus",
+     "label": "l",
+     "score": 7,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": {
+    "intel": {
+     "matches": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 100,
+       "rcvd": 100,
+       "first": 1796860800,
+       "last": 1796860860,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ],
+     "more": 0
+    }
+   },
+   "expected": {
+    "attack_assessment": {
+     "level": "bogus",
+     "label": "l",
+     "score": 7,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "(d) suspected band",
+   "why": "at most 6",
+   "fn": "post_check",
+   "answer": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 9,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   },
+   "anomaly": null,
+   "expected": {
+    "attack_assessment": {
+     "level": "suspected",
+     "label": "l",
+     "score": 6,
+     "patterns": [
+      {
+       "key": "horizontal_scanning",
+       "name": "suspected horizontal scanning",
+       "qualifier": "suspected",
+       "evidence": [
+        "e"
+       ],
+       "validate": "v"
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

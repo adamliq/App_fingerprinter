@@ -15,13 +15,13 @@ claude = ["anthropic"]
 st = ["sentence-transformers"]
 openai = ["openai"]
 milvus = ["pymilvus"]
-dev = ["pytest"]
+dev = ["pytest", "pyyaml"]
 
 [project.scripts]
 fortiprint = "fortiprint.cli:main"
 
 [tool.setuptools]
-packages = ["fortiprint"]
+packages = ["fortiprint", "fortiprint.intel", "fortiprint.intel.compiled"]
 
 [tool.setuptools.package-data]
 fortiprint = ["catalogue.json"]

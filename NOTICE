@@ -1,0 +1,27 @@
+FortiPrint
+==========
+
+Third-party data
+----------------
+
+CISA Sigma rule 261455 r1v1 "Detects ARTEX Framework IOCs and TTPs" (TLP:CLEAR)
+  Author:    CISA (Cybersecurity and Infrastructure Security Agency)
+  Incident:  261455.r1.v1
+  Source:    https://github.com/cisagov/Detection_Rules/blob/develop/Sigma_Rules/2026/ARTEX/CISA_SIGMA_261455_r1v1_ARTEX_TLP_CLEAR
+  sha256:    96969c4fa87c60628847d2c47c1352b588de9ca61674187b0eff39a9bf7a0767 (the rule file)
+  Retrieved: 2026-12-18
+  Vendored:  rules/sigma/cisa/261455/ (the rule file unmodified, and provenance.json)
+
+  Derived data: the built-in indicator table, compiled from the rule's 209 IP indicators (207 IPv4,
+  2 IPv6; ids c261455:87 to c261455:295) by `python -m fortiprint.intel compile`:
+  fortiprint/intel/compiled/c261455.py (the Python package) and
+  splunk_app/src/engine/generated/intel_c261455.json (the Splunk app; stored in a reversible text
+  encoding, wp-r18-v1, whose decoded content is the same table). The Splunk app package carries the
+  table inside appserver/static/pages/engine.host.mjs and this attribution in its
+  THIRD-PARTY-NOTICES.txt ("Third-party data: cisa-261455", from splunk_app/licenses/cisa-261455.txt;
+  splunk_app/tools/check_package.mjs fails a package without it). The listed addresses are matched
+  against traffic and never contacted; nothing is fetched from or sent to them.
+
+  Indicators compiled by CISA from the sources the rule cites (the reference list is kept in the
+  repository copy of the rule). TLP:CLEAR permits disclosure. Used unmodified, with attribution. No
+  endorsement by CISA.

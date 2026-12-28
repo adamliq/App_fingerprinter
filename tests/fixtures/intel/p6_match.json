@@ -1,0 +1,6585 @@
+{
+ "about": "P6 (spec 3.3, 3.3.2, 3.5): matching a run (match_run / matchRun), attaching it (attach_intel / attachIntel) and the guard with matching (run_intel / runIntel). Inputs: entries (an entry's fields; defaults typed, label \"your list\", key = entry, exact or range by the text, normal confidence, not shared), ignore (the stored ignore list), config overrides, pop, flagged and learned session ids, contacts {searched, rows} or null, aggs ({session_id, entity, start, end, edges: [[dst, service, flows, blocked, sent, rcvd, first, last]]}). Expected outputs written by hand and partial: only the fields named are checked, lists in full length. T = 1796860800 is 2026-12-10 00:00 UTC. fn popularity: peer_sources (the stored profiles' {address as logged: [baseline sources]}) and addresses (as logged) give intel_popularity / intelPopularity, compared in full.",
+ "cases": [
+  {
+   "name": "roles, hits and counts",
+   "why": "edges to one address merge (7 flows, 1 blocked: contacted); all-blocked is attempted; a listed entity is a source; hits per (addr, peer, dir)",
+   "fn": "match_run",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "203.0.113.8"
+    },
+    {
+     "entry": "203.0.113.9"
+    }
+   ],
+   "ignore": [],
+   "config": {},
+   "pop": {},
+   "flagged": [
+    "s1"
+   ],
+   "learned": [
+    "s2"
+   ],
+   "contacts": null,
+   "aggs": [
+    {
+     "session_id": "s1",
+     "entity": "10.10.1.5",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       5,
+       1,
+       1000,
+       5000,
+       1796860810,
+       1796861300
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       3,
+       3,
+       0,
+       0,
+       1796860820,
+       1796860830
+      ],
+      [
+       "198.51.100.1",
+       "80/tcp",
+       10,
+       0,
+       10,
+       10,
+       1796860801,
+       1796860802
+      ],
+      [
+       "203.0.113.7",
+       "80/tcp",
+       2,
+       0,
+       100,
+       0,
+       1796861400,
+       1796861400
+      ]
+     ]
+    },
+    {
+     "session_id": "s2",
+     "entity": "203.0.113.9",
+     "start": 1796861800,
+     "end": 1796862400,
+     "edges": [
+      [
+       "10.10.1.5",
+       "22/tcp",
+       4,
+       0,
+       400,
+       800,
+       1796861800,
+       1796861900
+      ],
+      [
+       "10.10.1.6",
+       "22/tcp",
+       2,
+       2,
+       0,
+       0,
+       1796862000,
+       1796862100
+      ]
+     ]
+    }
+   ],
+   "expected": {
+    "sessions": {
+     "s1": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 7,
+       "blocked": 1,
+       "sent": 1100,
+       "rcvd": 5000,
+       "first": 1796860810,
+       "last": 1796861400,
+       "services": [
+        "443/tcp",
+        "80/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.7",
+         "entry": "203.0.113.7",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "beacon": false,
+       "upload": false,
+       "common": false,
+       "common_sources": null,
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      },
+      {
+       "address": "203.0.113.8",
+       "role": "attempted",
+       "flows": 3,
+       "blocked": 3,
+       "sent": 0,
+       "rcvd": 0,
+       "first": 1796860820,
+       "last": 1796860830,
+       "services": [
+        "443/tcp"
+       ],
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.8",
+         "entry": "203.0.113.8",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "usable": true
+      }
+     ],
+     "s2": [
+      {
+       "address": "203.0.113.9",
+       "role": "source",
+       "flows": 6,
+       "blocked": 2,
+       "sent": 400,
+       "rcvd": 800,
+       "first": 1796861800,
+       "last": 1796862400,
+       "services": [
+        "22/tcp"
+       ],
+       "usable": true,
+       "confidence": "normal"
+      }
+     ]
+    },
+    "run": {
+     "refs": [
+      {
+       "source": "typed",
+       "label": "your list",
+       "key": "203.0.113.7",
+       "entry": "203.0.113.7",
+       "kind": "exact",
+       "shared": false,
+       "weight": null,
+       "confidence": "normal",
+       "ignore": null
+      },
+      {
+       "source": "typed",
+       "label": "your list",
+       "key": "203.0.113.8",
+       "entry": "203.0.113.8",
+       "kind": "exact",
+       "shared": false,
+       "weight": null,
+       "confidence": "normal",
+       "ignore": null
+      },
+      {
+       "source": "typed",
+       "label": "your list",
+       "key": "203.0.113.9",
+       "entry": "203.0.113.9",
+       "kind": "exact",
+       "shared": false,
+       "weight": null,
+       "confidence": "normal",
+       "ignore": null
+      }
+     ],
+     "listed": {
+      "203.0.113.7": [
+       0
+      ],
+      "203.0.113.8": [
+       1
+      ],
+      "203.0.113.9": [
+       2
+      ]
+     },
+     "listed_more": 0,
+     "common": {},
+     "hits": [
+      {
+       "addr": "203.0.113.7",
+       "peer": "10.10.1.5",
+       "dir": "out",
+       "outcome": "permitted",
+       "window": "analysed",
+       "flows": 7,
+       "blocked": 1,
+       "sent": 1100,
+       "rcvd": 5000,
+       "first": 1796860810,
+       "last": 1796861400,
+       "sessions": [
+        "s1"
+       ],
+       "usable": true,
+       "common": false,
+       "ignored": false
+      },
+      {
+       "addr": "203.0.113.9",
+       "peer": "10.10.1.5",
+       "dir": "in",
+       "outcome": "permitted",
+       "window": "analysed",
+       "flows": 4,
+       "blocked": 0,
+       "sent": 400,
+       "rcvd": 800,
+       "first": 1796861800,
+       "last": 1796861900,
+       "sessions": [
+        "s2"
+       ]
+      },
+      {
+       "addr": "203.0.113.8",
+       "peer": "10.10.1.5",
+       "dir": "out",
+       "outcome": "attempted",
+       "flows": 3,
+       "blocked": 3
+      },
+      {
+       "addr": "203.0.113.9",
+       "peer": "10.10.1.6",
+       "dir": "in",
+       "outcome": "attempted",
+       "flows": 2,
+       "blocked": 2
+      }
+     ],
+     "hits_more": 0,
+     "counts": {
+      "sources_permitted": 1,
+      "sources_permitted_flagged": 1,
+      "sources_attempted_only": 0,
+      "listed_sources": 1,
+      "inbound_addresses": 1,
+      "common_addresses": 0,
+      "contact_only_sources": 0,
+      "sessions": 2,
+      "anomalies": 1,
+      "not_canonical": 0
+     },
+     "learned_with_listed": 1,
+     "session_counts": [
+      {
+       "session_id": "s1",
+       "entity": "10.10.1.5",
+       "start": 1796860800,
+       "flagged": true,
+       "o": 1,
+       "t": 1,
+       "s": 0,
+       "n": 0
+      },
+      {
+       "session_id": "s2",
+       "entity": "203.0.113.9",
+       "start": 1796861800,
+       "flagged": false,
+       "o": 0,
+       "t": 0,
+       "s": 1,
+       "n": 0
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "shared, ignored and range matches",
+   "why": "an id ignore hits the built-in ref; the /31 ignore applies on its expiry day (s1) and not the day after (s2); shared and range refs never score",
+   "fn": "match_run",
+   "entries": [
+    {
+     "source": "builtin",
+     "label": "CISA ARTEX",
+     "key": "c261455:142",
+     "entry": "203.0.113.20",
+     "confidence": "low"
+    },
+    {
+     "entry": "203.0.113.21",
+     "shared": true
+    },
+    {
+     "entry": "198.51.100.0/24"
+    },
+    {
+     "entry": "203.0.113.22"
+    }
+   ],
+   "ignore": [
+    {
+     "entry": "c261455:142",
+     "reason": "cdn"
+    },
+    {
+     "entry": "203.0.113.22/31",
+     "reason": "lab",
+     "expires": "2026-12-10"
+    }
+   ],
+   "config": {},
+   "pop": {},
+   "flagged": [],
+   "learned": [],
+   "contacts": null,
+   "aggs": [
+    {
+     "session_id": "s1",
+     "entity": "10.10.1.5",
+     "start": 1796860900,
+     "end": 1796861500,
+     "edges": [
+      [
+       "203.0.113.22",
+       "443/tcp",
+       1,
+       0,
+       10,
+       10,
+       1796860900,
+       1796860900
+      ],
+      [
+       "203.0.113.21",
+       "443/tcp",
+       3,
+       0,
+       10,
+       10,
+       1796861000,
+       1796861100
+      ],
+      [
+       "198.51.100.5",
+       "443/tcp",
+       2,
+       0,
+       10,
+       10,
+       1796861200,
+       1796861300
+      ],
+      [
+       "203.0.113.20",
+       "443/tcp",
+       4,
+       0,
+       10,
+       10,
+       1796861400,
+       1796861500
+      ]
+     ]
+    },
+    {
+     "session_id": "s2",
+     "entity": "10.10.1.6",
+     "start": 1796947300,
+     "end": 1796947400,
+     "edges": [
+      [
+       "203.0.113.22",
+       "443/tcp",
+       2,
+       0,
+       10,
+       10,
+       1796947300,
+       1796947400
+      ]
+     ]
+    }
+   ],
+   "expected": {
+    "sessions": {
+     "s1": [
+      {
+       "address": "203.0.113.20",
+       "flows": 4,
+       "refs": [
+        {
+         "source": "builtin",
+         "label": "CISA ARTEX",
+         "key": "c261455:142",
+         "entry": "203.0.113.20",
+         "kind": "exact",
+         "shared": false,
+         "weight": null,
+         "confidence": "low",
+         "ignored": true
+        }
+       ],
+       "ignored": true,
+       "ignore": {
+        "entry": "c261455:142",
+        "reason": "cdn",
+        "expires": ""
+       },
+       "usable": false,
+       "confidence": "low"
+      },
+      {
+       "address": "203.0.113.21",
+       "flows": 3,
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "203.0.113.21",
+         "entry": "203.0.113.21",
+         "kind": "exact",
+         "shared": true,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "ignored": false,
+       "ignore": null,
+       "usable": false,
+       "confidence": "low"
+      },
+      {
+       "address": "198.51.100.5",
+       "flows": 2,
+       "refs": [
+        {
+         "source": "typed",
+         "label": "your list",
+         "key": "198.51.100.0/24",
+         "entry": "198.51.100.0/24",
+         "kind": "range",
+         "shared": false,
+         "weight": null,
+         "confidence": "normal",
+         "ignored": false
+        }
+       ],
+       "ignored": false,
+       "usable": false
+      },
+      {
+       "address": "203.0.113.22",
+       "flows": 1,
+       "ignored": true,
+       "ignore": {
+        "entry": "203.0.113.22/31",
+        "reason": "lab",
+        "expires": "2026-12-10"
+       },
+       "usable": false
+      }
+     ],
+     "s2": [
+      {
+       "address": "203.0.113.22",
+       "ignored": false,
+       "ignore": null,
+       "usable": true,
+       "confidence": "normal"
+      }
+     ]
+    },
+    "run": {
+     "refs": [
+      {
+       "source": "builtin",
+       "label": "CISA ARTEX",
+       "key": "c261455:142",
+       "entry": "203.0.113.20",
+       "kind": "exact",
+       "shared": false,
+       "weight": null,
+       "confidence": "low",
+       "ignore": {
+        "entry": "c261455:142",
+        "reason": "cdn",
+        "expires": ""
+       }
+      },
+      {
+       "source": "typed",
+       "label": "your list",
+       "key": "203.0.113.21",
+       "entry": "203.0.113.21",
+       "kind": "exact",
+       "shared": true,
+       "weight": null,
+       "confidence": "normal",
+       "ignore": null
+      },
+      {
+       "source": "typed",
+       "label": "your list",
+       "key": "198.51.100.0/24",
+       "entry": "198.51.100.0/24",
+       "kind": "range",
+       "shared": false,
+       "weight": null,
+       "confidence": "normal",
+       "ignore": null
+      },
+      {
+       "source": "typed",
+       "label": "your list",
+       "key": "203.0.113.22",
+       "entry": "203.0.113.22",
+       "kind": "exact",
+       "shared": false,
+       "weight": null,
+       "confidence": "normal",
+       "ignore": {
+        "entry": "203.0.113.22/31",
+        "reason": "lab",
+        "expires": "2026-12-10"
+       }
+      }
+     ],
+     "listed": {
+      "198.51.100.5": [
+       2
+      ],
+      "203.0.113.20": [
+       0
+      ],
+      "203.0.113.21": [
+       1
+      ],
+      "203.0.113.22": [
+       3
+      ]
+     },
+     "hits": [
+      {
+       "addr": "203.0.113.22",
+       "peer": "10.10.1.6",
+       "usable": true,
+       "ignored": false
+      },
+      {
+       "addr": "203.0.113.20",
+       "peer": "10.10.1.5",
+       "usable": false,
+       "ignored": true
+      },
+      {
+       "addr": "203.0.113.21",
+       "peer": "10.10.1.5",
+       "usable": false,
+       "ignored": false
+      },
+      {
+       "addr": "198.51.100.5",
+       "peer": "10.10.1.5",
+       "usable": false,
+       "ignored": false
+      },
+      {
+       "addr": "203.0.113.22",
+       "peer": "10.10.1.5",
+       "usable": false,
+       "ignored": true
+      }
+     ],
+     "counts": {
+      "sources_permitted": 1,
+      "sources_permitted_flagged": 0,
+      "sessions": 2,
+      "anomalies": 0
+     },
+     "session_counts": [
+      {
+       "session_id": "s1",
+       "o": 0,
+       "t": 0,
+       "s": 0,
+       "n": 4
+      },
+      {
+       "session_id": "s2",
+       "o": 1,
+       "t": 0,
+       "s": 0,
+       "n": 0
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "IPv6 exact, mapped and non-canonical destinations",
+   "why": "destinations are canonicalised before matching: upper-case IPv6 and an IPv4-mapped address match; a zero-led one is counted not_canonical",
+   "fn": "match_run",
+   "entries": [
+    {
+     "entry": "2001:db8::7"
+    },
+    {
+     "entry": "203.0.113.7"
+    }
+   ],
+   "ignore": [],
+   "config": {},
+   "pop": {},
+   "flagged": [],
+   "learned": [],
+   "contacts": null,
+   "aggs": [
+    {
+     "session_id": "s1",
+     "entity": "10.10.1.5",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "2001:DB8::7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860810
+      ],
+      [
+       "::ffff:203.0.113.7",
+       "443/tcp",
+       3,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860820
+      ],
+      [
+       "203.0.113.07",
+       "443/tcp",
+       9,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860830
+      ]
+     ]
+    }
+   ],
+   "expected": {
+    "sessions": {
+     "s1": [
+      {
+       "address": "203.0.113.7",
+       "flows": 3,
+       "usable": true
+      },
+      {
+       "address": "2001:db8::7",
+       "flows": 2,
+       "usable": true
+      }
+     ]
+    },
+    "run": {
+     "listed": {
+      "203.0.113.7": [
+       1
+      ],
+      "2001:db8::7": [
+       0
+      ]
+     },
+     "hits": [
+      {
+       "addr": "203.0.113.7",
+       "peer": "10.10.1.5",
+       "flows": 3
+      },
+      {
+       "addr": "2001:db8::7",
+       "peer": "10.10.1.5",
+       "flows": 2
+      }
+     ],
+     "counts": {
+      "sources_permitted": 1,
+      "not_canonical": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "popularity 2 and 3, rare_peer_max_sources 1",
+   "why": "common when pop >= max(3, rare_peer_max_sources + 2) = 3: pop 2 never, pop 3 is",
+   "fn": "match_run",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "203.0.113.8"
+    }
+   ],
+   "ignore": [],
+   "config": {
+    "rare_peer_max_sources": 1
+   },
+   "pop": {
+    "203.0.113.7": 2,
+    "203.0.113.8": 3
+   },
+   "flagged": [],
+   "learned": [],
+   "contacts": null,
+   "aggs": [
+    {
+     "session_id": "s1",
+     "entity": "10.10.1.5",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860810
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       3,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860820
+      ]
+     ]
+    }
+   ],
+   "expected": {
+    "sessions": {
+     "s1": [
+      {
+       "address": "203.0.113.7",
+       "common": false,
+       "common_sources": null,
+       "usable": true
+      },
+      {
+       "address": "203.0.113.8",
+       "common": true,
+       "common_sources": [
+        3,
+        1
+       ],
+       "usable": false
+      }
+     ]
+    },
+    "run": {
+     "common": {
+      "203.0.113.8": [
+       3,
+       1
+      ]
+     },
+     "counts": {
+      "common_addresses": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "popularity 2 and 3, rare_peer_max_sources 2",
+   "why": "common when pop >= max(3, rare_peer_max_sources + 2) = 4: pop 2 never, pop 3 is not",
+   "fn": "match_run",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "203.0.113.8"
+    }
+   ],
+   "ignore": [],
+   "config": {
+    "rare_peer_max_sources": 2
+   },
+   "pop": {
+    "203.0.113.7": 2,
+    "203.0.113.8": 3
+   },
+   "flagged": [],
+   "learned": [],
+   "contacts": null,
+   "aggs": [
+    {
+     "session_id": "s1",
+     "entity": "10.10.1.5",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860810
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       3,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860820
+      ]
+     ]
+    }
+   ],
+   "expected": {
+    "sessions": {
+     "s1": [
+      {
+       "address": "203.0.113.8",
+       "common": false,
+       "usable": true
+      },
+      {
+       "address": "203.0.113.7",
+       "common": false,
+       "usable": true
+      }
+     ]
+    },
+    "run": {
+     "common": {},
+     "counts": {
+      "common_addresses": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "use 20 and 21 of 50",
+   "why": "common when used (permitted) by more than max(20, 50 * 2 // 100) = 20 source IPs: .7 by 20 sessions, .8 by 20 sessions and a contact row's source",
+   "fn": "match_run",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "203.0.113.8"
+    }
+   ],
+   "ignore": [],
+   "config": {},
+   "pop": {},
+   "flagged": [],
+   "learned": [],
+   "contacts": {
+    "searched": [
+     "203.0.113.7",
+     "203.0.113.8"
+    ],
+    "rows": [
+     {
+      "src": "10.10.3.1",
+      "dst": "203.0.113.8",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 1,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     }
+    ]
+   },
+   "aggs": [
+    {
+     "session_id": "u01",
+     "entity": "10.10.2.1",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u02",
+     "entity": "10.10.2.2",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u03",
+     "entity": "10.10.2.3",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u04",
+     "entity": "10.10.2.4",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u05",
+     "entity": "10.10.2.5",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u06",
+     "entity": "10.10.2.6",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u07",
+     "entity": "10.10.2.7",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u08",
+     "entity": "10.10.2.8",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u09",
+     "entity": "10.10.2.9",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u10",
+     "entity": "10.10.2.10",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u11",
+     "entity": "10.10.2.11",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u12",
+     "entity": "10.10.2.12",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u13",
+     "entity": "10.10.2.13",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u14",
+     "entity": "10.10.2.14",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u15",
+     "entity": "10.10.2.15",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u16",
+     "entity": "10.10.2.16",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u17",
+     "entity": "10.10.2.17",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u18",
+     "entity": "10.10.2.18",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u19",
+     "entity": "10.10.2.19",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u20",
+     "entity": "10.10.2.20",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u21",
+     "entity": "10.10.2.21",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u22",
+     "entity": "10.10.2.22",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u23",
+     "entity": "10.10.2.23",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u24",
+     "entity": "10.10.2.24",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u25",
+     "entity": "10.10.2.25",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u26",
+     "entity": "10.10.2.26",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u27",
+     "entity": "10.10.2.27",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u28",
+     "entity": "10.10.2.28",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u29",
+     "entity": "10.10.2.29",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u30",
+     "entity": "10.10.2.30",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u31",
+     "entity": "10.10.2.31",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u32",
+     "entity": "10.10.2.32",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u33",
+     "entity": "10.10.2.33",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u34",
+     "entity": "10.10.2.34",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u35",
+     "entity": "10.10.2.35",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u36",
+     "entity": "10.10.2.36",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u37",
+     "entity": "10.10.2.37",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u38",
+     "entity": "10.10.2.38",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u39",
+     "entity": "10.10.2.39",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u40",
+     "entity": "10.10.2.40",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u41",
+     "entity": "10.10.2.41",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u42",
+     "entity": "10.10.2.42",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u43",
+     "entity": "10.10.2.43",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u44",
+     "entity": "10.10.2.44",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u45",
+     "entity": "10.10.2.45",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u46",
+     "entity": "10.10.2.46",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u47",
+     "entity": "10.10.2.47",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u48",
+     "entity": "10.10.2.48",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u49",
+     "entity": "10.10.2.49",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u50",
+     "entity": "10.10.2.50",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    }
+   ],
+   "expected": {
+    "sessions": {
+     "u01": [
+      {
+       "address": "203.0.113.7",
+       "common": false,
+       "usable": true
+      },
+      {
+       "address": "203.0.113.8",
+       "common": true,
+       "common_sources": [
+        0,
+        21
+       ],
+       "usable": false
+      }
+     ]
+    },
+    "run": {
+     "common": {
+      "203.0.113.8": [
+       0,
+       21
+      ]
+     },
+     "counts": {
+      "sources_permitted": 20,
+      "common_addresses": 1,
+      "contact_only_sources": 1,
+      "sessions": 20
+     }
+    }
+   }
+  },
+  {
+   "name": "contacts and analysed edges",
+   "why": "a pair in both takes each field's larger total (window both); contact-only pairs are range; rows listed only by an unsearched entry or not canonical are left out",
+   "fn": "match_run",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "203.0.113.9"
+    },
+    {
+     "entry": "203.0.113.50"
+    }
+   ],
+   "ignore": [],
+   "config": {},
+   "pop": {},
+   "flagged": [
+    "s1"
+   ],
+   "learned": [],
+   "contacts": {
+    "searched": [
+     "203.0.113.7",
+     "203.0.113.9"
+    ],
+    "rows": [
+     {
+      "src": "10.10.1.5",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 10,
+      "blocked": 2,
+      "sent": 500,
+      "rcvd": 900,
+      "first": 1796859800,
+      "last": 1796865800
+     },
+     {
+      "src": "10.10.1.16",
+      "dst": "203.0.113.9",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 3,
+      "blocked": 0,
+      "sent": 30,
+      "rcvd": 0,
+      "first": 1796860900,
+      "last": 1796861000
+     },
+     {
+      "src": "203.0.113.9",
+      "dst": "10.10.1.5",
+      "dir": "in",
+      "x": 0,
+      "service": "22/tcp",
+      "flows": 2,
+      "blocked": 2,
+      "sent": 0,
+      "rcvd": 0,
+      "first": 1796861100,
+      "last": 1796861200
+     },
+     {
+      "src": "10.10.1.5",
+      "dst": "203.0.113.50",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 50,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "10.10.1.5",
+      "dst": "203.0.113.07",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 60,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     }
+    ]
+   },
+   "aggs": [
+    {
+     "session_id": "s1",
+     "entity": "10.10.1.5",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       7,
+       3,
+       1100,
+       100,
+       1796860810,
+       1796861400
+      ]
+     ]
+    }
+   ],
+   "expected": {
+    "sessions": {
+     "s1": [
+      {
+       "address": "203.0.113.7",
+       "role": "contacted",
+       "flows": 7,
+       "blocked": 3
+      }
+     ]
+    },
+    "run": {
+     "hits": [
+      {
+       "addr": "203.0.113.7",
+       "peer": "10.10.1.5",
+       "dir": "out",
+       "outcome": "permitted",
+       "window": "both",
+       "flows": 10,
+       "blocked": 3,
+       "sent": 1100,
+       "rcvd": 900,
+       "first": 1796859800,
+       "last": 1796865800,
+       "sessions": [
+        "s1"
+       ]
+      },
+      {
+       "addr": "203.0.113.9",
+       "peer": "10.10.1.16",
+       "dir": "out",
+       "outcome": "permitted",
+       "window": "range",
+       "flows": 3,
+       "sessions": []
+      },
+      {
+       "addr": "203.0.113.9",
+       "peer": "10.10.1.5",
+       "dir": "in",
+       "outcome": "attempted",
+       "window": "range",
+       "flows": 2,
+       "blocked": 2,
+       "sessions": []
+      }
+     ],
+     "listed": {
+      "203.0.113.7": [
+       0
+      ],
+      "203.0.113.9": [
+       1
+      ]
+     },
+     "counts": {
+      "sources_permitted": 2,
+      "sources_permitted_flagged": 1,
+      "sources_attempted_only": 0,
+      "listed_sources": 0,
+      "inbound_addresses": 1,
+      "common_addresses": 0,
+      "contact_only_sources": 1,
+      "sessions": 1,
+      "anomalies": 1,
+      "not_canonical": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "attach: 16 matches kept, beacon and upload, results",
+   "why": "an anomaly keeps 16 matches and counts the rest; beacon/upload only on contacted matches whose address is in the features; results get {o,t,s,n} only when non-zero",
+   "fn": "attach",
+   "entries": [
+    {
+     "entry": "203.0.113.101"
+    },
+    {
+     "entry": "203.0.113.102"
+    },
+    {
+     "entry": "203.0.113.103"
+    },
+    {
+     "entry": "203.0.113.104"
+    },
+    {
+     "entry": "203.0.113.105"
+    },
+    {
+     "entry": "203.0.113.106"
+    },
+    {
+     "entry": "203.0.113.107"
+    },
+    {
+     "entry": "203.0.113.108"
+    },
+    {
+     "entry": "203.0.113.109"
+    },
+    {
+     "entry": "203.0.113.110"
+    },
+    {
+     "entry": "203.0.113.111"
+    },
+    {
+     "entry": "203.0.113.112"
+    },
+    {
+     "entry": "203.0.113.113"
+    },
+    {
+     "entry": "203.0.113.114"
+    },
+    {
+     "entry": "203.0.113.115"
+    },
+    {
+     "entry": "203.0.113.116"
+    },
+    {
+     "entry": "203.0.113.117"
+    },
+    {
+     "entry": "198.51.100.9"
+    },
+    {
+     "entry": "198.51.100.0/24"
+    }
+   ],
+   "ignore": [],
+   "config": {},
+   "pop": {},
+   "flagged": [
+    "s1"
+   ],
+   "learned": [],
+   "contacts": null,
+   "aggs": [
+    {
+     "session_id": "s1",
+     "entity": "10.10.1.5",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "203.0.113.101",
+       "443/tcp",
+       19,
+       0,
+       1,
+       1,
+       1796860801,
+       1796860801
+      ],
+      [
+       "203.0.113.102",
+       "443/tcp",
+       18,
+       0,
+       1,
+       1,
+       1796860802,
+       1796860802
+      ],
+      [
+       "203.0.113.103",
+       "443/tcp",
+       17,
+       0,
+       1,
+       1,
+       1796860803,
+       1796860803
+      ],
+      [
+       "203.0.113.104",
+       "443/tcp",
+       16,
+       0,
+       1,
+       1,
+       1796860804,
+       1796860804
+      ],
+      [
+       "203.0.113.105",
+       "443/tcp",
+       15,
+       0,
+       1,
+       1,
+       1796860805,
+       1796860805
+      ],
+      [
+       "203.0.113.106",
+       "443/tcp",
+       14,
+       0,
+       1,
+       1,
+       1796860806,
+       1796860806
+      ],
+      [
+       "203.0.113.107",
+       "443/tcp",
+       13,
+       0,
+       1,
+       1,
+       1796860807,
+       1796860807
+      ],
+      [
+       "203.0.113.108",
+       "443/tcp",
+       12,
+       0,
+       1,
+       1,
+       1796860808,
+       1796860808
+      ],
+      [
+       "203.0.113.109",
+       "443/tcp",
+       11,
+       0,
+       1,
+       1,
+       1796860809,
+       1796860809
+      ],
+      [
+       "203.0.113.110",
+       "443/tcp",
+       10,
+       0,
+       1,
+       1,
+       1796860810,
+       1796860810
+      ],
+      [
+       "203.0.113.111",
+       "443/tcp",
+       9,
+       0,
+       1,
+       1,
+       1796860811,
+       1796860811
+      ],
+      [
+       "203.0.113.112",
+       "443/tcp",
+       8,
+       0,
+       1,
+       1,
+       1796860812,
+       1796860812
+      ],
+      [
+       "203.0.113.113",
+       "443/tcp",
+       7,
+       0,
+       1,
+       1,
+       1796860813,
+       1796860813
+      ],
+      [
+       "203.0.113.114",
+       "443/tcp",
+       6,
+       0,
+       1,
+       1,
+       1796860814,
+       1796860814
+      ],
+      [
+       "203.0.113.115",
+       "443/tcp",
+       5,
+       0,
+       1,
+       1,
+       1796860815,
+       1796860815
+      ],
+      [
+       "203.0.113.116",
+       "443/tcp",
+       4,
+       0,
+       1,
+       1,
+       1796860816,
+       1796860816
+      ],
+      [
+       "203.0.113.117",
+       "443/tcp",
+       3,
+       0,
+       1,
+       1,
+       1796860817,
+       1796860817
+      ],
+      [
+       "198.51.100.9",
+       "443/tcp",
+       1,
+       1,
+       0,
+       0,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "s2",
+     "entity": "10.10.1.6",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.77",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "s3",
+     "entity": "10.10.1.7",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.18.0.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    }
+   ],
+   "report": {
+    "anomalies": [
+     {
+      "session_id": "s1",
+      "entity": "10.10.1.5",
+      "features": {
+       "external_beacon_dsts": [
+        "203.0.113.101",
+        "198.51.100.9"
+       ],
+       "upload_dsts": [
+        "203.0.113.102"
+       ]
+      }
+     }
+    ],
+    "results": [
+     {
+      "session_id": "s1"
+     },
+     {
+      "session_id": "s2"
+     },
+     {
+      "session_id": "s3",
+      "intel": {
+       "o": 9,
+       "t": 0,
+       "s": 0,
+       "n": 0
+      }
+     }
+    ]
+   },
+   "expected": {
+    "anomalies": [
+     {
+      "session_id": "s1",
+      "intel": {
+       "more": 2,
+       "matches": [
+        {
+         "address": "203.0.113.101",
+         "flows": 19,
+         "beacon": true,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.102",
+         "flows": 18,
+         "beacon": false,
+         "upload": true
+        },
+        {
+         "address": "203.0.113.103",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.104",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.105",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.106",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.107",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.108",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.109",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.110",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.111",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.112",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.113",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.114",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.115",
+         "beacon": false,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.116",
+         "beacon": false,
+         "upload": false
+        }
+       ]
+      }
+     }
+    ],
+    "results": [
+     {
+      "session_id": "s1",
+      "intel": {
+       "o": 17,
+       "t": 1,
+       "s": 0,
+       "n": 0
+      }
+     },
+     {
+      "session_id": "s2",
+      "intel": {
+       "o": 0,
+       "t": 0,
+       "s": 0,
+       "n": 1
+      }
+     },
+     {
+      "session_id": "s3"
+     }
+    ],
+    "results_without_intel": [
+     "s3"
+    ]
+   }
+  },
+  {
+   "name": "run_intel: range dropped",
+   "why": "257 analysed addresses in 198.51.0.0/16 > per_max 256: the range is dropped and none of them is listed; the exact entry still matches",
+   "fn": "run_intel",
+   "config": {
+    "intel_list": [
+     {
+      "entry": "198.51.0.0/16"
+     },
+     {
+      "entry": "203.0.113.7"
+     }
+    ]
+   },
+   "pop": {},
+   "learned": [],
+   "contacts": null,
+   "aggs": [
+    {
+     "session_id": "s1",
+     "entity": "10.10.1.5",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.0.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.2",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.3",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.4",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.5",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.6",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.8",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.9",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.10",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.11",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.12",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.13",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.14",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.15",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.16",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.17",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.18",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.19",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.20",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.21",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.22",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.23",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.24",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.25",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.26",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.27",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.28",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.29",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.30",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.31",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.32",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.33",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.34",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.35",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.36",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.37",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.38",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.39",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.40",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.41",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.42",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.43",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.44",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.45",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.46",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.47",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.48",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.49",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.50",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.51",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.52",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.53",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.54",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.55",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.56",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.57",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.58",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.59",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.60",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.61",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.62",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.63",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.64",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.65",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.66",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.67",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.68",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.69",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.70",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.71",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.72",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.73",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.74",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.75",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.76",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.77",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.78",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.79",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.80",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.81",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.82",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.83",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.84",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.85",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.86",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.87",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.88",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.89",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.90",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.91",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.92",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.93",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.94",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.95",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.96",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.97",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.98",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.99",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.100",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.101",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.102",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.103",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.104",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.105",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.106",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.107",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.108",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.109",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.110",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.111",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.112",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.113",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.114",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.115",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.116",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.117",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.118",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.119",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.120",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.121",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.122",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.123",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.124",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.125",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.126",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.127",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.128",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.129",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.130",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.131",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.132",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.133",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.134",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.135",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.136",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.137",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.138",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.139",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.140",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.141",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.142",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.143",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.144",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.145",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.146",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.147",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.148",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.149",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.150",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.151",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.152",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.153",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.154",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.155",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.156",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.157",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.158",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.159",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.160",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.161",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.162",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.163",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.164",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.165",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.166",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.167",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.168",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.169",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.170",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.171",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.172",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.173",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.174",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.175",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.176",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.177",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.178",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.179",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.180",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.181",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.182",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.183",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.184",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.185",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.186",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.187",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.188",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.189",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.190",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.191",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.192",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.193",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.194",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.195",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.196",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.197",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.198",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.199",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.200",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.201",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.202",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.203",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.204",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.205",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.206",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.207",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.208",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.209",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.210",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.211",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.212",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.213",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.214",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.215",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.216",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.217",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.218",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.219",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.220",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.221",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.222",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.223",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.224",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.225",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.226",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.227",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.228",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.229",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.230",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.231",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.232",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.233",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.234",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.235",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.236",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.237",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.238",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.239",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.240",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.241",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.242",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.243",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.244",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.245",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.246",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.247",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.248",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.249",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.0.250",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.1.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.1.2",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.1.3",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.1.4",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.1.5",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.1.6",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.1.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "203.0.113.7",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    }
+   ],
+   "anomalies": [],
+   "expected": {
+    "sessions": {
+     "s1": [
+      {
+       "address": "203.0.113.7",
+       "usable": true
+      }
+     ]
+    },
+    "intel": {
+     "guard": {
+      "window_total": 258,
+      "per_max": 256,
+      "range_effect": {
+       "only": 0,
+       "limit": 12,
+       "dropped_all": false
+      },
+      "total_dropped": 1,
+      "dropped": [
+       [
+        "198.51.0.0/16",
+        257
+       ]
+      ]
+     },
+     "listed": {
+      "203.0.113.7": [
+       0
+      ]
+     },
+     "contacts": {
+      "status": "none",
+      "rows": []
+     },
+     "sources": [
+      {
+       "key": "builtin",
+       "status": "off",
+       "listed": 0
+      },
+      {
+       "key": "typed",
+       "status": "ok",
+       "entries": 2,
+       "listed": 1
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "run_intel: range kept",
+   "why": "3 addresses in 198.51.100.0/24: kept, matched as a range (shown, not scored)",
+   "fn": "run_intel",
+   "config": {
+    "intel_list": [
+     {
+      "entry": "198.51.100.0/24",
+      "label": "feed"
+     }
+    ]
+   },
+   "pop": {},
+   "learned": [],
+   "contacts": null,
+   "aggs": [
+    {
+     "session_id": "s1",
+     "entity": "10.10.1.5",
+     "start": 1796860800,
+     "end": 1796860860,
+     "edges": [
+      [
+       "198.51.100.1",
+       "443/tcp",
+       1,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.100.2",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ],
+      [
+       "198.51.100.3",
+       "443/tcp",
+       3,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    }
+   ],
+   "anomalies": [
+    {
+     "session_id": "s1"
+    }
+   ],
+   "expected": {
+    "sessions": {
+     "s1": [
+      {
+       "address": "198.51.100.3",
+       "usable": false,
+       "refs": [
+        {
+         "key": "feed",
+         "kind": "range",
+         "label": "your list (feed)"
+        }
+       ]
+      },
+      {
+       "address": "198.51.100.2",
+       "usable": false
+      },
+      {
+       "address": "198.51.100.1",
+       "usable": false
+      }
+     ]
+    },
+    "intel": {
+     "guard": {
+      "window_total": 3,
+      "total_dropped": 0,
+      "dropped": []
+     },
+     "listed": {
+      "198.51.100.1": [
+       0
+      ],
+      "198.51.100.2": [
+       0
+      ],
+      "198.51.100.3": [
+       0
+      ]
+     },
+     "counts": {
+      "sources_permitted": 0,
+      "sessions": 1,
+      "anomalies": 1
+     },
+     "session_counts": [
+      {
+       "session_id": "s1",
+       "flagged": true,
+       "o": 0,
+       "n": 3
+      }
+     ],
+     "sources": [
+      {
+       "key": "builtin",
+       "listed": 0
+      },
+      {
+       "key": "typed",
+       "listed": 3
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "attach: beacon and upload logged in other spellings",
+   "why": "the features keep addresses as logged, the matches are canonical: an upper-case IPv6 beacon, a mapped and an expanded upload destination still set beacon and upload (spec 3.2.2); a zero-led one is no address",
+   "fn": "attach",
+   "entries": [
+    {
+     "entry": "2001:db8::7"
+    },
+    {
+     "entry": "203.0.113.7"
+    },
+    {
+     "entry": "2001:db8::9"
+    },
+    {
+     "entry": "203.0.113.20"
+    }
+   ],
+   "ignore": [],
+   "config": {},
+   "pop": {},
+   "flagged": [
+    "s1"
+   ],
+   "learned": [],
+   "contacts": null,
+   "aggs": [
+    {
+     "session_id": "s1",
+     "entity": "10.10.1.5",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "2001:DB8::7",
+       "443/tcp",
+       5,
+       0,
+       100,
+       100,
+       1796860800,
+       1796860860
+      ],
+      [
+       "::ffff:203.0.113.7",
+       "443/tcp",
+       4,
+       0,
+       900000,
+       100,
+       1796860800,
+       1796860860
+      ],
+      [
+       "2001:0db8:0:0:0:0:0:9",
+       "443/tcp",
+       3,
+       0,
+       800000,
+       100,
+       1796860800,
+       1796860860
+      ],
+      [
+       "203.0.113.20",
+       "443/tcp",
+       2,
+       0,
+       700000,
+       100,
+       1796860800,
+       1796860860
+      ]
+     ]
+    }
+   ],
+   "report": {
+    "anomalies": [
+     {
+      "session_id": "s1",
+      "entity": "10.10.1.5",
+      "features": {
+       "external_beacon_dsts": [
+        "2001:DB8::7"
+       ],
+       "upload_dsts": [
+        "2001:0db8:0:0:0:0:0:9",
+        "203.0.113.020",
+        "::ffff:203.0.113.7"
+       ]
+      }
+     }
+    ],
+    "results": [
+     {
+      "session_id": "s1"
+     }
+    ]
+   },
+   "expected": {
+    "anomalies": [
+     {
+      "session_id": "s1",
+      "intel": {
+       "more": 0,
+       "matches": [
+        {
+         "address": "2001:db8::7",
+         "flows": 5,
+         "beacon": true,
+         "upload": false
+        },
+        {
+         "address": "203.0.113.7",
+         "flows": 4,
+         "beacon": false,
+         "upload": true
+        },
+        {
+         "address": "2001:db8::9",
+         "flows": 3,
+         "beacon": false,
+         "upload": true
+        },
+        {
+         "address": "203.0.113.20",
+         "flows": 2,
+         "beacon": false,
+         "upload": false
+        }
+       ]
+      }
+     }
+    ],
+    "results": [
+     {
+      "session_id": "s1",
+      "intel": {
+       "o": 4,
+       "t": 0,
+       "s": 0,
+       "n": 0
+      }
+     }
+    ],
+    "results_without_intel": []
+   }
+  },
+  {
+   "name": "use and flagged sources counted once whatever their spelling",
+   "why": "20 sources use the address, each logged upper-case in its session and canonical in its contact row or the other way round (rows read from Splunk keep the logged spelling): 20 sources, not 40, so it is not common (use 20 is not > max(20, 20 * 2 // 100)); the flagged source, logged upper-case, is the same source as its hit's peer",
+   "fn": "match_run",
+   "entries": [
+    {
+     "entry": "203.0.113.7"
+    }
+   ],
+   "ignore": [],
+   "config": {},
+   "pop": {},
+   "flagged": [
+    "u01"
+   ],
+   "learned": [],
+   "contacts": {
+    "searched": [
+     "203.0.113.7"
+    ],
+    "rows": [
+     {
+      "src": "2001:db8:1::1",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:DB8:1::2",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:db8:1::3",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:DB8:1::4",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:db8:1::5",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:DB8:1::6",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:db8:1::7",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:DB8:1::8",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:db8:1::9",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:DB8:1::A",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:db8:1::b",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:DB8:1::C",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:db8:1::d",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:DB8:1::E",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:db8:1::f",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:DB8:1::10",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:db8:1::11",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:DB8:1::12",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:db8:1::13",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     },
+     {
+      "src": "2001:DB8:1::14",
+      "dst": "203.0.113.7",
+      "dir": "out",
+      "x": 0,
+      "service": "443/tcp",
+      "flows": 2,
+      "blocked": 0,
+      "sent": 1,
+      "rcvd": 1,
+      "first": 1796860800,
+      "last": 1796860800
+     }
+    ]
+   },
+   "aggs": [
+    {
+     "session_id": "u01",
+     "entity": "2001:DB8:1::1",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u02",
+     "entity": "2001:db8:1::2",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u03",
+     "entity": "2001:DB8:1::3",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u04",
+     "entity": "2001:db8:1::4",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u05",
+     "entity": "2001:DB8:1::5",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u06",
+     "entity": "2001:db8:1::6",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u07",
+     "entity": "2001:DB8:1::7",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u08",
+     "entity": "2001:db8:1::8",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u09",
+     "entity": "2001:DB8:1::9",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u10",
+     "entity": "2001:db8:1::a",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u11",
+     "entity": "2001:DB8:1::B",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u12",
+     "entity": "2001:db8:1::c",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u13",
+     "entity": "2001:DB8:1::D",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u14",
+     "entity": "2001:db8:1::e",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u15",
+     "entity": "2001:DB8:1::F",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u16",
+     "entity": "2001:db8:1::10",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u17",
+     "entity": "2001:DB8:1::11",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u18",
+     "entity": "2001:db8:1::12",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u19",
+     "entity": "2001:DB8:1::13",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    },
+    {
+     "session_id": "u20",
+     "entity": "2001:db8:1::14",
+     "start": 1796860800,
+     "end": 1796861400,
+     "edges": [
+      [
+       "203.0.113.7",
+       "443/tcp",
+       2,
+       0,
+       1,
+       1,
+       1796860800,
+       1796860800
+      ]
+     ]
+    }
+   ],
+   "expected": {
+    "sessions": {
+     "u01": [
+      {
+       "address": "203.0.113.7",
+       "common": false,
+       "common_sources": null,
+       "usable": true
+      }
+     ]
+    },
+    "run": {
+     "common": {},
+     "counts": {
+      "sources_permitted": 20,
+      "sources_permitted_flagged": 1,
+      "contact_only_sources": 0,
+      "common_addresses": 0,
+      "sessions": 20,
+      "anomalies": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "popularity keyed by canonical address",
+   "why": "pop for the common rule counts the distinct baseline sources of an address in every spelling seen in the run and in the canonical one (the profiles keep addresses as logged); not canonical addresses are left out",
+   "fn": "popularity",
+   "peer_sources": {
+    "2001:DB8::7": [
+     "10.10.1.1",
+     "10.10.1.2"
+    ],
+    "2001:db8::7": [
+     "10.10.1.2",
+     "10.10.1.3"
+    ],
+    "203.0.113.7": [
+     "10.10.1.1"
+    ],
+    "::ffff:203.0.113.7": [
+     "10.10.1.4"
+    ],
+    "2001:db8::9": [
+     "10.10.1.5"
+    ],
+    "203.0.113.9": [
+     "10.10.1.1",
+     "10.10.1.2",
+     "10.10.1.3"
+    ],
+    "2001:0db8:0:0:0:0:0:a": [
+     "10.10.1.6",
+     "10.10.1.7",
+     "10.10.1.8"
+    ]
+   },
+   "addresses": [
+    "2001:DB8::7",
+    "::ffff:203.0.113.7",
+    "2001:DB8::9",
+    "203.0.113.8",
+    "203.0.113.09",
+    "2001:0db8:0:0:0:0:0:a"
+   ],
+   "expected": {
+    "203.0.113.7": 2,
+    "203.0.113.8": 0,
+    "2001:db8::7": 3,
+    "2001:db8::9": 1,
+    "2001:db8::a": 3
+   }
+  }
+ ]
+}

@@ -8,7 +8,7 @@ import { subnetOf, NetClassifier, parseLine, pyFixed, pyRound, tokenHash, makeCo
          ProfileStore, ipv4Int, edgeTable, edgeSequence, fingerprintAgg, AUTH_SERVICES, DEFAULT_CONFIG,
          annotateAnomaly, heuristicAnalysis, buildPrompt, cidrEntry, internalNet, parseIP, SYSTEM_PROMPT, CONTEXT, LEVEL_RANK,
          parseApprovedSources, parseAssetRoles, formatApprovedSources, formatAssetRoles, LIST_LIMITS,
-         capBoundary, capTuneNote, appliedThresholds, patternMatches, patternSummary, approvedOnDay, notFlaggedMatches, PATTERNS,
+         capBoundary, capTuneNote, appliedThresholds, patternMatches, patternSummary, approvedOnDay, notFlaggedMatches, PATTERNS, PATTERN_SIGNAL_KINDS,
          CATALOGUE } from "../src/engine/index.js";
 import { SparseVectorStore } from "../src/vdb/sparse.js";
 import { rowsToAggs, EdgeRowAssembler } from "../src/splunk/rows.js";
@@ -200,7 +200,7 @@ test("approved sources and asset roles: Settings text parsing, the stored-list r
   assert.deepEqual(parseApprovedSources(Array(501).fill("10.0.0.1, a, b").join("\n")).errors, ["Approved sources: at most 500 entries (got 501)"]);
   assert.deepEqual(parseAssetRoles(Array(2001).fill("10.0.0.0/8, r").join("\n")).errors, ["Asset roles: at most 2,000 entries (got 2,001)"]);
   assert.deepEqual(parseAssetRoles(Array(2000).fill("10.0.0.0/8, r").join("\n")).errors, []);
-  assert.deepEqual(LIST_LIMITS, { approved_sources: 500, asset_roles: 2000 });
+  assert.deepEqual(LIST_LIMITS, { approved_sources: 500, asset_roles: 2000, intel_list: 500, intel_ignore: 500 });
   // the text round-trips through the stored lists
   assert.deepEqual(parseApprovedSources(formatApprovedSources(ap.entries)), { entries: ap.entries, errors: [] });
   assert.deepEqual(parseAssetRoles(formatAssetRoles(ar.entries)), { entries: ar.entries, errors: [] });
@@ -676,6 +676,13 @@ test("triage: the LLM prompt for the F1 probe (approved source, asset role, one 
   const snap = new URL("./fixtures/prompt_F1.js.txt", import.meta.url);
   if (process.env.FORTIPRINT_UPDATE_SNAPSHOTS) writeFileSync(snap, prompt);
   assert.equal(prompt, readFileSync(snap, "utf8"));
+  // threat intel attached with no match (spec 4.5): the prompt is the snapshot, byte for byte; so is the triage
+  const before = heuristicAnalysis(structuredClone(a), cfg);
+  for (const intel of [{ matches: [], more: 0 }, { matches: [], more: 3 }]) {
+    const b = { ...structuredClone(a), intel };
+    assert.equal(buildPrompt(b), prompt, JSON.stringify(intel));
+    assert.deepEqual(heuristicAnalysis(b, cfg), before);
+  }
   // the parts: the system prompt and context first, the evidence, the notes, the return line
   assert.ok(prompt.startsWith(`${SYSTEM_PROMPT}\n\n${CONTEXT.OUTLIER}\n\nSESSION EVIDENCE (JSON):\n{`));
   const evidence = JSON.parse(prompt.split("SESSION EVIDENCE (JSON):\n")[1].split("\n\nAPPROVED SOURCE")[0]);
@@ -997,7 +1004,12 @@ test("P8: upload_dsts, the large_upload rule's external destinations sorted as t
 
 test("P11: patternMatches gives triage's patterns in table order, with plain names and the table's ceilings", () => {
   for (const c of vectors("p11_patterns.json").matches) assert.deepEqual(patternMatches(c.signals, c.features), c.expected, `${c.name}: ${c.why}`);
-  assert.ok(!Object.hasOwn(PATTERNS, "listed_contact"), "listed_contact is added with the intel work, never as a per-session match");
+  // listed_contact (threat intel, spec 4.2) is the last PATTERNS row, scored only in triage: never a per-session match
+  assert.equal(Object.keys(PATTERNS).at(-1), "listed_contact");
+  for (const c of vectors("p11_patterns.json").matches) {
+    assert.ok(!patternMatches(c.signals, c.features).some((m) => m.key === "listed_contact"), c.name);
+  }
+  assert.ok(!PATTERN_SIGNAL_KINDS.has("listed_contact"));
 });
 
 test("P11: approvedOnDay before, on and after the expiry day, as the annotation's rule", () => {

@@ -2,7 +2,8 @@
 //   fortiprint/appserver/static/pages/fortiprint.js      page (IIFE; Splunk prepends an i18n preamble to .js)
 //   fortiprint/appserver/static/pages/engine.host.mjs    engine (ESM; .mjs is served untouched)
 //   fortiprint/appserver/static/pages/engine.worker.mjs  module-worker shell importing ./engine.host.mjs
-// and fortiprint/THIRD-PARTY-NOTICES.txt from the packages that end up in them.
+// and fortiprint/THIRD-PARTY-NOTICES.txt from the packages that end up in them and the third-party data they carry
+// (each src/engine/generated/intel_c<n>.json table, with its attribution from licenses/cisa-<n>.txt).
 //
 //   node build.mjs            production build
 //   node build.mjs --dev      unminified, with inline source maps
@@ -75,8 +76,8 @@ for (const b of builds) {
   }
 }
 const notices = [
-  `FortiPrint ${version} bundles the following third-party packages (from npm).`,
-  "Each is redistributed under its own licence, reproduced below.", "",
+  `FortiPrint ${version} bundles the following third-party packages (from npm) and data.`,
+  "Each package is redistributed under its own licence, reproduced below; the third-party data and its attribution follow.", "",
 ];
 // npm "repository" is an object with a git URL or a shorthand string such as "owner/repo"
 function repoUrl(r) {
@@ -127,6 +128,15 @@ for (const f of ["fortiprint.js", "engine.host.mjs", "engine.worker.mjs"]) {
 if (legal.size) {
   notices.push("=".repeat(78), "Licence comments found in the bundled code", "-".repeat(78), [...legal].join("\n\n"), "");
 }
+// third-party data: every compiled indicator table the engine can carry (src/engine/generated/intel_c<n>.json, made by
+// python -m fortiprint.intel compile) gets its attribution, licenses/cisa-<n>.txt; a table without one fails the build
+const genDir = join(here, "src", "engine", "generated");
+for (const name of readdirSync(genDir).filter((f) => /^intel_c\d+\.json$/.test(f)).sort()) {
+  const n = name.match(/^intel_c(\d+)\.json$/)[1];
+  const attribution = join(here, "licenses", `cisa-${n}.txt`);
+  if (!existsSync(attribution)) throw new Error(`${name} has no attribution: add it as licenses/cisa-${n}.txt`);
+  notices.push("=".repeat(78), `Third-party data: cisa-${n}`, "-".repeat(78), readFileSync(attribution, "utf8").trim(), "");
+}
 writeFileSync(join(here, "fortiprint", "THIRD-PARTY-NOTICES.txt"), notices.join("\n"));
 
 // ---- sanity checks on the output
@@ -145,4 +155,10 @@ for (const f of ["fortiprint.js", "engine.host.mjs", "engine.worker.mjs"]) {
   }
 }
 if (!existsSync(join(outDir, "engine.host.mjs"))) throw new Error("engine.host.mjs missing");
+// the indicator tables belong in engine.host.mjs only (src/worker/host.js imports src/engine/intel_table.js): a page or worker
+// shell that reaches a table or its decoder, through any import, fails the build (tools/check_package.mjs checks the files)
+for (const [f, b] of [["fortiprint.js", builds[0]], ["engine.worker.mjs", builds[2]]]) {
+  const table = Object.keys(b.metafile.inputs).filter((p) => /(^|\/)src\/engine\/(generated\/intel_c\d+\.json|intel_table\.js)$/.test(p));
+  if (table.length) throw new Error(`${f} would carry the indicator table (${table.join(", ")}): only src/worker/host.js may import src/engine/intel_table.js`);
+}
 console.log(`bundled packages: ${[...used.keys()].sort().join(", ")}`);

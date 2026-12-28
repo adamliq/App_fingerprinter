@@ -503,7 +503,7 @@ def test_response_schema():
     assert pat["qualifier"]["enum"] == ["possible", "suspected"]
     assert pat["key"]["enum"] == ["horizontal_scanning", "vertical_scanning", "broad_discovery", "lateral_movement",
                                   "restricted_service_targeting", "management_service_access", "authentication_abuse",
-                                  "command_and_control", "exfiltration"]
+                                  "command_and_control", "exfiltration", "listed_contact"]  # threat intel (spec 4.2), appended last
     assert p["execution"]["properties"]["class"]["enum"] == ["likely_scripted", "consistent_with_interactive", "mixed_unknown"]
     assert list(p["execution"]["properties"]) == ["class", "label", "reasons", "adaptive_note"]
     assert p["evidence_quality"]["properties"]["rating"]["enum"] == ["good", "limited", "poor"]

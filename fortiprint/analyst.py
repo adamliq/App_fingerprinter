@@ -37,6 +37,9 @@ SYSTEM_PROMPT = (
     "evidence is insufficient. Give each pattern its own qualifier: horizontal scanning, vertical scanning and broad "
     "network discovery can be suspected; lateral movement, restricted-service targeting, new management-service "
     "access, authentication abuse, command-and-control and exfiltration are at most possible from firewall metadata. "
+    "Command-and-control or exfiltration may be suspected when the notes list its beacon or upload destination on a "
+    "threat-intelligence list; a low-confidence list never makes a session likely. A contact with a listed address "
+    "(listed_contact) is at most possible and never counts as a second pattern. "
     "The overall level is at most the qualifier of a single pattern, or one step above the strongest qualifier when "
     "there are several. Score 0-10, where 10 is the strongest firewall-only indication, never a confirmed compromise; "
     "at most 3 for possible and 6 for suspected. Use attack-type evidence only: being an OUTLIER or part of a CLUSTER "
@@ -50,7 +53,8 @@ SYSTEM_PROMPT = (
     "as given in the schema.\n"
     "4. impact: \"Not established by firewall logs.\"\n"
     "5. ai_involvement: \"Unknown; no corroborating evidence.\" Never estimate the probability of AI involvement from "
-    "rate or timing.\n"
+    "rate or timing. A threat-intelligence listing is reputation, not behaviour: it does not show who operated the "
+    "activity or whether AI was involved.\n"
     "Do not name who or what operated the activity (a person, a script's author or an AI) in any field: the execution "
     "part describes how the traffic was generated, not who controlled it.\n"
     "Mark every MITRE ATT&CK label as possible, for example \"T1046 Network Service Discovery (possible)\"."
@@ -123,6 +127,13 @@ PATTERNS = {
         "exfiltration", "exfil", "possible",
         "Compare with backups and business transfers; firewall logs do not establish data contents.",
         "T1048 Exfiltration Over Alternative Protocol / T1041 Exfiltration Over C2 Channel (possible)"),
+    # threat intel (spec 4.2): a usable listed contact of a flagged session; scored only in triage, never from signals,
+    # never a second pattern and never across a band (see heuristic_analysis)
+    "listed_contact": (
+        "contact with a listed address", "intel", "possible",
+        "A listing is reputation, not behaviour: check what the host exchanged with the address (proxy, DNS, EDR) "
+        "before blocking; listed cloud and VPS addresses are often reassigned.",
+        None),
 }
 _PATTERN_INDEX = {k: i for i, k in enumerate(PATTERNS)}
 # Attack-type signals -> (pattern, points). novel_service (management access) and the beacon's
@@ -349,9 +360,13 @@ def pattern_summary(report: dict, cfg: Config | None = None) -> dict:
     over each anomaly's own signals (basis "signals"), so they do not depend on the triage backend; not-flagged ones from
     report["pattern_matches"]. Identical JSON to patternSummary in analyst.js."""
     cfg = cfg or Config()
+    # listed_contact (threat intel, WP7) has a row only when intel was attached to a session of the report: it is never
+    # a signal pattern, so the other rows and the totals do not change with it
+    intel_rows = (report.get("intel") or {}).get("session_counts") or []
+    keys_all = [k for k in PATTERNS if k != LISTED_CONTACT or intel_rows]
     rows = {k: {"key": k, "flagged": 0, "flagged_by_level": {lv: 0 for lv in _SUMMARY_LEVELS}, "not_flagged": 0,
-                "not_flagged_approved": 0} for k in PATTERNS}
-    srcs: dict[str, dict[str, list[int]]] = {k: {} for k in PATTERNS}  # key -> entity -> [flagged, sessions]
+                "not_flagged_approved": 0} for k in keys_all}
+    srcs: dict[str, dict[str, list[int]]] = {k: {} for k in keys_all}  # key -> entity -> [flagged, sessions]
     with_pattern = without = 0
     for a in report.get("anomalies") or []:
         keys = [m["key"] for m in pattern_matches(a.get("signals") or [], a.get("features") or {})]
@@ -368,6 +383,23 @@ def pattern_summary(report: dict, cfg: Config | None = None) -> dict:
             n = srcs[k].setdefault(a["entity"], [0, 0])
             n[0] += 1
             n[1] += 1
+    if LISTED_CONTACT in rows:
+        row, by = rows[LISTED_CONTACT], srcs[LISTED_CONTACT]
+        for a in report.get("anomalies") or []:
+            aa = (a.get("analysis") or {}).get("attack_assessment") or {}
+            if any(p.get("key") == LISTED_CONTACT for p in aa.get("patterns") or []):
+                row["flagged"] += 1
+                if aa.get("level") in row["flagged_by_level"]:
+                    row["flagged_by_level"][aa["level"]] += 1
+                n = by.setdefault(a["entity"], [0, 0])
+                n[0] += 1
+                n[1] += 1
+        for c in intel_rows:
+            if c.get("flagged") or not c.get("o"):
+                continue
+            row["not_flagged"] += 1
+            row["not_flagged_approved"] += 1 if approved_on_day(cfg, c["entity"], c["start"]) else 0
+            by.setdefault(c["entity"], [0, 0])[1] += 1
     not_flagged = 0
     for m in report.get("pattern_matches") or []:
         keys = [k for k in m.get("patterns") or [] if k in rows]
@@ -484,6 +516,142 @@ def _execution(a: dict, f: dict, cfg: Config) -> dict:
     return {"class": cls, "label": EXECUTION_LABEL[cls], "reasons": reasons, "adaptive_note": note}
 
 
+# ------------------------------------------------------------------ threat intel in triage (spec 4.2-4.5)
+LISTED_CONTACT = "listed_contact"
+_LIFT = {"command_and_control": "beacon", "exfiltration": "upload"}
+AI_LIST_CONTEXT = ("The CISA ARTEX list names infrastructure linked to an AI-driven penetration-testing framework; a "
+                   "contact does not show who operated the activity or whether AI was involved.")
+_INTEL_CONTEXT_MAX = 3
+_INTEL_NOTES_MAX = 5
+_EVIDENCE_MAX = 3
+# the characters a typed or lookup label or key keeps in the prompt, and its longest length (code points)
+_PROMPT_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _.:|/-")
+_PROMPT_TEXT_MAX = 64
+
+
+def _usable_refs(m: dict) -> list[dict]:
+    return [r for r in m.get("refs") or [] if r["kind"] == "exact" and not r["shared"] and not r["ignored"]]
+
+
+def _shown_ref(m: dict) -> dict:
+    """The ref a match is shown with: its first usable ref with confidence normal, else its first usable ref, else its
+    first ref."""
+    ur = _usable_refs(m)
+    return next((r for r in ur if r["confidence"] == "normal"), ur[0] if ur else (m.get("refs") or [{}])[0])
+
+
+def _strength(r: dict) -> str:
+    if r.get("source") == "builtin":
+        return ", low confidence"
+    return f", weight {r['weight']}" if r.get("weight") is not None else ""
+
+
+def _intel_matches(anomaly: dict) -> list[dict]:
+    return list((anomaly.get("intel") or {}).get("matches") or [])
+
+
+def intel_lifts(anomaly: dict) -> dict:
+    """Rule 1: {pattern: match} for command_and_control (a usable contacted beacon destination) and exfiltration (a
+    usable contacted upload destination), whether or not the pattern is present: the first such match with confidence
+    normal, else the first."""
+    out = {}
+    for p, flag in _LIFT.items():
+        cand = [m for m in _intel_matches(anomaly) if m.get("usable") and m["role"] == "contacted" and m.get(flag)]
+        if cand:
+            out[p] = next((m for m in cand if m["confidence"] == "normal"), cand[0])
+    return out
+
+
+def _role_word(m: dict) -> str:
+    """How a match's role is shown: contacted, attempted or listed source; a permitted one that got nothing back adds
+    "nothing received"."""
+    w = {"contacted": "contacted", "attempted": "attempted", "source": "listed source"}[m["role"]]
+    return w + (", nothing received" if m["flows"] > m["blocked"] and not m["rcvd"] else "")
+
+
+def _contact_points(others: list[dict]) -> int:
+    if any(m["role"] == "contacted" or (m["role"] == "source" and m["flows"] > m["blocked"]) for m in others):
+        return 2
+    return 1 if any(m["role"] == "attempted" for m in others) else 0
+
+
+def _contact_evidence(others: list[dict]) -> list[str]:
+    verb = {"contacted": "Allowed contact with", "attempted": "Blocked attempts to", "source": "Traffic from listed source"}
+    ev = []
+    for m in others[:_EVIDENCE_MAX]:
+        r = _shown_ref(m)
+        ev.append(f"{verb[m['role']]} {m['address']} ({r['label']} {r['key']}{_strength(r)}): {m['flows']} flows, "
+                  f"{m['blocked']} blocked.")
+    if len(others) > _EVIDENCE_MAX:
+        ev.append(f"and {_more_listed(len(others) - _EVIDENCE_MAX)}")
+    return ev
+
+
+def _lift_evidence(p: str, m: dict) -> str:
+    r = _shown_ref(m)
+    if p == "command_and_control":
+        return (f"Beacon destination {m['address']} is listed by {r['label']} ({r['key']}{_strength(r)}): "
+                f"{m['flows'] - m['blocked']} allowed flows in the analysed window.")
+    return (f"Upload destination {m['address']} is listed by {r['label']} ({r['key']}{_strength(r)}): "
+            f"{_fmt_bytes(m['sent'])} sent.")
+
+
+def _fmt_bytes(n) -> str:
+    from .fingerprint import _fmt_bytes as fmt
+    return fmt(n)
+
+
+def _intel_level(behavioural: dict, qual: dict, lifts_normal: bool) -> int:
+    """Rule 3's cap over the behavioural patterns: cap_lifted with the lifted qualifiers, cap_plain with the table's;
+    cap_lifted when a lift has confidence normal, else max(cap_plain, min(cap_lifted, 2))."""
+    def cap(q):
+        top = max(QUALIFIER_RANK[q[p]] for p in behavioural)
+        return top if len(behavioural) == 1 else min(3, top + 1)
+    lifted = cap(qual)
+    plain = cap({p: PATTERNS[p][2] for p in behavioural})
+    return lifted if lifts_normal else max(plain, min(lifted, 2))
+
+
+def _intel_context(anomaly: dict) -> list[str]:
+    """Context lines (spec 4.4): at most 3 listed addresses (common ones get none), then the AI line once when a
+    built-in ref matches."""
+    shown = [m for m in _intel_matches(anomaly) if not m.get("common")]
+    lines = []
+    for m in shown[:_INTEL_CONTEXT_MAX]:
+        r = _shown_ref(m)
+        exact = [x for x in m.get("refs") or [] if x["kind"] == "exact"]
+        if m.get("usable"):
+            lines.append(f"Threat intel: {m['address']} is listed by {r['label']} ({r['key']}{_strength(r)}); "
+                         f"{_role_word(m)}: {plural(m['flows'], 'flow')}, {m['blocked']} blocked. A listing is "
+                         "reputation, not behaviour; listed cloud and VPS addresses are often reassigned.")
+        elif any(x["ignored"] and not x["shared"] for x in exact):
+            x = next(x for x in exact if x["ignored"] and not x["shared"])
+            reason = (m.get("ignore") or {}).get("reason", "")
+            lines.append(f"Threat intel: {m['address']} matches {x['label']} ({x['key']}) but is ignored ({reason}).")
+        elif exact:
+            x = exact[0]
+            lines.append(f"Threat intel: {m['address']} is a shared egress address on {x['label']} ({x['key']}): many "
+                         "unrelated users share it; do not block on this match.")
+        else:
+            x = (m.get("refs") or [{}])[0]
+            lines.append(f"Threat intel: {m['address']} is inside {x.get('entry')} on {x.get('label')} (range match: "
+                         "shown, not scored).")
+    rest = len(shown) - _INTEL_CONTEXT_MAX + int((anomaly.get("intel") or {}).get("more") or 0)
+    if rest > 0 and len(shown) > _INTEL_CONTEXT_MAX:
+        lines.append(f"Threat intel: and {_more_listed(rest)}.")
+    if any(x.get("source") == "builtin" for m in shown for x in m.get("refs") or []):
+        lines.append(AI_LIST_CONTEXT)
+    return lines
+
+
+def _more_listed(n: int) -> str:
+    return f"{n} more listed address{'' if n == 1 else 'es'}"
+
+
+def _join_addrs(xs: list[str]) -> str:
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
 def heuristic_analysis(anomaly: dict, cfg: Config | None = None) -> dict:
     """The five-part triage of one anomaly from its signals, features and annotations (set by
     annotate_anomaly; none when missing)."""
@@ -494,28 +662,44 @@ def heuristic_analysis(anomaly: dict, cfg: Config | None = None) -> dict:
     kinds = {s["kind"] for s in signals}
     entity = a["entity"]
 
-    # attack assessment
+    # attack assessment: the signal patterns (behavioural), lifted by a listed beacon or upload destination (rule 1),
+    # then listed_contact over the other usable matches (rule 2); the level from the behavioural patterns (rule 3)
     pts = _patterns(signals, f)
+    qual = {p: PATTERNS[p][2] for p in pts}
+    usable = [m for m in _intel_matches(a) if m.get("usable")]
+    lifted = {p: m for p, m in intel_lifts(a).items() if p in pts}
+    for p, m in lifted.items():
+        pts[p] = [pts[p][0] + 1, pts[p][1] + [_lift_evidence(p, m)]]
+        qual[p] = "suspected"
+    others = [m for m in usable if not any(m is x for x in lifted.values())]
+    contact = _contact_points(others)
     families: dict[str, list[int]] = {}
     for p, (v, _) in pts.items():
         families.setdefault(PATTERNS[p][1], []).append(v)
     raw = min(10, sum(max(vs) + len(vs) - 1 for vs in families.values()))
-    order = sorted(pts, key=lambda p: (-QUALIFIER_RANK[PATTERNS[p][2]], -pts[p][0], _PATTERN_INDEX[p]))
-    patterns = [{"key": p, "name": f"{PATTERNS[p][2]} {PATTERNS[p][0]}", "qualifier": PATTERNS[p][2],
+    raw_all = min(10, raw + contact)  # listed_contact in a family of its own ("intel")
+    order = sorted(pts, key=lambda p: (-QUALIFIER_RANK[qual[p]], -pts[p][0], _PATTERN_INDEX[p]))
+    patterns = [{"key": p, "name": f"{qual[p]} {PATTERNS[p][0]}", "qualifier": qual[p],
                  "evidence": pts[p][1], "validate": PATTERNS[p][3]} for p in order]
+    if contact:
+        row = PATTERNS[LISTED_CONTACT]
+        patterns.append({"key": LISTED_CONTACT, "name": f"{row[2]} {row[0]}", "qualifier": row[2],
+                         "evidence": _contact_evidence(others), "validate": row[3]})
     rating, q_reasons = _quality(signals, f, ann)
-    if raw == 0:
+    if raw == 0 and contact:
+        level, score = "possible", contact
+        label = f"possible {PATTERNS[LISTED_CONTACT][0]}"
+    elif raw == 0:
         level = "unknown" if "new_host" in kinds or rating == "poor" else "no_indication"
         score = 0
         label = "unknown: insufficient evidence" if level == "unknown" else "no indication of attack-type activity"
     else:
         band = 1 if raw <= 3 else 2 if raw <= 6 else 3
-        top = max(QUALIFIER_RANK[PATTERNS[p][2]] for p in order)
-        cap = top if len(order) == 1 else min(3, top + 1)
+        cap = _intel_level(pts, qual, any(m["confidence"] == "normal" for m in lifted.values()))
         level = _BY_RANK[min(band, cap)]
-        score = min(raw, BAND_MAX[level])
+        score = min(raw_all, BAND_MAX[level])
         label = (f"{level} {PATTERNS[order[0]][0]}" if len(order) == 1
-                 else f"{_LEVEL_TEXT[level]}: {_join([x['name'] for x in patterns])}")
+                 else f"{_LEVEL_TEXT[level]}: {_join([x['name'] for x in patterns if x['key'] != LISTED_CONTACT])}")
 
     execution = _execution(a, f, cfg)
 
@@ -545,6 +729,7 @@ def heuristic_analysis(anomaly: dict, cfg: Config | None = None) -> dict:
     role = ann.get("asset_role")
     if role:
         context.append(f"Asset role of {entity}: {role['role']} ({role['cidr']}).")
+    context.extend(_intel_context(a))
 
     # recommended actions
     acts = [f"Identify the device and user behind {entity} at the session start (DHCP, VPN, NAC, AD or FSSO logs): "
@@ -569,6 +754,9 @@ def heuristic_analysis(anomaly: dict, cfg: Config | None = None) -> dict:
     if "exfiltration" in pts:
         acts.append("Compare the transfer with backups and approved business transfers; firewall logs do not show "
                     "data contents.")
+    if usable:
+        acts.append(f"Check what {entity} exchanged with {_join_addrs([m['address'] for m in usable[:3]])} (proxy, DNS, "
+                    "EDR) before blocking: a listing alone does not establish what happened.")
     if "persistent_retry" in kinds:
         acts.append(f"Find the process on {entity} that keeps retrying the blocked destination: often a "
                     "misconfiguration, sometimes blocked command-and-control.")
@@ -621,7 +809,54 @@ def heuristic_analysis(anomaly: dict, cfg: Config | None = None) -> dict:
 
 # ------------------------------------------------------------------ the LLM
 _PROMPT_KEYS = ("session_id", "entity", "start", "types", "nn_score", "own_history_score", "cluster", "signals",
-                "fingerprint", "features", "edges_in_time_order", "annotations")
+                "fingerprint", "features", "edges_in_time_order", "annotations", "intel")
+
+
+def _prompt_text(s) -> str:
+    """A typed or lookup label, key or ignore reason as the prompt carries it: only A-Z a-z 0-9 space _ . : | / -, at
+    most 64 code points (it may come from a feed)."""
+    return "".join(c for c in str(s) if c in _PROMPT_CHARS)[:_PROMPT_TEXT_MAX]
+
+
+def _prompt_ref(r: dict) -> dict:
+    if r.get("source") == "builtin":
+        return dict(r)
+    return {**r, "label": _prompt_text(r.get("label", "")), "key": _prompt_text(r.get("key", ""))}
+
+
+def prompt_intel(intel: dict) -> dict:
+    """The copy of anomaly["intel"] the prompt carries: typed and lookup labels and keys cleaned, ignore reasons too;
+    descriptions are never in a match."""
+    out = []
+    for m in intel.get("matches") or []:
+        c = {**m, "refs": [_prompt_ref(r) for r in m.get("refs") or []]}
+        if m.get("ignore"):
+            c["ignore"] = {**m["ignore"], "reason": _prompt_text(m["ignore"].get("reason", ""))}
+        out.append(c)
+    return {"matches": out, "more": intel.get("more", 0)}
+
+
+def _intel_notes(anomaly: dict) -> list[str]:
+    ms = _intel_matches(anomaly)
+    lines = []
+    for m in ms[:_INTEL_NOTES_MAX]:
+        r = _prompt_ref(_shown_ref(m))
+        flags = ""
+        if not m.get("usable"):
+            if any(x["kind"] == "exact" and x["shared"] for x in m.get("refs") or []):
+                flags += "; shared egress: do not block"
+            if m.get("common"):
+                flags += f"; common: used by {max(m.get('common_sources') or [0])} source IPs"
+            if m.get("ignored") and m.get("ignore"):
+                flags += f"; ignored: {_prompt_text(m['ignore'].get('reason', ''))}"
+            if not any(x["kind"] == "exact" for x in m.get("refs") or []):
+                flags += "; range match: not scored"
+        lines.append(f"THREAT INTEL (reputation, not behaviour): {m['address']} {_role_word(m)} ({r.get('label')} "
+                     f"{r.get('key')}{_strength(r)}; {m['flows']} flows, {m['blocked']} blocked){flags}.")
+    rest = len(ms) - _INTEL_NOTES_MAX + int((anomaly.get("intel") or {}).get("more") or 0)
+    if rest > 0 and len(ms) > _INTEL_NOTES_MAX:
+        lines.append(f"THREAT INTEL: and {_more_listed(rest)}.")
+    return lines
 
 
 def prompt_notes(anomaly: dict) -> list[str]:
@@ -641,6 +876,7 @@ def prompt_notes(anomaly: dict) -> list[str]:
     role = ann.get("asset_role")
     if role:
         lines.append(f"ASSET ROLE: {role['role']} ({role['cidr']}).")
+    lines.extend(_intel_notes(anomaly))
     warnings = ann.get("run_warnings") or []
     if warnings:
         lines.append("RUN WARNINGS (data quality):\n" + "\n".join(f"- [{w['severity']}] {w['text']}" for w in warnings))
@@ -648,7 +884,9 @@ def prompt_notes(anomaly: dict) -> list[str]:
 
 
 def build_prompt(anomaly: dict, anomaly_type: str | None = None) -> str:
-    evidence = {k: anomaly[k] for k in _PROMPT_KEYS if k in anomaly}
+    # intel only when it holds a match: with none the prompt is the 0.4.1 prompt, byte for byte
+    evidence = {k: (prompt_intel(anomaly[k]) if k == "intel" else anomaly[k]) for k in _PROMPT_KEYS
+                if k in anomaly and (k != "intel" or (anomaly[k] or {}).get("matches"))}
     notes = prompt_notes(anomaly)
     return (f"{CONTEXT[anomaly_type or type_of(anomaly)]}\n\nSESSION EVIDENCE (JSON):\n"
             f"{json.dumps(evidence, indent=1, default=str)}\n\n"
@@ -656,24 +894,46 @@ def build_prompt(anomaly: dict, anomaly_type: str | None = None) -> str:
             + "Return your assessment in the required JSON format.")
 
 
-def post_check(answer: dict) -> dict:
+def post_check(answer: dict, anomaly: dict | None = None) -> dict:
     """Hold an LLM answer to the pattern table: no pattern stronger than its table qualifier (and
-    named after it), and a score in 0..10 within its level's band."""
+    named after it), and a score in 0..10 within its level's band. With the anomaly (spec 4.5): (a) listed_contact
+    is dropped when the anomaly has no usable match; (b) command-and-control or exfiltration may be suspected only when
+    rule 1 lifts it for this anomaly; (c) an answer with listed_contact or a raised qualifier has its level capped by
+    rule 3 over its other patterns (listed_contact alone: at most possible, score at most 2); (d) the score is clamped
+    to the band."""
     aa = answer.get("attack_assessment") or {}
+    lifts = intel_lifts(anomaly) if anomaly is not None else {}
+    if anomaly is not None and isinstance(aa.get("patterns"), list) \
+            and not any(m.get("usable") for m in _intel_matches(anomaly)):
+        aa["patterns"] = [p for p in aa["patterns"] if not (isinstance(p, dict) and p.get("key") == LISTED_CONTACT)]
+    raised = False
     for p in aa.get("patterns") or []:
         row = PATTERNS.get(p.get("key"))
         if row is None:
             continue
+        ceiling = "suspected" if p.get("key") in lifts else row[2]
         q = p.get("qualifier")
-        if QUALIFIER_RANK.get(q, 0) == 0 or QUALIFIER_RANK[q] > QUALIFIER_RANK[row[2]]:
-            q = row[2]
+        if QUALIFIER_RANK.get(q, 0) == 0 or QUALIFIER_RANK[q] > QUALIFIER_RANK[ceiling]:
+            q = ceiling
+        raised = raised or QUALIFIER_RANK[q] > QUALIFIER_RANK[row[2]]
         p["qualifier"] = q
         p["name"] = f"{q} {row[0]}"
+    keys = [p.get("key") for p in aa.get("patterns") or [] if PATTERNS.get(p.get("key")) is not None]
+    contact_only = False
+    if anomaly is not None and (LISTED_CONTACT in keys or raised) and aa.get("level") in QUALIFIER_RANK:
+        behavioural = {p["key"]: p["qualifier"] for p in aa["patterns"]
+                       if PATTERNS.get(p.get("key")) is not None and p["key"] != LISTED_CONTACT}
+        if behavioural:
+            normal = any(lifts[k]["confidence"] == "normal" for k in behavioural if k in lifts)
+            cap = _intel_level(behavioural, behavioural, normal)
+        else:
+            cap, contact_only = 1, True
+        aa["level"] = _BY_RANK[min(QUALIFIER_RANK[aa["level"]], cap)]
     if "score" in aa:
         score = aa["score"]
         ok = isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score)
         score = int(score) if ok else 0
-        aa["score"] = min(max(0, min(10, score)), BAND_MAX.get(aa.get("level"), 10))
+        aa["score"] = min(max(0, min(10, score)), BAND_MAX.get(aa.get("level"), 10), 2 if contact_only else 10)
     return answer
 
 
@@ -697,7 +957,7 @@ class ClaudeAnalyst:
         if resp.stop_reason == "refusal":
             raise RuntimeError(f"model declined the analysis: {resp.stop_details}")
         text = next(b.text for b in resp.content if b.type == "text")
-        return {"format": FORMAT_VERSION, "backend": "claude", **post_check(json.loads(text))}
+        return {"format": FORMAT_VERSION, "backend": "claude", **post_check(json.loads(text), anomaly)}
 
 
 def analyse_all(report: dict, backend: str = "heuristic", model: str | None = None, *,

@@ -80,6 +80,13 @@ class Config:
     # campaign history (spec 3.15): flagged sessions kept this many UTC data days (counted from the newest one held)
     campaign_history_days: int = 30
 
+    # --- threat intel (spec 3.2; matched after detection, never flags) ---------
+    intel_builtin: bool = True        # the built-in CISA ARTEX list (fortiprint/intel)
+    intel_list: list[dict] = field(default_factory=list)    # your indicators: [{entry, label, weight}]
+    intel_ignore: list[dict] = field(default_factory=list)  # [{entry, reason, expires}]: shown greyed, never scored
+    intel_min_weight: int = 1         # typed and lookup entries with a lower weight (none counts as 1) are not used
+    intel_max_age_days: int = 0       # lookup rows older than this many days (by their time) are not used; 0 = no limit
+
     def to_dict(self) -> dict:
         return asdict(self)
 
@@ -101,6 +108,8 @@ class Config:
         co = self.cap_outlier_threshold  # empty (None) or a threshold like outlier_threshold
         if co is not None and not (_is_num(co) and -1 <= co <= 1):
             errs.append(f"cap_outlier_threshold must be empty or a number between -1 and 1 (got {js_text(co)})")
+        if not isinstance(self.intel_builtin, bool):
+            errs.append("intel_builtin must be true or false")
         cs = self.campaign_similarity  # 0 (off) or a cosine from 0.90 to 1
         if not (_is_num(cs) and (cs == 0 or 0.9 <= cs <= 1)):
             errs.append(f"campaign_similarity must be 0 (off) or a number between 0.9 and 1 (got {js_text(cs)})")
@@ -134,6 +143,7 @@ _RULES = {
     "outlier_threshold": (-1, 1, False), "cluster_threshold": (-1, 1, False), "cluster_min_hosts": (2, math.inf, True),
     "cluster_max_nn": (-1, 1, False),
     "campaign_history_days": (1, 365, True),
+    "intel_min_weight": (0, 100, True), "intel_max_age_days": (0, 3650, True),
 }
 
 
@@ -207,7 +217,7 @@ def entry_network(cidr):
 
 
 # The annotation lists: the most entries each may hold and the longest texts (LIST_LIMITS in config.js).
-LIST_LIMITS = {"approved_sources": 500, "asset_roles": 2000}
+LIST_LIMITS = {"approved_sources": 500, "asset_roles": 2000, "intel_list": 500, "intel_ignore": 500}
 _TEXT_MAX = {"purpose": 100, "owner": 100, "role": 60}
 
 
@@ -259,7 +269,15 @@ def _asset_role_problem(e) -> str:
 
 
 # why a stored entry is not usable, or "" (the same texts as LIST_RULES in config.js)
-_LIST_RULES = {"approved_sources": _approved_source_problem, "asset_roles": _asset_role_problem}
+_LIST_RULES = {"approved_sources": _approved_source_problem, "asset_roles": _asset_role_problem,
+               # the threat-intel lists (spec 3.2.4; their rules and texts live with the entries)
+               "intel_list": lambda e: _intel_entries().intel_list_problem(e),
+               "intel_ignore": lambda e: _intel_entries().ignore_problem(e)}
+
+
+def _intel_entries():
+    from .intel import entries
+    return entries
 
 
 def _list_problems(k: str, v) -> list[str]:

@@ -9,9 +9,9 @@
 // (not the file name that sorts last: 0.9.0 sorts after 0.10.0), and exits 1 if that package is missing.
 //
 // Prints one line per check (PASS / WARN / FAIL) and exits 1 if any check fails.
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname, extname, basename } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
 
@@ -80,6 +80,10 @@ prohibited.length ? fail("no binaries, scripts or nested archives", prohibited.m
 const ALLOWED_TOP = new Set(["default", "metadata", "appserver", "static", "README.md", "README.txt", "README", "LICENSE", "LICENSE.txt", "LICENSE.md", "THIRD-PARTY-NOTICES.txt", "app.manifest"]);
 const odd = [...new Set(entries.map((e) => e.path.split("/")[1]).filter(Boolean))].filter((s) => !ALLOWED_TOP.has(s));
 odd.length ? warn("only the expected top-level items (default, metadata, appserver, static, docs)", odd.join(", ")) : pass("only the expected top-level items (default, metadata, appserver, static, docs)");
+// the app ships no lookup: a lookups/ folder is a test CSV left in the app directory (it would reach every install)
+const lookups = entries.filter((e) => e.path.startsWith(`${APP}/lookups/`));
+lookups.length ? fail("no lookups/ folder (the app ships no lookup; a test CSV must never ship)", lookups.map((e) => e.path).join(", "))
+  : pass("no lookups/ folder (the app ships no lookup; a test CSV must never ship)");
 const SERVER_SIDE = ["bin/", "lib/", "default/inputs.conf", "default/restmap.conf", "default/web.conf", "default/commands.conf", "default/server.conf",
   "default/indexes.conf", "default/authorize.conf", "default/limits.conf", "default/distsearch.conf", "default/outputs.conf", "default/passwords.conf"];
 const server = files.filter((e) => SERVER_SIDE.some((s) => e.path.startsWith(`${APP}/${s}`)));
@@ -188,7 +192,111 @@ for (const [p, px] of Object.entries(ICONS)) {
 // ---- docs
 const readme = files.find((e) => /^fortiprint\/README(\.md|\.txt)?$/.test(e.path));
 readme && readme.size > 500 ? pass("README at the top of the app", `${readme.path.slice(APP.length + 1)}, ${readme.size} bytes`) : fail("README at the top of the app");
-get("THIRD-PARTY-NOTICES.txt") ? pass("third-party notices are included") : warn("third-party notices are included");
+get("THIRD-PARTY-NOTICES.txt") ? pass("third-party notices are included") : fail("third-party notices are included");
+
+// ---- third-party data: the compiled indicator tables (src/engine/generated/intel_c<n>.json next to this checker; written
+// by python -m fortiprint.intel compile, decoded here with the engine's own src/engine/intel_table.js). Each must be credited
+// in the notices and bundled into engine.host.mjs only: its digest (the sha256 of the plain table) and its encoded ids,
+// addresses and egress ranges (wp-r18-v1, as the bundle holds them) appear in that file and in no other packaged file. The
+// digest alone is not enough: a module that imports the generated JSON itself carries the table into its bundle without the
+// digest (esbuild drops the properties nobody reads). And no packaged file holds a listed address or range in plain text.
+const rel = (p) => p.slice(APP.length + 1);
+// esbuild's lineLimit may split a long string literal with a backslash line continuation: join them before searching
+const flat = (f) => f.data.toString("latin1").replace(/\\\r?\n/g, "");
+const HOST_BUNDLE = `${APP}/appserver/static/pages/engine.host.mjs`;
+const scanned = files.filter((f) => !/\.(png|jpe?g|gif|ico|woff2?|ttf|otf)$/i.test(f.path)).map((f) => {
+  const s = flat(f);
+  return { path: f.path, text: s, lower: s.toLowerCase() };
+});
+const gen = join(here, "src", "engine", "generated");
+let tables = null;
+if (existsSync(gen)) {
+  let decodeTable = null, loadError = "";
+  try { ({ decodeTable } = await import(pathToFileURL(join(here, "src", "engine", "intel_table.js")).href)); }
+  catch (e) { loadError = `src/engine/intel_table.js does not load: ${e?.message || e}`; }
+  tables = readdirSync(gen).filter((f) => /^intel_c\d+\.json$/.test(f)).sort().map((f) => {
+    const t = { file: f, n: f.match(/^intel_c(\d+)\.json$/)[1], digest: "", encoded: [], plain: [], error: "" };
+    try {
+      const w = JSON.parse(readFileSync(join(gen, f), "utf8"));
+      t.digest = String(w.digest ?? "");
+      t.encoded = [...w.table.indicators.flatMap((i) => [i.id, i.value]), ...w.table.egress];
+      if (!decodeTable) throw new Error(loadError);
+      const d = decodeTable(w); // throws when the decoded table does not hash to the digest
+      t.plain = [...d.indicators.map((i) => i.value), ...d.egress.map((r) => r.split("/")[0])];
+    } catch (e) { t.error = String(e?.message || e); }
+    return t;
+  });
+}
+if (!tables) warn("indicator tables are credited, bundled into engine.host.mjs only, and not in plain text", "no src/engine/generated/ next to the checker: not checked");
+else {
+  const notices = text("THIRD-PARTY-NOTICES.txt") || "";
+  const uncredited = tables.filter((t) => !notices.includes(`Third-party data: cisa-${t.n}`) || !notices.includes("CISA"));
+  uncredited.length ? fail("THIRD-PARTY-NOTICES.txt credits CISA for every indicator table (\"Third-party data: cisa-<n>\")", uncredited.map((t) => t.file).join(", "))
+    : pass("THIRD-PARTY-NOTICES.txt credits CISA for every indicator table (\"Third-party data: cisa-<n>\")", tables.map((t) => `cisa-${t.n}`).join(", ") || "no tables");
+  const misplaced = [];
+  const host = scanned.find((f) => f.path === HOST_BUNDLE)?.text ?? "";
+  for (const t of tables) {
+    if (!/^[0-9a-f]{64}$/.test(t.digest)) misplaced.push(`${t.file} has no digest`);
+    else {
+      const where = files.filter((e) => flat(e).includes(t.digest)).map((e) => e.path);
+      if (!where.includes(HOST_BUNDLE)) misplaced.push(`${t.file}: its digest is not in engine.host.mjs`);
+      const others = where.filter((p) => p !== HOST_BUNDLE);
+      if (others.length) misplaced.push(`${t.file}: its digest is also in ${others.map(rel).join(", ")}`);
+    }
+    if (!t.encoded.length) { misplaced.push(`${t.file} has no encoded indicators${t.error ? `: ${t.error}` : ""}`); continue; }
+    const missing = t.encoded.filter((m) => !host.includes(m)).length;
+    if (missing) misplaced.push(`${t.file}: ${missing} of its ${t.encoded.length} encoded ids, addresses and ranges are not in engine.host.mjs`);
+    for (const f of scanned) {
+      const n = f.path === HOST_BUNDLE ? 0 : t.encoded.filter((m) => f.text.includes(m)).length;
+      if (n) misplaced.push(`${t.file}: ${n} of its ${t.encoded.length} encoded ids, addresses and ranges are also in ${rel(f.path)}`);
+    }
+  }
+  misplaced.length ? fail("each indicator table is bundled into engine.host.mjs only (its digest and encoded indicators are in no other file)", misplaced.join("; "))
+    : pass("each indicator table is bundled into engine.host.mjs only (its digest and encoded indicators are in no other file)",
+      tables.map((t) => `${t.file} ${t.digest.slice(0, 12)}, ${t.encoded.length} encoded values`).join(", ") || "no tables");
+  // every listed address (IPv4 and IPv6, as the table spells them; IPv6 in any letter case) and every egress range's base
+  // address, in any packaged file, engine.host.mjs included
+  const plainHits = [];
+  for (const t of tables) {
+    if (t.error) { plainHits.push(`${t.file} does not decode: ${t.error}`); continue; }
+    for (const f of scanned) for (const v of t.plain) if (hasAddress(f.lower, v)) plainHits.push(`${v} (${rel(f.path)})`);
+  }
+  plainHits.length ? fail("no listed address or egress range of an indicator table in plain text (IPv4 and IPv6)", `${plainHits.length}: ${plainHits.slice(0, 5).join(", ")}`)
+    : pass("no listed address or egress range of an indicator table in plain text (IPv4 and IPv6)", tables.map((t) => `${t.file}: ${t.plain.length} addresses`).join(", ") || "no tables");
+}
+/**
+ * Whether the text holds the address v (lower case) with no address character next to it: 1.2.3.4 is not found in
+ * 11.2.3.4, 1.2.3.45 or 1.2.3.4.5, and is found in "1.2.3.4.", "1.2.3.4:443", "1.2.3.4/32" and "::ffff:1.2.3.4";
+ * 2001:db8:: is found in "2001:db8::/32" and not in "2001:db8::1".
+ */
+function hasAddress(s, v) {
+  const v6 = v.includes(":");
+  for (let i = s.indexOf(v); i !== -1; i = s.indexOf(v, i + 1)) {
+    const before = s.slice(Math.max(0, i - 1), i), after = s.slice(i + v.length, i + v.length + 2);
+    if (!(v6 ? /[\w:]/.test(before) || /^(\w|:\w)/.test(after) : /[\w.]/.test(before) || /^(\w|\.\w)/.test(after))) return true;
+  }
+  return false;
+}
+
+// ---- IP literals: only documentation, private and reserved IPv4 ranges. A listed address in plain text (the indicator table
+// is stored text-encoded, wp-r18-v1, which leaves no dotted address) or an address pasted into the docs fails, also at the
+// end of a sentence ("... 8.8.8.8."): a "." after the four numbers belongs to them only when a letter, digit or "_" follows
+// (1.2.3.4.5 and v1.2.3.4 are not addresses).
+const ALLOWED_V4 = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4",
+  "240.0.0.0/4", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"];
+const IPV4 = /(?<![\w.])((?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})(?!\w|\.\w)/g;
+const v4num = (ip) => ip.split(".").reduce((a, o) => a * 256 + Number(o), 0);
+const inV4 = (ip, cidr) => { const [b, l] = cidr.split("/"), size = 2 ** (32 - Number(l)); return Math.floor(v4num(ip) / size) === Math.floor(v4num(b) / size); };
+const publicIps = new Set();
+let allowedIps = 0;
+for (const f of scanned) {
+  for (const m of f.text.matchAll(IPV4)) {
+    if (ALLOWED_V4.some((c) => inV4(m[1], c))) allowedIps++;
+    else publicIps.add(`${m[1]} (${rel(f.path)})`);
+  }
+}
+publicIps.size ? fail("no public IPv4 literal in any packaged file (documentation, private and reserved ranges only)", `${publicIps.size}: ${[...publicIps].slice(0, 5).join(", ")}`)
+  : pass("no public IPv4 literal in any packaged file (documentation, private and reserved ranges only)", `${allowedIps} documentation, private or reserved`);
 
 // ---- JavaScript
 const js = files.filter((e) => /\.(m?js)$/.test(e.path));

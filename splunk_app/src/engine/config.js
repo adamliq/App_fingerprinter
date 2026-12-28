@@ -1,5 +1,6 @@
 // Mirrors fortiprint/config.py. Keep the two in sync (tests/test_js_parity.py checks).
 import { cidrEntry, internalNet, trimSpace } from "./net.js";
+import { intelListProblem, ignoreProblem } from "./intel.js";
 
 export const DEFAULT_INTERNAL = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"];
 
@@ -40,6 +41,11 @@ export const DEFAULT_CONFIG = Object.freeze({
   campaign_similarity: 0.95,
   // campaign history (spec 3.15): flagged sessions kept this many UTC data days (counted from the newest one held)
   campaign_history_days: 30,
+  // threat intel (spec 3.2; matched after detection, never flags): the built-in CISA ARTEX list; your indicators
+  // [{entry, label, weight}]; ignored ones [{entry, reason, expires}] (shown greyed, never scored); typed and lookup entries
+  // with a lower weight (none counts as 1) are not used; lookup rows older than this many days are not used (0 = no limit)
+  intel_builtin: true, intel_list: Object.freeze([]), intel_ignore: Object.freeze([]), intel_min_weight: 1,
+  intel_max_age_days: 0,
 });
 
 export function makeConfig(overrides = {}) {
@@ -64,6 +70,7 @@ const RULES = {
   outlier_threshold: [-1, 1], cluster_threshold: [-1, 1], cluster_min_hosts: [2, Infinity, true],
   cluster_max_nn: [-1, 1],
   campaign_history_days: [1, 365, true],
+  intel_min_weight: [0, 100, true], intel_max_age_days: [0, 3650, true],
 };
 
 /**
@@ -87,6 +94,7 @@ export function keyProblems(cfg) {
   if (co !== null && (typeof co !== "number" || !Number.isFinite(co) || co < -1 || co > 1)) {
     errs.push({ key: "cap_outlier_threshold", text: `cap_outlier_threshold must be empty or a number between -1 and 1 (got ${co})` });
   }
+  if (typeof cfg.intel_builtin !== "boolean") errs.push({ key: "intel_builtin", text: "intel_builtin must be true or false" });
   // 0 (off) or a cosine from 0.90 to 1
   const cs = cfg.campaign_similarity;
   if (typeof cs !== "number" || !Number.isFinite(cs) || !(cs === 0 || (cs >= 0.9 && cs <= 1))) {
@@ -100,7 +108,7 @@ export function keyProblems(cfg) {
 export const validateKeys = (cfg) => keyProblems(cfg).map((p) => p.text);
 
 // The annotation lists (Settings → Approved sources and asset roles): the most entries each may hold, and the longest texts.
-export const LIST_LIMITS = Object.freeze({ approved_sources: 500, asset_roles: 2000 });
+export const LIST_LIMITS = Object.freeze({ approved_sources: 500, asset_roles: 2000, intel_list: 500, intel_ignore: 500 });
 const TEXT_MAX = { purpose: 100, owner: 100, role: 60 };
 const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 /** "YYYY-MM-DD" naming a real calendar day. */
@@ -134,6 +142,9 @@ const LIST_RULES = {
     if (chars(e.role) > TEXT_MAX.role) return "a role can be at most 60 characters";
     return "";
   },
+  // the threat-intel lists (spec 3.2.4; their rules and texts live with the entries in intel.js)
+  intel_list: intelListProblem,
+  intel_ignore: ignoreProblem,
 };
 function listProblems(k, v) {
   if (!Array.isArray(v)) return [`${k} must be a list`];
@@ -185,6 +196,68 @@ export function parseAssetRoles(text) {
     return { cidr, role };
   });
 }
+
+/**
+ * "address or CIDR range, label, weight" per line (label and weight optional; two parts: the second is the label, so a
+ * weight alone is "203.0.113.7, , 80"; with more parts the last is the weight, so a label with a comma and no weight ends
+ * with an empty weight: "203.0.113.7, feed a, b,") -> { entries: [{entry, label, weight}], errors } (spec 3.2.4).
+ */
+export function parseIntelList(text) {
+  return parseLines(text, "Your indicators", LIST_LIMITS.intel_list, (line) => {
+    const parts = line.split(",").map((x) => x.trim());
+    const entry = parts[0];
+    let label = "", weight = null;
+    if (parts.length === 2) label = parts[1];
+    else if (parts.length > 2) {
+      label = parts.slice(1, -1).join(", ").trim();
+      const w = parts[parts.length - 1];
+      if (w !== "") {
+        if (!/^[0-9]{1,3}$/.test(w) || Number(w) > 100) return "weight must be a whole number from 0 to 100";
+        weight = Number(w);
+      }
+    }
+    const e = { entry, label, weight };
+    return intelListProblem(e) || e;
+  });
+}
+
+/**
+ * "address, CIDR range or built-in id, reason, expiry" per line (expiry optional: a last part that looks like a day is the
+ * expiry, and an empty last part is no expiry, so a reason ending in a date or a comma is written with an empty expiry:
+ * "203.0.113.7, ticket, 2026-01-01,") -> { entries: [{entry, reason, expires}], errors }
+ */
+export function parseIntelIgnore(text) {
+  return parseLines(text, "Ignore", LIST_LIMITS.intel_ignore, (line) => {
+    const parts = line.split(",").map((x) => x.trim());
+    const entry = parts[0];
+    const rest = parts.slice(1);
+    let expires = "";
+    if (rest.length > 1 && (DAY.test(rest[rest.length - 1]) || rest[rest.length - 1] === "")) expires = rest.pop();
+    const e = { entry, reason: rest.join(", ").trim(), expires };
+    return ignoreProblem(e) || e;
+  });
+}
+
+// a label or reason on one line (the text holds one entry per line): line breaks become spaces
+const oneLine = (s) => (typeof s === "string" ? s.replace(/[\r\n]+/g, " ") : "");
+/**
+ * The stored threat-intel lists as Settings text. parseIntelList / parseIntelIgnore read it back with the same entry,
+ * weight and expiry; a label or reason reads back with each comma-separated part trimmed and line breaks as spaces.
+ */
+export const formatIntelList = (list) => (Array.isArray(list) ? list : []).map((e) => {
+  const label = oneLine(e.label), w = e.weight === null || e.weight === undefined || e.weight === "" ? null : e.weight;
+  if (w !== null) return `${e.entry}, ${label}, ${w}`;
+  // a label with a comma and no weight keeps an empty weight part: its last part would read as the weight
+  if (label.includes(",")) return `${e.entry}, ${label},`;
+  return label ? `${e.entry}, ${label}` : e.entry;
+}).join("\n");
+export const formatIntelIgnore = (list) => (Array.isArray(list) ? list : []).map((e) => {
+  const reason = oneLine(e.reason);
+  if (e.expires) return `${e.entry}, ${reason}, ${e.expires}`;
+  // a reason with a comma and no expiry keeps an empty expiry part when its last part would read as one (a day, or empty)
+  const last = reason.slice(reason.lastIndexOf(",") + 1).trim();
+  return reason.includes(",") && (DAY.test(last) || last === "") ? `${e.entry}, ${reason},` : `${e.entry}, ${reason}`;
+}).join("\n");
 
 /** The stored lists as Settings text, one entry per line (parseApprovedSources / parseAssetRoles read it back). */
 export const formatApprovedSources = (list) => (Array.isArray(list) ? list : [])
