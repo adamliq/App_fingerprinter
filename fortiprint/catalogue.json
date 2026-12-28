@@ -302,7 +302,7 @@
    "rule": null,
    "patterns": [],
    "config": [],
-   "note": "Planned for 0.5.1: a Splunk lookup source (CSV, KV store or the Enterprise Security ip_intel preset). Not in 0.5.0."
+   "note": "Planned for 0.5.2: a Splunk lookup source (CSV, KV store or the Enterprise Security ip_intel preset). Not in 0.5.0 or 0.5.1."
   },
   {
    "id": "GAP-001",

@@ -744,7 +744,7 @@ export const REASON = Object.freeze({
   before_050: "run made before 0.5.0: re-score it on Data & baseline",
   before_040: "run made before 0.4.0: load the data again and analyse",
   not_splunk: "not looked up: not running inside Splunk Web",
-  // the Splunk lookup source's codes (WP10, planned for 0.5.1): no_lookup, not_shared, no_ip_values, no_access, over_budget,
+  // the Splunk lookup source's codes (WP10, planned for 0.5.2): no_lookup, not_shared, no_ip_values, no_access, over_budget,
   // chunk_failed and v6_truncated have no producer in 0.5.0
   no_lookup: "lookup not found, not shared with FortiPrint, or not readable with your role",
   not_shared: "the lookup is in another app and not shared with FortiPrint",
@@ -759,7 +759,7 @@ export const REASON = Object.freeze({
   not_narrowable: "could not be narrowed in this data source: matched in analysed sessions only",
   history_off: "campaign history is off",
 });
-/** no_lookup for Enterprise Security's ip_intel lookup (WP10, planned for 0.5.1: no producer in 0.5.0). */
+/** no_lookup for Enterprise Security's ip_intel lookup (WP10, planned for 0.5.2: no producer in 0.5.0 or 0.5.1). */
 export const NO_LOOKUP_ES = "lookup not found: Enterprise Security is not installed or not visible to your role";
 
 /**
@@ -768,7 +768,7 @@ export const NO_LOOKUP_ES = "lookup not found: Enterprise Security is not instal
  */
 export function reasonText(code, { field = "ip", lookup = "" } = {}) {
   if (typeof code !== "string" || !code) return "–";
-  // 0.5.1 (WP10): no producer in 0.5.0
+  // 0.5.2 (WP10): no producer in 0.5.0 or 0.5.1
   if (code === "no_lookup" && lookup === "ip_intel") return NO_LOOKUP_ES;
   return Object.hasOwn(REASON, code) ? REASON[code].replace("{field}", String(field)) : code.replace(/_/g, " ");
 }
@@ -1069,7 +1069,7 @@ const TRUNCATED = ["outbound rows cut at 20,000", "inbound rows cut at 5,000", "
  */
 export function intelCoverage(intel) {
   if (!intel || typeof intel !== "object" || intel.status === "off") return null;
-  // a source other than builtin and typed is a lookup (WP10, planned for 0.5.1: no producer in 0.5.0)
+  // a source other than builtin and typed is a lookup (WP10, planned for 0.5.2: no producer in 0.5.0 or 0.5.1)
   const on = (Array.isArray(intel.sources) ? intel.sources : []).filter((s) => s && s.status !== "off")
     .map((s) => (s.key === "builtin" ? "the built-in list" : s.key === "typed" ? "your indicators" : textOf(s.label) || "a lookup"));
   if (!on.length) return null;
@@ -1151,7 +1151,7 @@ export function fileContactsLine(source, intelOn = true) {
     + (source.session_files ? "; session files hold no flows: their sessions are matched in analysed sessions only" : "");
 }
 
-/** The Threat intelligence card (spec 2.11; WP10's Splunk lookup is 0.5.1). */
+/** The Threat intelligence card (spec 2.11; WP10's Splunk lookup is planned for 0.5.2). */
 export const INTEL_CARD_SUB = "Matching runs on the next analysis or re-score. Nothing is sent to or fetched from a listed address.";
 /**
  * The built-in table's text, from status.intelTable ({tag, incident, tlp, retrieved, indicators, shared}) and
@@ -1179,7 +1179,7 @@ export const INTEL_CONTACTS_HELP = "One more Splunk search per live load finds t
   + "The data model source cannot be narrowed and reads the whole range (an unnarrowed raw read of the same day took 31 s; the data model "
   + "was not measured here). Your indicators appear in Splunk search history and _audit. Log files loaded here are always matched in "
   + "every flow: nothing leaves the browser.";
-export const INTEL_LOOKUP_LATER = "A Splunk lookup source (CSV, KV store or Enterprise Security ip_intel) is planned for 0.5.1.";
+export const INTEL_LOOKUP_LATER = "A Splunk lookup source (CSV, KV store or Enterprise Security ip_intel) is planned for 0.5.2.";
 export const INTEL_GUARD_TEXT = "A range is matched (and shown, never scored) only when it covers at most 256 of the run's addresses, or 1 % "
   + "when that is more; all ranges are dropped when together they would add 500 or more addresses and more than 5 %. Exact addresses are "
   + "always used.";

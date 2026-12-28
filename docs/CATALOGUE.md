@@ -25,7 +25,7 @@ What FortiPrint looks for in FortiGate traffic logs, what it covers only in part
 | STR-008 | Lopsided outbound transfer | signal | partly | `large_upload` | exfiltration | upload_bytes, upload_ratio | Bytes only, inside the analysed window. |
 | INT-001 | Contact with an address on the built-in list | intel | partly | threat-intel match | listed_contact | - | 209 low-confidence addresses; never flags; at most suspected. |
 | INT-002 | Contact with an address on your list | intel | covered | threat-intel match | listed_contact | - | Never flags. |
-| INT-003 | Contact with an address in a Splunk lookup | intel | not covered | - | - | - | Planned for 0.5.1: a Splunk lookup source (CSV, KV store or the Enterprise Security ip_intel preset). Not in 0.5.0. |
+| INT-003 | Contact with an address in a Splunk lookup | intel | not covered | - | - | - | Planned for 0.5.2: a Splunk lookup source (CSV, KV store or the Enterprise Security ip_intel preset). Not in 0.5.0 or 0.5.1. |
 | GAP-001 | Logon success or failure | gap | not covered | - | - | - | Traffic logs show permitted or blocked connections, not logons. |
 | GAP-002 | Payloads, exploits, URLs, HTTP status | gap | not covered | - | - | - | Needs IPS, web filter or application logs. |
 | GAP-003 | DNS names, tunnelling, generated domains | gap | not covered | - | - | - | Traffic logs carry no query names. |

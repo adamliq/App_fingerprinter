@@ -68,7 +68,8 @@ Splunk search head                       Browser tab (Splunk Web page)
      listing never flags a session.
    * **Destinations:** destinations and services contacted by many source IPs in the run, and
      by flagged ones.
-   * **Network graph:** WebGL graph of Host → Session → Peer.
+   * **Network graph:** WebGL graph of Host → Session → Peer, with a filter (session and peer
+     kinds, listed peers, minimum flows, a service) and Save image (PNG) up to 8K wide (0.5.1).
    * **Embedding map:** PCA or UMAP of the vector space.
    * **Vector DB:** storage statistics, query-by-example and threshold tuning.
 
@@ -246,14 +247,16 @@ npm run build -- --dev       # unminified with inline source maps
 npm run package              # build, then dist/fortiprint-<version>.spl (reproducible: see Releasing below)
 npm run check                # heuristic AppInspect-style checks of dist/fortiprint-<version>.spl (app.conf's version)
 npm run check:ui             # the Settings tab's dot and name in headless Chromium, on the built page (needs Playwright)
-npm run check:layout         # the 0.4.1 display checks (histogram bars, the Anomalies table's width, Settings hints, chart and graph labels) plus the 0.5.0 tabs, threat intel and every tab, in headless Chromium at 1600 and 1280 px and dark at 1600 px (needs Playwright)
+npm run check:layout         # the 0.4.1 display checks (histogram bars, the Anomalies table's width, Settings hints, chart and graph labels) plus the 0.5.0 tabs, threat intel and every tab, and the 0.5.1 graph filter and Save image, in headless Chromium at 1600 and 1280 px and dark at 1600 px (needs Playwright)
 ```
 
 At 0.4.0, `npm test` runs 233 tests in 9 files and `python3 -m pytest -q` in the repository root
 runs 141; all pass. At 0.4.1, `npm test` runs 255 tests in 10 files (the new
 `test/display.test.mjs` holds the histogram, timeline, label-placement and scroll-hint checks) and
 pytest still runs 141; all pass. At 0.5.0, `npm test` runs 477 tests in 16 files and
-`python3 -m pytest -q` runs 321; all pass. Some test comments and section headers name the
+`python3 -m pytest -q` runs 321; all pass. At 0.5.1, `npm test` runs 486 tests in 17 files (the new
+`test/graphtools.test.mjs` holds the graph filter's rules and the saved image's sizes, file name, footer
+and caption) and pytest still runs 321; all pass. Some test comments and section headers name the
 internal review round or audit item a test came from (for example "fix round 040d", "the 040h
 review's F3", "040g audit A3"); those reviews are not part of this repository, and each test's
 name and comments say what it checks.
@@ -379,6 +382,23 @@ the right. A label's text is in its node's layer (`labelDepth` "nodes", over the
 background is a backdrop around the label alone (`backdropArea` "label"), which sigma draws in that layer before the
 nodes: it hides no node, and no node is drawn over the text. `npm run check:layout` measures both graph scopes in
 Chromium.
+
+The filter (0.5.1, `src/ui/graphfilter.js`) works on the graph the worker laid out, in the page: it gives the nodes and
+edges to show, and the view sets sigma's `isHidden` state on the others (nodes and edges have a `visibility` style), so the
+layout, the camera and the colours stay and nothing is laid out again; the labels are placed again among the nodes shown,
+and the listed-node rings skip hidden nodes. A session is shown when its kind is ticked and, with a connection filter set,
+one of its flow edges passes (peer kind, listed, flows, service); a peer when a shown session reached it; a source IP
+when one of its sessions is shown; a `similar` edge when both its sessions are.
+
+Save image (0.5.1, `src/ui/graphexport.js`) draws the graph again at the width asked (1920, 3840 or 7680 px) rather than
+scaling the screen's canvas: it makes a second sigma renderer in an off-screen box of the same CSS size while
+`window.devicePixelRatio` reads as width / box width (sigma reads its pixel ratio, and sizes its label atlas, when it is
+made), copies the camera and the filter's states, renders once, and copies the WebGL canvas into a 2D canvas in the same
+task (the context has no `preserveDrawingBuffer`). It then draws the listed-node rings and a footer (the key, and a caption
+with the scope, the counts shown, the filter and the times in UTC), restores `devicePixelRatio` and ends the second
+renderer. The width is cut to the GPU's largest drawing (the least of `MAX_VIEWPORT_DIMS`, `MAX_RENDERBUFFER_SIZE` and
+`MAX_TEXTURE_SIZE`), and the page says so. `npm run check:layout` (item 12) saves an image at 3840 px and a filtered one at
+1920 px in Chromium and checks their size and drawn pixels.
 
 ### Charts and embedding map: ECharts 6.1, own PCA and umap-js
 
@@ -655,8 +675,8 @@ single addresses read 84% as many events as the full live-day load (4,865,016 ag
     to keep runs short. The embedding map and the graph sample large sets.
   * **Beyond that,** narrow the macro to the networks you care about or shorten the baseline
     window.
-* **Not in 0.5.0.** The Splunk lookup source (CSV, KV store) and the Enterprise Security
-  `ip_intel` preset are planned for 0.5.1. The planned time-of-day token in the fingerprint
+* **Not in 0.5.0 or 0.5.1.** The Splunk lookup source (CSV, KV store) and the Enterprise Security
+  `ip_intel` preset are planned for 0.5.2. The planned time-of-day token in the fingerprint
   was not done, nor the plan's later phases: new fields from the SPL (connection outcomes,
   duration, packets, device and VDOM scope, interfaces, NAT) and data beyond FortiGate traffic
   logs (IPS, identity, assets). Baselines, bundles and Python states from 0.3.0 must be rebuilt

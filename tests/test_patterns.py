@@ -277,9 +277,9 @@ def test_catalogue_contents():
     assert list(routine_patterns()) == ["management_service_access"]
     assert rows_for_pattern("command_and_control") == ["NOV-005", "PACE-002"]
     assert rows_for_pattern("management_service_access") == ["NOV-002"]
-    # the Splunk lookup source is 0.5.1 (WP10): its row is not covered and feeds no pattern (change both when it ships)
+    # the Splunk lookup source is planned for 0.5.2 (WP10): its row is not covered and feeds no pattern (change both when it ships)
     r = {x["id"]: x for x in cat["rows"]}["INT-003"]
-    assert r["coverage"] == "not covered" and r["patterns"] == [] and r["rule"] is None and "0.5.1" in r["note"]
+    assert r["coverage"] == "not covered" and r["patterns"] == [] and r["rule"] is None and "0.5.2" in r["note"]
     assert rows_for_pattern("listed_contact") == ["INT-001", "INT-002"]
     assert (ROOT / "fortiprint/catalogue.json").read_text().isascii()
 

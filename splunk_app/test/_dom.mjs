@@ -362,7 +362,8 @@ const box = (d, r) => {
 };
 export default class Sigma {
   constructor(graph, container, options) {
-    Object.assign(this, { graph, container, options, handlers: new Map(), camera: { x: 0.5, y: 0.5, ratio: 1, angle: 0 }, dims: { width: 800, height: 600 }, killed: false });
+    Object.assign(this, { graph, container, options, handlers: new Map(), camera: { x: 0.5, y: 0.5, ratio: 1, angle: 0 }, dims: { width: 800, height: 600 }, killed: false,
+                          nodeStates: new Map(), edgeStates: new Map(), graphState: {} });
     this.nodeLabelBoxCalls = [];
     this.labelRenderer = { nodeLabelBox: (d, r) => { this.nodeLabelBoxCalls.push(d); return box(d, r); } };
     const cam = this.camera;
@@ -393,9 +394,12 @@ export default class Sigma {
   scaleSize(s) { return s; }
   getCamera() { return this.cameraApi; }
   getDimensions() { return { ...this.dims }; }
-  setNodesState() {}
-  setEdgesState() {}
-  setGraphState() {}
+  // node, edge and graph states as sigma.js keeps them (the filter's isHidden, the pinned node's isHighlighted...)
+  setNodesState(keys, st) { for (const k of keys) this.nodeStates.set(k, { ...(this.nodeStates.get(k) || {}), ...st }); }
+  setEdgesState(keys, st) { for (const k of keys) this.edgeStates.set(k, { ...(this.edgeStates.get(k) || {}), ...st }); }
+  getNodeState(k) { return { isHovered: false, isHidden: false, isHighlighted: false, ...(this.nodeStates.get(k) || {}) }; }
+  getEdgeState(k) { return { isHovered: false, isHidden: false, isHighlighted: false, ...(this.edgeStates.get(k) || {}) }; }
+  setGraphState(st) { this.graphState = { ...this.graphState, ...st }; }
   kill() { this.killed = true; }
 }`;
 const sigmaRecord = {

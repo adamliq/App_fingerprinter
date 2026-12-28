@@ -26,6 +26,7 @@ import { buildRawEventsSpl, buildPairEventsSpl } from "../src/splunk/spl.js";
 import { splunkEnv } from "../src/ui/env.js";
 import { PATTERNS } from "../src/engine/analyst.js";
 import { placeLabels, LABEL_SIDES } from "../src/ui/graphlabels.js";
+import { applyGraphFilter, GRAPH_FILTER_DEFAULT } from "../src/ui/graphfilter.js";
 import { fmtTime } from "../src/ui/format.js";
 import { EngineHost, patternIndex, patternLibrary, patternSessions, sessionEvidence } from "../src/worker/host.js";
 import { QUICK_CALLS, busyText } from "../src/ui/busy.js";
@@ -2504,6 +2505,101 @@ test("Network graph: each always-shown label takes the side the placement gives 
   } finally { delete globalThis.getComputedStyle; }
 });
 
+test("Network graph filter: session kinds, peer kinds, listed only, minimum flows and a service hide on the renderer (its isHidden states) what fails them, as graphfilter.js gives; the counts say what is shown of what; a pinned node the filter hides is let go; Find names a match the filter hides; Reset filter shows everything again; Save image is offered", LIMIT, async () => {
+  const { A } = await twoTabs();
+  const VARS = { "--surface-1": "#fafafb", "--text-primary": "#111111" };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: (n) => VARS[n] ?? "#808080", fontFamily: "sans-serif" });
+  try {
+    globalThis.fpSigma = null;
+    const page = await appPage(A, "graph", { ui: graphUi });
+    for (let i = 0; i < 50 && !globalThis.fpSigma; i++) { await wait(20); await settle(2); }
+    const s = globalThis.fpSigma;
+    assert.ok(s, "the renderer was made");
+    await wait(20); await settle(2);
+    const g = s.graph;
+    // the worker's graph as the view was given it: the nodes, and the edges at their places in it (idx)
+    const data = { nodes: g.mapNodes((k, a) => a.data), edges: [] };
+    g.forEachEdge((e, a) => { data.edges[a.idx] = a.data; });
+    const hiddenNodes = () => g.filterNodes((k) => s.getNodeState(k).isHidden).sort();
+    const hiddenEdges = () => g.filterEdges((e) => s.getEdgeState(e).isHidden).map((e) => g.getEdgeAttribute(e, "idx")).sort((a, b) => a - b);
+    const want = (f) => {
+      const r = applyGraphFilter(data, { ...GRAPH_FILTER_DEFAULT, ...f });
+      return { nodes: g.filterNodes((k) => !r.nodes.has(k)).sort(), edges: g.mapEdges((e, a) => a.idx).filter((i) => !r.edges.has(i)).sort((a, b) => a - b), r };
+    };
+    const status = () => find(page.root, (el) => el.localName === "span" && el.textContent.startsWith("Filter shows"))?.textContent ?? null;
+    assert.deepEqual(hiddenNodes(), []);
+    assert.equal(status(), null, "no filter: the plain counts");
+    const group = find(page.root, (el) => el.getAttribute?.("aria-label") === "Filter the graph" && el.getAttribute("role") === "group");
+    assert.ok(group, "the filter row");
+    for (const label of ["Normal", "OUTLIER", "CLUSTER", "Internal", "External", "Listed only", "min flows", "service"]) assert.ok(fieldIn(group, label), label);
+    assert.equal(byText(group, "button", "Reset filter"), null, "Reset filter only once something is filtered");
+    const kinds = new Set(data.nodes.filter((n) => n.kind === "session").map((n) => (n.types.includes("CLUSTER") ? "CLUSTER" : n.types.includes("OUTLIER") ? "OUTLIER" : "normal")));
+    assert.ok(kinds.has("normal") && (kinds.has("OUTLIER") || kinds.has("CLUSTER")), [...kinds].join());
+
+    // pin a normal session, then hide normal sessions: hidden as graphfilter.js says, and the pin let go
+    const normal = g.findNode((k, a) => a.data.kind === "session" && !a.data.types.length);
+    s.emit("clickNode", { node: normal });
+    await settle(2);
+    assert.ok(find(page.root, (el) => el.getAttribute?.("aria-label") === "Node details"), "pinned");
+    await toggle(fieldIn(group, "Normal"));
+    await settle(2);
+    let w = want({ normal: false });
+    assert.ok(w.nodes.length > 0 && w.nodes.includes(normal));
+    assert.deepEqual(hiddenNodes(), w.nodes);
+    assert.deepEqual(hiddenEdges(), w.edges);
+    assert.equal(find(page.root, (el) => el.getAttribute?.("aria-label") === "Node details"), null, "a hidden pinned node is let go");
+    assert.equal(status(), `Filter shows ${w.r.counts.host[0]} of ${w.r.counts.host[1]} source IPs · ${w.r.counts.session[0]} of ${w.r.counts.session[1]} sessions · ${w.r.counts.peer[0]} of ${w.r.counts.peer[1]} peers`);
+    assert.ok(byText(group, "button", "Reset filter"));
+
+    // Find: a match the filter hides is named, not selected
+    const findBox = find(page.root, (el) => el.getAttribute?.("aria-label") === "Find node");
+    await type(findBox, g.getNodeAttribute(normal, "label"), { settleEach: false });
+    // (the test DOM has no form submission: the form's submit event, as Enter or the Find button gives it)
+    const form = findBox.parentNode;
+    assert.equal(form.localName, "form");
+    form.dispatchEvent({ type: "submit", target: form, bubbles: true, defaultPrevented: false, cancelBubble: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} });
+    await settle(2);
+    assert.ok(page.root.textContent.includes(`${g.getNodeAttribute(normal, "label")} is hidden by the filter (Reset filter shows it)`), "named as hidden");
+
+    // and a minimum of flows and external peers only, on top: the same rules
+    await type(fieldIn(group, "min flows"), "3");
+    await toggle(fieldIn(group, "Internal"));
+    await settle(2);
+    w = want({ normal: false, minFlows: "3", internal: false });
+    assert.deepEqual(hiddenNodes(), w.nodes);
+    assert.deepEqual(hiddenEdges(), w.edges);
+    // a service: as typed, each keystroke
+    const svc = data.edges.find((e) => e?.kind === "flow" && e.services?.length)?.services[0];
+    await click(byText(group, "button", "Reset filter"));
+    await settle(2);
+    assert.deepEqual(hiddenNodes(), [], "Reset filter: everything shown");
+    assert.equal(fieldIn(group, "Normal").checked, true);
+    assert.equal(fieldIn(group, "min flows").value, "1");
+    await type(fieldIn(group, "service"), svc);
+    await settle(2);
+    w = want({ service: svc });
+    assert.ok(w.nodes.length > 0, `a service hides something (${svc})`);
+    assert.deepEqual(hiddenNodes(), w.nodes);
+    // listed only: no address is listed in this run, so everything goes
+    await click(byText(group, "button", "Reset filter"));
+    await toggle(fieldIn(group, "Listed only"));
+    await settle(2);
+    w = want({ listedOnly: true });
+    assert.deepEqual(hiddenNodes(), w.nodes);
+    assert.equal(w.r.nodes.size, data.nodes.filter((n) => n.listed).length ? w.r.nodes.size : 0);
+
+    // Save image: the width to pick (4K first) and the button
+    const width = find(page.root, (el) => el.localName === "select" && el.getAttribute("aria-label") === "Image width");
+    assert.ok(width);
+    assert.deepEqual(findAll(width, (el) => el.localName === "option").map((o) => o.textContent), ["1920 px", "3840 px (4K)", "7680 px (8K)"]);
+    assert.equal(width.value, "3840");
+    const save = byText(page.root, "button", "Save image (PNG)");
+    assert.ok(save && !save.disabled);
+    page.close();
+    await settle(2);
+  } finally { delete globalThis.getComputedStyle; }
+});
+
 test("DataTable steadyWidth: the table keeps the widest natural width its rows have given it for the key (rows filtered out, a remount); another key starts from its own rows; without a key no width is set", LIMIT, async () => {
   const { h, render, DataTable } = hookUi;
   await withLayout(async (layoutDone) => {
@@ -4477,7 +4573,7 @@ test("page: Settings → Threat intelligence (WP8): the fields with their help, 
   assert.ok(builtin.startsWith("CISA Sigma rule 261455 r1 v1 (TLP:CLEAR), retrieved 2026-12-18; 209 IP indicators (207 IPv4, 2 IPv6), all low confidence: "
     + "a contact can make a session at most suspected; 4 are shared egress addresses and never score. Table c261455@"), builtin);
   assert.ok(card.textContent.includes(INTEL_LOOKUP_LATER));
-  assert.ok(!/ip_intel|Check now|lookup field/i.test(card.textContent.replace(INTEL_LOOKUP_LATER, "")), "no lookup fields (0.5.1)");
+  assert.ok(!/ip_intel|Check now|lookup field/i.test(card.textContent.replace(INTEL_LOOKUP_LATER, "")), "no lookup fields (planned for 0.5.2)");
   const openRun = find(card, (el) => el.hasAttribute?.("data-intel-open-run"));
   assert.ok(openRun.textContent.includes("your list: ok, 3 entries, 2 listed addresses in this run"), openRun.textContent);
   // Show indicators: decoded by the engine when opened

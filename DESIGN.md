@@ -471,7 +471,7 @@ device behind an address, host-level stages, and traffic that does not cross the
   data other than traffic logs: connection outcome classes (timeout, reset, no reply), session
   duration and packet counts, device and VDOM scope, interfaces, NAT, and correlation with IPS,
   identity or asset data. Threat intelligence (section 9) is matched against IP addresses
-  only; a Splunk lookup as a threat-intel source is planned for 0.5.1.
+  only; a Splunk lookup as a threat-intel source is planned for 0.5.2.
 
 ## 7. Browser-only Splunk app
 
@@ -800,7 +800,7 @@ daily, so 0.95 is untested on real logs.
 **Sources.** The built-in table (the CISA list, low confidence), your indicators in the app's
 Settings or `--intel-csv` files in the CLI (normal confidence, with weights from 0 to 100 and a
 minimum weight), and an ignore list (addresses, ranges or built-in ids with a reason and an
-optional expiry). A Splunk lookup source is planned for 0.5.1. Every entry is reduced to a
+optional expiry). A Splunk lookup source is planned for 0.5.2. Every entry is reduced to a
 canonical address or range (vectors P2); private, reserved and IPv4-mapped addresses and ranges
 wider than /16 (IPv4) or /32 (IPv6) are refused.
 

@@ -1620,7 +1620,7 @@ test("intel words: the listing (label and key once), the chip's aria-label, a gr
   assert.equal(learnedListedNote(1200), "Learned sessions with a listed contact: 1,200 (learning is unchanged by threat intel; review them: Show Intel lists their source IPs).");
 });
 
-test("Settings → Threat intelligence texts (spec 2.11): the built-in table, the comma rule, the 0.5.1 line, the open run's record", () => {
+test("Settings → Threat intelligence texts (spec 2.11): the built-in table, the comma rule, the 0.5.2 line, the open run's record", () => {
   const t = { tag: "c261455@81000ccfe0d9", incident: "261455.r1.v1", tlp: "CLEAR", retrieved: "2026-12-18", indicators: 209, shared: 4 };
   assert.equal(builtinTableText(t, { ipv4: 207, ipv6: 2 }), "CISA Sigma rule 261455 r1 v1 (TLP:CLEAR), retrieved 2026-12-18; 209 IP indicators (207 IPv4, 2 IPv6), "
     + "all low confidence: a contact can make a session at most suspected; 4 are shared egress addresses and never score. Table c261455@81000ccfe0d9. "
@@ -1634,7 +1634,7 @@ test("Settings → Threat intelligence texts (spec 2.11): the built-in table, th
   assert.ok(INTEL_CONTACTS_HELP.includes("on a 5.4 million-event day (raw events) 3.0–3.3 s with the built-in list and 13.1–13.4 s with 500 of "
     + "your indicators."), INTEL_CONTACTS_HELP);
   assert.ok(INTEL_IGNORE_HELP.includes("A reason with no expiry whose last comma part reads as an expiry (a date, or nothing) ends with a comma"));
-  assert.equal(INTEL_LOOKUP_LATER, "A Splunk lookup source (CSV, KV store or Enterprise Security ip_intel) is planned for 0.5.1.");
+  assert.equal(INTEL_LOOKUP_LATER, "A Splunk lookup source (CSV, KV store or Enterprise Security ip_intel) is planned for 0.5.2.");
   assert.ok(!/[Ll]ookup rows/.test(INTEL_MIN_WEIGHT_HELP));
   assert.deepEqual(openRunIntelLines({ sources: [{ key: "builtin", label: "CISA ARTEX", status: "ok", entries: 209, listed: 0, rejected: {} },
     { key: "typed", label: "your list", status: "ok", entries: 2, listed: 1, rejected: { non_global: 1, too_broad: 2 } }],

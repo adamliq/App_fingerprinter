@@ -70,6 +70,13 @@
 //      "No flagged sessions are kept yet ..." (Across days); Threat IPs' default view says "No flagged source IPs and no
 //      listed contacts in this run." with "Show all {n}", which lists the n source IPs, all "not flagged", the first one's
 //      panel beside them; by the rules of 2 and 5, at the same three widths and themes.
+//  12. the Network graph's filter and Save image (0.5.1), on the third page (threat intel) after 9: Listed only ticked, every
+//      node graphfilter.js hides has its isHidden state on the renderer and no other, the counts line says "Filter shows";
+//      Save image (PNG) without the filter at the width offered first (3840 px, 4K) and with it at 1920 px: each a PNG download
+//      of the width asked (the height in the graph box's proportion, and the footer), with the graph drawn (ink in the
+//      graph's part of the image), the listed ring's colour in the filtered one, and less ink for its size with the filter
+//      than without; then the filter reset. At 1600 px light only
+//      (the case of the screenshots; the other cases repeat nothing the image depends on but the box's size).
 // Exits 0 when every case passes, 1 when one fails, 2 when it cannot run.
 //
 // usage: node tools/ui_layout_check.cjs [pages folder] [--json result.json] [--shots folder] [--scale 2]
@@ -102,9 +109,11 @@ function patchBundle(text) {
       charts++;
       return `let ${v}=${f}(${r}.current,null,{renderer:"canvas"});(window.__fpCharts||(window.__fpCharts=[])).push(${v});`;
     })
-    .replace(/([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\.current,\{primitives:/g, (m, v, c, g, r) => {
+    // the graph on screen: new Sigma(graph, container.current, sigmaOptions(t, graph)) (the renderer of a saved image is
+    // built in an off-screen box, not a ref's .current, so it is not matched)
+    .replace(/([\w$]+)=new ([\w$]+)\(([\w$]+),([\w$]+)\.current,([\w$]+)\(([\w$]+),([\w$]+)\)\)/g, (m, v, c, g, r, o, t, g2) => {
       sigma++;
-      return `${v}=window.__fpSigma=new ${c}(${g},${r}.current,{primitives:`;
+      return `${v}=window.__fpSigma=new ${c}(${g},${r}.current,${o}(${t},${g2}))`;
     });
   if (charts !== 1 || sigma !== 1) throw new Error(`ui_layout_check: cannot hand over the chart or graph objects (chart init found ${charts} times, graph renderer ${sigma} times)`);
   return out;
@@ -698,6 +707,26 @@ function judge(m) {
     else if (!ig.rings || !(ig.ring_px > 0)) f.push(`${at}: ${ig.listed.length} listed node(s) and no ring drawn`);
     if (ig.listed.length && !ig.legend) f.push(`${at}: the legend has no "listed by threat intel" key`);
   }
+  const ge = m.graph_export;
+  if (ge) {
+    const at = `Network graph filter and Save image at ${m.width} px`;
+    const st = ge.states;
+    if (!st.listed) f.push(`${at}: no listed node to filter on`);
+    if (st.wrong.length) f.push(`${at}: Listed only: ${st.wrong.length ? st.wrong.join(", ") : ""} shown or hidden against graphfilter.js's rules`);
+    if (st.hidden !== st.nodes - st.kept) f.push(`${at}: Listed only hides ${st.hidden} of ${st.nodes} nodes, not ${st.nodes - st.kept}`);
+    if (!st.status) f.push(`${at}: no "Filter shows" counts line while filtering`);
+    if (ge.reset_hidden) f.push(`${at}: Reset filter leaves ${ge.reset_hidden} node(s) hidden`);
+    if (ge.default_width !== 3840) f.push(`${at}: the image width offered first is ${ge.default_width} px, not 3840`);
+    for (const [name, im] of [["without the filter", ge.plain], ["with Listed only", ge.filtered]]) {
+      if (!im.png || im.width !== im.asked) f.push(`${at}: the image ${name} is ${im.png ? `${im.width} px wide` : "not a PNG"}, not ${im.asked} px`);
+      if (!/^fortiprint-graph-[a-z0-9.-]+-\d{8}-\d{4}Z\.png$/.test(im.name)) f.push(`${at}: the file ${name} is named ${im.name}`);
+      if (!(im.ink > 2000)) f.push(`${at}: the image ${name} has ${im.ink} drawn pixels in the graph's part`);
+    }
+    if (!(ge.filtered.ring_px > 0)) f.push(`${at}: no ring colour (${ge.colours.ring}) in the image with Listed only`);
+    // the ink in proportion to the image's area (the two are saved at different widths)
+    const share = (im) => im.ink / (im.width * im.width);
+    if (!(share(ge.filtered) < share(ge.plain))) f.push(`${at}: the image with Listed only has ${ge.filtered.ink} drawn pixels at ${ge.filtered.width} px, not less ink than without (${ge.plain.ink} at ${ge.plain.width} px)`);
+  }
   // the screenshot of a Threat IPs panel begins at its heading and buttons (WP3c-R4): measured just before the screenshot
   const ph = m.threat_panel_top;
   if (ph?.present && !ph.in_view) f.push(`Threat IPs${m.step === "external" ? " External" : ""} at ${m.width} px: the panel of ${ph.title} is scrolled ${ph.scroll_top} px past its heading in the screenshot`);
@@ -1078,9 +1107,80 @@ async function measureIntel(page, width, { shots = null, tag = "" } = {}) {
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(shots, `${tag}graph-intel.png`) });
   }
+  if (width === 1600 && m.theme === "light") m.graph_export = await graphExport(page, shots, tag);
   m.failures = judge(m);
   m.pass = !m.failures.length;
   return m;
+}
+
+/** The ink of a saved graph image: pixels unlike the surface in the graph's part (above the footer), and those of a colour. */
+async function imageInk(page, file, { surface, ring, graphHeight }) {
+  const b64 = fs.readFileSync(file).toString("base64");
+  return page.evaluate(async ({ b64, surface, ring, graphHeight }) => {
+    const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const c = new OffscreenCanvas(img.width, img.height), x = c.getContext("2d");
+    x.drawImage(img, 0, 0);
+    const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const [sr, sg, sb] = hex(surface), rc = ring ? hex(ring) : null;
+    const d = x.getImageData(0, 0, img.width, Math.min(img.height, graphHeight)).data;
+    let ink = 0, ringPx = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (Math.abs(d[i] - sr) + Math.abs(d[i + 1] - sg) + Math.abs(d[i + 2] - sb) > 24) ink++;
+      if (rc && Math.abs(d[i] - rc[0]) + Math.abs(d[i + 1] - rc[1]) + Math.abs(d[i + 2] - rc[2]) < 30) ringPx++;
+    }
+    return { width: img.width, height: img.height, ink, ring_px: ringPx };
+  }, { b64, surface, ring, graphHeight });
+}
+
+/** 12: the Network graph's filter (Listed only) on the renderer's states, and Save image (PNG) with and without it. */
+async function graphExport(page, shots, tag) {
+  const r = { };
+  const box = await page.evaluate(() => { const b = document.querySelector(".fp-graph").getBoundingClientRect(); return { w: b.width, h: b.height }; });
+  const colours = await page.evaluate(() => {
+    const cs = getComputedStyle(document.querySelector(".fp-root"));
+    return { surface: cs.getPropertyValue("--surface-1").trim(), ring: getComputedStyle(document.querySelector(".fp-graph")).getPropertyValue("--fp-intel").trim() };
+  });
+  r.colours = colours;
+  const save = async (name, width) => {
+    await page.selectOption('.fp-main select[aria-label="Image width"]', String(width));
+    const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 120000 }), page.click('.fp-main button:has-text("Save image (PNG)")')]);
+    const file = path.join(shots || os.tmpdir(), `${tag}${name}.png`);
+    if (shots) fs.mkdirSync(shots, { recursive: true });
+    await dl.saveAs(file);
+    const bytes = fs.readFileSync(file);
+    const head = { png: bytes.slice(1, 4).toString("latin1") === "PNG", width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), bytes: bytes.length, name: dl.suggestedFilename() };
+    // the graph's part of the image: the box's height at the image's ratio
+    const ink = await imageInk(page, file, { surface: colours.surface, ring: colours.ring, graphHeight: Math.floor(box.h * (head.width / box.w)) });
+    await page.waitForFunction(() => !document.querySelector(".fp-main button[disabled]")?.textContent.includes("Saving"), null, { timeout: 30000 });
+    if (!shots) fs.unlinkSync(file);
+    return { ...head, ...ink, asked: width };
+  };
+  // the default width first (4K), as the button saves it untouched
+  r.default_width = await page.$eval('.fp-main select[aria-label="Image width"]', (el) => Number(el.value));
+  r.plain = await save("graph-export-plain", r.default_width);
+  await page.locator('.fp-graph-filter label:has-text("Listed only") input').check();
+  await page.waitForFunction(() => /Filter shows/.test(document.querySelector(".fp-main").innerText), null, { timeout: 30000 });
+  await page.waitForTimeout(500);
+  r.states = await page.evaluate(() => {
+    const s = window.__fpSigma, g = s.getGraph();
+    const hidden = g.filterNodes((k) => s.getNodeState(k).isHidden);
+    const listed = g.filterNodes((k, a) => a.data?.listed);
+    // what graphfilter.js keeps with Listed only: the listed peers, the sessions that reached one, their source IPs
+    const keep = new Set(listed);
+    g.forEachEdge((e, a, u, v) => { if (a.data?.kind === "flow" && keep.has(v)) keep.add(u); });
+    g.forEachEdge((e, a, u, v) => { if (a.data?.kind === "owns" && keep.has(v)) keep.add(u); });
+    const wrong = g.filterNodes((k) => keep.has(k) === s.getNodeState(k).isHidden);
+    const status = [...document.querySelectorAll(".fp-main span")].find((el) => el.textContent.startsWith("Filter shows"))?.textContent ?? null;
+    return { nodes: g.order, hidden: hidden.length, listed: listed.length, kept: keep.size, wrong: wrong.slice(0, 5), status };
+  });
+  r.filtered = await save("graph-export-listed", 1920);
+  await page.click('.fp-graph-filter button:has-text("Reset filter")');
+  await page.waitForFunction(() => !/Filter shows/.test(document.querySelector(".fp-main").innerText), null, { timeout: 30000 });
+  // the states follow in the view's effect, after the counts line is drawn: given 5 s
+  await page.waitForFunction(() => { const s = window.__fpSigma; return !s.getGraph().someNode((k) => s.getNodeState(k).isHidden); }, null, { timeout: 5000 }).catch(() => {});
+  r.reset_hidden = await page.evaluate(() => { const s = window.__fpSigma; return s.getGraph().filterNodes((k) => s.getNodeState(k).isHidden).length; });
+  await page.selectOption('.fp-main select[aria-label="Image width"]', "3840");
+  return r;
 }
 
 /** A screenshot for a person: no pointer over the page, no tooltip left from the measurements, no toast (they last seconds). */

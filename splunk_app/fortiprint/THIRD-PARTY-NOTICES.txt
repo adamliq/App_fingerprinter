@@ -1,4 +1,4 @@
-FortiPrint 0.5.0 bundles the following third-party packages (from npm) and data.
+FortiPrint 0.5.1 bundles the following third-party packages (from npm) and data.
 Each package is redistributed under its own licence, reproduced below; the third-party data and its attribution follow.
 
 ==============================================================================

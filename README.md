@@ -235,6 +235,25 @@ not only the status.
   reversible text encoding so that its package holds no listed address in plain text; that is
   packaging hygiene, not a security control. See NOTICE for the attribution.
 
+## What changed in 0.5.1
+
+The Splunk app's *Network graph* gains a filter and **Save image (PNG)**:
+
+* **Filter:** show or hide normal, OUTLIER and CLUSTER sessions, and internal and external
+  peers; show only peers listed by threat intel; set a minimum number of flows on a
+  connection; or type a service (`3389/tcp`), a port (`443`) or a protocol (`udp`). It hides
+  what fails and keeps the layout, the zoom and the labels in place. A line under the graph
+  says how much is shown of the whole.
+* **Save image (PNG):** the graph as shown (zoom, filter, pinned node) as a PNG file 1920,
+  3840 (4K, the default) or 7680 (8K) pixels wide. It is drawn again at that resolution, not
+  scaled up from the screen, and has the key and a caption at the bottom: the scope, the
+  counts shown, the filter, and the times of the run and of the image.
+
+Nothing else changed: the engines, the stored formats and the Splunk searches are those of
+0.5.0, so nothing needs rebuilding. A Splunk lookup as a threat-intel source moves to 0.5.2.
+The list is in the user guide's
+[release notes](splunk_app/fortiprint/README.md#release-notes).
+
 ## What changed in 0.5.0
 
 * **Pattern matches for every session**, campaigns in a run and across days, and threat-intel
@@ -253,7 +272,7 @@ not only the status.
   the whole loaded range, your indicators and an ignore list in *Settings*, and threat-intel
   marks on *Anomalies*, *Destinations*, the *Network graph* and the session panel. A Splunk
   lookup as a threat-intel source (CSV, KV store or Enterprise Security `ip_intel`) is planned
-  for 0.5.1. The list is in the user guide's
+  for 0.5.2. The list is in the user guide's
   [release notes](splunk_app/fortiprint/README.md#release-notes).
 * **Nothing needs rebuilding:** the fingerprint, the sessions and the stored formats (format 2)
   are unchanged. A report or run made before 0.5.0 has no pattern matches of unflagged
@@ -370,7 +389,7 @@ others by name only, so a shared browser profile is not access control.
   guard are not tuned on real logs: the test data repeats the same attack every day.
   *Permitted flows after a block* is not measured on real logs; it is shown, never scored.
 * A Splunk lookup as a threat-intel source and the Enterprise Security `ip_intel` preset are
-  planned for 0.5.1.
+  planned for 0.5.2.
 * The cap-boundary threshold was never tested on an attack that starts just after midnight
   (see above).
 * States, baselines and bundles from 0.3.0 or earlier must be rebuilt.

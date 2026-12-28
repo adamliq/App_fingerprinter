@@ -411,7 +411,7 @@ the one you type.
   with a comma (`203.0.113.7, ticket 7, 2026-01-01,`). Ignored matches are shown greyed and
   never score.
 * A Splunk lookup source (CSV, KV store or Enterprise Security `ip_intel`) is planned for
-  0.5.1; 0.5.0 has none.
+  0.5.2; 0.5.0 and 0.5.1 have none.
 
 Matching runs at each **Analyse** and re-score, with the settings saved then; a run keeps the
 lists it was matched with.
@@ -866,6 +866,33 @@ are built from `splunk_app/src` there with `npm run package`.
 
 ## Release notes
 
+* **0.5.1:** the *Network graph* can be filtered and saved as an image. **No rebuild is
+  needed:** the engine, the stored formats and the Splunk searches are unchanged.
+
+  * **Filter** (the row under the graph's controls): untick *Normal*, *OUTLIER* or
+    *CLUSTER* to hide those sessions; untick *Internal* or *External* to hide those peers;
+    tick *Listed only* to keep only peers listed by threat intel and the sessions that reached
+    them; set *min flows* to hide connections with fewer flows; type a *service*: `3389/tcp`
+    matches that service, `443` that port with any protocol, `udp` that protocol, and other
+    text any service that contains it. A session is shown when its kind is ticked and, with a
+    peer, flow or service filter set, at least one of its connections passes; a peer is
+    shown when a shown session reached it; a source IP when one of its sessions is shown.
+    Hidden nodes keep their place: the layout and the zoom stay, and the labels take their
+    sides again among what is left. The line under the graph says "Filter shows 5 of 6
+    source IPs · …". A pinned node that the filter hides is let go, and *Find* says when a
+    match is hidden. *Reset filter* shows everything again. The filter is not kept when you
+    leave the tab.
+  * **Save image (PNG):** saves the graph as shown (zoom, filter, pinned node) as a PNG file
+    1920, 3840 (4K, the default) or 7680 (8K) pixels wide, named
+    `fortiprint-graph-{scope}-{yyyymmdd-hhmm}Z.png`. The graph is drawn again at that
+    resolution, not scaled up from the screen. Under it are the key (with the threat-intel
+    ring when a listed address is shown) and a caption: the scope, the counts shown, the
+    filter, the pinned node, and the times of the detection run and of the image in UTC. If
+    the browser's graphics cannot draw an image that large, the image is made as large as
+    they can and a message says so. The image stays in your browser's downloads: nothing is
+    sent anywhere.
+  * **Splunk lookup source:** planned for 0.5.2 (it was planned for 0.5.1).
+
 * **0.5.0:** three new tabs to investigate a run, and threat-intelligence matching. **No
   rebuild is needed:** the fingerprint, the sessions, the stored formats (format 2) and the
   detection are unchanged, so the same sessions are flagged and the false-positive rates are
@@ -920,7 +947,7 @@ are built from `splunk_app/src` there with `npm run package`.
     the session panel has a *Threat intel* section and a *Patterns (not flagged)* block; the
     *Overview* gains Threat intel and Campaigns tiles.
   * **Splunk lookup source:** a CSV, KV store or Enterprise Security `ip_intel` lookup as a
-    threat-intel source is planned for **0.5.1**; 0.5.0 has the built-in list and your
+    threat-intel source was planned for 0.5.1 and is now planned for **0.5.2**; 0.5.0 has the built-in list and your
     indicators only.
   * **Upgrading:** a run made by 0.4.x opens; what it did not record reads "–" until you
     re-score it. The campaign history starts empty. If you go back to 0.4.1, a 0.5.0 run opens
@@ -940,7 +967,7 @@ are built from `splunk_app/src` there with `npm run package`.
       not tuned on real logs; the test data repeats the same attack every day.
     * *Permitted flows after a block* is not measured on real logs; it is a tile note and a
       column only and never scores.
-    * The Splunk lookup source and the Enterprise Security `ip_intel` preset are 0.5.1.
+    * The Splunk lookup source and the Enterprise Security `ip_intel` preset are planned for 0.5.2.
 
 * **0.4.1:** display fixes only. **No rebuild is needed:** baselines, tuning results, runs,
   labels and settings stored by 0.4.0 load as they are, and the detection, the stored formats

@@ -68,7 +68,7 @@ export function clearHistoryQuestion(h) {
 /** The Campaigns card's config keys (numbers), as the form's detection fields are read and saved. */
 export const CAMPAIGN_CFG_KEYS = CAMPAIGN_FIELDS.filter(([, , , , o]) => !o.setting).map(([k]) => k);
 
-// The Threat intelligence card (spec 2.11; the Splunk lookup is 0.5.1): its checkbox and number fields, as CAMPAIGN_FIELDS. The
+// The Threat intelligence card (spec 2.11; the Splunk lookup is planned for 0.5.2): its checkbox and number fields, as CAMPAIGN_FIELDS. The
 // built-in table's checkbox has the table's own text (views/settings.jsx), and the two lists are text areas (intel_list,
 // intel_ignore). Search all traffic of a Splunk load is a setting (only Splunk loads read it: a file load always matches
 // every parsed flow)
